@@ -197,6 +197,7 @@ const toast = useToast()
 const { scanDocument } = useDocumentScan()
 const { uploadDocuments, uploading, progress } = useUpload()
 // The two POD and BOL switches (lib/podScanRouting.js); both off until the server says otherwise.
+// Read again at each pick and each upload (refresh()), since a restart can change them.
 const podSwitches = usePodUploadFeatures(useApi())
 const auth = useAuthStore()
 
@@ -397,6 +398,8 @@ async function handleFiles(selected) {
   // and append to the page list.
   const list = Array.from(selected || [])
   if (!list.length) return
+  // The switches as the server has them now, for the routing below and what ScanKit is asked.
+  await podSwitches.refresh()
 
   const refused = []
   // POD_UPLOAD_SCAN_ALL_ENABLED: a POD or BOL picture goes through the scan, as the
@@ -678,6 +681,8 @@ async function handleScanFiles(event) {
   }
   const batch = files.value.slice(start) // reactive proxies for the new entries
 
+  // The switches as the server has them now, for what ScanKit is asked (finishScan).
+  await podSwitches.refresh()
   await runPool(batch, scanOne, SCAN_CONCURRENCY)
   summarizeScan(batch, trimmed)
 }
@@ -718,8 +723,21 @@ function summarizeScan(batch, trimmed = 0) {
   toast.show(parts.join(' '), 'error')
 }
 
+// True while an upload reads the switches, before useUpload's `uploading` is set: a second tap
+// then would send the same pages again.
+let startingUpload = false
+
 async function handleUpload() {
-  if (uploading.value) return
+  if (uploading.value || startingUpload) return
+  // The switches as the server has them now: a restart since the pages were added may have
+  // changed them, and the wait must cover a server that shapes the upload.
+  let switches
+  startingUpload = true
+  try {
+    switches = await podSwitches.refresh()
+  } finally {
+    startingUpload = false
+  }
 
   // ⚠️ A placeholder carries no bytes. photoData: '' is a 400, and since ALL
   // images ride in ONE POST that 400 takes every good page beside it down too.
@@ -745,8 +763,9 @@ async function handleUpload() {
   const taskSrc = []
   if (images.length) {
     // With POD_UPLOAD_NORMALIZE_ENABLED on: each page's source, for the server's
-    // counts, and the server's steps added to the wait (lib/podScanRouting.js).
-    const normalize = podSwitches.normalize.value
+    // counts, and the server's steps added to the wait (lib/podScanRouting.js). A read
+    // that got no answer sends no sources but adds the steps' time all the same.
+    const { normalize, known } = switches
     tasks.push({
       label: imageLabel,
       body: {
@@ -758,7 +777,7 @@ async function handleUpload() {
         fileType: 'image',
         ...(normalize ? { pageSources: pageSourcesFor(images) } : {}),
       },
-      timeoutMs: uploadTimeoutFor({ normalize, docType: selectedType.value }),
+      timeoutMs: uploadTimeoutFor({ normalize, known, docType: selectedType.value }),
     })
     taskSrc.push(images)
   }

@@ -18,10 +18,13 @@ export const PAGE_SOURCES = Object.freeze(['scanned', 'fallback', 'original', 'n
 export const UPLOAD_ATTEMPT_MS = 90000
 export const SHAPE_BUDGET_MS = 20000
 export const LARGE_PDF_BYTES = 600 * 1024
-export const LARGE_PDF_WORDS = 'This file is large: Triumph takes at most 921,600 bytes per load, all documents together.'
+export const LARGE_PDF_WORDS = 'This file is large: Triumph takes under 921,600 bytes per load, all documents together.'
 export const OFFICE_ROLES = Object.freeze(['Super Admin', 'Dispatcher'])
 export const USE_ORIGINAL_WORDS = 'Use the original photo'
 export const USE_SCAN_WORDS = 'Use the scanned page'
+// The card's read of the switches at a pick or an upload waits this long (the sign-in check's own
+// foreground wait, lib/sessionCheck.js), then goes on without them.
+export const SWITCHES_READ_MS = 6000
 
 // The two switches from a GET /api/auth/session answer: on only when the server says exactly true.
 export function podFeatures(session) {
@@ -89,10 +92,11 @@ export function pageSourcesFor(images) {
 }
 
 // One upload attempt's wait for a POD or BOL image upload: the server's steps on top of the usual
-// wait with podUploadNormalize on, so a phone never sends the upload again while the server is
-// still shaping it. undefined: useUpload's own wait, as before.
-export function uploadTimeoutFor({ normalize = false, docType = '' } = {}) {
-  return normalize === true && isPodScanType(docType) ? UPLOAD_ATTEMPT_MS + SHAPE_BUDGET_MS : undefined
+// wait with podUploadNormalize on, or when the card could not learn the switch (`known` false), so
+// a phone never sends the upload again while the server is still shaping it. undefined:
+// useUpload's own wait, as before.
+export function uploadTimeoutFor({ normalize = false, known = true, docType = '' } = {}) {
+  return (normalize === true || known === false) && isPodScanType(docType) ? UPLOAD_ATTEMPT_MS + SHAPE_BUDGET_MS : undefined
 }
 
 const isPdfEntry = (f) => !!f && f.isImage === false && (/^application\/pdf$/i.test(String(f.type || '')) || /\.pdf$/i.test(String(f.name || '')))
