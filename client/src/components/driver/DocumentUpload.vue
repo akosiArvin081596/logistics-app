@@ -764,8 +764,8 @@ async function handleUpload() {
   if (images.length) {
     // With POD_UPLOAD_NORMALIZE_ENABLED on: each page's source, for the server's
     // counts, and the server's steps added to the wait (lib/podScanRouting.js). A read
-    // that got no answer sends no sources but adds the steps' time all the same.
-    const { normalize, known } = switches
+    // that got no answer leaves it off: no sources and the usual wait, as before.
+    const { normalize } = switches
     tasks.push({
       label: imageLabel,
       body: {
@@ -777,7 +777,7 @@ async function handleUpload() {
         fileType: 'image',
         ...(normalize ? { pageSources: pageSourcesFor(images) } : {}),
       },
-      timeoutMs: uploadTimeoutFor({ normalize, known, docType: selectedType.value }),
+      timeoutMs: uploadTimeoutFor({ normalize, docType: selectedType.value }),
     })
     taskSrc.push(images)
   }

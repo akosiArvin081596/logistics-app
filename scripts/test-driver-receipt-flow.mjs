@@ -807,12 +807,9 @@ const tagsOf = (html, name) =>
   await rule('P: FAILS ON THE OLD CODE (N7): switch on, a POD or BOL photo upload waits 90 s plus the server steps 20 s, so the phone does not send it again meanwhile',
     (L) => same([L.uploadTimeoutFor({ normalize: true, docType: 'POD' }), L.uploadTimeoutFor({ normalize: true, docType: 'BOL' })], [110000, 110000]),
     'UPLOAD_ATTEMPT_MS + SHAPE_BUDGET_MS', 'UPLOAD_ATTEMPT_MS')
-  const ownWait = (L) => same([L.uploadTimeoutFor({ normalize: false, docType: 'POD' }), L.uploadTimeoutFor({ normalize: false, known: true, docType: 'BOL' }), L.uploadTimeoutFor({ normalize: true, docType: 'Receipt' })], [undefined, undefined, undefined])
+  const ownWait = (L) => same([L.uploadTimeoutFor({ normalize: false, docType: 'POD' }), L.uploadTimeoutFor({ normalize: true, docType: 'Receipt' })], [undefined, undefined])
   check('P: (guard) switch off, and any other type, the upload keeps its own 90 s wait', lib ? ownWait(lib) : true, true)
-  libRules.push({ label: 'the own-wait guard', fn: ownWait, from: 'return (normalize === true || known === false) && isPodScanType(docType) ?', to: 'return isPodScanType(docType) ?', control: lib ? ownWait(lib) : false })
-  await rule('P: FAILS ON THE OLD CODE (L2): when the card could not learn the switches, a POD or BOL photo upload waits the longer 110 s; any other type keeps its own wait',
-    (L) => same([L.uploadTimeoutFor({ normalize: false, known: false, docType: 'POD' }), L.uploadTimeoutFor({ normalize: false, known: false, docType: 'BOL' }), L.uploadTimeoutFor({ normalize: false, known: false, docType: 'Receipt' })], [110000, 110000, undefined]),
-    '(normalize === true || known === false) && isPodScanType(docType)', 'normalize === true && isPodScanType(docType)')
+  libRules.push({ label: 'the own-wait guard', fn: ownWait, from: 'return normalize === true && isPodScanType(docType) ?', to: 'return isPodScanType(docType) ?', control: lib ? ownWait(lib) : false })
   const big = (over = {}) => ({ isImage: false, type: 'application/pdf', name: 'made-up.pdf', size: 700 * 1024, ...over })
   await rule('P: FAILS ON THE OLD CODE (L8): an office user sees the note on a POD or BOL PDF over 600 KB (the PDF still goes as it is)',
     (L) => same([L.largePdfWarning({ normalize: true, role: 'Super Admin', docType: 'POD', files: [big()] }), L.largePdfWarning({ normalize: true, role: 'Dispatcher', docType: 'BOL', files: [big({ type: '', name: 'm.PDF' })] })],
@@ -854,6 +851,7 @@ const tagsOf = (html, name) =>
         const now = s.features
         if (delayMs) await tick(delayMs)
         if (now instanceof Error) throw now
+        if (now && Object.prototype.hasOwnProperty.call(now, 'raw')) return now.raw
         return url === '/api/auth/session' ? { authenticated: true, features: { voiceNotes: false, ...now } } : null
       },
     }
@@ -897,7 +895,7 @@ const tagsOf = (html, name) =>
   check('P: FAILS ON THE OLD CODE (L2): an open card reads the switches again at its next pick or upload: after a restart turns switch 1 on and P5 off it sees both, one session read each time, 6 s at most',
     await follows(), FOLLOWS)
   check('P: MUTANT (the first answer kept for the page, as before) caught',
-    [same(await follows(), FOLLOWS), same(await follows((s) => s.replace('const mine = ++lastStarted', 'if (known) return { normalize: normalize.value, scanAll: scanAll.value, known }\n    const mine = ++lastStarted')), FOLLOWS)], [true, false])
+    [same(await follows(), FOLLOWS), same(await follows((s) => s.replace('const mine = ++lastStarted', 'if (lastSettled) return { normalize: normalize.value, scanAll: scanAll.value }\n    const mine = ++lastStarted')), FOLLOWS)], [true, false])
   check('P: MUTANT (scan-all read from the other switch) caught',
     [same(await follows(), FOLLOWS), same(await follows((s) => s.replace('scanAll.value = read ? read.scanAll : false', 'scanAll.value = read ? read.normalize : false')), FOLLOWS)], [true, false])
   check('P: MUTANT (the read with no wait of its own) caught',
@@ -926,14 +924,12 @@ const tagsOf = (html, name) =>
       return [on, none, newer, olderGot, card2.normalize.value, card2.scanAll.value]
     } catch { return null }
   }
-  const NO_ANSWER = [{ normalize: true, scanAll: true, known: true }, { normalize: false, scanAll: false, known: false },
-    { normalize: false, scanAll: false, known: true }, { normalize: false, scanAll: false, known: true }, false, false]
-  check('P: FAILS ON THE OLD CODE (L2): a read with no answer leaves both switches off and not known; and the newest read decides (an older answer arriving later changes nothing)',
+  const NO_ANSWER = [{ normalize: true, scanAll: true }, { normalize: false, scanAll: false },
+    { normalize: false, scanAll: false }, { normalize: false, scanAll: false }, false, false]
+  check('P: FAILS ON THE OLD CODE (L2): a read with no answer leaves both switches off; and the newest read decides (an older answer arriving later changes nothing)',
     await noAnswer(), NO_ANSWER)
   check('P: MUTANT (a read with no answer keeps the last answer) caught',
     [same(await noAnswer(), NO_ANSWER), same(await noAnswer((s) => s.replace('normalize.value = read ? read.normalize : false', 'normalize.value = read ? read.normalize : normalize.value')), NO_ANSWER)], [true, false])
-  check('P: MUTANT (a read with no answer counted as known) caught',
-    [same(await noAnswer(), NO_ANSWER), same(await noAnswer((s) => s.replace('known = read !== null', 'known = true')), NO_ANSWER)], [true, false])
   check('P: MUTANT (the older answer wins) caught',
     [same(await noAnswer(), NO_ANSWER), same(await noAnswer((s) => s.replace('if (mine > lastSettled) {', 'if (true) {')), NO_ANSWER)], [true, false])
 
@@ -973,7 +969,7 @@ const tagsOf = (html, name) =>
   check('P: FAILS ON THE OLD CODE (L2): an upload after a restart turned switch 1 on carries the page sources and waits 110 s, so a slow one is not sent twice; after one turned it off, it sends neither',
     await flips(), FLIPS)
   check('P: MUTANT (the upload goes by what the card read before) caught',
-    [same(await flips(), FLIPS), same(await flips({ cardFix: (s) => s.replace('switches = await podSwitches.refresh()', 'switches = { normalize: podSwitches.normalize.value, scanAll: podSwitches.scanAll.value, known: true }') }), FLIPS)], [true, false])
+    [same(await flips(), FLIPS), same(await flips({ cardFix: (s) => s.replace('switches = await podSwitches.refresh()', 'switches = { normalize: podSwitches.normalize.value, scanAll: podSwitches.scanAll.value }') }), FLIPS)], [true, false])
   const bothOff = async (o) => { const server = madeUpServer(OFF); return [await uploadTapped(server, OFF, o), server.asked.length] }
   const BOTH_OFF = [[{ keys: TODAY_KEYS, sources: null, wait: null }]]
   const offSeen = await bothOff()
@@ -981,12 +977,24 @@ const tagsOf = (html, name) =>
   check('P: MUTANT (page sources sent whatever the switch) caught',
     [same(offSeen && offSeen[0], BOTH_OFF), same(((await bothOff({ cardFix: (s) => s.replace('...(normalize ? { pageSources: pageSourcesFor(images) } : {}),', 'pageSources: pageSourcesFor(images),') })) || [])[0], BOTH_OFF)], [true, false])
   check('P: FAILS ON THE OLD CODE (L2): ...and what it adds is one session read at the pick and one at the upload (the old page read once, when it opened)', offSeen && offSeen[1], 2)
-  const unanswered = (o) => uploadTapped(madeUpServer(OFF), new Error('made-up: no answer'), o)
-  const UNANSWERED = [[{ keys: TODAY_KEYS, sources: null, wait: 110000 }]]
-  check('P: FAILS ON THE OLD CODE (L2): an upload whose read gets no answer sends no page sources and waits the longer 110 s, in case the server is shaping it',
+  // Every way a read can end without an answer that names a switch on: none at all, the app's own
+  // 6 s timeout (useApi's TIMEOUT shape), an error status, and an answer that carries no switches.
+  const timedOut = Object.assign(new Error('made-up: the request timed out'), { code: 'TIMEOUT', status: 0 })
+  const badGateway = Object.assign(new Error('made-up: Request failed (502)'), { code: '', status: 502 })
+  const unanswered = async (o) => [
+    await uploadTapped(madeUpServer(OFF), new Error('made-up: no answer'), o),
+    await uploadTapped(madeUpServer(NORMALIZE_ONLY), timedOut, o),
+    await uploadTapped(madeUpServer(NORMALIZE_ONLY), badGateway, o),
+    await uploadTapped(madeUpServer(NORMALIZE_ONLY), { raw: { authenticated: false } }, o),
+  ]
+  const AS_TODAY = [[{ keys: TODAY_KEYS, sources: null, wait: null }]]
+  const UNANSWERED = [AS_TODAY, AS_TODAY, AS_TODAY, AS_TODAY]
+  check('P: FAILS ON THE OLD CODE (L2): an upload whose read gets no answer, times out at 6 s, errors or names no switch goes as with both off: no page sources and useUpload\'s own 90 s, even where an earlier read said switch 1 was on',
     await unanswered(), UNANSWERED)
-  check('P: MUTANT (the unknown switch left out of the wait) caught',
-    [same(await unanswered(), UNANSWERED), same(await unanswered({ cardFix: (s) => s.replace('uploadTimeoutFor({ normalize, known, docType: selectedType.value })', 'uploadTimeoutFor({ normalize, docType: selectedType.value })') }), UNANSWERED)], [true, false])
+  check('P: MUTANT (a read with no answer keeps the last answer) caught',
+    [same(await unanswered(), UNANSWERED), same(await unanswered({ featuresFix: (s) => s.replace('normalize.value = read ? read.normalize : false', 'normalize.value = read ? read.normalize : normalize.value') }), UNANSWERED)], [true, false])
+  check('P: MUTANT (a read with no answer counted as switch 1 on) caught',
+    [same(await unanswered(), UNANSWERED), same(await unanswered({ featuresFix: (s) => s.replace('normalize.value = read ? read.normalize : false', 'normalize.value = read ? read.normalize : true') }), UNANSWERED)], [true, false])
   const doubleTap = (o) => uploadTapped(madeUpServer(OFF, 20), OFF, { taps: 2, ...o })
   const tapped = await doubleTap()
   check('P: (guard) a second tap while the switches are read starts no second upload', tapped && tapped.length, 1)
@@ -1062,7 +1070,7 @@ const tagsOf = (html, name) =>
       && /const originalChoice = computed\(\(\) => originalChoiceWords\(previewEntry\.value\)\)/.test(t) && /const next = chooseOriginal\(f, f && f\.source !== 'original'\)/.test(t),
     '<button v-if="originalChoice"', '<button v-if="false"')
   textRule('P: FAILS ON THE OLD CODE: the card sends each page source and the longer wait only with the normalize switch on, and tags each scan step',
-    (t) => /\.\.\.\(normalize \? \{ pageSources: pageSourcesFor\(images\) \} : \{\}\)/.test(t) && /timeoutMs: uploadTimeoutFor\(\{ normalize, known, docType: selectedType\.value \}\)/.test(t)
+    (t) => /\.\.\.\(normalize \? \{ pageSources: pageSourcesFor\(images\) \} : \{\}\)/.test(t) && /timeoutMs: uploadTimeoutFor\(\{ normalize, docType: selectedType\.value \}\)/.test(t)
       && /entry\.source = 'scanned'/.test(t) && /entry\.source = 'fallback'/.test(t),
     '...(normalize ? { pageSources: pageSourcesFor(images) } : {}),', 'pageSources: pageSourcesFor(images),')
   textRule('P: FAILS ON THE OLD CODE: the card shows the office note with the user role and the switch',

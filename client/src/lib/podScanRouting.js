@@ -92,11 +92,10 @@ export function pageSourcesFor(images) {
 }
 
 // One upload attempt's wait for a POD or BOL image upload: the server's steps on top of the usual
-// wait with podUploadNormalize on, or when the card could not learn the switch (`known` false), so
-// a phone never sends the upload again while the server is still shaping it. undefined:
-// useUpload's own wait, as before.
-export function uploadTimeoutFor({ normalize = false, known = true, docType = '' } = {}) {
-  return (normalize === true || known === false) && isPodScanType(docType) ? UPLOAD_ATTEMPT_MS + SHAPE_BUDGET_MS : undefined
+// wait with podUploadNormalize on, so a phone never sends the upload again while the server is
+// still shaping it. undefined: useUpload's own wait, as before.
+export function uploadTimeoutFor({ normalize = false, docType = '' } = {}) {
+  return normalize === true && isPodScanType(docType) ? UPLOAD_ATTEMPT_MS + SHAPE_BUDGET_MS : undefined
 }
 
 const isPdfEntry = (f) => !!f && f.isImage === false && (/^application\/pdf$/i.test(String(f.type || '')) || /\.pdf$/i.test(String(f.name || '')))
