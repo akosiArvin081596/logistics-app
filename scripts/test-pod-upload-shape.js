@@ -16,7 +16,8 @@
 //   §5 the shared cap (N6): its number, uploads hold at most cap - 1, a job whose upload has answered
 //      never starts, a full queue answers at once
 //   §6 Part A (N9, N1): read-only and counts only, on a made-up database; pdfkit's image uploads only;
-//      the loads that fit after both steps (the upload steps, then way 1)
+//      the loads that fit after both steps (the upload steps, then way 1); a file it can't read is
+//      counted, never printed
 //   §7 mutants: one per new check, each caught against its passing control
 //
 // Every case needs the new modules, so each fails on the old code; the guards that pass on the base by
@@ -478,4 +479,25 @@ async function partA() {
 		refused = e && e.refused ? "refused" : String(e && e.message);
 	}
 	ok(refused === "refused", "§6 FAILS ON THE OLD CODE: an argument out of range (--days=0) is refused before anything is read");
+
+	// L3: a file its stat finds but its read can't take (here a folder where the PDF should be, as a
+	// file gone between the two would be) is counted, and the read's error, which names the path, is not printed.
+	const dir2 = fs.mkdtempSync(path.join(TMP, "part-a-unreadable-"));
+	const up2 = path.join(dir2, "uploads");
+	fs.mkdirSync(path.join(up2, "MU-10_POD_11.pdf"), { recursive: true });
+	const db2Path = path.join(dir2, "made-up.db");
+	const db2 = new Database(db2Path);
+	db2.exec(create ? create[0] : "CREATE TABLE documents (id INTEGER PRIMARY KEY)");
+	for (const m of SERVER.matchAll(/ALTER TABLE documents ADD COLUMN ([^"`;\n]+)/g)) {
+		try { db2.exec(`ALTER TABLE documents ADD COLUMN ${m[1]}`); } catch { /* there */ }
+	}
+	db2.prepare("INSERT INTO documents (load_id, driver, type, file_name, drive_url, uploaded_at, deleted_at, uploaded_by_user_id) VALUES ('MU-10', 'Made Up Driver', 'POD', 'MU-10_POD_11.pdf', '/uploads/MU-10_POD_11.pdf', datetime('now', '-1 hours'), NULL, 7)").run();
+	db2.close();
+	const unreadable = async (lib) => {
+		const o = await lib.run([`--db=${db2Path}`, `--uploads=${up2}`, "--days=30"]);
+		return JSON.stringify(o.counts.untouched) === JSON.stringify({ "file unreadable": 1 }) && o.counts.windowRows === 1 && !o.lines.join("\n").includes(dir2);
+	};
+	ok(await holds(() => unreadable(look)), "§6 FAILS ON THE OLD CODE (L3): a file that can't be read after its stat is counted as \"file unreadable\", and no path is printed");
+	withMutant("§6 Part A (L3): the read left unguarded", unreadable, "scripts/pod-upload-shape-look.js",
+		"\t\ttry {\n\t\t\tstored = fs.readFileSync(file);\n\t\t} catch {\n\t\t\tcount(untouched, \"file unreadable\");\n\t\t\tcontinue;\n\t\t}", "\t\tstored = fs.readFileSync(file);");
 }

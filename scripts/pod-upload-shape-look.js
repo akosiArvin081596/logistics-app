@@ -189,7 +189,15 @@ async function build({ db, uploadsDir, days = 30, limit = 3000, deps = {} }) {
 		windowRows++;
 		if (bytes === null) { count(untouched, "file missing"); continue; }
 		if (bytes > MAX_FILE_BYTES) { count(untouched, "file too large to read"); continue; }
-		const parsed = await pdfkitPages(fs.readFileSync(file));
+		// A file can go between its stat and this read; its error names the path, so only the count is kept.
+		let stored;
+		try {
+			stored = fs.readFileSync(file);
+		} catch {
+			count(untouched, "file unreadable");
+			continue;
+		}
+		const parsed = await pdfkitPages(stored);
 		if (parsed.untouched) { count(untouched, parsed.untouched); continue; }
 		const pages = [];
 		let uploadFilePages = 0;
