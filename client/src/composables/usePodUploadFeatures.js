@@ -1,14 +1,9 @@
 import { ref } from 'vue'
 import { podFeatures, SWITCHES_READ_MS } from '../lib/podScanRouting'
 
-// The upload card's two POD and BOL switches (POD_UPLOAD_NORMALIZE_ENABLED and
-// POD_UPLOAD_SCAN_ALL_ENABLED), from GET /api/auth/session's `features`
-// (lib/podScanRouting.js podFeatures()). A restart can change them under an open page,
-// so the card reads them again at each pick and each upload: refresh(), one fresh read
-// each time, which never throws. Only an answer that names a switch on turns it on: no
-// answer, an error or a read past its time leaves both off, and the card does what it
-// did before them. The newest read decides, so a late answer to an older read changes
-// nothing. `api` is the caller's useApi().
+// The upload card's two POD and BOL switches, from GET /api/auth/session's `features`. A restart
+// can change them under an open page, so refresh() reads them at each pick and upload; only an
+// answer naming a switch on turns it on, and the newest read decides, so a late one changes nothing.
 const normalize = ref(false)
 const scanAll = ref(false)
 let lastStarted = 0
