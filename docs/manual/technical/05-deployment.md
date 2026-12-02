@@ -39,7 +39,7 @@ NODE_ENV=production
 ### Optional `.env` variables
 
 ```
-GEMINI_OCR_MODEL=<override default model>     # defaults to gemini-2.5-flash
+GEMINI_OCR_MODEL=<override default model>     # the one Gemini model for every feature; defaults to gemini-3.5-flash (lib/gemini-model.js)
 ROUTEMATE_BASE_URL=https://cloud.routemate.ai
 ROUTEMATE_API_KEY=<Routemate key>
 ROUTEMATE_ENABLED=false                       # default off until key is wired in prod
