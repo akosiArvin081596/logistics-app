@@ -7927,6 +7927,33 @@ const geminiOutage = require("./lib/gemini-outage").createGeminiOutage({
 	},
 });
 onGeminiOutcome((outcome) => (outcome.ok ? geminiOutage.answered() : geminiOutage.failed(outcome.err)));
+// The smallest call that shows whether Google answers the key again; its outcome reaches the
+// tracker through the seam like any other call's. The key goes in a header, never the URL.
+async function geminiRecoveryCall() {
+	if (!GEMINI_API_KEY) return;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 15000);
+	try {
+		const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+			body: JSON.stringify({
+				contents: [{ role: "user", parts: [{ text: "Reply with OK." }] }],
+				generationConfig: { temperature: 0, maxOutputTokens: 16, thinkingConfig: { thinkingBudget: 0 } },
+			}),
+			signal: controller.signal,
+		});
+		if (!resp.ok) {
+			console.warn(`Gemini recovery check: still refused (${resp.status})`);
+			throw geminiFailure(resp.status, await resp.text().catch(() => ""));
+		}
+		geminiAnswered();
+	} finally {
+		clearTimeout(timer);
+	}
+}
+const geminiRecovery = require("./lib/gemini-outage").createRecoveryCheck({ outage: geminiOutage, check: geminiRecoveryCall });
+if (startsJob("Gemini recovery check (only while Google refuses the key)")) setInterval(() => { geminiRecovery.tick().catch(() => {}); }, 60 * 1000);
 // When this extraction last met a 429 or an `unavailable` answer (epoch ms). The
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).

@@ -14,6 +14,10 @@
 //      notice types are not Super-Admin-only.
 //   §4 the client: the drop zone's line by cause, the banner's fields by role, the banner
 //      rendered, its place on the dashboard, the notice icons.
+//   §5 the recovery check (lib/gemini-outage.js createRecoveryCheck, fake clock and check): no
+//      call while Gemini works, within 15 min of a refusal or of its own last check, or while
+//      one is in flight; an answer clears the banner with one notice; a refusal or a throw
+//      keeps it, with no new notice; server.js's call and its startsJob() timer, as source.
 //
 // Made-up values only. No server, no network. lib/ and client/ come from LOGISX_ROOT (default:
 // this checkout); server.js from scripts/lib/server-source.js (SERVER_JS for a base copy).
@@ -295,6 +299,107 @@ const drop = read('client', 'src', 'components', 'shared', 'RateConDropzone.vue'
 ok('§4 the drop zone\'s 503 line comes from the server\'s cause', /if \(status === 503\) return rateConUnavailableText\(err\?\.data\?\.cause\)/.test(drop))
 const notes = read('client', 'src', 'views', 'NotificationsView.vue')
 ok('§4 the notices have their own icons', /if \(type === AI_UNAVAILABLE_TYPE\) return/.test(notes) && /if \(type === AI_RESTORED_TYPE\) return/.test(notes))
+
+// ------------------------------------------------------------------ §5 the recovery check
+ok('§5 lib/gemini-outage.js exports createRecoveryCheck', !!go && typeof go.createRecoveryCheck === 'function')
+if (go && typeof go.createRecoveryCheck === 'function' && ge && typeof ge.onGeminiOutcome === 'function') {
+  const MIN = 60 * 1000
+  const T0 = Date.parse('2026-03-02T15:00:00Z')
+  // A tracker fed through the real seam, as server.js wires it, and a recovery check on a fake clock.
+  const setup = (check) => {
+    const s = { clock: T0, sent: [], calls: 0 }
+    s.tracker = go.createGeminiOutage({ now: () => s.clock, notify: (n) => s.sent.push(n) })
+    ge.onGeminiOutcome((o) => (o.ok ? s.tracker.answered() : s.tracker.failed(o.err)))
+    s.rc = go.createRecoveryCheck({ outage: s.tracker, now: () => s.clock, check: () => { s.calls++; return check(s) } })
+    return s
+  }
+  const answers = async () => { ge.geminiAnswered() }
+  const refuses = async () => { throw ge.geminiFailure(403, BILLING_403) }
+  const noNetwork = async () => { throw new Error('made-up network failure') }
+
+  let s = setup(answers)
+  await s.rc.tick()
+  s.clock += 60 * MIN
+  await s.rc.tick()
+  eq('§5 Gemini working: no call, ever', s.calls, 0)
+
+  s.tracker.failed(ge.geminiFailure(403, BILLING_403))
+  s.clock += 15 * MIN - 1
+  await s.rc.tick()
+  eq('§5 within 15 minutes of a refusal: no call', s.calls, 0)
+  s.clock += 1
+  await s.rc.tick()
+  eq('§5 a due check that answers: one call, no banner, exactly one "working again" notice',
+    [s.calls, s.tracker.status(), s.sent.map((n) => n.type)], [1, null, ['ai-unavailable', 'ai-restored']])
+  s.clock += 60 * MIN
+  await s.rc.tick()
+  eq('§5 after the recovery: no more calls', s.calls, 1)
+
+  s = setup(refuses)
+  s.tracker.failed(ge.geminiFailure(403, BILLING_403))
+  const cadence = []
+  let threw = false
+  try {
+    for (let m = 1; m < 6 * 60; m++) {
+      s.clock = T0 + m * MIN
+      const before = s.calls
+      await s.rc.tick()
+      if (s.calls > before) cadence.push(m)
+    }
+  } catch { threw = true }
+  ok('§5 a refused check: tick resolves, no crash', !threw)
+  eq('§5 a refused check: still down', s.tracker.status() && s.tracker.status().cause, 'billing')
+  eq('§5 refused checks: one every 15 minutes, never sooner', cadence, Array.from({ length: 23 }, (_, i) => (i + 1) * 15))
+  eq('§5 refused checks within 6 hours send no new notice', s.sent.map((n) => n.type), ['ai-unavailable'])
+
+  s = setup(noNetwork)
+  s.tracker.failed(ge.geminiFailure(403, BILLING_403))
+  s.clock = T0 + 15 * MIN
+  let state = ''
+  threw = false
+  try { state = await s.rc.tick() } catch { threw = true }
+  ok('§5 a check that throws (no network): tick resolves', !threw && s.calls === 1)
+  eq('§5 ...and Gemini stays down, with no notice', [s.tracker.status() && s.tracker.status().cause, s.sent.length], ['billing', 1])
+  ok('§5 ...and tick says so', state === 'check-failed')
+  s.clock = T0 + 29 * MIN
+  await s.rc.tick()
+  eq('§5 within 15 minutes of its own last check: no call', s.calls, 1)
+  s.clock = T0 + 30 * MIN
+  await s.rc.tick()
+  eq('§5 15 minutes after its own last check: the next call', s.calls, 2)
+
+  let release = null
+  s = setup(() => new Promise((resolve) => { release = () => { ge.geminiAnswered(); resolve() } }))
+  s.tracker.failed(ge.geminiFailure(403, BILLING_403))
+  s.clock = T0 + 15 * MIN
+  const first = s.rc.tick()
+  s.clock = T0 + 45 * MIN
+  const second = await s.rc.tick()
+  eq('§5 while a check is in flight: no second call', [s.calls, second], [1, 'busy'])
+  release()
+  await first
+  eq('§5 the slow check answers: no banner, one "working again" notice', [s.tracker.status(), s.sent.map((n) => n.type)], [null, ['ai-unavailable', 'ai-restored']])
+  ge.onGeminiOutcome(null)
+}
+
+const call = between('async function geminiRecoveryCall() {', '\n}\n')
+ok('§5 server.js: geminiRecoveryCall exists and returns early with no key', /^async function geminiRecoveryCall\(\) \{\n\tif \(!GEMINI_API_KEY\) return;\n/.test(call))
+ok('§5 the call asks the one model setting, with the key in the x-goog-api-key header and no key= in its URL',
+  /fetch\(`https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/\$\{encodeURIComponent\(GEMINI_OCR_MODEL\)\}:generateContent`, \{/.test(call)
+  && /headers: \{ "Content-Type": "application\/json", "x-goog-api-key": GEMINI_API_KEY \}/.test(call)
+  && call.length > 0 && !/key=/.test(call))
+ok('§5 the call is tiny: no thinking, 16 output tokens, temperature 0, a 15 s abort',
+  /generationConfig: \{ temperature: 0, maxOutputTokens: 16, thinkingConfig: \{ thinkingBudget: 0 \} \}/.test(call)
+  && /setTimeout\(\(\) => controller\.abort\(\), 15000\)/.test(call) && /clearTimeout\(timer\)/.test(call))
+ok('§5 not OK throws geminiFailure (the seam reports it); OK reports an answer',
+  /if \(!resp\.ok\) \{\n[^\n]*\n\t\t\tthrow geminiFailure\(resp\.status, await resp\.text\(\)\.catch\(\(\) => ""\)\);\n\t\t\}\n\t\tgeminiAnswered\(\);\n/.test(call))
+const logLines = call.match(/console\.\w+\([^\n]*/g) || []
+ok('§5 one log line, and it never carries Google\'s answer or the key',
+  logLines.length === 1 && logLines.every((l) => !/text\(|message|body|GEMINI_API_KEY/.test(l)))
+ok('§5 the recovery check is wired to the tracker and the call',
+  SRC.includes('const geminiRecovery = require("./lib/gemini-outage").createRecoveryCheck({ outage: geminiOutage, check: geminiRecoveryCall });'))
+ok('§5 its timer asks startsJob() and ticks every 60 s',
+  SRC.includes('if (startsJob("Gemini recovery check (only while Google refuses the key)")) setInterval(() => { geminiRecovery.tick().catch(() => {}); }, 60 * 1000);'))
 
 console.log(`\n${pass} passed, ${failures.length} failed`)
 if (failures.length) process.exit(1)

@@ -283,7 +283,8 @@ function replicaHome({ settings = "", task = "t1", sheetsId = "replica-test-main
 		// Every outbound HTTP call in server.js is turned away before its fetch in a
 		// replica: by a REPLICA gate in its function, or by a credential the boot
 		// refuses (the Distance Matrix needs GOOGLE_MAPS_API_KEY, the n8n webhook
-		// its URL and secret, the Gemini extraction GEMINI_API_KEY at every caller).
+		// its URL and secret, the Gemini extraction GEMINI_API_KEY at every caller, the
+		// Gemini recovery check GEMINI_API_KEY in its own first line).
 		const fetchSites = [];
 		lines.forEach((l, i) => {
 			if (!/\bawait fetch\(/.test(l) || /^\s*\/\//.test(l)) return;
@@ -294,6 +295,7 @@ function replicaHome({ settings = "", task = "t1", sheetsId = "replica-test-main
 				: /if \(GOOGLE_MAPS_API_KEY( |\))/.test(body) ? "GOOGLE_MAPS_API_KEY"
 				: /if \(webhookUrl && webhookSecret\)/.test(body) ? "N8N webhook URL"
 				: /^async function runRateConGemini\(/.test(lines[h]) ? "GEMINI_API_KEY (callers)"
+				: /^async function geminiRecoveryCall\(\) \{\n\tif \(!GEMINI_API_KEY\) return;\n/.test(body) ? "GEMINI_API_KEY (its first line)"
 				: "";
 			fetchSites.push({ line: i + 1, fn: lines[h].slice(0, 60), gate });
 		});
