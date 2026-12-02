@@ -178,7 +178,7 @@ const { normalizeLoadId } = require("./lib/ratecon-load");
 const deletedLoadsView = require("./lib/deleted-loads-view");
 const receiptDuplicates = require("./lib/receipt-duplicates");
 const expenseWindowRule = require("./lib/expense-window");
-const { geminiFailure } = require("./lib/gemini-errors");
+const { geminiFailure, geminiAnswered, onGeminiOutcome } = require("./lib/gemini-errors");
 const { csvRows } = require("./lib/csv");
 const piiMask = require("./lib/pii-mask");
 // Boundary checks shared by every unauthenticated form route (email, vehicles).
@@ -7916,6 +7916,17 @@ const RATECON_GEMINI_FIELDS = [
 	"Order Number","PO Number","Move Number","Trailer Number","Total Rate",
 	"Documents Email",
 ];
+// A refused Gemini key stops every Gemini feature at once. Every adapter reports through
+// lib/gemini-errors.js; this tracker tells Super Admins and Dispatchers why (a dispatch
+// notice, and GET /api/dashboard's aiOutage banner) and again when it is over.
+const geminiOutage = require("./lib/gemini-outage").createGeminiOutage({
+	notify: (notice) => {
+		insertDispatchNotification.run(notice.type, notice.title, notice.body, JSON.stringify({ cause: notice.cause || null }));
+		emitDispatchNotice({ type: notice.type, title: notice.title, body: notice.body });
+		notifyChange("dashboard");
+	},
+});
+onGeminiOutcome((outcome) => (outcome.ok ? geminiOutage.answered() : geminiOutage.failed(outcome.err)));
 // When this extraction last met a 429 or an `unavailable` answer (epoch ms). The
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
@@ -7952,8 +7963,9 @@ async function runRateConGemini(base64) {
 	//
 	// ⚠️ This function is the LOAD-INGESTION path (POST /api/loads/ratecon/extract
 	// and the n8n Extract via LogisX node), so its failure shape is load-bearing:
-	// the n8n HTTP node runs onError:continueErrorOutput → LlamaParse Upload, and
-	// that fallback is what stops a Gemini outage losing a load. It still THROWS on
+	// the n8n HTTP node runs onError:continueErrorOutput → Build Failure Context →
+	// Send Failure Alert (the "needs a manual check" email), then marks the email read;
+	// nothing retries it. It still THROWS on
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
@@ -7973,6 +7985,7 @@ async function runRateConGemini(base64) {
 				// loop below and every caller can branch without re-parsing.
 				throw geminiFailure(resp.status, await resp.text().catch(() => ""));
 			}
+			geminiAnswered();
 			const data = await resp.json();
 			const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
 			if (!raw) throw new Error("Empty response");
@@ -8482,18 +8495,20 @@ app.post("/api/n8n/extract-pdf-via-gemini", pdfOcrLimiter, async (req, res) => {
 			});
 		} catch (err) {
 			// n8n's "Extract via LogisX" node is onError:continueErrorOutput →
-			// LlamaParse Upload, and its error branch fires on ANY non-2xx (verified
+			// Build Failure Context, and its error branch fires on ANY non-2xx (verified
 			// on the live workflow: no neverError, no ignoreResponseCode, no
-			// retryOnFail), so the fallback routes identically on 503 and on 502.
+			// retryOnFail), so the branch routes identically on 503 and on 502.
 			// 503 + pdf_extract_unavailable is also NOT a new shape for the
 			// workflow — it is exactly what this route already returns when
 			// GEMINI_API_KEY is unset, twelve lines above. The real win here is the
 			// fast-fail in runRateConGemini: three 30s-budget attempts plus backoff
 			// crowded the node's own 120s timeout, and a node timeout is a slower,
 			// noisier fallback than a clean error branch.
+			// `cause` (lib/gemini-errors.js outageCause) is extra: the failure alert quotes
+			// this body, so its email names why (billing, key, quota, access).
 			if (err && err.kind === "unavailable") {
 				console.error(`PDF Gemini extract unavailable (Gemini ${err.status}${err.reason ? " " + err.reason : ""}):`, err.message);
-				return res.status(503).json({ error: "pdf_extract_unavailable" });
+				return res.status(503).json({ error: "pdf_extract_unavailable", cause: err.outage || "access" });
 			}
 			console.error("PDF Gemini extract failed after retries:", err && err.message);
 			return res.status(502).json({ error: "pdf_extract_failed" });
@@ -48656,6 +48671,8 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		res.json({
 			timestamp: new Date().toISOString(),
+			// While Google refuses the app's Gemini key: the banner's cause and text, else null.
+			aiOutage: geminiOutage.status(),
 			kpis: {
 				activeLoads: activeJobs.length,
 				unassignedLoads: unassignedJobs.length,
@@ -56511,10 +56528,10 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// to re-scan a PDF that was never the problem. This is the path that lost
 			// a $1,300 load: the rate-con arrived while credits were depleted and the
 			// 502 read as "bad PDF". `kind` is set by lib/gemini-errors.js; a request
-			// WE malformed stays a loud 502 below.
+			// WE malformed stays a loud 502 below. `cause` lets the drop zone say why.
 			if (err && err.kind === "unavailable") {
 				console.error(`Rate-con extract unavailable (Gemini ${err.status}${err.reason ? " " + err.reason : ""}):`, err.message);
-				return res.status(503).json({ error: "ratecon_extract_unavailable" });
+				return res.status(503).json({ error: "ratecon_extract_unavailable", cause: err.outage || "access" });
 			}
 			console.error("Rate-con extract failed after retries:", err && err.message);
 			return res.status(502).json({ error: "ratecon_extract_failed" });

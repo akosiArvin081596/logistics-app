@@ -589,13 +589,17 @@ async function s6() {
 			if (/better-sqlite3|googleapis|ssh2|nodemailer|imap/.test(request)) throw new Error("the sample reached for " + request);
 			return load.call(this, request, parent, isMain);
 		};
+		// A path inside the checkout is judged from the checkout's root, so a checkout folder whose name holds one
+		// of these words doesn't read as the module itself.
+		const root = ${JSON.stringify(ROOT + path.sep)};
+		const own = (a) => (a.startsWith(root) ? a.slice(root.length) : a);
 		const net = require("net");
 		net.Socket.prototype.connect = function () { throw new Error("the sample tried to connect"); };
 		process.env.TRIUMPH_NOA_LINES = ${JSON.stringify(NOA_SETTING)};
 		const { textPdf } = require(${JSON.stringify(path.join(ROOT, "scripts", "lib", "made-up-pdf.js"))});
 		const script = require(${JSON.stringify(path.join(ROOT, "scripts", "triumph-batch-sample.js"))});
 		script.run([${JSON.stringify(`--out=${childOut}`)}], { render: async (html) => textPdf(html.replace(/<[^>]+>/g, " ")) }).then((r) => {
-			console.log(JSON.stringify({ pdf: r.pdfName, asked: asked.filter((a) => /sqlite|googleapis|gemini/i.test(a)) }));
+			console.log(JSON.stringify({ pdf: r.pdfName, asked: asked.filter((a) => /sqlite|googleapis|gemini/i.test(own(a))) }));
 		}).catch((e) => { console.error(e.message); process.exit(3); });
 	`);
 	const child = spawnSync(process.execPath, [childFile], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: base } });

@@ -434,7 +434,9 @@ async function main() {
 			const w = world({ env });
 			// The longest grace, so the lock (not the close's due date) is what keeps it out.
 			w.db.prepare("INSERT INTO investor_config (owner_id, key, value) VALUES (0, 'settlement_grace_days', '28')").run();
-			const lastMonth = shiftDay(`${bday(NOW).slice(0, 7)}-01`, -1).slice(0, 7);
+			// The month before receipt 102's own (it is dated 30 h back): in a month's first 30 hours that is two months
+			// back, so the locked month never holds the receipt that must be judged.
+			const lastMonth = shiftDay(`${bday(NOW - 30 * H).slice(0, 7)}-01`, -1).slice(0, 7);
 			fixture(w, 101, { receipt: { date: `${lastMonth}-15` }, fill: {} });
 			w.db.prepare("UPDATE fuel_events SET local_day = ? WHERE id = 101").run(`${lastMonth}-15`);
 			w.db.prepare("INSERT INTO period_locks (period, status, finalized_at) VALUES (?, 'locked', ?)").run(lastMonth, new Date(NOW - D).toISOString());

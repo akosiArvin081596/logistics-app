@@ -1,5 +1,6 @@
 <template>
   <div class="flex flex-col">
+    <AiOutageBanner v-if="aiOutage" :outage="aiOutage" />
     <HiddenLoadsBanner v-if="auth.isSuperAdmin && hiddenLoads.length" :hidden-loads="hiddenLoads" @resolved="refresh" />
     <div class="dash-header">
       <div>
@@ -72,9 +73,11 @@ import { loadIdShown, loadKeyStale } from '../lib/loadRef'
 import { sortDriversForAssign } from '../lib/availabilityText'
 import { useOffDutyConfirm } from '../composables/useOffDutyConfirm'
 import { hiddenLoadsOf } from '../lib/deletedLoadsView.js'
+import { aiOutageOf } from '../lib/aiOutageText.js'
 import { useApi } from '../composables/useApi'
 import { WORDS as PERFORMANCE_WORDS, adminTabProbeUrl, tabAfterAnswer } from '../lib/driverPerformanceAdmin'
 import HiddenLoadsBanner from '../components/dashboard/HiddenLoadsBanner.vue'
+import AiOutageBanner from '../components/dashboard/AiOutageBanner.vue'
 import DriverPerformanceAdminTab from '../components/dashboard/DriverPerformanceAdminTab.vue'
 import KpiGrid from '../components/dashboard/KpiGrid.vue'
 import RevenueGrid from '../components/dashboard/RevenueGrid.vue'
@@ -113,6 +116,8 @@ useSocketRefresh('dashboard:changed', () => refresh())
 
 // Live rows an old delete hides (the server sends them to a Super Admin only, with DELETED_LOAD_RESTORE_ENABLED on).
 const hiddenLoads = computed(() => (auth.isSuperAdmin ? hiddenLoadsOf(store.data) : []))
+// Google refusing the app's Gemini key, and why (GET /api/dashboard's aiOutage).
+const aiOutage = computed(() => aiOutageOf(store.data, auth.user?.role))
 
 // Driver Performance: a Super Admin's, shown only once its read answers (the feature's switch on).
 const api = useApi()

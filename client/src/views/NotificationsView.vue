@@ -82,6 +82,7 @@ import { useApi } from '../composables/useApi'
 import { appDayOf, appToday, shiftYmd } from '../utils/datetime'
 import { loadIdRef } from '../lib/loadRef'
 import { HIDDEN_LOAD_NOTICE_TYPE } from '../lib/deletedLoadsView.js'
+import { AI_UNAVAILABLE_TYPE, AI_RESTORED_TYPE } from '../lib/aiOutageText.js'
 import {
   CHR_DRAFT_COPIED, CHR_DRAFT_COPY, chrDraftOfNotice, chrDraftText, isDriverHasLoadsWarning, requestDecisionText, timeOffRequestOfNotice, withLoadsConfirmed,
 } from '../lib/availabilityText'
@@ -196,6 +197,8 @@ function iconFor(type) {
   if (type === 'pod-uploaded') return '&#128196;'
   if (type === 'geofence') return '&#128205;'
   if (type === 'time-off-request') return '&#128197;'
+  if (type === AI_UNAVAILABLE_TYPE) return '&#9888;&#65039;'
+  if (type === AI_RESTORED_TYPE) return '&#9989;'
   return '&#128276;'
 }
 
