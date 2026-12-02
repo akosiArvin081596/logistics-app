@@ -26,9 +26,8 @@
  * ── ⚠️ WHERE THIS HAS TO RUN, AND WHY ───────────────────────────────────────
  * The Gemini key is IP-restricted to the VPS (measured: a call from a dev
  * machine returns 403 "The provided API key has an IP address restriction"),
- * and production sets GEMINI_OCR_MODEL=gemini-3.5-flash because the default
- * gemini-2.5-flash was retired to new projects. So the extraction half only
- * works from the VPS. Running there is better anyway: production's own app.db
+ * and the model is the checkout's own setting (lib/gemini-model.js reading its
+ * .env). So the extraction half only works from the VPS. Running there is better anyway: production's own app.db
  * IS the authoritative period_locks, so the staleness risk disappears rather
  * than being managed. Point LOGISX_ROOT at the checkout:
  *
@@ -94,7 +93,7 @@ if (!SHEET_ID) {
 // ── env for the extraction half ──────────────────────────────────────────────
 try { require("dotenv").config({ path: path.join(ROOT, ".env"), quiet: true }); } catch { /* optional */ }
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-const GEMINI_OCR_MODEL = process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash";
+const GEMINI_OCR_MODEL = require(path.join(ROOT, "lib", "gemini-model.js")).geminiModel(process.env);
 // The rate-con folder has no default, as in server.js: the checkout's .env
 // (LOGISX_ROOT) or the environment names it, and without it the script refuses.
 const RATECON_DRIVE_FOLDER_ID = String(process.env.RATECON_DRIVE_FOLDER_ID ?? "").trim();

@@ -10692,7 +10692,8 @@ if (GOOGLE_MAPS_API_KEY && !GOOGLE_MAPS_BROWSER_KEY_IS_DISTINCT) {
 // key configured. Reuse the same variable name that fis-lead-gen uses in
 // production so credentials can be rotated once across the org.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-const GEMINI_OCR_MODEL = process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash";
+// The model every Gemini call uses: lib/gemini-model.js holds the setting and its default.
+const GEMINI_OCR_MODEL = require("./lib/gemini-model").geminiModel(process.env);
 
 // ScanKit.io document scanning — optional. When SCANKIT_ENABLED is not "true"
 // or SCANKIT_API_KEY is unset, POST /api/documents/scan returns 503 and the
