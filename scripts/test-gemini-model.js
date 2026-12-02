@@ -17,6 +17,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { serverSource } = require("./lib/server-source");
 
 const ROOT = path.resolve(process.env.LOGISX_ROOT || path.join(__dirname, ".."));
 
@@ -61,8 +62,22 @@ if (lib) {
 
 console.log("§2 every Gemini caller reads the one setting");
 const MODEL_LITERAL_RE = /gemini-\d/;
+const literalLines = (text) => text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => MODEL_LITERAL_RE.test(l)).map(([n]) => n);
+let server = null;
+try {
+	server = serverSource({ root: ROOT });
+} catch {
+	server = null;
+}
+ok("§2 the server source reads", server !== null);
+if (server !== null) {
+	const literals = literalLines(server);
+	ok(`§2 the server names no Gemini model (lines: ${literals.join(", ") || "none"})`, literals.length === 0);
+	ok("§2 the server requires the setting's lib", /require\("\.\/lib\/gemini-model"\)/.test(server));
+	const decl = server.split("\n").filter((l) => /^const GEMINI_OCR_MODEL = /.test(l));
+	eq("§2 the server declares GEMINI_OCR_MODEL once, from the lib with process.env", decl, ['const GEMINI_OCR_MODEL = require("./lib/gemini-model").geminiModel(process.env);']);
+}
 const CALLERS = [
-	["server.js", /require\("\.\/lib\/gemini-model"\)/],
 	["lib/receipt-ocr.js", /require\("\.\/gemini-model"\)/],
 	["lib/expense-ai.js", /require\("\.\/gemini-model"\)/],
 	["lib/driver-instructions-runtime.js", /require\("\.\/gemini-model"\)/],
@@ -79,14 +94,9 @@ for (const [rel, requireRe] of CALLERS) {
 	const text = read(rel);
 	ok(`§2 ${rel} exists`, text !== null);
 	if (text === null) continue;
-	const literals = text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => MODEL_LITERAL_RE.test(l)).map(([n]) => n);
+	const literals = literalLines(text);
 	ok(`§2 ${rel} names no Gemini model (lines: ${literals.join(", ") || "none"})`, literals.length === 0);
 	ok(`§2 ${rel} requires the setting's lib`, requireRe.test(text));
-}
-const server = read("server.js");
-if (server !== null) {
-	const decl = server.split("\n").filter((l) => /^const GEMINI_OCR_MODEL = /.test(l));
-	eq("§2 server.js declares GEMINI_OCR_MODEL once, from the lib with process.env", decl, ['const GEMINI_OCR_MODEL = require("./lib/gemini-model").geminiModel(process.env);']);
 }
 const expenseAi = read("lib/expense-ai.js");
 if (expenseAi !== null) ok("§2 lib/expense-ai.js no longer reads GEMINI_AI_MODEL", !/GEMINI_AI_MODEL/.test(expenseAi));
