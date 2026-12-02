@@ -83,7 +83,7 @@ GET /api/compliance/ifta · requireRole("Super Admin", "Dispatcher")=anon@12b84c
 GET /api/compliance/ifta/state-detail · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@d4cf881b8db6
 GET /api/config/maintenance · inline@52e452699466
 GET /api/config/maps-key · mapsKeyLimiter=limiter · inline@65cbbd301ebe
-GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@215a49f7fc3e
+GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@ddd2c2c5af8c
 GET /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@7ba9d8e49ad5
 POST /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@875586509d71
 DELETE /api/data/:rowIndex · requireRole("Super Admin")=anon@12b84c4b0134 · inline@03f454e90331
@@ -272,7 +272,7 @@ PUT /api/loads/:loadId/status-override · requireRole("Super Admin", "Dispatcher
 GET /api/loads/completed/export · requireRole("Super Admin")=anon@12b84c4b0134 · exportLimiter=limiter · inline@8965c8e8fe94
 POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@7a0262e02d75
 POST /api/loads/pickup-confirmed · pickupConfirmedGate@3c832d526593 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8586f14de89
-POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@e5fd59f72057
+POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@abee43049aa4
 POST /api/location · requireAuth@2f5c61384511 · locationLimiter=limiter · inline@448bada7c004
 GET /api/locations/latest · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@d72fb5301396
 GET /api/locations/trail · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@8798f347c0a9
@@ -285,7 +285,7 @@ DELETE /api/messages/:id/voice · requireRole("Super Admin")=anon@12b84c4b0134 �
 GET /api/messages/:id/voice · requireAuth@2f5c61384511 · voiceNotePlaybackLimiter=limiter · uploadMissLimiter@8f0251d68f52 · inline@0b29b84a7625
 PUT /api/messages/read · requireAuth@2f5c61384511 · driverWriteLimiter=limiter · inline@6cba3c16cfd1
 POST /api/messages/voice · requireAuth@2f5c61384511 · voiceNoteFeatureGate@e63840ca9750 · voiceNoteUploadLimiter=limiter · voiceNoteSendChecks@2740bc8ddcbb · readVoiceNoteBody@e0436ad42d5e · inline@dfae1fe5236b
-POST /api/n8n/extract-pdf-via-gemini · pdfOcrLimiter=limiter · inline@e9f3f620b089
+POST /api/n8n/extract-pdf-via-gemini · pdfOcrLimiter=limiter · inline@181f325f0808
 POST /api/n8n/job · inline@ef4e5bc728de
 POST /api/n8n/keep-stored-values · n8nKeepStoredLimiter=limiter · inline@3bcb35f60388
 POST /api/n8n/load-distance · n8nDistanceLimiter=limiter · inline@8d72033d7030
