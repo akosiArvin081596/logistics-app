@@ -808,6 +808,7 @@ const DASH = factory('client/src/views/DashboardView.vue')
 const clientLib = async (name) => (exists('client', 'src', 'lib', name) ? import(pathToFileURL(path.join(ROOT, 'client', 'src', 'lib', name)).href) : {})
 const PERF_LIB = await clientLib('driverPerformance.js')
 const PERF_ADMIN_LIB = await clientLib('driverPerformanceAdmin.js')
+const AI_OUTAGE_LIB = await clientLib('aiOutageText.js')
 // probeStatus: what the Driver Performance tab's read answers (404 is its switch off).
 async function mountDashboard(role, { probeStatus = 404 } = {}) {
   const BannerStub = Vue.defineComponent({ name: 'HiddenLoadsBanner', props: { hiddenLoads: Array }, setup: (props) => () => Vue.h('x-hidden-banner', { count: (props.hiddenLoads || []).length }) })
@@ -845,6 +846,9 @@ async function mountDashboard(role, { probeStatus = 404 } = {}) {
     '../lib/driverPerformance': PERF_LIB,
     '../lib/driverPerformanceAdmin': PERF_ADMIN_LIB,
     '../components/dashboard/DriverPerformanceAdminTab.vue': { default: stub('x-performance') },
+    // The Gemini outage banner (scripts/test-gemini-outage.mjs covers it); no outage here.
+    '../lib/aiOutageText.js': AI_OUTAGE_LIB,
+    '../components/dashboard/AiOutageBanner.vue': { default: stub('x-ai-outage') },
   })
   const m = mountInMemory(Comp)
   await drain()
@@ -857,7 +861,9 @@ ok('§7 DashboardView.vue mounts in this harness', dashOk)
 if (dashOk) {
   const sa = await mountDashboard('Super Admin')
   const bannerEl = sa.find((n) => n.tag === 'x-hidden-banner')
-  eq('§7 a Super Admin\'s dashboard: the banner, at the top, with the hidden loads', [!!bannerEl, bannerEl && bannerEl.props.count, sa.root.children[0] && sa.root.children[0].children[0] === bannerEl], [true, 2, true])
+  // The first element: the Gemini outage banner's empty v-if slot (a comment) may sit above it.
+  const firstEl = sa.root.children[0] && sa.root.children[0].children.find((n) => n.type === 'el')
+  eq('§7 a Super Admin\'s dashboard: the banner, at the top, with the hidden loads', [!!bannerEl, bannerEl && bannerEl.props.count, firstEl === bannerEl], [true, 2, true])
   for (const role of ['Dispatcher', 'Driver', 'Investor', 'Admin']) {
     const m = await mountDashboard(role)
     eq(`§7 ${role}: no banner in the page, even with hidden loads in the answer`, !!m.find((n) => n.tag === 'x-hidden-banner'), false)

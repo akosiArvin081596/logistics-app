@@ -37,6 +37,7 @@ import { computed, ref } from 'vue'
 import FileDropZone from './FileDropZone.vue'
 import { useApi } from '../../composables/useApi'
 import { readFileAsDataURL } from '../../lib/imageUtils'
+import { rateConUnavailableText } from '../../lib/aiOutageText.js'
 
 const props = defineProps({
   // Compact = a slim strip that sits inline above a dashboard table.
@@ -116,7 +117,7 @@ async function extract(file) {
 // when to stop retrying and just do that.
 function messageFor(err) {
   const status = err?.status
-  if (status === 503) return 'Rate-con reading is switched off on the server. Enter this load manually for now.'
+  if (status === 503) return rateConUnavailableText(err?.data?.cause)
   if (status === 429) return 'Too many rate-cons read in the last few minutes. Wait a bit, then try again.'
   if (status === 403) return "Your account can't read rate-cons. Ask a Super Admin."
   if (status === 400) return err.message || 'That file was rejected — it must be a PDF under 15 MB.'

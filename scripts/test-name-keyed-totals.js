@@ -501,6 +501,8 @@ function buildWorld(variant, { src = SHIPPED, twins = false } = {}) {
 		invoiceEvidence: { annotateCompletedRows: ({ rows }) => rows, exportColumns: () => null },
 		// Factored loads (scripts/test-factoring-store.js covers them): nothing marked here.
 		factoringRoutes: { annotateDashboard() {} },
+		// The Gemini outage banner (scripts/test-gemini-outage.mjs covers it): none here.
+		geminiOutage: { status: () => null },
 		// The Needs Confirmation pickup codes (their own runner covers them): inert here,
 		// as with their flag off.
 		annotateDashboardPickupReview: () => 0,
