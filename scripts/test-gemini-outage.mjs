@@ -239,9 +239,26 @@ try {
   sfc = clientRequire('vue/compiler-sfc')
   renderToString = clientRequire('vue/server-renderer').renderToString
 } catch { Vue = null }
+// Rendered HTML to its visible text: comments dropped, tags as spaces. A scan, not a regex replace (the same walk as
+// scripts/test-deleted-loads-view.mjs).
 function text(html) {
-  return String(html).replace(/<!--[\s\S]*?-->/g, '').split('<').map((part, i) => (i === 0 ? part : part.slice(part.indexOf('>') + 1))).join(' ')
-    .replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+  const s = String(html)
+  let out = ''
+  let i = 0
+  while (i < s.length) {
+    const lt = s.indexOf('<', i)
+    if (lt === -1) { out += s.slice(i); break }
+    out += s.slice(i, lt)
+    if (s.startsWith('<!--', lt)) {
+      const end = s.indexOf('-->', lt + 4)
+      i = end === -1 ? s.length : end + 3
+    } else {
+      const end = s.indexOf('>', lt + 1)
+      out += ' '
+      i = end === -1 ? s.length : end + 1
+    }
+  }
+  return out.replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
 }
 async function compileComponent(rel, overrides) {
   const file = path.join(ROOT, rel)
