@@ -3,7 +3,7 @@
 // rows, its two copies and its twice-daily slots. Nothing calls them yet.
 //
 //   §1  which loads: the CHR test, every STATUS_LIST value and Assigned,
-//       cancelled, blank, unknown; one row per load number
+//       cancelled, blank, unknown; one row per load number, the furthest along
 //   §2  In Transit: ETA (today, tomorrow, later; CST and CDT; calendar days
 //       across both DST changes) and miles
 //   §3  Assigned: not started (Dispatched, Assigned: no pickup clock time),
@@ -13,9 +13,10 @@
 //   §5  behind appointment, on time, an unreadable appointment; multi-stop
 //       loads get no verdict
 //   §6  checked cells: unit, city, state; the person-shaped check on data
-//       only, with accents folded
+//       only, with accents folded (a city by whole words, a unit by substring)
 //   §7  the canary: a driver's data planted in every input reaches neither copy
-//   §8  the deny list holds the digest (a match anywhere, or no deny list)
+//   §8  the deny list holds the digest (a match anywhere, the CHR connection's
+//       own values, or no deny list)
 //   §9  zero loads; the subject (CST, CDT, preview); greeting; HTML escaping
 //   §10 the schedule: slots, DST days, the 45-minute edge, missed, claimed
 //       keys and rows, midnight
@@ -174,11 +175,37 @@ const KILL = {
 		const d = buildWith(Dm, [L({}, { multiStop: true, appointment: "12/04/2026 10:00" })]);
 		return d.rows[0].late === false && d.flags.ccInternal === false && d.rows[0].cells.notes === "Multi-stop: ETA to final stop";
 	}),
-	// One load on two rows is listed once, the duplicate noted.
+	// One load on two rows of one status is listed once (the first), the duplicate noted.
 	dedupe: (Dm) => safe(() => {
 		const d = buildWith(Dm, [L({}, { unit: "104" }), L({ "Load ID": "#100000001" }, { unit: "205" })]);
 		return d.rows.length === 1 && d.rows[0].cells.unit === "104" && d.flags.duplicates === 1
-			&& d.internal.text.includes("Load 100000001 is on 2 Job Tracking rows; only the first is listed.");
+			&& d.internal.text.includes("Load 100000001 is on 2 Job Tracking rows; the furthest along is listed.");
+	}),
+	// Of one load's rows, the furthest-along status is listed.
+	dedupeFurthest: (Dm) => safe(() => {
+		const d = buildWith(Dm, [L({ Status: "Dispatched" }, { unit: "104" }), L({ "Load ID": "#100000001" }, { unit: "205" })]);
+		return d.rows.length === 1 && d.rows[0].cells.status === "In Transit" && d.rows[0].cells.unit === "205" && d.flags.duplicates === 1;
+	}),
+	// The listed row is the later one: its own driver's name part drops its unit.
+	listedRowOwnDriver: (Dm) => safe(() => {
+		const d = buildWith(Dm, [L({ Status: "Dispatched", Driver: "Madeup Firstdriver" }, { unit: "104" }), L({ Driver: "Otto Secondrow" }, { unit: "SECONDROW1" })]);
+		return d.rows.length === 1 && d.rows[0].cells.status === "In Transit" && d.rows[0].cells.unit === UTF;
+	}),
+	// The greeting keeps the substring rule: "Tomas" holds the name part "tom".
+	greetingSubstring: (Dm) => safe(() => Dm.greetingOf("Good morning Tomas,", Dm.personTokens(["Tom Madeup"])) === "Hello,"),
+	// A city is checked by whole words: "Jacksonville" is kept for a driver named Jack.
+	cityWholeWord: (Dm) => safe(() => oneWith(Dm, { fix: fixAt(NOW - MIN, "Jacksonville", "FL") }, {}, { personNames: ["Jack Madeup"] }).cells.location === "Jacksonville, FL"),
+	// A unit keeps the substring rule: "TOMMY4" is dropped for a driver named Tom.
+	unitSubstring: (Dm) => safe(() => oneWith(Dm, { unit: "TOMMY4" }, {}, { personNames: ["Tom Madeup"] }).cells.unit === UTF),
+	// The CHR connection's own values hold the digest like the deny list.
+	denyExact: (Dm) => safe(() => {
+		const d = buildWith(Dm, [L({}, { unit: "MADEUPCODE1" })], { denyExact: ["MADEUPCODE1"] });
+		return d.chr === null && d.flags.held === true && !JSON.stringify(d).toLowerCase().includes("madeupcode1");
+	}),
+	// The connection's values alone are no deny list: still held as not loaded.
+	exactNotADenyList: (Dm) => safe(() => {
+		const d = buildWith(Dm, [L()], { denyList: "", denyExact: ["MADEUPCODE1"] });
+		return d.chr === null && d.flags.noDenyList === true && d.internal.text === "CHR deny list not loaded; nothing was sent to CHR.";
 	}),
 	// No deny list holds the digest.
 	noDenyListHolds: (Dm) => safe(() => {
@@ -221,15 +248,27 @@ d = build([L({ "Load ID": "12345678" })]);
 eq([d.rows.length, d.chr], [0, null], "§1 a chrobinson.com Load ID that is not 9 digits: left out");
 ok(d.internal.text.includes("1 chrobinson.com load(s) left out: the Load ID is not 9 digits.") && !d.internal.text.includes("12345678"), "§1 ...counted in the internal copy, never named");
 eq(build([L({ "Load ID": "12345678", Status: "Delivered" })]).internal.text.includes("left out"), false, "§1 ...but only while Assigned or In Transit");
+d = build([L({ "Load ID": "12345678", _rowIndex: 7 }), L({ "Load ID": "1234567", _rowIndex: 9 }), L()]);
+eq([d.rows.length, d.flags.notNine], [1, 2], "§1 two chrobinson.com loads with Load IDs not 9 digits beside a listed one: flagged (notNine)");
+ok(d.internal.text.includes("2 chrobinson.com load(s) left out: the Load ID is not 9 digits (Job Tracking row 7, 9).") && !d.internal.text.includes("1234567") && !d.chr.text.includes("left out"),
+	"§1 ...the internal copy names their Job Tracking rows, never the Load ID; CHR's copy says nothing");
 eq(one({ "Load ID": "#100000001" }).cells.load, "100000001", "§1 a leading '#' is not part of the load number");
 eq(build([L({ "Load ID": "100000002", Status: "Dispatched" }), L({ "Load ID": "100000003" }), L({ "Load ID": "100000001" })]).rows.map((r) => r.cells.load),
 	["100000001", "100000003", "100000002"], "§1 In Transit rows first, then Assigned, each by load number");
 eq(build([L({}, { headers: ["Load ID", "Job Status", "Driver", "Email"] })]).rows.length, 0, "§1 a load's own headers win (its row has no 'Job Status' cell: left out)");
 eq(build([L({ Status: "In Transit" }), null, "x", L({ Email: "made-up@example.test" })]).rows.length, 1, "§1 entries that are not loads are skipped");
-ok(KILL.dedupe(D), "§1 one load on two rows ('#100000001' and '100000001'): listed once, the first row's unit, the duplicate noted");
+ok(KILL.dedupe(D), "§1 one load on two rows ('#100000001' and '100000001'), one status: listed once, the first row's unit, the duplicate noted");
 d = build([L(), L({}, { unit: "205" }), L({}, { unit: "306" }), L({ "Load ID": "100000002" })]);
 eq([d.rows.map((r) => r.cells.load), d.flags.duplicates], [["100000001", "100000002"], 1], "§1 three rows of one load: one row, one duplicate load counted");
-ok(d.internal.text.includes("Load 100000001 is on 3 Job Tracking rows; only the first is listed.") && !d.chr.text.includes("Job Tracking rows"), "§1 ...the internal copy says how many rows; CHR's copy says nothing");
+ok(d.internal.text.includes("Load 100000001 is on 3 Job Tracking rows; the furthest along is listed.") && !d.chr.text.includes("Job Tracking rows"), "§1 ...the internal copy says how many rows; CHR's copy says nothing");
+ok(KILL.dedupeFurthest(D), "§1 a Dispatched row then an In Transit row of one load: the In Transit row is listed, with its unit");
+d = build([L({ Status: "Heading to Shipper" }, { unit: "104" }), L({ Status: "Loading" }, { unit: "205" }), L({ Status: "Dispatched" }, { unit: "306" }), L({ Status: "At Shipper" }, { unit: "407" })]);
+eq([d.rows.length, d.rows[0].statusClass, d.rows[0].cells.unit], [1, "at_pickup", "205"], "§1 Heading to Shipper, Loading, Dispatched, At Shipper: the first of the furthest along (Loading) is listed");
+d = build([L({ Status: "Assigned" }, { unit: "104" }), L({ Status: "Dispatched" }, { unit: "205" })]);
+eq([d.rows.length, d.rows[0].cells.unit], [1, "104"], "§1 Assigned then Dispatched (both not started): the first is kept");
+d = build([L({ Status: "Dispatched", Driver: "Madeup Firstdriver" }, { unit: "104" }), L({ Driver: "Otto Madeup" }, { unit: "FIRSTDRIVER" })]);
+eq([d.rows[0].cells.status, d.rows[0].cells.unit], ["In Transit", UTF], "§1 the listed row's unit is checked against every driver on the load's rows");
+ok(KILL.listedRowOwnDriver(D), "§1 ...and against the listed (later) row's own driver");
 d = build([L({ Status: "Delivered" }, { unit: "205" }), L()]);
 eq([d.rows.length, d.rows[0].cells.unit, d.flags.duplicates], [1, "104", 0], "§1 a delivered row of the same load is not listed and is no duplicate");
 
@@ -380,8 +419,9 @@ for (const [label, city, state, why] of [
 	["a city off the pattern", "Ames 50010", "IA", "city check"],
 	["a markup-looking city", "<script>", "IA", "city check"],
 	["no city", "", "IA", "no city value"],
-	["a city holding a planted driver name part", "Tomball", "TX", "person-shaped check"],
 	["a city equal to a planted driver name part", "Tom", "TX", "person-shaped check"],
+	["a city holding a planted driver name part as a word", "Port Tom", "TX", "person-shaped check"],
+	["a city holding it as a word, any case", "Tom's Landing", "TX", "person-shaped check"],
 	["a state that is no state", "Ames", "ZZ", "state check"],
 	["a state name, not its code", "Ames", "Iowa", "state check"],
 	["a driver name in the state", "Ames", "Canary", "state check"],
@@ -394,6 +434,11 @@ eq(one({}, { fix: fixAt(NOW - MIN, "Ames", "ia") }).cells.location, "Ames, IA", 
 eq(one({}, { fix: fixAt(NOW - MIN, "Ames", "IA 50010") }).cells.location, "Ames, IA", "§6 a state with its ZIP: the code only");
 eq(one({}, { fix: fixAt(NOW - MIN, "St. Louis", "MO") }).cells.location, "St. Louis, MO", "§6 a city with a period passes");
 eq(one().dropped, [], "§6 (check) a clean row drops nothing");
+// A city is checked by whole words, so a place named from a name part is kept.
+ok(KILL.cityWholeWord(D), "§6 a driver named Jack: the city 'Jacksonville' is kept");
+eq(build([L({}, { fix: fixAt(NOW - MIN, "Tomball", "TX") })], { personNames: ["Tom Madeup"] }).rows[0].cells.location, "Tomball, TX", "§6 a driver named Tom: the city 'Tomball' is kept");
+eq(build([L({}, { fix: fixAt(NOW - MIN, "JACK", "FL") })], { personNames: ["Jack Madeup"] }).rows[0].cells.location, UTF, "§6 ...the city 'JACK' (any case) is dropped");
+ok(KILL.unitSubstring(D), "§6 a unit keeps the substring rule: 'TOMMY4' is dropped for a driver named Tom");
 for (const unit of ["Tom", "Tom104", "TOM-7"]) {
 	r = build([L({}, { unit })], { personNames: ["Tom Madeup"] }).rows[0];
 	eq([r.cells.unit, r.reasons], [UTF, ["Unit dropped (person-shaped check)"]], `§6 a unit equal to or holding a planted name part (${unit}): dropped`);
@@ -402,8 +447,10 @@ for (const unit of ["Tom", "Tom104", "TOM-7"]) {
 eq(D.personTokens(["Canary Núñez", "José Madeup"]), ["canary", "nunez", "jose", "madeup"], "§6 accented names give their plain name parts");
 ok(KILL.accentFold(D), "§6 a driver named Núñez: the unit 'NUNEZ1' is dropped");
 eq(one({ Driver: "José Madeup" }, { unit: "JOSE7" }).cells.unit, UTF, "§6 the row's own accented Driver cell: the unit 'JOSE7' is dropped");
-r = build([L({}, { fix: fixAt(NOW - MIN, "Nunez", "TX") })], { personNames: ["Ana Núñez"] }).rows[0];
+r = build([L({}, { fix: fixAt(NOW - MIN, "Nunez", "TX") })], { personNames: ["Madeup Núñez"] }).rows[0];
 eq([r.cells.location, r.reasons], [UTF, ["Location dropped (person-shaped check)"]], "§6 ...and the city 'Nunez'");
+eq(build([L({}, { fix: fixAt(NOW - MIN, "San Nunez", "TX") })], { personNames: ["Madeup Núñez"] }).rows[0].cells.location, UTF, "§6 ...and 'San Nunez' (the name part as a word)");
+eq(build([L({}, { fix: fixAt(NOW - MIN, "Nunezville", "TX") })], { personNames: ["Madeup Núñez"] }).rows[0].cells.location, "Nunezville, TX", "§6 ...but not 'Nunezville'");
 ok(D.personShaped("NÚÑEZ7", D.personTokens(["Núñez"])), "§6 an accented value matches the folded name part");
 // The module's own words are not data, so a name part inside them changes nothing.
 r = build([L({}, { legs: { delivery: { minutes: 1365, miles: 1204.2 } }, appointment: "" })], { personNames: ["Tom Madeup"] }).rows[0];
@@ -495,6 +542,10 @@ section("§8  the deny list holds the digest");
 	}
 	d = build([L()], { denyList: "" });
 	ok(d.internal.subject.startsWith("[HELD] [Internal] ") && d.rows.every((x) => !("cells" in x)) && !d.internal.html.includes("100000001"), "§8 ...under a held subject, with no row data in the note or the rows");
+	// The CHR connection's own values (carrier code, client id) are matched as exact text.
+	ok(KILL.denyExact(D), "§8 a cell holding the connection's own value: held, the value nowhere in the result");
+	ok(KILL.exactNotADenyList(D), "§8 the connection's values with no deny list: still held as not loaded");
+	eq(build([L()], { denyExact: ["MADEUPCODE1", "", null, "short"] }).flags.held, false, "§8 a connection value nowhere in the message (and blank or short ones): nothing held");
 	d = build([], { denyList: "" });
 	eq([d.chr, d.flags.held, d.internal.text], [null, true, "CHR deny list not loaded; nothing was sent to CHR."], "§8 ...also with zero loads");
 }
@@ -502,7 +553,7 @@ section("§8  the deny list holds the digest");
 // ------------------------------------------------------------------ §9
 section("§9  zero loads, subject, greeting, escaping");
 d = build([]);
-eq([d.chr, d.flags], [null, { late: 0, stale: 0, ahead: 0, noFix: 0, routing: 0, dropped: 0, withheld: 0, duplicates: 0, held: false, noDenyList: false, ccInternal: false }], "§9 zero loads: nothing for CHR (Q6)");
+eq([d.chr, d.flags], [null, { late: 0, stale: 0, ahead: 0, noFix: 0, routing: 0, dropped: 0, withheld: 0, notNine: 0, duplicates: 0, held: false, noDenyList: false, ccInternal: false }], "§9 zero loads: nothing for CHR (Q6)");
 eq(d.internal.text, "No CHR loads Assigned or In Transit at 7:30 AM CST; nothing was sent to CHR.", "§9 ...the internal one-line note");
 eq(d.internal.subject, "[Internal] LogisX Fleet ETA Update – C.H. Robinson Loads | Dec 4, 2026 – 7:30 AM CST", "§9 ...under the internal subject");
 d = build([L({ Status: "Delivered" })], { nowMs: at("2026-07-15T19:30:00Z"), slotMs: at("2026-07-15T19:30:00Z") });
@@ -531,6 +582,7 @@ for (const [label, g] of [
 	eq(build([L()], { greeting: g }).chr.text.split("\n")[0], "Hello,", `§9 a greeting with ${label}: "Hello,"`);
 }
 eq(D.greetingOf("Hello Madeup,", D.personTokens(["Madeup Otherdriver"])), "Hello,", "§9 greetingOf(): a name part from personNames is refused");
+ok(KILL.greetingSubstring(D), "§9 greetingOf(): a name part inside a word of the greeting is refused too (the substring rule)");
 eq(D.escapeHtml(`<script>alert("x") & 'y'</script>`), "&lt;script&gt;alert(&quot;x&quot;) &amp; &#39;y&#39;&lt;/script&gt;", "§9 escapeHtml()");
 const hostile = { late: false, cells: { load: "<SCRIPT>alert(1)</SCRIPT>", unit: "A&B", status: "\"q\"", location: "<img src=x>", miles: "<Script>", eta: "'e'", notes: "</td></tr></table>" } };
 const rendered = D.renderCopy({ subject: "s", greeting: "<b>Hi</b>", slotMs: NOW, rows: [hostile] });
@@ -653,7 +705,14 @@ section("§13 MUTANTS");
 		["Job Status 'Assigned' left out", D_FILE, "\tassigned: \"not_started\",\n", "", "assignedListed"],
 		["accents not folded", D_FILE, "return String(s == null ? \"\" : s).normalize(\"NFD\").replace(/\\p{M}/gu, \"\");", "return String(s == null ? \"\" : s);", "accentFold"],
 		["a multi-stop row judged against the appointment cell", D_FILE, "if (cls === \"in_transit\" && etaMs !== null && !multi) {", "if (cls === \"in_transit\" && etaMs !== null) {", "multiNoVerdict"],
-		["one load on two rows listed twice", D_FILE, "if (seen.has(loadNumber)) { seen.set(loadNumber, seen.get(loadNumber) + 1); continue; }", "", "dedupe"],
+		["a load's later row of one status replacing the first", D_FILE, "const prev = picked.get(loadNumber);", "const prev = picked.get(`${loadNumber}?`);", "dedupe"],
+		["the first row listed whatever its status", D_FILE, "if (CLASS_RANK[cls] > CLASS_RANK[prev.cls]) Object.assign(prev, { cls, load });", "", "dedupeFurthest"],
+		["the listed row's own driver left out of the tokens", D_FILE, "prev.drivers.push(proj.driverName);", "", "listedRowOwnDriver"],
+		["the greeting checked by whole words", D_FILE, "return g && GREETING_RE.test(g) && !personShaped(g, tokens) ? g : DEFAULT_GREETING;", "return g && GREETING_RE.test(g) && !personShaped(g, tokens, { wholeWord: true }) ? g : DEFAULT_GREETING;", "greetingSubstring"],
+		["a city checked by substring", D_FILE, "(v) => CITY_RE.test(v), \"city\", { wholeWord: true });", "(v) => CITY_RE.test(v), \"city\");", "cityWholeWord"],
+		["a unit checked by whole words", D_FILE, "function personShaped(v, tokens, { wholeWord = false } = {}) {", "function personShaped(v, tokens, { wholeWord = true } = {}) {", "unitSubstring"],
+		["the connection's values not matched", D_FILE, "exact: Array.isArray(denyExact) ? denyExact : []", "exact: []", "denyExact"],
+		["the connection's values counted as a deny list", D_FILE, "noDenyList: E.createRedactor({ denyList }).count === 0,", "noDenyList: red.count === 0,", "exactNotADenyList"],
 		["no deny list: nothing held", D_FILE, "if (flags.noDenyList) {", "if (false) {", "noDenyListHolds"],
 		["claimed rows not read by their slot_key", S_FILE, "else if (c && typeof c === \"object\" && typeof c.slot_key === \"string\") out.add(c.slot_key);", "", "claimedRows"],
 	];

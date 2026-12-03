@@ -76572,6 +76572,53 @@ if (chr.jobs().prune && startsJob("C.H. Robinson prune (at boot, then daily)")) 
 }
 // </chr-wiring>
 
+// <eta-digest-wiring>
+// THE C.H. ROBINSON ETA DIGEST (lib/eta-digest-job.js). Its settings are read once; off, no tick
+// starts and the Super Admin preview answers 404. Above the KPI block, so the preview stays above
+// app.get("*"). scripts/test-eta-digest-job.js lifts this block.
+const etaDigestJob = require("./lib/eta-digest-job");
+const etaDigest = etaDigestJob.create({
+	db,
+	settings: etaDigestJob.readSettings(process.env, { replica: Boolean(REPLICA) }),
+	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
+	getJobTrackingCached,
+	liveJobTrackingView,
+	// The truck and device the CHR location updates read, and the position routes' link rule.
+	truckResolver: buildHaulTruckResolver,
+	deviceResolver: buildEldDeviceResolver,
+	linkedSinceMs: eldDeviceLinkedSinceMs,
+	stopPointsFor: resolveGeofencePoints,
+	instructionStopsFor: chrIntegration.instructionStopsReader(db),
+	route: getRoute,
+	sendMail: require("./lib/eta-digest-send").createSender({ nodemailer }),
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no mail leaves it
+	// The CHR notice: Super Admins only, in-app, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	logAudit,
+	log: console,
+});
+etaDigest.mount(app, {
+	requireRole,
+	// A preview build may ask Google Routes for every active CHR load; the role gate runs first.
+	limiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+});
+if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.start({ setTimeout, setInterval });
+// </eta-digest-wiring>
+
 // ============================================================
 // KPI BOT — nightly KPI snapshots, the admin KPI API and the weekly digest
 // ============================================================
