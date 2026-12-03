@@ -76581,6 +76581,8 @@ const etaDigest = etaDigestJob.create({
 	db,
 	settings: etaDigestJob.readSettings(process.env, { replica: Boolean(REPLICA) }),
 	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
 	getJobTrackingCached,
 	liveJobTrackingView,
 	// The truck and device the CHR location updates read, and the position routes' link rule.
@@ -76600,7 +76602,20 @@ const etaDigest = etaDigestJob.create({
 	logAudit,
 	log: console,
 });
-etaDigest.mount(app, { requireRole });
+etaDigest.mount(app, {
+	requireRole,
+	// A preview build may ask Google Routes for every active CHR load; the role gate runs first.
+	limiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+});
 if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.start({ setTimeout, setInterval });
 // </eta-digest-wiring>
 

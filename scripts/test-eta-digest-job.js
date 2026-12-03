@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * The CHR ETA digest job (lib/eta-digest-job.js), its sender
- * (lib/eta-digest-send.js) and server.js's <eta-digest-wiring> block (R24 PR 2).
+ * (lib/eta-digest-send.js) and server.js's <eta-digest-wiring> block.
  * The job runs over a temp SQLite whose tables are server.js's own, with
  * server.js's requireRole, logAudit, liveJobTrackingView, resolveGeofencePoints,
  * eldDeviceLinkedSinceMs and the dispatch-notice statement lifted
@@ -25,14 +25,22 @@
  *   §9  no driver name in any message, subject, log, notice, audit row or row
  *   §10 "Update to follow": a stale fix, no device, a fix before the link, a
  *       null route
- *   §11 R1: { alternatives: true }, the recommended route, only the legs a row
- *       needs
+ *   §11 the traffic-aware route ({ alternatives: true }), the recommended
+ *       route, only the legs a row needs
  *   §12 zero loads: the internal note only
  *   §13 the preview: Super Admin 200, other roles 403, signed out 401; it writes
  *       and sends nothing
  *   §14 the sender: verify then send, the envelope, file and URL access off, the
  *       outcome; the pure helpers
  *   §15 the replica rules and the settings example
+ *   §16 the clock read after the fixes; no deny list holds; the CHR connection's
+ *       own values; only the claim's INSERT decides a send; RouteMate's place
+ *       text ("5mi NW of Waco, TX"); live's internal copy when a row is flagged
+ *   §17 which fix is read (never one stamped after the clock or ahead of its
+ *       receipt; the newest; the 30-minute edge); a status cell such as
+ *       "constructor"; a load left out for its Load ID in live; failures that
+ *       say what failed; CHR's send recorded before the internal copy; the
+ *       recipient backstop; the claim raced on one SQLite file; the timings
  *
  * Made-up data only (loads 123456789..., trucks 104, 205, 306). Temp SQLite in
  * memory; no network beyond the loopback listener (fetch and https are refused
@@ -50,6 +58,8 @@ const ROOT = path.join(__dirname, "..");
 const SRC = require("./lib/server-source").serverSource();
 const Database = require(path.join(ROOT, "node_modules", "better-sqlite3"));
 const express = require(path.join(ROOT, "node_modules", "express"));
+const RATE_LIMIT = require(path.join(ROOT, "node_modules", "express-rate-limit"));
+const IP_KEY = RATE_LIMIT.ipKeyGenerator;
 const { closure } = require(path.join(__dirname, "lib", "server-lift.js"));
 const Job = require(path.join(ROOT, "lib", "eta-digest-job.js"));
 const Send = require(path.join(ROOT, "lib", "eta-digest-send.js"));
@@ -158,8 +168,8 @@ const LIFT = closure(SRC, {
 	denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA", "getRoute", "etaDigest", "chr"],
 });
 
-function makeDb() {
-	const db = new Database(":memory:");
+function makeDb(file = ":memory:") {
+	const db = new Database(file);
 	db.pragma("foreign_keys = OFF");
 	for (const t of TABLES) {
 		db.exec(createSql(t));
@@ -187,7 +197,8 @@ function deepFreeze(o) {
 
 // The trucks, their devices' links, the stop points, the directory and one
 // clean fix per device (ages in minutes before NOW).
-function seed(db, { fixAge = { 1: 5, 2: 3, 3: 2 }, places = { 1: "Davenport, IA", 2: "Des Moines, IA, USA", 3: "Ames, IA" }, units = UNITS, linkFrom = "2026-11-01T00:00:00.000Z" } = {}) {
+// Truck 104's place in RouteMate's own form ("<distance> <bearing> of <town>, ST").
+function seed(db, { fixAge = { 1: 5, 2: 3, 3: 2 }, places = { 1: "5mi NW of Davenport, IA", 2: "Des Moines, IA, USA", 3: "Ames, IA" }, units = UNITS, linkFrom = "2026-11-01T00:00:00.000Z" } = {}) {
 	for (const [id, unit] of Object.entries(units)) db.prepare("INSERT INTO trucks (id, unit_number) VALUES (?, ?)").run(Number(id), unit);
 	for (const [id, dev] of Object.entries(DEVICE_OF)) {
 		db.prepare("INSERT INTO eld_device_assignments (truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by) VALUES (?, ?, ?, '', 'made_up_admin')").run(Number(id), dev, linkFrom);
@@ -199,24 +210,33 @@ function seed(db, { fixAge = { 1: 5, 2: 3, 3: 2 }, places = { 1: "Davenport, IA"
 	const fix = { 1: [41.52, -90.58], 2: [41.6, -93.6], 3: [42.03, -93.62] };
 	for (const [id, ageMin] of Object.entries(fixAge)) {
 		if (ageMin === null) continue;
-		db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source, geocoded_location)
-			VALUES (?, ?, ?, 20, ?, '', 'routemate', ?)`).run(DEVICE_OF[id], fix[id][0], fix[id][1], NOW - ageMin * MIN, places[id]);
-		// An older row the gate dropped, and a newer one it dropped: never read.
-		db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, location_date_ms, dropped_reason, source, geocoded_location)
-			VALUES (?, 0, 0, ?, 'invalid_coords', 'routemate', ?)`).run(DEVICE_OF[id], NOW - (ageMin - 1) * MIN, `${NAMES.a}, 742 Evergreen Terrace, Springfield, IL`);
+		addFix(db, DEVICE_OF[id], NOW - ageMin * MIN, places[id], { lat: fix[id][0], lng: fix[id][1] });
+		// A newer row the gate dropped: never read.
+		addFix(db, DEVICE_OF[id], NOW - (ageMin - 1) * MIN, `${NAMES.a}, 742 Evergreen Terrace, Springfield, IL`, { lat: 0, lng: 0, dropped: "invalid_coords" });
 	}
+}
+// SQLite's own CURRENT_TIMESTAMP form (UTC), as fetched_at holds the server's receipt time.
+const sqliteStamp = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+// One telemetry row, received 30 seconds after its stamp unless `fetchedMs` says otherwise.
+function addFix(db, device, stampMs, place, { lat = 41.52, lng = -90.58, fetchedMs = stampMs + 30 * 1000, dropped = "" } = {}) {
+	db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source, geocoded_location, fetched_at)
+		VALUES (?, ?, ?, 20, ?, ?, 'routemate', ?, ?)`).run(device, lat, lng, stampMs, dropped, place, sqliteStamp(fetchedMs));
 }
 
 // A nodemailer that records, with a knob for each failure.
-function fakeMailer({ verifyError = null, sendError = null, hang = false } = {}) {
-	const m = { transports: [], sent: [], verified: 0, closed: 0 };
+// `hang` (true, or a test of the mail) never answers; `gate` (a promise) answers once it settles.
+function fakeMailer({ verifyError = null, sendError = null, hang = false, gate = null } = {}) {
+	const m = { transports: [], sent: [], verified: 0, closed: 0, started: 0 };
 	m.createTransport = (opts) => {
 		m.transports.push(opts);
 		return {
 			verify: async () => { m.verified++; if (verifyError) throw verifyError; return true; },
 			sendMail: async (mail) => {
-				if (hang) await new Promise(() => {});
-				if (sendError) throw sendError;
+				m.started++;
+				if (hang === true || (typeof hang === "function" && hang(mail))) await new Promise(() => {});
+				if (gate) await gate;
+				const err = typeof sendError === "function" ? sendError(mail) : sendError;
+				if (err) throw err;
 				m.sent.push(mail);
 				return { messageId: mail.messageId };
 			},
@@ -228,7 +248,7 @@ function fakeMailer({ verifyError = null, sendError = null, hang = false } = {})
 
 // ------------------------------------------------------------------ a world
 const openServers = [];
-function world({ env = ENV_SHADOW, replica = false, db = null, seedOpts = {}, sheet = SHEET(), mailer = fakeMailer(), now = NOW, deps = {}, route = routeAnswer, mailbox = MAILBOX, denyList = DENY_NONE } = {}) {
+function world({ env = ENV_SHADOW, replica = false, db = null, seedOpts = {}, sheet = SHEET(), mailer = fakeMailer(), now = NOW, deps = {}, route = routeAnswer, mailbox = MAILBOX, denyList = DENY_NONE, settings = null } = {}) {
 	const w = { routeCalls: [], notices: [], sheetReads: 0, clock: now, mailer, mailbox };
 	w.log = quietLog();
 	w.db = db || makeDb();
@@ -236,7 +256,7 @@ function world({ env = ENV_SHADOW, replica = false, db = null, seedOpts = {}, sh
 	w.db.__lift = w.H;
 	if (!db) seed(w.db, seedOpts);
 	w.cache = deepFreeze({ headers: HEADERS.slice(), data: sheet.map((r) => ({ ...r })) });
-	w.settings = Job.readSettings(env, { replica });
+	w.settings = settings || Job.readSettings(env, { replica });
 	w.job = Job.create({
 		db: w.db,
 		settings: w.settings,
@@ -358,7 +378,9 @@ const BLOCK_START = "// <eta-digest-wiring>";
 const BLOCK_END = "// </eta-digest-wiring>";
 const BLOCK = SRC.split(BLOCK_START).length === 2 && SRC.split(BLOCK_END).length === 2 && SRC.indexOf(BLOCK_END) > SRC.indexOf(BLOCK_START)
 	? SRC.slice(SRC.indexOf(BLOCK_START), SRC.indexOf(BLOCK_END) + BLOCK_END.length) : null;
-const DEPS_HANDED = ["db", "deviceResolver", "denyList", "getJobTrackingCached", "linkedSinceMs", "liveJobTrackingView", "log", "logAudit", "mailbox", "notify", "route", "sendMail",
+// Made-up CHR connection values, as the C.H. Robinson block's chrConnection holds them.
+const CONNECTION = Object.freeze({ baseUrl: "", tokenUrl: "", clientId: "XQCLIENT99", clientSecret: "made-up-secret-canary-0002", carrierCode: "XQCODE7788" });
+const DEPS_HANDED = ["db", "deviceResolver", "denyList", "denyExact", "getJobTrackingCached", "linkedSinceMs", "liveJobTrackingView", "log", "logAudit", "mailbox", "notify", "route", "sendMail",
 	"settings", "stopPointsFor", "instructionStopsFor", "truckResolver"].sort();
 
 async function blockWorld({ env = {}, replica = null, startsJobAnswer = true } = {}) {
@@ -386,6 +408,9 @@ async function blockWorld({ env = {}, replica = null, startsJobAnswer = true } =
 		eldDeviceLinkedSinceMs: w.H.eldDeviceLinkedSinceMs,
 		resolveGeofencePoints: w.H.resolveGeofencePoints,
 		chrIntegration: serverRequire("./lib/chr-integration"),
+		chrConnection: CONNECTION,
+		rateLimit: RATE_LIMIT,
+		ipKeyGenerator: IP_KEY,
 		getRoute: async () => { w.routeCalls++; return null; },
 		nodemailer: { createTransport: () => { w.transports++; throw new Error("no transport in this check"); } },
 		insertDispatchNotification: w.H.insertDispatchNotification,
@@ -402,6 +427,7 @@ async function blockWorld({ env = {}, replica = null, startsJobAnswer = true } =
 	const names = Object.keys(scope);
 	w.out = new Function(...names, `${BLOCK}\nreturn { etaDigest };`)(...names.map((n) => scope[n]));
 	app.get("*", (req, res) => res.status(200).type("html").send("<!doctype html><title>made-up app page</title>"));
+	w.app = app;
 	w.server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
 	openServers.push(w.server);
 	const base = `http://127.0.0.1:${w.server.address().port}`;
@@ -414,6 +440,11 @@ async function blockWorld({ env = {}, replica = null, startsJobAnswer = true } =
 	};
 	return w;
 }
+// The preview route's handlers, in the order Express runs them.
+const previewStack = (app) => {
+	const layer = ((app._router && app._router.stack) || []).find((l) => l.route && l.route.path === Job.PREVIEW_PATH);
+	return layer ? layer.route.stack.map((l) => l.handle) : [];
+};
 
 async function blockChecks() {
 	section("§3 server.js's <eta-digest-wiring> block");
@@ -450,6 +481,8 @@ async function blockChecks() {
 	eq(deps.mailbox ? deps.mailbox() : null, { user: "", pass: "" }, "§3 the mailbox: GMAIL_USER and its app password, no default");
 	const den = await blockWorld({ env: { CARRIER_ACCOUNT_NUMBERS_DENY_SECRET: DENY_UNIT } });
 	eq((den.seen.deps || {}).denyList, DENY_UNIT, "§3 the deny list read through its one spelling (lib/driver-instructions-runtime.js)");
+	eq(deps.denyExact, [CONNECTION.carrierCode, CONNECTION.clientId], "§3 the CHR connection's carrier code and client id are handed in as exact deny values");
+	ok(![...off.log.lines, ...den.log.lines].some((l) => l.includes(CONNECTION.carrierCode) || l.includes(CONNECTION.clientId)), "§3 ...and never logged");
 	if (typeof deps.notify === "function") deps.notify({ title: "C.H. Robinson ETA digest: made-up notice", body: "Made-up body." });
 	eq(off.db.prepare("SELECT type, title, body FROM dispatch_notifications").all(), [{ type: "chr-attention", title: "C.H. Robinson ETA digest: made-up notice", body: "Made-up body." }],
 		"§3 notify(): one in-app notice of the CHR type (Super Admins only)");
@@ -469,6 +502,16 @@ async function blockChecks() {
 	const rep = await blockWorld({ env: { ...ENV_LIVE, GMAIL_USER: MAILBOX.user, GMAIL_APP_PASSWORD: MAILBOX.pass }, replica: { off() {} }, startsJobAnswer: false });
 	eq([(rep.seen.deps || {}).settings.mode, rep.startsJob, rep.timeouts.length, (rep.seen.deps || {}).mailbox().pass], ["off", [], 0, ""], "§3 a replica: live set, read as off; no job asked for; no mailbox password");
 	eq((await rep.get(Job.PREVIEW_PATH, SA)).status, 404, "§3 ...the preview 404");
+	// The limiter: after the role gate, ten previews a minute per account.
+	const lim = await blockWorld({ env: ENV_SHADOW, startsJobAnswer: false });
+	const stack = previewStack(lim.app);
+	ok(stack.length === 3 && typeof stack[1].resetKey === "function" && stack[2].name === "etaDigestPreview", "§3 the preview's handlers: the role gate, then the rate limiter, then the preview", stack.map((h) => h.name));
+	const tries = [];
+	for (let i = 0; i < 11; i++) tries.push((await lim.get(Job.PREVIEW_PATH, SA)).status);
+	const limited = await lim.get(Job.PREVIEW_PATH, SA);
+	eq([tries.slice(0, 10).every((s) => s === 200), tries[10], limited.json && limited.json.code], [true, 429, "PREVIEW_RATE_LIMITED"], "§3 ...a Super Admin's 11th preview in a minute: 429");
+	eq([(await lim.get(Job.PREVIEW_PATH, DISP)).status, (await lim.get(Job.PREVIEW_PATH, null)).status], [403, 401], "§3 ...a Dispatcher still meets the role gate (403), and signed out 401");
+	eq([lim.routeCalls, lim.transports], [0, 0], "§3 ...with no deny list loaded: no route call, no mail");
 	const repPrev = await blockWorld({ env: { CHR_ETA_DIGEST_PREVIEW_ENABLED: "true" }, replica: { off() {} }, startsJobAnswer: false });
 	const pv = await repPrev.get(Job.PREVIEW_PATH, SA);
 	eq([pv.status, /html/.test(pv.type), repPrev.startsJob, repPrev.timeouts.length, repPrev.transports], [200, true, [], 0, 0], "§3 ...with CHR_ETA_DIGEST_PREVIEW_ENABLED: the preview answers; still no job, no timer, no mail");
@@ -650,11 +693,11 @@ async function nameChecks() {
 	const w = world({
 		env: { ...ENV_LIVE, CHR_ETA_DIGEST_GREETING: `Hello ${NAMES.c.split(" ")[0]},` },
 		sheet,
-		seedOpts: { units: { 1: "104", 2: "Quixote7", 3: "306" }, places: { 1: `${NAMES.a}, 742 Evergreen Terrace, Davenport, IA`, 2: "Zebulonville, IA", 3: "Ames, IA" } },
+		seedOpts: { units: { 1: "104", 2: "Quixote7", 3: "306" }, places: { 1: `${NAMES.a}, 742 Evergreen Terrace, Davenport, IA`, 2: "Zebulon, IA", 3: "Ames, IA" } },
 	});
 	await w.tick();
 	const lv = w.mailer.sent[0] || {};
-	const sh = world({ env: { ...ENV_SHADOW, CHR_ETA_DIGEST_GREETING: `Hello ${NAMES.c.split(" ")[0]},` }, sheet, seedOpts: { units: { 1: "104", 2: "Quixote7", 3: "306" }, places: { 1: `${NAMES.a}, Davenport, IA`, 2: "Zebulonville, IA", 3: "Ames, IA" } } });
+	const sh = world({ env: { ...ENV_SHADOW, CHR_ETA_DIGEST_GREETING: `Hello ${NAMES.c.split(" ")[0]},` }, sheet, seedOpts: { units: { 1: "104", 2: "Quixote7", 3: "306" }, places: { 1: `${NAMES.a}, Davenport, IA`, 2: "Zebulon, IA", 3: "Ames, IA" } } });
 	await sh.tick();
 	const si = sh.mailer.sent[0] || {};
 	ok(lv.subject && si.subject, "§9 (check) both mails went", [lv.subject, si.subject]);
@@ -675,7 +718,7 @@ async function followChecks() {
 	section("§10 \"Update to follow\"");
 	const UTF = D.UPDATE_TO_FOLLOW;
 	const base = world({ env: ENV_SHADOW });
-	const d0 = await base.job.build(NOW, NOW);
+	const d0 = await base.job.build(NOW);
 	eq(cellsOf(d0, "123456789"), { load: "123456789", unit: "104", status: "In Transit", location: "Davenport, IA", miles: "287", eta: "Today, 11:47 AM CST", notes: "" }, "§10 (check) a fresh fix and a route: the full In Transit row");
 	eq(cellsOf(d0, "223456789"), { load: "223456789", unit: "205", status: "Assigned", location: "Des Moines, IA", miles: "412 (loaded)", eta: "Pickup ETA Today, 9:07 AM CST; delivery ETA: After pickup", notes: "" },
 		"§10 (check) ...the Heading to Shipper row (a trailing country part read off the place)");
@@ -683,45 +726,48 @@ async function followChecks() {
 	eq(d0.rows.map((r) => r.loadNumber), ["123456789", "223456789", "323456789"], "§10 (check) another broker's load and a delivered one are not listed");
 
 	const stale = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } } });
-	const ds = await stale.job.build(NOW, NOW);
+	const ds = await stale.job.build(NOW);
 	eq([cellsOf(ds, "123456789").location, cellsOf(ds, "123456789").eta, cellsOf(ds, "123456789").miles, stale.routeCalls.filter((c) => c.leg === "delivery").length], [UTF, UTF, UTF, 0], "§10 a fix 31 minutes old: location, ETA and miles to follow; no route asked");
 	const noDev = world({ env: ENV_SHADOW, deps: { deviceResolver: () => ({ vehicleForTruckAt: (id) => (id === 1 ? "" : DEVICE_OF[id]) }) } });
-	const dn = await noDev.job.build(NOW, NOW);
+	const dn = await noDev.job.build(NOW);
 	eq([cellsOf(dn, "123456789").location, cellsOf(dn, "123456789").eta, cellsOf(dn, "123456789").unit], [UTF, UTF, "104"], "§10 no device on the truck: to follow (the unit still shows)");
 	const preLink = world({ env: ENV_SHADOW, seedOpts: { linkFrom: new Date(NOW - 4 * MIN).toISOString() } });
-	const dl = await preLink.job.build(NOW, NOW);
+	const dl = await preLink.job.build(NOW);
 	eq([cellsOf(dl, "123456789").location, cellsOf(dl, "123456789").eta, cellsOf(dl, "323456789").location], [UTF, UTF, "Ames, IA"], "§10 a fix from before the device's link (5 min old, linked 4 min ago): to follow; one after it shows");
 	const seedLink = world({ env: ENV_SHADOW, seedOpts: { linkFrom: new Date(NOW - 4 * MIN).toISOString() } });
 	seedLink.db.prepare("UPDATE eld_device_assignments SET assigned_by = 'system:seed'").run();
-	eq(cellsOf(await seedLink.job.build(NOW, NOW), "123456789").location, "Davenport, IA", "§10 (check) ...a link the history seed opened is no link time: the fix shows");
+	eq(cellsOf(await seedLink.job.build(NOW), "123456789").location, "Davenport, IA", "§10 (check) ...a link the history seed opened is no link time: the fix shows");
 	const nullRoute = world({ env: ENV_SHADOW, route: (from, to) => (legName(from, to) === "delivery" ? null : routeAnswer(from, to)) });
-	const dr = await nullRoute.job.build(NOW, NOW);
+	const dr = await nullRoute.job.build(NOW);
 	eq([cellsOf(dr, "123456789").location, cellsOf(dr, "123456789").eta, cellsOf(dr, "123456789").miles], ["Davenport, IA", UTF, UTF], "§10 a null route: the location shows, the ETA and its miles to follow");
 	const throws = world({ env: ENV_SHADOW, route: () => { throw new Error("made-up"); } });
-	eq(cellsOf(await throws.job.build(NOW, NOW), "123456789").eta, UTF, "§10 a route call that throws: to follow, never a guess");
+	eq(cellsOf(await throws.job.build(NOW), "123456789").eta, UTF, "§10 a route call that throws: to follow, never a guess");
 	const noRec = world({ env: ENV_SHADOW, route: () => ({ routes: [{ durationMin: 10, distanceMiles: 5 }], recommendedIdx: 3 }) });
-	eq(cellsOf(await noRec.job.build(NOW, NOW), "123456789").eta, UTF, "§10 an answer whose recommended route is missing: to follow");
-	ok(/Routing unavailable \(delivery leg\)/.test((await nullRoute.job.build(NOW, NOW)).internal.text), "§10 ...the internal copy says why");
+	eq(cellsOf(await noRec.job.build(NOW), "123456789").eta, UTF, "§10 an answer whose recommended route is missing: to follow");
+	ok(/Routing unavailable \(delivery leg\)/.test((await nullRoute.job.build(NOW)).internal.text), "§10 ...the internal copy says why");
 
-	section("§11 R1: the traffic-aware route, only the legs a row needs");
+	section("§11 the traffic-aware route, only the legs a row needs");
 	const r1 = world({ env: ENV_SHADOW });
-	await r1.job.build(NOW, NOW);
+	await r1.job.build(NOW);
 	eq(r1.routeCalls.map((c) => c.opts), r1.routeCalls.map(() => ({ alternatives: true })), "§11 every route call asks { alternatives: true }");
 	eq(r1.routeCalls.map((c) => c.leg).sort(), ["delivery", "loaded", "loaded", "pickup"], "§11 In Transit: the delivery leg; Heading to Shipper: pickup and loaded; At Shipper: loaded. Nothing else");
 	eq([cellsOf(d0, "123456789").miles, cellsOf(d0, "123456789").eta], ["287", "Today, 11:47 AM CST"], "§11 the recommended route's figures (the second of two), not the first's 999");
 	const byStatus = async (status, ageMin = 5) => {
 		const w = world({ env: ENV_SHADOW, sheet: [row("#123456789", status, NAMES.a)], seedOpts: { fixAge: { 1: ageMin, 2: 3, 3: 2 } } });
-		await w.job.build(NOW, NOW);
-		return w.routeCalls.map((c) => c.leg);
+		const dg = await w.job.build(NOW);
+		return { legs: w.routeCalls.map((c) => c.leg), cells: cellsOf(dg, "123456789") };
 	};
-	eq(await byStatus("Dispatched"), ["loaded"], "§11 Dispatched: the loaded leg only (no pickup leg)");
-	eq(await byStatus("Assigned"), ["loaded"], "§11 Assigned: the loaded leg only");
-	eq(await byStatus("Loading"), ["loaded"], "§11 Loading: the loaded leg only");
-	eq(await byStatus("Heading to Shipper", 31), ["loaded"], "§11 Heading to Shipper with a stale fix: no pickup leg");
-	eq(await byStatus("In Transit", -6), [], "§11 a fix stamped ahead of the clock: no leg from the truck");
-	eq(await byStatus("At Receiver"), [], "§11 a status not listed: no leg at all");
-	// The legs the job asks for give the same row as every leg would, for each status whose row reads them.
-	for (const status of ["In Transit", "Heading to Shipper", "At Shipper", "Loading"]) {
+	for (const status of ["Dispatched", "Assigned"]) {
+		const b = await byStatus(status);
+		eq([b.legs, b.cells.status, b.cells.eta, b.cells.miles, b.cells.location], [["loaded"], "Assigned", "Pickup ETA to follow", "412 (loaded)", "Davenport, IA"], `§11 ${status}: the loaded leg only; "Pickup ETA to follow", the loaded miles`);
+	}
+	eq((await byStatus("Loading")).legs, ["loaded"], "§11 Loading: the loaded leg only");
+	eq((await byStatus("Heading to Shipper", 31)).legs, ["loaded"], "§11 Heading to Shipper with a stale fix: no pickup leg");
+	const ahead = await byStatus("In Transit", -6);
+	eq([ahead.legs, ahead.cells.location, ahead.cells.eta], [[], D.UPDATE_TO_FOLLOW, D.UPDATE_TO_FOLLOW], "§11 a fix stamped ahead of the clock: no leg from the truck, location and ETA to follow");
+	eq((await byStatus("At Receiver")).legs, [], "§11 a status not listed: no leg at all");
+	// The legs the job asks for give the same row as every leg would, for every listed status.
+	for (const status of ["In Transit", "Heading to Shipper", "At Shipper", "Loading", "Dispatched", "Assigned"]) {
 		for (const fresh of [true, false]) {
 			const fix = { lat: 41.5, lng: -90.5, atMs: NOW - (fresh ? 5 : 31) * MIN, city: "Davenport", state: "IA" };
 			const load = (legs) => ({ row: row("123456789", status, NAMES.a), unit: "104", legs, fix, appointment: "12/04/2026 14:00", receiver: {} });
@@ -769,10 +815,26 @@ async function zeroAndPreviewChecks() {
 		[SLOT_PM, "2026-12-05T07:30 America/Chicago", SLOT], "§13 the preview's slot: the next one, or the one under way within its 45 minutes");
 	const busy = await world({ env: ENV_SHADOW, deps: { getJobTrackingCached: () => new Promise(() => {}) } }).serve();
 	const pending = busy.get(Job.PREVIEW_PATH, SA);
-	await new Promise((r) => setTimeout(r, 50));
-	const second = await busy.get(Job.PREVIEW_PATH, SA);
-	eq([second.status, second.json && second.json.code], [429, "PREVIEW_BUSY"], "§13 one preview build at a time");
 	void pending.catch(() => {});
+	await new Promise((r) => setTimeout(r, 50));
+	const second = await Promise.race([busy.get(Job.PREVIEW_PATH, SA), new Promise((r) => setTimeout(() => r({ status: "no answer in 2 s" }), 2000))]);
+	eq([second.status, second.json && second.json.code], [429, "PREVIEW_BUSY"], "§13 one preview build at a time (a second request while one builds: 429 at once)");
+	await closeAll();
+
+	// At most one build a minute for the server; in between, the page built last.
+	const cool = await world({ env: ENV_SHADOW }).serve();
+	const p1 = await cool.get(Job.PREVIEW_PATH, SA);
+	const calls1 = [cool.routeCalls.length, cool.sheetReads];
+	cool.clock = NOW + 59 * 1000;
+	const p2 = await cool.get(Job.PREVIEW_PATH, SA);
+	eq([p2.status, p2.text === p1.text, [cool.routeCalls.length, cool.sheetReads]], [200, true, calls1], "§13 a second preview within a minute: the same page, no sheet read and no route call");
+	cool.clock = NOW + 61 * 1000;
+	await cool.get(Job.PREVIEW_PATH, SA);
+	eq(cool.sheetReads, calls1[1] + 1, "§13 ...after a minute: built again");
+	const held = await world({ env: ENV_SHADOW, denyList: "" }).serve();
+	const hp = await held.get(Job.PREVIEW_PATH, SA);
+	ok(hp.status === 200 && /CHR deny list not loaded/.test(hp.text) && !/123456789/.test(hp.text), "§13 no deny list loaded: the held note", hp.status);
+	eq([held.routeCalls.length, held.sheetReads, held.mailer.transports.length], [0, 0, 0], "§13 ...with no sheet read and no route call");
 	await closeAll();
 }
 
@@ -842,6 +904,243 @@ async function replicaChecks() {
 	ok(!/chrobinson\.com\b[^\n]*@|@chrobinson\.com/.test(example.slice(example.indexOf("C.H. Robinson ETA digest"))), "§15 ...and names no CHR address");
 }
 
+// ------------------------------------------------------------------ §16
+async function positionAndCopyChecks() {
+	section("§16 the clock after the fixes; the deny list; the claim decides");
+	// A fix written while the build reads: stamped at the clock as it is read.
+	let ref = null;
+	const live = world({ env: ENV_SHADOW, deps: { readFix: () => { ref.clock += 1000; return { lat: 41.52, lng: -90.58, atMs: ref.clock, city: "Davenport", state: "IA" }; } } });
+	ref = live;
+	const dg = await live.job.build(NOW);
+	eq([cellsOf(dg, "123456789").location, cellsOf(dg, "123456789").eta, dg.flags.ahead], ["Davenport, IA", "Today, 11:47 AM CST", 0],
+		"§16 a fix written during the build (after the first clock read): fresh, never ahead of the clock (nowMs is read after the fixes)");
+	const noDeny = world({ env: ENV_LIVE, denyList: "" });
+	await noDeny.tick();
+	eq([noDeny.mailer.transports.length, noDeny.routeCalls.length, noDeny.sheetReads, noDeny.run().state, noDeny.run().error_code, noDeny.notices.length], [0, 0, 0, "held", "NO_DENY_LIST", 1],
+		"§16 no deny list: held (NO_DENY_LIST) before anything is built; no route call, no mail, one notice");
+	const exactOnly = world({ env: ENV_SHADOW, denyList: "", deps: { denyExact: [CONNECTION.carrierCode, CONNECTION.clientId] } });
+	await exactOnly.tick();
+	eq([exactOnly.mailer.transports.length, exactOnly.run().error_code], [0, "NO_DENY_LIST"], "§16 the connection's values with no deny list: still held");
+	const exact = world({ env: ENV_LIVE, seedOpts: { units: { ...UNITS, 2: CONNECTION.carrierCode } }, deps: { denyExact: [CONNECTION.carrierCode, CONNECTION.clientId] } });
+	await exact.tick();
+	const em = exact.mailer.sent[0] || {};
+	eq([exact.mailer.sent.length, em.to, exact.run().state, exact.run().error_code], [1, INTERNAL, "held", "DENY_LIST_HIT"], "§16 a unit holding the CHR carrier code: held, the internal note only, never CHR's copy");
+	const dump = [em.subject, em.html, em.text, ...exact.log.lines, ...exact.notices.map((n) => `${n.title} ${n.body}`), JSON.stringify(exact.runs()), JSON.stringify(exact.db.prepare("SELECT * FROM audit_trail").all())].join("\n").toLowerCase();
+	ok(!dump.includes(CONNECTION.carrierCode.toLowerCase()) && !dump.includes(CONNECTION.clientId.toLowerCase()), "§16 ...the value is in no mail, log line, notice, row or audit row");
+
+	// dueSlot() fed claimed entries it does not recognise reads the slot as due
+	// again: only the claim's INSERT decides, so it is sent once.
+	const realDue = S.dueSlot;
+	const once = world({ env: ENV_SHADOW });
+	try {
+		S.dueSlot = (o) => realDue({ ...o, claimed: [...o.claimed].map((key) => ({ key })) });
+		await once.tick();
+		const again = await once.tick(NOW + 30 * 1000);
+		const third = await once.tick(NOW + 2 * MIN);
+		eq([once.mailer.sent.length, again.slot, again.claimed, third.claimed], [1, SLOT, false, false], "§16 a slot read as due again: the claim INSERT conflicts, nothing more is sent");
+	} finally {
+		S.dueSlot = realDue;
+	}
+
+	section("§16 RouteMate's place text");
+	const shown = (place) => D.buildDigest({
+		nowMs: NOW, headers: HEADERS, denyList: DENY_NONE, personNames: Object.values(NAMES),
+		loads: [{ row: row("123456789", "In Transit", NAMES.a), unit: "104", fix: { lat: 41.5, lng: -90.5, atMs: NOW - MIN, ...Job.placeOf(place) }, legs: { delivery: { minutes: 60, miles: 50 } }, appointment: "", receiver: {} }],
+	}).rows[0].cells.location;
+	for (const [place, want] of [
+		["12mi SSW of Fakeville Springs, TX", "Fakeville Springs, TX"], ["0.5 km N of Faketown, OK", "Faketown, OK"], ["5MI nw OF Sampleton, TX", "Sampleton, TX"],
+		["1234mi ENE of Faketown, OK, USA", "Faketown, OK"], ["7.25mi W  of  Faketown, OK", "Faketown, OK"], ["Faketown, OK", "Faketown, OK"],
+		["742 Madeup Rd, Faketown, OK 73000", "Faketown, OK"],
+		["12mi SSW Fakeville, TX", D.UPDATE_TO_FOLLOW], ["12345mi N of Faketown, OK", D.UPDATE_TO_FOLLOW], ["12mi NX of Faketown, OK", D.UPDATE_TO_FOLLOW],
+		["12.345mi N of Faketown, OK", D.UPDATE_TO_FOLLOW], ["12 miles N of Faketown, OK", D.UPDATE_TO_FOLLOW], ["NW of Faketown, OK", D.UPDATE_TO_FOLLOW],
+		["12mi N of, OK", D.UPDATE_TO_FOLLOW], ["12mi N of Faketown", D.UPDATE_TO_FOLLOW], ["3mi E of Zebulon, IA", D.UPDATE_TO_FOLLOW],
+	]) {
+		eq(shown(place), want, `§16 ${JSON.stringify(place)}: ${want}`);
+	}
+	const t0 = Date.now();
+	Job.placeOf(`${"9".repeat(250)} mi N of ${"x".repeat(40)}, TX`);
+	ok(Date.now() - t0 < 50, "§16 a long malformed place is read at once (bounded patterns)");
+
+	section("§16 live: the internal copy when a row is flagged");
+	const sentTo = (w) => w.mailer.sent.map((m) => [m.to, m.cc || [], /Internal only/.test(m.text)]);
+	const toChr = (w) => w.mailer.sent.filter((m) => recipientsOf(m).some((a) => /chrobinson/i.test(a))).length;
+	const clean = world({ env: ENV_LIVE });
+	await clean.tick();
+	eq([sentTo(clean), clean.run().note_message_id], [[[CHR_TO, [], false]], ""], "§16 a clean live run: CHR's copy only, no internal copy");
+	for (const [label, opts] of [
+		["a stale fix", { seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } } }],
+		["no ELD position", { deps: { deviceResolver: () => ({ vehicleForTruckAt: (id) => (id === 1 ? "" : DEVICE_OF[id]) }) } }],
+		["a fix ahead of the clock", { seedOpts: { fixAge: { 1: -6, 2: 3, 3: 2 } } }],
+		["no route", { route: (from, to) => (legName(from, to) === "delivery" ? null : routeAnswer(from, to)) }],
+		["a dropped cell", { seedOpts: { units: { ...UNITS, 3: "Quixote9" } } }],
+		["a load on two rows", { sheet: [...SHEET(), row("323456789", "Dispatched", NAMES.c)] }],
+	]) {
+		const w = world({ env: ENV_LIVE, ...opts });
+		await w.tick();
+		const r = w.run();
+		eq([sentTo(w), toChr(w), r.state, Boolean(r.note_message_id) && r.note_message_id !== r.message_id], [[[CHR_TO, [], false], [INTERNAL, [], true]], 1, "sent", true],
+			`§16 live, ${label}: CHR's copy, then the internal copy to the internal inbox alone; one mail to CHR`);
+	}
+	const withheld = world({ env: ENV_LIVE, denyList: "323456789", sheet: SHEET() });
+	await withheld.tick();
+	eq([sentTo(withheld).map((x) => x[0]), toChr(withheld)], [[CHR_TO, INTERNAL], 1], "§16 live, a load left out for a protected Load ID: the internal copy too");
+	const lateOnly = world({ env: ENV_LIVE, sheet: [row("#123456789", "In Transit", NAMES.a, { "Drop-off Appointment": "12/04/2026 10:00" }), ...SHEET().slice(1)] });
+	await lateOnly.tick();
+	eq(sentTo(lateOnly), [[CHR_TO, [INTERNAL], false]], "§16 live, late only: CHR's copy with the Cc, no separate internal copy");
+	const lateStale = world({ env: ENV_LIVE, sheet: [row("#123456789", "In Transit", NAMES.a, { "Drop-off Appointment": "12/04/2026 10:00" }), ...SHEET().slice(1)], seedOpts: { fixAge: { 1: 5, 2: 45, 3: 2 } } });
+	await lateStale.tick();
+	eq([sentTo(lateStale), toChr(lateStale)], [[[CHR_TO, [INTERNAL], false], [INTERNAL, [], true]], 1], "§16 live, late and a stale fix: the Cc and the internal copy");
+	const shadowFlagged = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } } });
+	await shadowFlagged.tick();
+	eq(sentTo(shadowFlagged), [[INTERNAL, [], true]], "§16 shadow, a stale fix: still one mail, the internal copy");
+	const noteFails = world({ env: ENV_LIVE, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } }, mailer: fakeMailer({ sendError: (mail) => (mail.to === INTERNAL ? Object.assign(new Error(INTERNAL), { code: "EENVELOPE" }) : null) }) });
+	await noteFails.tick();
+	eq([noteFails.mailer.sent.map((m) => m.to), noteFails.run().state, noteFails.run().error_code, noteFails.notices.map((n) => n.title)],
+		[[CHR_TO], "sent", "NOTE_FAILED", ["C.H. Robinson ETA digest: internal copy not sent"]], "§16 live, the internal copy refused: CHR's send stands (sent), NOTE_FAILED, one notice");
+	await noteFails.tick(NOW + 2 * MIN);
+	eq(noteFails.mailer.transports.length, 2, "§16 ...and nothing is sent again for that slot");
+	const chrFails = world({ env: ENV_LIVE, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } }, mailer: fakeMailer({ sendError: (mail) => (mail.to === CHR_TO ? Object.assign(new Error(CHR_TO), { code: "ETIMEDOUT", timeoutType: "SOCKET_TIMEOUT" }) : null) }) });
+	await chrFails.tick();
+	eq([chrFails.mailer.transports.length, chrFails.run().state, chrFails.run().note_message_id], [1, "unanswered", ""], "§16 live, CHR's send unanswered: no internal copy after it (the notice says so)");
+	const audit = clean.db.prepare("SELECT details FROM audit_trail").all().map((a) => a.details).join("\n");
+	const auditN = world({ env: ENV_LIVE, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } } });
+	await auditN.tick();
+	ok(!/internal copy/.test(audit) && /the internal copy \(the flagged rows\) to the internal inbox/.test(auditN.db.prepare("SELECT details FROM audit_trail").all().map((a) => a.details).join("\n")), "§16 the audit rows say when the internal copy went");
+}
+
+// ------------------------------------------------------------------ §17
+async function guardChecks() {
+	section("§17 which fix is read");
+	const UTF = D.UPDATE_TO_FOLLOW;
+	const futureWorld = (clockMs) => {
+		const w = world({ env: ENV_SHADOW, now: clockMs, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+		// A device clock 3 hours fast: a fix taken 20 minutes ago at Ames, stamped NOW + 3 h.
+		addFix(w.db, DEVICE_OF[1], NOW + 3 * 60 * MIN, "Ames, IA", { lat: 42.03, lng: -93.62, fetchedMs: NOW - 20 * MIN });
+		// The real fix, 10 minutes old, at Davenport.
+		addFix(w.db, DEVICE_OF[1], NOW - 10 * MIN, "Davenport, IA", { fetchedMs: NOW - 10 * MIN + 30 * 1000 });
+		return w;
+	};
+	const fNow = futureWorld(NOW);
+	const cNow = cellsOf(await fNow.job.build(NOW), "123456789");
+	eq([cNow.location, cNow.eta], ["Davenport, IA", "Today, 11:47 AM CST"], "§17 a fix stamped 3 h ahead beside a real one 10 minutes old: the real one");
+	const fLater = futureWorld(NOW + 3 * 60 * MIN + 10 * MIN);
+	const dLater = await fLater.job.build(NOW);
+	const cLater = cellsOf(dLater, "123456789");
+	eq([cLater.location, cLater.eta, dLater.rows.find((r) => r.loadNumber === "123456789").stale], [UTF, UTF, true],
+		"§17 ...once the clock passes its stamp with the truck quiet: never current (stamped ahead of its own receipt, so never read); the real one reads stale");
+	const early = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+	addFix(early.db, DEVICE_OF[1], NOW - 10 * MIN, "Davenport, IA");
+	// Received a minute ago, stamped 3 minutes from now: within its receipt allowance, after the clock.
+	addFix(early.db, DEVICE_OF[1], NOW + 3 * MIN, "Faketown, IA", { fetchedMs: NOW - MIN });
+	eq(cellsOf(await early.job.build(NOW), "123456789").location, "Davenport, IA", "§17 a fix stamped after the build's clock (though close to its receipt): not read; the newest before it is");
+	const order = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+	addFix(order.db, DEVICE_OF[1], NOW - 40 * MIN, "Faketown, IA");
+	addFix(order.db, DEVICE_OF[1], NOW - 5 * MIN, "Davenport, IA");
+	eq(cellsOf(await order.job.build(NOW), "123456789").location, "Davenport, IA", "§17 clean fixes 5 and 40 minutes old: the 5-minute fix");
+	const skew = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+	addFix(skew.db, DEVICE_OF[1], NOW - 2 * MIN, "Davenport, IA", { fetchedMs: NOW - 6 * MIN });
+	eq(cellsOf(await skew.job.build(NOW), "123456789").location, "Davenport, IA", "§17 a fix stamped 4 minutes after its receipt (a device clock a little fast): read");
+	const skew6 = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+	addFix(skew6.db, DEVICE_OF[1], NOW - 40 * MIN, "Faketown, IA");
+	addFix(skew6.db, DEVICE_OF[1], NOW - 2 * MIN, "Davenport, IA", { fetchedMs: NOW - 8 * MIN });
+	eq(cellsOf(await skew6.job.build(NOW), "123456789").location, UTF, "§17 ...6 minutes after it: never read (the 40-minute fix before it reads stale)");
+	eq([Job.legsNeeded("in transit", { atMs: NOW - 30 * MIN }, NOW), Job.legsNeeded("in transit", { atMs: NOW - 30 * MIN - 1 }, NOW), Job.legsNeeded("in transit", { atMs: NOW }, NOW)],
+		[["delivery"], [], ["delivery"]], "§17 a fix exactly 30 minutes old asks for the truck leg; a millisecond older does not; one at the clock does");
+
+	section("§17 sheet text used as a key");
+	const keys = world({ env: ENV_SHADOW, sheet: [...SHEET(), ...["Constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"].map((s, i) => row(`92345678${i}`, s, NAMES.a))] });
+	const kr = await keys.tick();
+	eq([kr.state, keys.run().row_count, keys.routeCalls.length], ["sent", 3, 4], "§17 Job Status \"Constructor\", \"__proto__\", \"toString\", \"hasOwnProperty\", \"valueOf\": not listed, no throw, the rest sent");
+	let protoLegs;
+	try { protoLegs = ["constructor", "__proto__", "toString"].map((s) => Job.legsNeeded(s, { atMs: NOW }, NOW)); } catch (e) { protoLegs = `threw ${e.name}`; }
+	eq(protoLegs, [[], [], []], "§17 legsNeeded() for such a status: no leg");
+
+	section("§17 live: a CHR load left out for its Load ID");
+	const nine = world({ env: ENV_LIVE, sheet: [...SHEET(), { ...row("12345678", "In Transit", NAMES.a), _rowIndex: 9 }] });
+	await nine.tick();
+	const nineNote = nine.mailer.sent[1] || {};
+	const nineText = String(nineNote.text || "");
+	eq([nine.mailer.sent.map((m) => m.to), /the Load ID is not 9 digits \(Job Tracking row 9\)/.test(nineText)], [[CHR_TO, INTERNAL], true], "§17 live: the internal copy goes too, naming the Job Tracking row");
+	ok(nineText && !/\b12345678\b/.test(`${nineText}${nineNote.html}`) && !NAME_PARTS_RE.test(nineText.split("Internal only")[1] || ""), "§17 ...never the Load ID, and no driver data in the internal section", nineText.split("Internal only")[1]);
+
+	section("§17 failures say what failed");
+	const tf = world({ env: ENV_SHADOW, mailbox: null, deps: { mailbox: () => { throw new TypeError(`made-up failure naming ${INTERNAL} and ${NAMES.a}`); } } });
+	const tr = await tf.tick();
+	eq([tr.error, tf.run().state, tf.run().error_code, tf.mailer.transports.length], [true, "failed", "TICK_FAILED", 0], "§17 a failure after the claim (outside the slot's own checks): this process closes its claim as TICK_FAILED");
+	ok(tf.notices.length === 1 && /the digest job failed before the send \(TypeError\)/.test(tf.notices[0].body) && !/server stopped/.test(tf.notices[0].body), "§17 ...its notice says the job failed (the error's class), not that the server stopped", tf.notices);
+	ok(tf.log.lines.some((l) => l === "[eta-digest] tick failed (TypeError)") && !/@|canary|testdriver/i.test(tf.log.lines.join("\n")), "§17 ...one log line with the class only, never the message", tf.log.lines);
+	const bf = world({ env: ENV_SHADOW, deps: { getJobTrackingCached: async () => { throw Object.assign(new RangeError(`made-up ${INTERNAL}`), { code: "E_MADE_UP" }); } } });
+	await bf.tick();
+	ok(bf.log.lines.includes(`[eta-digest] ${SLOT}: failed (BUILD_FAILED: RangeError/E_MADE_UP)`) && !bf.log.lines.join("\n").includes("@"), "§17 a build failure: logged with its class and code, never its message", bf.log.lines);
+	ok(/could not be built \(RangeError\/E_MADE_UP\)/.test((bf.notices[0] || {}).body || ""), "§17 ...and its notice names the class");
+
+	section("§17 live: CHR's send is recorded before the internal copy");
+	const slow = world({ env: ENV_LIVE, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } }, mailer: fakeMailer({ hang: (mail) => mail.to === INTERNAL }) });
+	slow.tick();
+	await settle(80);
+	const audits = slow.db.prepare("SELECT action, details FROM audit_trail").all();
+	eq([slow.run().state, Boolean(slow.run().note_message_id), audits.map((a) => a.action), /the internal copy follows/.test((audits[0] || {}).details || "")], ["sent", true, ["chr_eta_digest_sent"], true],
+		"§17 the internal copy still in flight: the slot is already sent and CHR's send has its audit row");
+	const done = world({ env: ENV_LIVE, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } } });
+	await done.tick();
+	eq(done.db.prepare("SELECT action FROM audit_trail ORDER BY id").all().map((a) => a.action), ["chr_eta_digest_sent", "chr_eta_digest_note_sent"], "§17 ...and the internal copy gets its own row once it goes");
+
+	section("§17 the recipient backstop");
+	const badInt = world({ env: ENV_SHADOW, settings: Object.freeze({ ...Job.readSettings(ENV_SHADOW), internalTo: "dispatch@chrobinson.com" }) });
+	await badInt.tick();
+	eq([badInt.mailer.transports.length, badInt.run().state, badInt.run().error_code], [0, "held", "RECIPIENT_CHECK"], "§17 an internal address on chrobinson.com reaching the send: held by the last check, nothing sent");
+	const badChr = world({ env: ENV_LIVE, settings: Object.freeze({ ...Job.readSettings(ENV_LIVE), to: "made-up.agent@example-broker.test" }) });
+	await badChr.tick();
+	eq([badChr.mailer.transports.length, badChr.run().state, badChr.run().error_code], [0, "held", "RECIPIENT_CHECK"], "§17 a CHR address off chrobinson.com reaching the send: held, nothing sent");
+
+	section("§17 the claim, raced");
+	const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "eta-digest-job-race-"));
+	try {
+		const file = path.join(dir, "race.db");
+		const dbA = makeDb(file);
+		let release;
+		const gate = new Promise((r) => { release = r; });
+		const a = world({ env: ENV_SHADOW, db: dbA, mailer: fakeMailer({ gate }) });
+		seed(dbA);
+		const aRun = a.tick();
+		await settle(60);
+		eq([a.mailer.started, a.run() && a.run().state], [1, "claimed"], "§17 (check) job A holds its send open, its claim still open");
+		const b = world({ env: ENV_SHADOW, db: makeDb(file) });
+		// Job B read the slot as due before A's claim landed: dueSlot() answers as it then would have.
+		const realDue = S.dueSlot;
+		let br;
+		try {
+			S.dueSlot = (o) => realDue({ ...o, claimed: [] });
+			br = await b.tick(NOW + 10 * 1000);
+		} finally {
+			S.dueSlot = realDue;
+		}
+		eq([br.slot, br.claimed, b.mailer.transports.length, b.sheetReads], [SLOT, false, 0, 0], "§17 job B, on its own connection to the same file, takes the same slot as due meanwhile: its INSERT conflicts, nothing built or sent");
+		release();
+		await aRun;
+		eq([a.mailer.sent.length, a.run().state], [1, "sent"], "§17 ...job A's one mail goes");
+		b.db.close();
+		dbA.close();
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+	// A claim another process closed (an hour on, as interrupted) is never finished again.
+	let let2;
+	const gate2 = new Promise((r) => { let2 = r; });
+	const slowA = world({ env: ENV_SHADOW, mailer: fakeMailer({ gate: gate2 }) });
+	const slowRun = slowA.tick();
+	await settle(60);
+	const other = world({ env: ENV_SHADOW, db: slowA.db, mailer: fakeMailer() });
+	await other.tick(NOW + 62 * MIN);
+	let2();
+	const sr = await slowRun;
+	eq([other.run().state, other.run().error_code, sr.state], ["unanswered", "INTERRUPTED", "lost_claim"], "§17 a send answered after another process recorded it interrupted: the row stays as recorded");
+
+	section("§17 the tick's timings");
+	eq([Job.TICK_MS, Job.BOOT_DELAY_MS], [60 * 1000, 3 * 60 * 1000], "§17 a tick a minute, the first 3 minutes after boot");
+	ok(Job.BOOT_DELAY_MS + Job.TICK_MS < S.CATCH_UP_MS / 5, "§17 ...both well inside the 45-minute catch-up");
+}
+
 async function main() {
 	await settingsChecks();
 	await offChecks();
@@ -855,6 +1154,8 @@ async function main() {
 	await zeroAndPreviewChecks();
 	await senderChecks();
 	await replicaChecks();
+	await positionAndCopyChecks();
+	await guardChecks();
 }
 
 main().then(async () => {
