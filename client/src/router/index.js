@@ -35,6 +35,13 @@ const routes = [
     meta: { public: true, noSidebar: true, alwaysPublic: true },
   },
   {
+    // C.H. Robinson's fleet page: the secret token rides after the #, never in the path.
+    path: '/track-fleet',
+    name: 'track-fleet',
+    component: () => import('../views/FleetTrackView.vue'),
+    meta: { public: true, noSidebar: true, alwaysPublic: true },
+  },
+  {
     path: '/dashboard',
     name: 'dashboard',
     component: () => import('../views/DashboardView.vue'),
@@ -241,6 +248,13 @@ const routes = [
     path: '/admin/integrations/chr',
     name: 'chr-integration',
     component: () => import('../views/ChrIntegrationView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
+    // Create, regenerate and revoke a customer's tracking link; Super Admin only, as on the server.
+    path: '/admin/customer-tracking-links',
+    name: 'admin-customer-tracking-links',
+    component: () => import('../views/CustomerTrackLinksView.vue'),
     meta: { roles: ['Super Admin'] },
   },
   {

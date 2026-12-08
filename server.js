@@ -76619,6 +76619,26 @@ etaDigest.mount(app, {
 if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.start({ setTimeout, setInterval });
 // </eta-digest-wiring>
 
+// <customer-track-links-wiring>
+// THE CUSTOMER TRACKING LINK (lib/customer-track-links.js): C.H. Robinson's secret link to
+// /track-fleet, the ETA digest's rows built by etaDigest above, so the email and the page agree.
+// A link answers only once a Super Admin creates it; CUSTOMER_TRACK_LINK_ENABLED is the emergency
+// off-switch. Above app.get("*"); scripts/test-customer-track-link.js lifts this block.
+const customerTrackLinks = require("./lib/customer-track-links").create({
+	db,
+	enabled: !/^(false|0|no|off)$/i.test(String(process.env.CUSTOMER_TRACK_LINK_ENABLED ?? "").trim()),
+	digest: etaDigest,
+	logAudit,
+	log: console,
+});
+customerTrackLinks.mount(app, {
+	requireRole,
+	refuseCrossOrigin,
+	// Per address, before the token is read; a request may build the page.
+	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, message: { error: "rate_limited" }, standardHeaders: true }),
+});
+// </customer-track-links-wiring>
+
 // ============================================================
 // KPI BOT — nightly KPI snapshots, the admin KPI API and the weekly digest
 // ============================================================

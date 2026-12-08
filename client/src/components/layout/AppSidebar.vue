@@ -149,6 +149,7 @@ const navConfig = {
     { to: '/data', icon: '&#9776;', label: 'Data Manager' },
     { divider: true, label: 'Integrations' },
     { to: '/admin/integrations/chr', icon: '&#128279;', label: 'C.H. Robinson' },
+    { to: '/admin/customer-tracking-links', icon: '&#128205;', label: 'Customer Tracking Links' },
   ],
   Dispatcher: [
     { to: '/dashboard', icon: '&#9635;', label: 'Dashboard' },
