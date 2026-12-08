@@ -5,14 +5,14 @@
         <h2>Customer tracking links</h2>
         <p class="ctl-desc">
           A secret link that shows a customer every one of its loads that is Assigned or In Transit: each truck's town, miles left
-          and ETA, on a map, refreshed every minute. No driver's name or phone is ever on it. Anyone holding the link can open it,
-          so send it only to the customer.
+          and ETA, on a map, refreshed every minute, with a detail panel per truck. No phone number is ever on it. Anyone holding
+          the link can open it, so send it only to the customer.
         </p>
       </div>
     </div>
 
     <SkeletonLoader v-if="loading && !loaded && !off" :rows="3" :cols="4" />
-    <div v-else-if="off" class="ctl-note" role="status">
+    <div v-else-if="off && !loaded" class="ctl-note" role="status">
       Customer tracking links are switched off on the server (CUSTOMER_TRACK_LINK_ENABLED). Every link answers as not found
       until the switch is back on; the links themselves are kept.
     </div>
@@ -25,9 +25,38 @@
         <span>{{ error }}</span>
         <button type="button" class="btn btn-secondary btn-sm" @click="load">Retry</button>
       </p>
+      <div v-if="off" class="ctl-note" role="status">
+        Customer tracking links are switched off on the server (CUSTOMER_TRACK_LINK_ENABLED). Every link answers as not found
+        until the switch is back on. You can still revoke a link; a new one can be made once the switch is back on.
+      </div>
       <p v-if="!denyListLoaded" class="ctl-warn" role="alert">
         The carrier deny list isn't loaded on the server, so the page shows "Tracking is temporarily unavailable" until it is.
       </p>
+      <p v-if="heldSince" class="ctl-warn" role="alert">
+        Since {{ fmtAppInstant(heldSince) }} the page shows "Tracking is temporarily unavailable": the ETA digest is held, or the
+        server's last check matched something that must not be shown. It clears by itself once the next build passes.
+      </p>
+
+      <section class="ctl-card" aria-labelledby="ctl-switch-title">
+        <h3 id="ctl-switch-title" class="ctl-card-title">What {{ customerName }} sees</h3>
+        <label class="ctl-switch">
+          <input
+            type="checkbox"
+            role="switch"
+            :checked="settings.showDriverAndHours"
+            :disabled="busy"
+            @change="onSwitch($event)"
+          />
+          <span>Show driver names and hours of service</span>
+        </label>
+        <p class="ctl-switch-help">
+          On, the page names each load's driver in place of the truck's unit number and shows the driver's hours of service
+          from the ELD ("Hours not available" when the ELD has none); off, it shows neither.
+        </p>
+        <p v-if="settings.updatedAt" class="ctl-switch-meta">
+          Last changed {{ fmtAppInstant(settings.updatedAt) }}{{ settings.updatedBy ? ` by ${settings.updatedBy}` : '' }}.
+        </p>
+      </section>
 
       <section class="ctl-card" :aria-label="`${customerName} link`">
         <h3 class="ctl-card-title">{{ customerName }}</h3>
@@ -38,13 +67,13 @@
             <div class="ctl-field"><dt>Last opened</dt><dd>{{ active.lastUsedAt ? fmtAppInstant(active.lastUsedAt) : 'Not yet' }}</dd></div>
           </dl>
           <div class="ctl-actions">
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="ask('regenerate')">Regenerate</button>
+            <button v-if="!off" type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="ask('regenerate')">Regenerate</button>
             <button type="button" class="btn btn-secondary btn-sm ctl-revoke" :disabled="busy" @click="ask('revoke')">Revoke</button>
           </div>
         </template>
         <template v-else>
           <p class="ctl-none">No link. {{ customerName }} sees nothing until you create one.</p>
-          <div class="ctl-actions">
+          <div v-if="!off" class="ctl-actions">
             <button type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="ask('create')">Create link</button>
           </div>
         </template>
@@ -99,7 +128,7 @@
       :title="confirmView.title"
       :message="confirmView.message"
       :confirm-text="confirmView.confirmText"
-      :danger="pending === 'revoke'"
+      :danger="pending === 'revoke' || pending === 'showOn'"
       :confirm-disabled="busy"
       @confirm="doAction"
       @cancel="pending = ''"
@@ -112,6 +141,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useApi } from '../composables/useApi'
 import { useViewport } from '../composables/useViewport'
 import { useToast } from '../composables/useToast'
+import { useSocketRefresh } from '../composables/useSocketRefresh'
 import { useAuthStore } from '../stores/auth'
 import { fmtAppInstant } from '../utils/datetime'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
@@ -119,8 +149,10 @@ import SkeletonLoader from '../components/shared/SkeletonLoader.vue'
 import EmptyState from '../components/shared/EmptyState.vue'
 import ConfirmModal from '../components/shared/ConfirmModal.vue'
 
-// GET/POST /api/admin/customer-track-links, Super Admin only (router meta and requireRole on the routes).
+// GET/POST /api/admin/customer-track-links and PUT .../settings, Super Admin only (router meta and
+// requireRole on the routes).
 const BASE = '/api/admin/customer-track-links'
+const SETTINGS = `${BASE}/settings`
 const api = useApi()
 const auth = useAuthStore()
 const { show: toast } = useToast()
@@ -135,6 +167,8 @@ const customer = ref({ key: 'chr', name: 'C.H. Robinson' })
 const denyListLoaded = ref(true)
 const links = ref([])
 const active = ref(null)
+const settings = ref({ showDriverAndHours: false, updatedAt: null, updatedBy: null })
+const heldSince = ref(null)
 const busy = ref(false)
 const pending = ref('')
 // The link with its token, held in memory for this one showing; never stored or logged.
@@ -157,6 +191,11 @@ const CONFIRM = {
     message: 'The link stops working at once, and the customer sees nothing until you create a new one.',
     confirmText: 'Revoke',
   },
+  showOn: {
+    title: 'Show driver names and hours of service?',
+    message: 'Within a minute, the customer\'s page names each load\'s driver and shows the driver\'s hours of service from the ELD. You can turn it off at any time.',
+    confirmText: 'Turn on',
+  },
 }
 const confirmView = computed(() => CONFIRM[pending.value] || { title: '', message: '', confirmText: 'Confirm' })
 
@@ -175,7 +214,9 @@ async function load() {
     denyListLoaded.value = res.denyListLoaded === true
     links.value = Array.isArray(res.links) ? res.links : []
     active.value = res.active || null
-    off.value = false
+    settings.value = readSettings(res.settings)
+    heldSince.value = typeof res.heldSince === 'string' ? res.heldSince : null
+    off.value = res.enabled === false
     loaded.value = true
     error.value = ''
   } catch (err) {
@@ -186,14 +227,50 @@ async function load() {
   }
 }
 
+function readSettings(s) {
+  return {
+    showDriverAndHours: Boolean(s && s.showDriverAndHours === true),
+    updatedAt: s && typeof s.updatedAt === 'string' ? s.updatedAt : null,
+    updatedBy: s && typeof s.updatedBy === 'string' ? s.updatedBy : null,
+  }
+}
+
 function ask(action) {
   if (busy.value) return
   pending.value = action
 }
 
+// Turning the switch on asks first; turning it off shows the customer less, so it doesn't.
+function onSwitch(ev) {
+  const want = ev.target.checked
+  ev.target.checked = settings.value.showDriverAndHours
+  if (want) ask('showOn')
+  else saveSwitch(false)
+}
+
+async function saveSwitch(on) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const res = await api.put(SETTINGS, { showDriverAndHours: on })
+    settings.value = readSettings(res.settings)
+    toast(on ? 'Driver names and hours of service are now shown.' : 'Driver names and hours of service are now hidden.', 'success')
+  } catch (err) {
+    toast(errorText(err, 'The setting could not be saved.'), 'error')
+  } finally {
+    busy.value = false
+    load()
+  }
+}
+
 async function doAction() {
   const action = pending.value
   if (!action || busy.value) return
+  if (action === 'showOn') {
+    pending.value = ''
+    saveSwitch(true)
+    return
+  }
   busy.value = true
   try {
     if (action === 'revoke') {
@@ -225,6 +302,8 @@ async function copyFresh() {
   }
 }
 
+// Another Super Admin's change (a link or the switch) shows here without a reload.
+useSocketRefresh('customer-track-links:changed', load)
 onBeforeUnmount(() => { freshUrl.value = '' })
 load()
 </script>
@@ -272,6 +351,10 @@ load()
   color: inherit;
 }
 .ctl-sub { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.ctl-switch { display: inline-flex; align-items: center; gap: 0.55rem; font-size: 0.88rem; font-weight: 600; cursor: pointer; min-height: 2.25rem; }
+.ctl-switch input { width: 1.1rem; height: 1.1rem; cursor: pointer; }
+.ctl-switch-help { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--text-dim); max-width: 48rem; }
+.ctl-switch-meta { margin: 0.35rem 0 0; font-size: 0.76rem; color: var(--text-dim); }
 .ctl-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .ctl-item {
   border: 1px solid var(--border);
