@@ -7,6 +7,9 @@ GET /api/admin/audit-trail · requireRole("Super Admin")=anon@12b84c4b0134 · in
 POST /api/admin/backfill-road-distances · requireRole("Super Admin")=anon@12b84c4b0134 · inline@b785924d31dc
 GET /api/admin/cancelled-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@c06dbbf63ddc
 GET /api/admin/chr-eta-digest/preview · anon@12b84c4b0134 · limiter · etaDigestPreview@60e5c616e3c0 · (lib mount)
+GET /api/admin/customer-track-links · anon@12b84c4b0134 · customerTrackLinkFlagGate@e0d797d3dcc1 · customerTrackLinksList@7480ed24442a · (lib mount)
+POST /api/admin/customer-track-links · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkFlagGate@e0d797d3dcc1 · customerTrackLinkCreate@85d5702afccf · (lib mount)
+POST /api/admin/customer-track-links/:id/revoke · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkFlagGate@e0d797d3dcc1 · customerTrackLinkRevoke@abd57f7575d4 · (lib mount)
 GET /api/admin/deleted-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@813744b05504
 GET /api/admin/driver-day-overrides · requireRole("Super Admin")=anon@12b84c4b0134 · inline@d9dcec3b11da
 GET /api/admin/driver-performance · driverPerformanceFlagGate@f2c3d9ee6fd3 · anon@12b84c4b0134 · limiter · anon@55ea26ec64dc · (lib mount)
@@ -307,6 +310,7 @@ POST /api/periods/:period/finalize · requireRole("Super Admin")=anon@12b84c4b01
 POST /api/periods/:period/reopen · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@d263c86e2a5b
 GET /api/poi/fuel-stops · requireRole("Super Admin", "Dispatcher", "Driver")=anon@12b84c4b0134 · poiLimiter=limiter · inline@11a96f7acab9
 POST /api/public/apply · publicFormLimiter=limiter · inline@0e5c9abc3339
+GET /api/public/fleet-track · limiter · customerFleetTrack@6e0f77d37f1b · (lib mount)
 POST /api/public/investor-apply · publicFormLimiter=limiter · inline@20d2d9d04ebb
 GET /api/public/investor-invite · investorInviteLookupLimiter=limiter · inline@17d7299f0d24
 POST /api/public/investor-preview-pdf/:docKey · pdfPreviewLimiter=limiter · inline@8fe0db92dc7a
@@ -348,6 +352,7 @@ PUT /api/users/:id/rating · requireRole("Super Admin")=anon@12b84c4b0134 · inl
 GET /api/users/investors · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8497524ca5a
 GET /api/weather · requireAuth@2f5c61384511 · inline@2f844200e499
 POST /api/webhook/new-load · inline@c8aa6d356f3e
+GET /track-fleet · fleetTrackPageHeaders@b3a1c7fb4f8d · (lib mount)
 USE /uploads · requireAuth@2f5c61384511 · express.static(path.join(DATA_DIR, "uploads"), { setHeaders: (res, filePath) => { res.setHeader("X-Content-Type-Options", "nosniff"); if (!INLINE_SAFE_UPLOAD_EXTS.has(path.extname(filePath).toLowerCase())) { res.setHeader("Content-Disposition", "attachment"); } }, })=serveStatic | after: USE /uploads, USE /uploads/rate-cons
 USE /uploads · requireAuth@2f5c61384511 · inline@2f3241547ecf | after: USE /uploads, USE /uploads, USE /uploads/rate-cons
 USE /uploads · requireAuth@2f5c61384511 · uploadMissLimiter@8f0251d68f52 · uploadsPathGuard@f27a7636ef08 | after: USE /uploads/rate-cons
