@@ -17,18 +17,33 @@
  *      once, the new one served; Super Admin writes, same-origin only
  *   §3 which loads: C.H. Robinson's Assigned group and In Transit only; never
  *      Delivered, Available, At Receiver, cancelled, deleted, another broker's
- *      or a blank Email's
+ *      or a blank Email's; a stop as its town only
  *   §4 what is served: the agreed keys only; no driver, phone, rate, note or
  *      broker contact; no token or hash in an audit row; noindex and no-store
  *   §5 the rows by status, as the digest builds them; stale at 31 minutes; late
- *   §6 the rate limit: the 61st request in 15 minutes from one address is 429,
- *      before any token is read
- *   §7 the switch, an emergency off-switch on unless set off: on with no link,
- *      every request gets the one 404; off, the public answer is that 404 and
- *      the admin routes 404 FEATURE_OFF behind the role gate; server.js's block
+ *   §6 the rate limit: refusals count, the page's own successful polls don't;
+ *      the 61st refusal in 15 minutes from one address is 429, before any token
+ *      is read
+ *   §7 the env kill switch, on unless set off: on with no link, every request
+ *      gets the one 404; off, the public answer is that 404, a Super Admin can
+ *      still list and revoke but not create; server.js's block
  *   §8 the deny list: none 503; the digest held 503; a Load ID holding it never
  *      listed; a hit anywhere in the answer 503
  *   §9 Google Routes: each leg reused for 10 minutes; at the day's cap, no call
+ *  §10 a database fault answers 500
+ *  §11 the in-app switch "Show driver names and hours of service": off, no
+ *      driver or hours field anywhere; on, the driver and hours columns; the
+ *      route is Super Admin and same-origin only, audited, and tells open screens
+ *  §12 hours of service (lib/fleet-track-hos.js): matched by name, vehicle link
+ *      and unit; the break and reset flags at and below zero; "Hours not
+ *      available" for no clock, the source off, failing, slow or too old
+ *  §13 the click panel (lib/fleet-track-detail.js): moving or stopped, towns,
+ *      appointments, on time; the route lines from the same Routes answers
+ *  §14 the v1 review's runner gaps (a link revoked during a build, the
+ *      connection's own values, a bad token before the deny list) and the
+ *      3-hour fix-age window
+ *  §15 the R24 email is the same with or without the page's build
+ *  §16 a link made before this change still opens the page
  *
  * Made-up data only (loads 100000001..., trucks 104...). Temp SQLite in memory;
  * no network beyond the loopback listener (fetch and https are refused and
@@ -53,9 +68,16 @@ const Job = require(path.join(ROOT, "lib", "eta-digest-job.js"));
 const D = require(path.join(ROOT, "lib", "eta-digest.js"));
 const replicaRules = require(path.join(ROOT, "lib", "replica-rules.js"));
 const serverRequire = createRequire(path.join(ROOT, "server.js"));
+const { pathToFileURL } = require("url");
 const LIB_FILE = path.join(ROOT, "lib", "customer-track-links.js");
 const CTL = fs.existsSync(LIB_FILE) ? require(LIB_FILE) : null;
 const LIB_SRC = CTL ? fs.readFileSync(LIB_FILE, "utf8") : "";
+const optional = (name) => (fs.existsSync(path.join(ROOT, "lib", `${name}.js`)) ? require(path.join(ROOT, "lib", `${name}.js`)) : null);
+const HOSLIB = optional("fleet-track-hos");
+const DETAIL = optional("fleet-track-detail");
+const POLY = optional("polyline");
+const eldPosition = require(path.join(ROOT, "lib", "eld-position.js"));
+const CLIENT_POLYLINE = path.join(ROOT, "client", "src", "lib", "polyline.js");
 
 // ------------------------------------------------------------------ checks
 let pass = 0;
@@ -92,8 +114,13 @@ const PAGE = "/track-fleet";
 const NOT_FOUND_TEXT = JSON.stringify({ error: "not_found" });
 const UNAVAILABLE_TEXT = JSON.stringify({ error: "unavailable" });
 const UTF = D.UPDATE_TO_FOLLOW;
-const ROW_KEYS = ["cells", "statusClass", "late", "stale", "fixAgeMinutes", "position", "trackUrl"];
+const SETTINGS_PATH = `${ADMIN}/settings`;
+const ROW_KEYS = ["cells", "statusClass", "late", "stale", "fixAgeMinutes", "position", "movement", "onTime", "notes", "origin", "destination",
+	"pickupAppointment", "deliveryAppointment", "route", "trackUrl"];
+const ON_ROW_KEYS = [...ROW_KEYS, "driver", "hos"];
 const CELL_KEYS = D.COLUMNS.map(([k]) => k);
+const ON_COLUMNS = [["load", "Load #"], ["driver", "Driver"], ["location", "Current location"], ["status", "Status"], ["miles", "Miles remaining"], ["eta", "ETA"], ["hos", "Hours of service"]];
+const NOT_AVAILABLE = { available: false, text: "Hours not available" };
 
 const CHR_EMAIL = "made-up.agent@chrobinson.com";
 const OTHER_EMAIL = "made-up.agent@example-broker.test";
@@ -111,6 +138,8 @@ const NAME_PARTS_RE = /canary|testdriver|madeup|otherdriver|zebulon|quixote|quin
 // A made-up deny list that matches nothing here; and one that a unit or a Load ID carries.
 const DENY_NONE = "99911122233";
 const DENY_HIT = "70001112";
+// A made-up value standing for the CHR connection's own code (server.js passes denyExact).
+const EXACT = "carriercodex";
 
 // The trucks: driver, unit, fix age in minutes before NOW, RouteMate's place, the fix.
 const FLEET = Object.freeze({
@@ -124,16 +153,23 @@ const FLEET = Object.freeze({
 	8: ["Bartholomew Hiddendriver", "811", 4, "Hiddenville, OK", 35.4, -97.5],
 });
 const NO_TRUCK = "Ulysses Notruckdriver";
+// Each fix's speed in m/s: truck 3 stands still, truck 5's ELD sends none.
+const SPEEDS = Object.freeze({ 3: 0, 5: null });
+// Truck 2's ELD vehicle, under a label that is not its unit number (the HOS vehicle link).
+const LINKED_DEVICE = "RM-LINK-2";
+const LINKED_LABEL = "LABEL-TWO";
 const deviceOf = (id) => `RM-MADEUP-${id}`;
 const truckOfName = (name) => {
 	const id = Object.keys(FLEET).find((k) => FLEET[k][0].toLowerCase() === String(name).trim().toLowerCase());
 	return id ? Number(id) : null;
 };
 
-const HEADERS = ["Load ID", "Status", "Driver", "Email", "Broker Contact Name", "Driver Phone", "Notes", "Pickup Address", "Drop-off Address", "Drop-off Appointment", "Payment"];
+const HEADERS = ["Load ID", "Status", "Driver", "Email", "Broker Contact Name", "Driver Phone", "Notes", "Pickup Address", "Pickup Appointment", "Drop-off Address",
+	"Drop-off Appointment", "Payment"];
 const sheetRow = ([loadId, status, truck, over = {}]) => ({
 	"Load ID": loadId, Status: status, Driver: truck ? FLEET[truck][0] : "", Email: CHR_EMAIL, "Broker Contact Name": CONTACT, "Driver Phone": PHONE, Notes: NOTE,
-	"Pickup Address": "100 Test Rd, Pickupton, IA 50010", "Drop-off Address": "200 Sample Ave, Dropville, IL 60431", "Drop-off Appointment": "12/04/2026 14:00", Payment: MONEY, ...over,
+	"Pickup Address": "100 Test Rd, Pickupton, IA 50010", "Pickup Appointment": "12/04/2026 08:00-10:00", "Drop-off Address": "200 Sample Ave, Dropville, IL 60431",
+	"Drop-off Appointment": "12/04/2026 14:00", Payment: MONEY, ...over,
 });
 // Listed: C.H. Robinson's Assigned group (Dispatched, Assigned, Heading to Shipper, At Shipper, Loading) and In Transit.
 const LISTED = [
@@ -165,6 +201,8 @@ const POINTS = {};
 	POINTS[loadId] = { origin: { lat: 42 + i / 100, lng: -93.62 }, dest: { lat: 41.5 + i / 100, lng: -88.08 } };
 });
 const LEG = Object.freeze({ delivery: { durationMin: 255, distanceMiles: 287.4 }, pickup: { durationMin: 95, distanceMiles: 80 }, loaded: { durationMin: 445, distanceMiles: 412 } });
+// The recommended route's points, as getRoute() answers them: the two ends and a bend.
+const routePoints = (from, to) => [from, { latitude: (from.latitude + to.latitude) / 2, longitude: (from.longitude + to.longitude) / 2 + 0.05 }, to];
 const near = (p, q) => Boolean(p) && Math.abs(p.latitude - q.lat) < 1e-6 && Math.abs(p.longitude - q.lng) < 1e-6;
 function legCall(from, to) {
 	for (const [load, pts] of Object.entries(POINTS)) {
@@ -186,7 +224,8 @@ const createSql = (name) => {
 	return SRC.slice(a, SRC.indexOf("`", a));
 };
 const altersOf = (name) => [...SRC.matchAll(new RegExp(`db\\.exec\\((["\`])(ALTER TABLE ${name} ADD COLUMN [^"\`]+)\\1\\)`, "g"))].map((m) => m[2]);
-const TABLES = ["app_settings", "server_state", "audit_trail", "dispatch_notifications", "deleted_loads", "load_coordinates", "routemate_telemetry", "trucks", "eld_device_assignments", "drivers_directory"];
+const TABLES = ["app_settings", "server_state", "audit_trail", "dispatch_notifications", "deleted_loads", "load_coordinates", "routemate_telemetry", "trucks", "eld_device_assignments",
+	"drivers_directory", "truck_assignments", "routemate_vehicles"];
 const PROVIDED = ["db", "console", "process", "require"];
 const LIFT = closure(SRC, {
 	roots: ["requireRole", "refuseCrossOrigin", "logAudit", "eldDeviceLinkedSinceMs", "resolveGeofencePoints", "liveJobTrackingView"],
@@ -224,17 +263,22 @@ function deepFreeze(o) {
 const sqliteStamp = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 
 // The trucks, their devices' links, each load's points, the directory and one fix per device.
-function seed(db, { units = {}, fixes = {} } = {}) {
-	for (const [id, [name, unit, ageMin, place, lat, lng]] of Object.entries(FLEET)) {
+function seed(db, { units = {}, fixes = {}, ages = {} } = {}) {
+	for (const [id, [name, unit, fleetAge, place, lat, lng]] of Object.entries(FLEET)) {
+		const ageMin = ages[id] === undefined ? fleetAge : ages[id];
 		db.prepare("INSERT INTO trucks (id, unit_number) VALUES (?, ?)").run(Number(id), units[id] || unit);
+		// The open assignment dispatch's hours of service match by.
+		db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, '2026-11-01', '')").run(Number(id), name);
 		db.prepare("INSERT INTO eld_device_assignments (truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by) VALUES (?, ?, ?, '', 'made_up_admin')")
 			.run(Number(id), deviceOf(id), "2026-11-01T00:00:00.000Z");
 		db.prepare("INSERT INTO drivers_directory (driver_name, phone) VALUES (?, ?)").run(name, PHONE);
 		const [fLat, fLng] = fixes[id] || [lat, lng];
 		const stampMs = NOW - ageMin * MIN;
 		db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source, geocoded_location, fetched_at)
-			VALUES (?, ?, ?, 20, ?, '', 'routemate', ?, ?)`).run(deviceOf(id), fLat, fLng, stampMs, place, sqliteStamp(stampMs + 30 * 1000));
+			VALUES (?, ?, ?, ?, ?, '', 'routemate', ?, ?)`).run(deviceOf(id), fLat, fLng, SPEEDS[id] === undefined ? 20 : SPEEDS[id], stampMs, place, sqliteStamp(stampMs + 30 * 1000));
 	}
+	db.prepare("UPDATE trucks SET routemate_vehicle_id = ? WHERE id = 2").run(LINKED_DEVICE);
+	db.prepare("INSERT INTO routemate_vehicles (routemate_vehicle_id, vehicle_id) VALUES (?, ?)").run(LINKED_DEVICE, LINKED_LABEL);
 	db.prepare("INSERT INTO drivers_directory (driver_name, phone) VALUES (?, ?)").run(NO_TRUCK, PHONE);
 	for (const [loadId, p] of Object.entries(POINTS)) {
 		db.prepare("INSERT INTO load_coordinates (load_id, origin_lat, origin_lng, dest_lat, dest_lng) VALUES (?, ?, ?, ?, ?)").run(loadId, p.origin.lat, p.origin.lng, p.dest.lat, p.dest.lng);
@@ -244,20 +288,65 @@ function seed(db, { units = {}, fixes = {} } = {}) {
 
 // ------------------------------------------------------------------ a world
 const openServers = [];
-function world({ denyList = DENY_NONE, sheet = SHEET(), units = {}, fixes = {}, enabled = true, routesPerDay, page = true } = {}) {
-	const w = { clock: NOW, sheetReads: 0, routeCalls: [], mails: 0, notices: 0 };
+// Made-up ELD clocks (ms left on each), each reaching its driver another way.
+const HR = 60 * MIN;
+const CLOCKS = Object.freeze([
+	// By name, in the ELD's own spelling: truck 1's driver, driving.
+	{ driver_name: "CANARY TESTDRIVER", vehicle_id: "", duty_status: "D", drive_ms: 5 * HR + 30 * MIN, shift_ms: 8 * HR, cycle_ms: 40 * HR },
+	// By the vehicle link: a name LogisX doesn't know, under the label of truck 2's linked device...
+	{ driver_name: "Eld Stranger", vehicle_id: LINKED_LABEL, duty_status: "ON", drive_ms: 2 * HR, shift_ms: 3 * HR, cycle_ms: 20 * HR },
+	// ...which beats a weaker match on truck 2's unit number.
+	{ driver_name: "", vehicle_id: "205", duty_status: "OFF", drive_ms: 1 * MIN, shift_ms: 1 * MIN, cycle_ms: 1 * MIN },
+	// By unit number: truck 3's.
+	{ driver_name: "", vehicle_id: "306", duty_status: "OFF", drive_ms: 11 * HR, shift_ms: 14 * HR, cycle_ms: 70 * HR },
+	// The drive clock at zero: a 10-hour break.
+	{ driver_name: "Quincy Loadingdriver", vehicle_id: "", duty_status: "SB", drive_ms: 0, shift_ms: 4 * HR, cycle_ms: 30 * HR },
+	// The shift clock below zero: a 10-hour break.
+	{ driver_name: "Ophelia Assigneddriver", vehicle_id: "", duty_status: "ON", drive_ms: 2 * HR, shift_ms: -5 * MIN, cycle_ms: 30 * HR },
+	// The cycle clock at zero, the drive clock below: a 34-hour reset.
+	{ driver_name: "Percival Dispatcheddriver", vehicle_id: "", duty_status: "OFF", drive_ms: -1 * MIN, shift_ms: 1 * HR, cycle_ms: 0 },
+	// A driver on no listed load: never served.
+	{ driver_name: "Bartholomew Hiddendriver", vehicle_id: "811", duty_status: "D", drive_ms: 3 * HR, shift_ms: 4 * HR, cycle_ms: 50 * HR },
+]);
+
+// lib/fleet-track-hos.js over a made-up RouteMate: "ok", "fail" (a 500 whose message holds a
+// name and a clock, which no log line may repeat) or "hang" (never answers).
+function makeHos(w, { configured = true, mode = "ok", waitMs = 200, clocks = CLOCKS } = {}) {
+	w.hosMode = mode;
+	return HOSLIB.create({
+		db: w.db,
+		configured,
+		now: () => w.clock,
+		log: w.log,
+		waitMs,
+		listHosClocks: async ({ page, elements }) => {
+			w.hosCalls++;
+			if (w.hosMode === "fail") throw Object.assign(new Error("made-up upstream failure for Canary Testdriver at 5h 30m"), { status: 500 });
+			if (w.hosMode === "hang") return new Promise(() => {});
+			return { rows: clocks.slice(page * elements, (page + 1) * elements), total: clocks.length };
+		},
+	});
+}
+
+function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), units = {}, fixes = {}, ages = {}, enabled = true, routesPerDay, page = true, hos = {} } = {}) {
+	const w = { clock: NOW, sheetReads: 0, sheetGate: null, routeCalls: [], mails: 0, notices: 0, hosCalls: 0, notified: [], hosAsks: [] };
 	w.log = quietLog();
 	w.db = makeDb();
 	w.H = liftInto(w.db, w.log);
-	seed(w.db, { units, fixes });
+	seed(w.db, { units, fixes, ages });
 	w.cache = deepFreeze({ headers: HEADERS.slice(), data: sheet.map((r) => ({ ...r })) });
 	w.job = Job.create({
 		db: w.db,
 		// The digest's own mode stays off: the page builds through build(), which sends nothing.
 		settings: Job.readSettings({}, { replica: false }),
 		denyList,
+		denyExact,
 		now: () => w.clock,
-		getJobTrackingCached: async () => { w.sheetReads++; return w.cache; },
+		getJobTrackingCached: async () => {
+			w.sheetReads++;
+			if (w.sheetGate) await w.sheetGate;
+			return w.cache;
+		},
 		liveJobTrackingView: w.H.liveJobTrackingView,
 		truckResolver: () => ({ forDriverAt: (name, ms) => (Number.isFinite(ms) && truckOfName(name) ? { truck_id: truckOfName(name), unit: "ignored" } : null) }),
 		deviceResolver: () => ({ vehicleForTruckAt: (id) => (FLEET[id] ? deviceOf(id) : "") }),
@@ -266,7 +355,7 @@ function world({ denyList = DENY_NONE, sheet = SHEET(), units = {}, fixes = {}, 
 		route: async (from, to, opts) => {
 			const c = legCall(from, to);
 			w.routeCalls.push({ ...c, opts });
-			return LEG[c.leg] ? { routes: [{ durationMin: 999, distanceMiles: 999 }, { ...LEG[c.leg] }], recommendedIdx: 1 } : null;
+			return LEG[c.leg] ? { routes: [{ durationMin: 999, distanceMiles: 999 }, { ...LEG[c.leg], points: routePoints(from, to) }], recommendedIdx: 1 } : null;
 		},
 		sendMail: async () => { w.mails++; throw new Error("no mail in this runner"); },
 		mailbox: () => ({ user: "", pass: "" }),
@@ -275,7 +364,15 @@ function world({ denyList = DENY_NONE, sheet = SHEET(), units = {}, fixes = {}, 
 		log: w.log,
 	});
 	if (page) {
-		w.page = CTL.create({ db: w.db, enabled, digest: w.job, logAudit: w.H.logAudit, now: () => w.clock, log: w.log, ...(routesPerDay === undefined ? {} : { routesPerDay }) });
+		const deps = {
+			db: w.db, enabled, digest: w.job, logAudit: w.H.logAudit, now: () => w.clock, log: w.log,
+			...(hos && HOSLIB ? { hos: makeHos(w, hos) } : {}),
+			notifyChange: (domain) => w.notified.push(domain),
+			...(routesPerDay === undefined ? {} : { routesPerDay }),
+		};
+		// Only the dependencies the module lists, so an older module still runs and its gaps show as failures.
+		const known = Array.isArray(CTL.DEP_NAMES) ? CTL.DEP_NAMES : Object.keys(deps);
+		w.page = CTL.create(Object.fromEntries(Object.entries(deps).filter(([k]) => known.includes(k))));
 	}
 	return w;
 }
@@ -329,6 +426,24 @@ const createLink = (w, over = {}) => call(w, "POST", ADMIN, { user: SA, body: { 
 const sha256 = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
 const rowOf = (r, load) => ((r && r.json && r.json.rows) || []).find((x) => x.cells && x.cells.load === load) || null;
 const audits = (w) => w.db.prepare("SELECT action, entity, entity_id, details FROM audit_trail ORDER BY id").all();
+const switchTo = (w, on, user = SA) => call(w, "PUT", SETTINGS_PATH, { user, body: { showDriverAndHours: on } });
+// Every object key in an answer, however deep.
+function keysDeep(v, out = []) {
+	if (Array.isArray(v)) v.forEach((x) => keysDeep(x, out));
+	else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { out.push(k); keysDeep(x, out); }
+	return out;
+}
+const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/;
+// What no answer may ever hold, in either state of the switch: phones, the rate, notes, the
+// broker contact, any email, the protected numbers and the connection's own code, another
+// broker's and a delivered load, who made a link, and the digest's internal reasons.
+function neverServed(text) {
+	const found = [PHONE, "555-0199", "555-0123", MONEY, "1,234", "1234.56", "gate code", "night guard", "Made-up Agent", "Contactperson", DENY_NONE, DENY_HIT, "900000001",
+		"100000008", "made_up_admin", "reasons", "dropped", "Routing unavailable", "Stale ELD data", "inbox", "person-shaped", "Payment", "Driver Phone"]
+		.filter((s) => text.toLowerCase().includes(s.toLowerCase()));
+	if (EMAIL_RE.test(text) || text.toLowerCase().includes(EXACT)) found.push("an email or the connection's code");
+	return found;
+}
 // A route's handlers, in the order Express runs them.
 const routeStack = (app, method, p) => {
 	const layer = ((app._router && app._router.stack) || []).find((l) => l.route && l.route.path === p && l.route.methods[method]);
@@ -442,7 +557,8 @@ async function scopeChecks() {
 		"§3 C.H. Robinson's Dispatched, Assigned, Heading to Shipper, At Shipper, Loading and In Transit loads, one row each");
 	const absentIds = ABSENT.map(([id]) => id);
 	eq(absentIds.filter((id) => r.text.includes(id)), [], "§3 Delivered, Available, another broker's, a blank Email's, cancelled, deleted and At Receiver: no ID anywhere in the answer");
-	ok(!/hiddenville/i.test(r.text) && !/pickupton|dropville/i.test(r.text), "§3 ...nor their truck's town, nor any load's addresses");
+	ok(!/hiddenville/i.test(r.text), "§3 ...nor their truck's town");
+	ok(!/test rd|sample ave|50010|60431/i.test(r.text) && /Pickupton, IA/.test(r.text), "§3 a stop shows as its town (\"Pickupton, IA\"): never its street or zip");
 	const inputs = JSON.stringify([SHEET(), w.db.prepare("SELECT geocoded_location FROM routemate_telemetry").all()]);
 	ok(absentIds.every((id) => inputs.includes(id)) && /Hiddenville/.test(inputs), "§3 (check) the inputs hold them, so the test has teeth");
 }
@@ -461,13 +577,13 @@ async function showChecks() {
 		"§4 the build time, the refresh, the one note");
 	eq(r.json && r.json.columns, D.COLUMNS.map(([k, label]) => [k, label]), "§4 the digest's own columns, in order");
 	const rows = (r.json && r.json.rows) || [];
-	eq(rows.filter((x) => JSON.stringify(Object.keys(x)) !== JSON.stringify(ROW_KEYS)).map((x) => Object.keys(x)), [], "§4 every row: exactly cells, statusClass, late, stale, fixAgeMinutes, position, trackUrl");
+	eq(rows.filter((x) => JSON.stringify(Object.keys(x)) !== JSON.stringify(ROW_KEYS)).map((x) => Object.keys(x)), [],
+		"§4 every row: exactly the table's cells, the marks, the fix's age and position, the panel's values and the tracker link");
 	eq(rows.filter((x) => JSON.stringify(Object.keys(x.cells)) !== JSON.stringify(CELL_KEYS) || !Object.values(x.cells).every((v) => typeof v === "string")).length, 0,
 		"§4 ...its cells the seven columns, every one a string");
 	const out = [r.text, ...w.log.lines, JSON.stringify(w.db.prepare("SELECT * FROM audit_trail").all())].join("\n");
 	eq((out.match(NAME_PARTS_RE) || []).map((s) => s.toLowerCase()), [], "§4 no driver or contact name part in the answer, a log line or an audit row");
-	eq([PHONE, "555-0199", "555-0123", MONEY, "1,234", "1234.56", "gate code", "night guard", "Made-up Agent", "@"].filter((s) => r.text.includes(s)), [],
-		"§4 ...nor the planted phones, rate, note, broker contact or any email address");
+	eq(neverServed(r.text), [], "§4 ...nor the planted phones, rate, note, broker contact, any email address, an absent load, an actor or a reason");
 	const inputs = JSON.stringify([SHEET(), w.db.prepare("SELECT driver_name FROM drivers_directory").all()]);
 	ok(new RegExp(NAME_PARTS_RE.source, "i").test(inputs) && inputs.includes(PHONE) && inputs.includes(MONEY) && inputs.includes(NOTE) && inputs.includes(CONTACT),
 		"§4 (check) the inputs hold all of them, so the test has teeth");
@@ -497,10 +613,14 @@ async function rowChecks() {
 		["100000006", "not_started", "Assigned"],
 		["100000013", "not_started", "Assigned"],
 	], "§5 In Transit first, then the Assigned group, each by load number, with the digest's class and status");
-	eq(rowOf(r, "100000001"), {
+	const { route: firstRoute, ...first } = rowOf(r, "100000001") || {};
+	eq(first, {
 		cells: { load: "100000001", unit: "104", status: "In Transit", location: "Sampleton, IA", miles: "287", eta: "Today, 11:47 AM CST", notes: "" },
-		statusClass: "in_transit", late: false, stale: false, fixAgeMinutes: 5, position: { lat: 41.52, lng: -90.58 }, trackUrl: "/track/100000001",
-	}, "§5 In Transit: the town of its fix, miles and ETA from the routed leg, its fix's coordinates and age, the load's own tracker");
+		statusClass: "in_transit", late: false, stale: false, fixAgeMinutes: 5, position: { lat: 41.52, lng: -90.58 },
+		movement: "moving", onTime: true, notes: "", origin: "Pickupton, IA", destination: "Dropville, IL",
+		pickupAppointment: "Dec 4, 8:00 AM CST - 10:00 AM CST", deliveryAppointment: "Dec 4, 2:00 PM CST", trackUrl: "/track/100000001",
+	}, "§5 In Transit: the town of its fix, miles and ETA from the routed leg, its fix's coordinates and age, the panel's values, the load's own tracker");
+	eq((firstRoute || []).map((l) => l.leg), ["to_receiver"], "§5 ...and the truck's line to the receiver");
 	const late = rowOf(r, "100000007") || {};
 	eq([late.late, late.cells && late.cells.notes, late.cells && late.cells.eta], [true, "Behind appointment", "Today, 11:47 AM CST"], "§5 an ETA after the appointment: late (the page shows it red)");
 	const pre = rowOf(r, "100000002") || {};
@@ -513,11 +633,12 @@ async function rowChecks() {
 	], "§5 At Shipper, Loading and Assigned show their truck's town and position too (as the digest does)");
 	const stale = rowOf(r, "100000006") || {};
 	eq([stale.stale, stale.fixAgeMinutes, stale.position, stale.cells && stale.cells.location, stale.cells && stale.cells.eta, stale.cells && stale.cells.miles],
-		[true, 31, null, UTF, "Pickup ETA to follow", "412 (loaded)"], "§5 a fix 31 minutes old: stale, its age, no position and no town");
+		[true, 31, { lat: 41.8, lng: -92.05 }, UTF, "Pickup ETA to follow", "412 (loaded)"],
+		"§5 a fix 31 minutes old: stale and no town (the digest's 30 minutes), its age and position (the per-load tracker's 3 hours)");
 	const none = rowOf(r, "100000013") || {};
 	eq([none.stale, none.fixAgeMinutes, none.position, none.cells && none.cells.unit, none.cells && none.cells.location], [false, null, null, UTF, UTF],
 		"§5 no truck: no fix age, no position, unit and town to follow");
-	eq(rows.filter((x) => x.position && x.cells.location === UTF).length, 0, "§5 a position only where the town shows, so a marker always matches its row");
+	eq(rows.filter((x) => x.position && !(x.fixAgeMinutes !== null && x.fixAgeMinutes <= 180)).length, 0, "§5 a position only with a fix age inside the 3 hours");
 	eq(rows.map((x) => x.trackUrl), rows.map((x) => `/track/${x.cells.load}`), "§5 every row links to the load's own tracker");
 	eq(CTL.POSITION_CLASSES.slice().sort(), ["at_pickup", "in_transit", "not_started", "pre_pickup"], "§5 the statuses that show a position: one named constant, every listed class today");
 	const digest = await w.job.build(NOW);
@@ -534,7 +655,7 @@ const BLOCK = SRC.split(BLOCK_START).length === 2 && SRC.split(BLOCK_END).length
 	? SRC.slice(SRC.indexOf(BLOCK_START), SRC.indexOf(BLOCK_END) + BLOCK_END.length) : null;
 
 // server.js's block run as written: the digest job is this runner's, every other name server.js's own.
-async function blockWorld({ env = {} } = {}) {
+async function blockWorld({ env = {}, routemateOn = false } = {}) {
 	const w = world({ page: false });
 	w.seen = {};
 	const real = serverRequire("./lib/customer-track-links");
@@ -549,6 +670,16 @@ async function blockWorld({ env = {} } = {}) {
 		requireRole: w.H.requireRole,
 		refuseCrossOrigin: w.H.refuseCrossOrigin,
 		rateLimit: RATE_LIMIT,
+		notifyChange: (domain) => w.notified.push(domain),
+		ROUTEMATE_ENABLED: routemateOn,
+		ROUTEMATE_API_KEY: routemateOn ? "made-up-key" : "",
+		routemateCreds: () => ({ apiKey: "made-up-key", baseUrl: "http://127.0.0.1:9" }),
+		routemate: {
+			listHosClocks: async (creds, paging) => {
+				w.hosAsks.push([creds, paging]);
+				return { rows: CLOCKS.slice(paging.page * paging.elements, (paging.page + 1) * paging.elements), total: CLOCKS.length };
+			},
+		},
 	};
 	w.scope = scope;
 	await serve(w, (app) => {
@@ -566,14 +697,21 @@ async function limitChecks() {
 	const token = tokenOf(await createLink(w));
 	const stack = routeStack(w.app, "get", PUBLIC);
 	ok(stack.length === 2 && typeof stack[0].resetKey === "function", "§6 the public route: the rate limiter first, then the answer", stack.map((h) => h.name));
+	const polls = [];
+	for (let i = 0; i < 70; i++) polls.push((await call(w, "GET", PUBLIC, { token })).status);
+	eq([...new Set(polls)], [200], "§6 an open page's own polls: 70 in a row are all answered (a successful answer doesn't count)");
 	const statuses = [];
 	for (let i = 0; i < 60; i++) statuses.push((await call(w, "GET", PUBLIC, { token: "not-a-token" })).status);
+	// Past the reuse windows, so a good token that got through would rebuild the page and record its use.
+	w.clock = NOW + 6 * MIN;
+	const readsBefore = w.sheetReads;
+	const usedBefore = w.db.prepare("SELECT last_used_at FROM customer_track_links").get().last_used_at;
 	const limited = await call(w, "GET", PUBLIC, { token: "not-a-token" });
 	const limitedGood = await call(w, "GET", PUBLIC, { token });
 	eq([statuses.every((s) => s === 404), limited.status, limited.text, limitedGood.status, limitedGood.text], [true, 429, JSON.stringify({ error: "rate_limited" }), 429, JSON.stringify({ error: "rate_limited" })],
-		"§6 60 requests from one address in 15 minutes are answered; the 61st is 429, a good token too");
+		"§6 60 refusals from one address in 15 minutes are answered; the 61st request is 429, a good token too");
 	eq(limited.policy, "60;w=900", "§6 ...60 requests a 900-second window");
-	eq([w.sheetReads, w.routeCalls.length, w.db.prepare("SELECT last_used_at FROM customer_track_links").get().last_used_at], [0, 0, ""],
+	eq([w.sheetReads - readsBefore, w.db.prepare("SELECT last_used_at FROM customer_track_links").get().last_used_at === usedBefore], [0, true],
 		"§6 ...the limited good token never reached the token check: nothing built, its last use not recorded");
 	const fixture = fs.readFileSync(path.join(__dirname, "fixtures", "route-snapshot.txt"), "utf8").split("\n");
 	const pub = fixture.filter((l) => l.startsWith(`GET ${PUBLIC} `));
@@ -600,10 +738,26 @@ async function switchChecks() {
 	// Unset, as production starts: on, and still nothing answers until a Super Admin makes a link.
 	const dflt = await blockWorld();
 	const deps = dflt.seen.deps || {};
-	eq(Object.keys(deps).sort(), ["db", "digest", "enabled", "log", "logAudit"], "§7 create() gets exactly its listed dependencies");
-	ok(deps.digest === dflt.job && deps.logAudit === dflt.H.logAudit && deps.db === dflt.db && deps.enabled === true, "§7 ...the ETA digest job, server.js's logAudit and database; unset is on");
-	eq(dflt.registered.map(([verb, p]) => `${verb} ${p}`).sort(), [`get ${ADMIN}`, `get ${PAGE}`, `get ${PUBLIC}`, `post ${ADMIN}`, `post ${ADMIN}/:id/revoke`].sort(),
-		"§7 ...its five routes, mounted whatever the switch, so off they answer for themselves");
+	eq(Object.keys(deps).sort(), ["db", "digest", "enabled", "hos", "log", "logAudit", "notifyChange"], "§7 create() gets exactly its listed dependencies");
+	ok(deps.digest === dflt.job && deps.logAudit === dflt.H.logAudit && deps.db === dflt.db && deps.enabled === true && deps.notifyChange === dflt.scope.notifyChange,
+		"§7 ...the ETA digest job, server.js's logAudit, notifyChange and database; unset is on");
+	ok(deps.hos && typeof deps.hos.snapshot === "function" && deps.hos.configured === false, "§7 ...and the hours source, not set up while RouteMate is off");
+	eq(dflt.registered.map(([verb, p]) => `${verb} ${p}`).sort(), [`get ${ADMIN}`, `get ${PAGE}`, `get ${PUBLIC}`, `post ${ADMIN}`, `post ${ADMIN}/:id/revoke`, `put ${SETTINGS_PATH}`].sort(),
+		"§7 ...its six routes, mounted whatever the switch, so off they answer for themselves");
+	const rm = await blockWorld({ routemateOn: true });
+	ok(rm.seen.deps.hos?.configured === true, "§7 RouteMate on with a key: the hours source is set up");
+	const rmToken = tokenOf(await createLink(rm));
+	eq((await switchTo(rm, true)).status, 200, "§7 (check) the switch on");
+	const rmAns = await call(rm, "GET", PUBLIC, { token: rmToken });
+	eq([rmAns.status, rowOf(rmAns, "100000001")?.hos?.text, rm.hosAsks[0]],
+		[200, "Drive 5h 30m · Shift 8h 0m · Cycle 40h 0m", [{ apiKey: "made-up-key", baseUrl: "http://127.0.0.1:9" }, { page: 0, elements: 200 }]],
+		"§7 ...the block reads dispatch's RouteMate clocks with RouteMate's own client and credentials, paged as GET /api/tracking/hos pages them");
+	const offRm = await blockWorld();
+	const offToken = tokenOf(await createLink(offRm));
+	await switchTo(offRm, true);
+	const offAns = await call(offRm, "GET", PUBLIC, { token: offToken });
+	eq([offAns.status, [...new Set(((offAns.json && offAns.json.rows) || []).map((x) => x.cells.hos))], offRm.hosAsks.length], [200, ["Hours not available"], 0],
+		"§7 RouteMate off: every row \"Hours not available\", and RouteMate never asked");
 	const noLink = [];
 	for (const token of [undefined, crypto.randomBytes(32).toString("base64url"), "not-a-token"]) noLink.push((await call(dflt, "GET", PUBLIC, token === undefined ? {} : { token })).text);
 	eq([...new Set(noLink)], [NOT_FOUND_TEXT], "§7 unset, no link: every request gets the one 404");
@@ -632,9 +786,8 @@ async function switchChecks() {
 		eq([pub.status, pub.text, pub.text === bad.text], [404, NOT_FOUND_TEXT, true], `§7 ${label}: off; an active link's token gets the bad-token 404`);
 		const saGet = await call(w, "GET", ADMIN, { user: SA });
 		const saPost = await createLink(w, { regenerate: true });
-		const saRevoke = await call(w, "POST", `${ADMIN}/${link.id}/revoke`, { user: SA });
-		eq([saGet, saPost, saRevoke].map((x) => [x.status, x.json && x.json.code, /json/.test(x.type)]), [[404, "FEATURE_OFF", true], [404, "FEATURE_OFF", true], [404, "FEATURE_OFF", true]],
-			`§7 ${label}: the admin routes answer a Super Admin 404 FEATURE_OFF (JSON, never the app page)`);
+		eq([saGet.status, saGet.json && saGet.json.enabled, saGet.json && saGet.json.active && saGet.json.active.id, saPost.status, saPost.json && saPost.json.code, /json/.test(saPost.type)],
+			[200, false, link.id, 404, "FEATURE_OFF", true], `§7 ${label}: a Super Admin still lists the links (told the switch is off); a new link is 404 FEATURE_OFF (JSON)`);
 		const byRole = [];
 		for (const u of [DISP, DRIVER, INVESTOR, null]) {
 			byRole.push((await call(w, "GET", ADMIN, { user: u })).status, (await call(w, "POST", ADMIN, { user: u, body: { customer: "chr", regenerate: true } })).status);
@@ -642,6 +795,9 @@ async function switchChecks() {
 		eq(byRole, [403, 403, 403, 403, 403, 403, 401, 401], `§7 ${label}: ...behind the role gate: Dispatcher, Driver and Investor 403, signed out 401`);
 		eq([w.sheetReads, w.routeCalls.length, w.db.prepare("SELECT COUNT(*) AS n FROM customer_track_links WHERE revoked_at = ''").get().n, w.db.prepare("SELECT last_used_at FROM customer_track_links").get().last_used_at],
 			[0, 0, 1, ""], `§7 ${label}: ...no sheet read, no Routes call, nothing written`);
+		const saRevoke = await call(w, "POST", `${ADMIN}/${link.id}/revoke`, { user: SA });
+		eq([saRevoke.status, saRevoke.json && saRevoke.json.link && saRevoke.json.link.active, audits(w).map((a) => a.action)], [200, false, ["customer_track_link_revoke"]],
+			`§7 ${label}: ...a leaked link can still be revoked while the switch is off, and the revoke is audited`);
 	}
 }
 
@@ -729,6 +885,284 @@ async function faultChecks() {
 	}
 }
 
+// ------------------------------------------------------------------ §11
+async function settingsChecks() {
+	section("§11 the switch \"Show driver names and hours of service\"");
+	const w = await serve(world());
+	const token = tokenOf(await createLink(w));
+	const off = await call(w, "GET", PUBLIC, { token });
+	eq(off.json && off.json.columns, D.COLUMNS.map(([k, l]) => [k, l]), "§11 off (the default): the digest's columns, with Unit and no Driver");
+	eq(keysDeep(off.json).filter((k) => /driver|hos|hours/i.test(k)), [], "§11 ...no driver or hours field anywhere in the answer");
+	eq([(off.text.match(NAME_PARTS_RE) || []).length, /hours not available|break needed|reset needed|driver to follow|Drive \d/i.test(off.text), w.hosCalls], [0, false, 0],
+		"§11 ...no driver's name, no hours text, and the ELD's hours never asked for");
+	eq(neverServed(off.text), [], "§11 ...nothing on the never-served list");
+	const list = await call(w, "GET", ADMIN, { user: SA });
+	eq(list.json && list.json.settings, { showDriverAndHours: false, updatedAt: null, updatedBy: null }, "§11 the admin page: off, never set");
+
+	const refused = [];
+	for (const u of [DISP, DRIVER, INVESTOR, null]) refused.push((await switchTo(w, true, u)).status);
+	eq(refused, [403, 403, 403, 401], "§11 PUT the switch: a Dispatcher, Driver or Investor 403, signed out 401");
+	const cross = await call(w, "PUT", SETTINGS_PATH, { user: SA, body: { showDriverAndHours: true }, headers: { "sec-fetch-site": "cross-site" } });
+	const noXrw = await call(w, "PUT", SETTINGS_PATH, { user: SA, body: { showDriverAndHours: true }, headers: { "X-Requested-With": "" } });
+	eq([cross.status, cross.json && cross.json.code, noXrw.status], [403, "CROSS_SITE_REFUSED", 403], "§11 ...a cross-site call, or one without X-Requested-With: 403");
+	const bad = [];
+	for (const body of [{}, { showDriverAndHours: "true" }, { showDriverAndHours: 1 }, { showDriverAndHours: true, extra: true }, [true]]) {
+		const r = await call(w, "PUT", SETTINGS_PATH, { user: SA, body });
+		bad.push([r.status, r.json && r.json.code]);
+	}
+	eq([...new Set(bad.map((b) => b.join(" ")))], ["400 INVALID_SETTINGS"], "§11 ...a body that isn't exactly { showDriverAndHours: true|false }: 400");
+	eq([CTL.readSettings?.(w.db).showDriverAndHours, audits(w).filter((a) => a.action === "customer_track_link_settings").length, w.notified.length], [false, 0, 0],
+		"§11 ...none of them changed it, wrote an audit row or told a screen");
+
+	const on = await switchTo(w, true);
+	eq(on.json && [on.status, on.json.changed, on.json.settings.showDriverAndHours, on.json.settings.updatedBy], [200, true, true, SA.username], "§11 a Super Admin turns it on: 200");
+	eq(audits(w).filter((a) => a.action === "customer_track_link_settings").map((a) => [a.entity, a.entity_id, a.details]),
+		[["customer_track_link", "settings", "Show driver names and hours of service: off -> on"]], "§11 ...audited");
+	eq(w.notified, ["customer-track-links"], "§11 ...and open Super Admin screens told (customer-track-links:changed)");
+	const same = await switchTo(w, true);
+	eq([same.status, same.json && same.json.changed, audits(w).filter((a) => a.action === "customer_track_link_settings").length, w.notified.length], [200, false, 1, 1],
+		"§11 setting it to what it is: no change, no second audit row");
+
+	w.clock = NOW + 10 * 1000;
+	const onAns = await call(w, "GET", PUBLIC, { token });
+	eq(onAns.json && onAns.json.columns, ON_COLUMNS, "§11 on, at once (the built page is dropped): Load #, Driver, Current location, Status, Miles remaining, ETA, Hours of service");
+	const rows = (onAns.json && onAns.json.rows) || [];
+	eq(rows.filter((x) => JSON.stringify(Object.keys(x)) !== JSON.stringify(ON_ROW_KEYS)).length, 0, "§11 ...every row: the switch-off keys plus driver and hos");
+	eq(rows.map((x) => [x.cells.load, x.driver, x.cells.driver === x.driver, x.cells.unit]), [
+		["100000001", "Canary Testdriver", true, undefined],
+		["100000007", "Rosalind Latedriver", true, undefined],
+		["100000002", "Madeup Otherdriver", true, undefined],
+		["100000003", "Zebulon Quixote", true, undefined],
+		["100000004", "Quincy Loadingdriver", true, undefined],
+		["100000005", "Ophelia Assigneddriver", true, undefined],
+		["100000006", "Percival Dispatcheddriver", true, undefined],
+		["100000013", NO_TRUCK, true, undefined],
+	], "§11 ...each row names its load's own driver (the Job Tracking Driver cell), in place of the unit");
+	eq(neverServed(onAns.text), [], "§11 on: still nothing on the never-served list");
+	eq([/hiddendriver/i.test(onAns.text), /eld stranger/i.test(onAns.text)], [false, false], "§11 ...nor a driver on no listed load, nor the ELD's own name for a driver");
+
+	const offAgain = await switchTo(w, false);
+	eq([offAgain.status, audits(w).filter((a) => a.action === "customer_track_link_settings").map((a) => a.details).pop(), w.notified.length],
+		[200, "Show driver names and hours of service: on -> off", 2], "§11 turned off: 200, audited, screens told");
+	w.clock = NOW + 20 * 1000;
+	const hidden = await call(w, "GET", PUBLIC, { token });
+	eq([keysDeep(hidden.json).filter((k) => /driver|hos|hours/i.test(k)), (hidden.text.match(NAME_PARTS_RE) || []).length, hidden.json && hidden.json.columns],
+		[[], 0, D.COLUMNS.map(([k, l]) => [k, l])], "§11 ...the next answer, inside the old build's minute: no driver and no hours again");
+
+	const blank = await serve(world({ sheet: SHEET([["100000016", "Dispatched", null, { Driver: "" }], ["100000017", "Dispatched", null, { Driver: "Call 555-0142 after 6" }]]) }));
+	const bt = tokenOf(await createLink(blank));
+	await switchTo(blank, true);
+	const ba = await call(blank, "GET", PUBLIC, { token: bt });
+	eq(["100000016", "100000017"].map((id) => rowOf(ba, id) && [rowOf(ba, id).driver, rowOf(ba, id).cells.driver, rowOf(ba, id).hos]),
+		[["Driver to follow", "Driver to follow", NOT_AVAILABLE], ["Driver to follow", "Driver to follow", NOT_AVAILABLE]],
+		"§11 a blank Driver cell, or one that isn't a name: \"Driver to follow\", hours not available");
+	ok(!ba.text.includes("555-0142"), "§11 ...the cell's own text never served");
+}
+
+// ------------------------------------------------------------------ §12
+async function hoursChecks() {
+	section("§12 hours of service");
+	eq(HOSLIB && [HOSLIB.CACHE_MS, HOSLIB.FAIL_COOLDOWN_MS, HOSLIB.MAX_AGE_MS, HOSLIB.WAIT_MS], [MIN, 3 * MIN, 5 * MIN, 2500],
+		"§12 RouteMate's clocks kept a minute, 3 minutes' rest after a failure, shown up to 5 minutes old, waited for 2.5 seconds at most");
+	const w = await serve(world());
+	const token = tokenOf(await createLink(w));
+	await switchTo(w, true);
+	const r = await call(w, "GET", PUBLIC, { token });
+	const hosOf = (load) => rowOf(r, load)?.hos;
+	eq(hosOf("100000001"), { available: true, text: "Drive 5h 30m · Shift 8h 0m · Cycle 40h 0m", needsBreak: false, needsReset: false, drive: "5h 30m", shift: "8h 0m", cycle: "40h 0m", dutyStatus: "Driving", driving: true },
+		"§12 by name (the ELD's own spelling, any case): the hours left on each clock, as dispatch formats them; driving");
+	eq(hosOf("100000002"), { available: true, text: "Drive 2h 0m · Shift 3h 0m · Cycle 20h 0m", needsBreak: false, needsReset: false, drive: "2h 0m", shift: "3h 0m", cycle: "20h 0m", dutyStatus: "On duty", driving: false },
+		"§12 by the vehicle link (label to device to truck to driver), which beats a match on the unit number");
+	eq(hosOf("100000003"), { available: true, text: "Drive 11h 0m · Shift 14h 0m · Cycle 70h 0m", needsBreak: false, needsReset: false, drive: "11h 0m", shift: "14h 0m", cycle: "70h 0m", dutyStatus: "Off duty", driving: false },
+		"§12 by unit number");
+	eq(["100000004", "100000005", "100000006"].map((id) => { const h = hosOf(id) || {}; return [h.text, h.needsBreak, h.needsReset, h.drive, h.shift]; }), [
+		["10-hour break needed", true, false, "0m", "4h 0m"],
+		["10-hour break needed", true, false, "2h 0m", "0m"],
+		["34-hour reset needed", true, true, "0m", "1h 0m"],
+	], "§12 the drive clock at zero, the shift clock below it: a 10-hour break; the cycle clock at zero: a 34-hour reset (a clock below zero shows 0m)");
+	eq([hosOf("100000007"), hosOf("100000013")], [NOT_AVAILABLE, NOT_AVAILABLE], "§12 a driver with no clock: \"Hours not available\"");
+	eq(((r.json && r.json.rows) || []).map((x) => x.cells.hos === x.hos?.text), Array(LISTED.length).fill(true), "§12 the table's cell is the hours' own text");
+	eq(w.hosCalls, 1, "§12 one read of the clocks for the build");
+	w.clock = NOW + 30 * 1000;
+	await call(w, "GET", PUBLIC, { token });
+	eq(w.hosCalls, 1, "§12 ...none for an answer from the built page");
+
+	const notAvailable = (ans) => [...new Set(((ans.json && ans.json.rows) || []).map((x) => JSON.stringify(x.hos ?? "no hours field")))];
+	const offW = await serve(world({ hos: { configured: false } }));
+	const ot = tokenOf(await createLink(offW));
+	await switchTo(offW, true);
+	const oa = await call(offW, "GET", PUBLIC, { token: ot });
+	eq([oa.status, notAvailable(oa), offW.hosCalls], [200, [JSON.stringify(NOT_AVAILABLE)], 0], "§12 the source off or not set up: every row \"Hours not available\", nothing asked");
+	eq(oa.json && oa.json.columns, ON_COLUMNS, "§12 ...the page still reads as the switch says: the hours column, each \"not available\"");
+
+	const failW = await serve(world({ hos: { mode: "fail" } }));
+	const ft = tokenOf(await createLink(failW));
+	await switchTo(failW, true);
+	const fa = await call(failW, "GET", PUBLIC, { token: ft });
+	eq([fa.status, notAvailable(fa), failW.hosCalls], [200, [JSON.stringify(NOT_AVAILABLE)], 1], "§12 the source failing: 200, every row \"Hours not available\"");
+	const hosLines = failW.log.lines.filter((l) => l.includes("[fleet-track-hos]"));
+	eq(hosLines, ["[fleet-track-hos] the ELD hours could not be read (Error/500): the page shows \"Hours not available\""], "§12 ...one fixed log line: the error's class and status only");
+	ok(!/canary|testdriver|5h 30m|made-up upstream/i.test(failW.log.lines.join("\n")), "§12 ...no driver name, clock or upstream message in any log line");
+	failW.clock = NOW + 2 * MIN;
+	await call(failW, "GET", PUBLIC, { token: ft });
+	eq(failW.hosCalls, 1, "§12 ...and nothing asked again for 3 minutes after the failure");
+
+	const slowW = await serve(world({ hos: { mode: "hang", waitMs: 50 } }));
+	const st = tokenOf(await createLink(slowW));
+	await switchTo(slowW, true);
+	const t0 = Date.now();
+	const sa = await call(slowW, "GET", PUBLIC, { token: st });
+	const took = Date.now() - t0;
+	ok(sa.status === 200 && notAvailable(sa).length === 1 && notAvailable(sa)[0] === JSON.stringify(NOT_AVAILABLE) && took < 2000,
+		"§12 a source that never answers: the page doesn't wait for it, every row \"Hours not available\"", [sa.status, took]);
+
+	const oldW = await serve(world());
+	const olt = tokenOf(await createLink(oldW));
+	await switchTo(oldW, true);
+	const fresh = await call(oldW, "GET", PUBLIC, { token: olt });
+	oldW.hosMode = "fail";
+	oldW.clock = NOW + 4 * MIN;
+	const four = await call(oldW, "GET", PUBLIC, { token: olt });
+	oldW.clock = NOW + 6 * MIN;
+	const six = await call(oldW, "GET", PUBLIC, { token: olt });
+	eq([rowOf(fresh, "100000001")?.hos?.available, rowOf(four, "100000001")?.hos?.available, notAvailable(six), oldW.hosCalls], [true, true, [JSON.stringify(NOT_AVAILABLE)], 2],
+		"§12 the source failing after a good read: the clocks still show at 4 minutes old; at 6 minutes, too old to be current, \"Hours not available\"");
+}
+
+// ------------------------------------------------------------------ §13
+async function panelChecks() {
+	section("§13 the click panel and the route lines");
+	const w = await serve(world());
+	const token = tokenOf(await createLink(w));
+	const r = await call(w, "GET", PUBLIC, { token });
+	const row = (id) => rowOf(r, id) || {};
+	eq(["100000001", "100000003", "100000005", "100000006"].map((id) => row(id).movement), ["moving", "stopped", null, null],
+		"§13 moving or stopped by dispatch's rule: a fix under 15 minutes old above 5 mph moves, at or below it stops; no speed, or 31 minutes old, says neither");
+	eq([row("100000001").onTime, row("100000007").onTime, row("100000002").onTime], [true, false, null], "§13 on time, late, and no verdict before the load is In Transit");
+	eq([row("100000002").origin, row("100000002").destination, row("100000002").pickupAppointment, row("100000002").deliveryAppointment],
+		["Pickupton, IA", "Dropville, IL", "Dec 4, 8:00 AM CST - 10:00 AM CST", "Dec 4, 2:00 PM CST"],
+		"§13 the stops as towns, the appointments on each stop's own clock");
+	eq(((r.json && r.json.rows) || []).map((x) => [x.cells.load, (x.route || []).map((l) => l.leg)]), [
+		["100000001", ["to_receiver"]],
+		["100000007", ["to_receiver"]],
+		["100000002", ["to_shipper", "loaded"]],
+		["100000003", ["loaded"]],
+		["100000004", ["loaded"]],
+		["100000005", ["loaded"]],
+		["100000006", ["loaded"]],
+		["100000013", ["loaded"]],
+	], "§13 the lines: In Transit the truck to the receiver; Heading to Shipper the truck to the shipper, then the haul; otherwise the haul (a stale fix draws no truck leg)");
+	const paths = ((r.json && r.json.rows) || []).flatMap((x) => (x.route || []).map((l) => l.path));
+	ok(paths.length === 9 && paths.every((p) => /^[\x3f-\x7e]+$/.test(p) && !/\d/.test(p)), "§13 each line is encoded polyline text: no digit, so no run of coordinates reads as a number");
+	eq(w.routeCalls.length, FIRST_LEGS.length, "§13 the lines come from the same Routes answers as the ETAs: not one call more");
+	let client = null;
+	try {
+		client = await import(pathToFileURL(CLIENT_POLYLINE).href);
+	} catch { client = null; }
+	if (ok(client && typeof client.decodePolyline === "function", "§13 client/src/lib/polyline.js decodes the lines")) {
+		const pts = client.decodePolyline(row("100000001").route?.[0]?.path);
+		const dest = POINTS["100000001"].dest;
+		ok(pts.length === 3 && Math.abs(pts[0].lat - 41.52) < 1e-5 && Math.abs(pts[0].lng + 90.58) < 1e-5 && Math.abs(pts[2].lat - dest.lat) < 1e-5 && Math.abs(pts[2].lng - dest.lng) < 1e-5,
+			"§13 ...the truck's line runs from its fix to its receiver", pts);
+		eq(client.decodePolyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@"), [{ lat: 38.5, lng: -120.2 }, { lat: 40.7, lng: -120.95 }, { lat: 43.252, lng: -126.453 }],
+			"§13 ...Google's own example decodes to its three points");
+		eq([client.decodePolyline("41.5,-90.5"), client.decodePolyline("_p~iF"), client.decodePolyline(null)], [[], [], []], "§13 ...anything else decodes to no points");
+	}
+	eq(POLY && POLY.encodePolyline([{ latitude: 38.5, longitude: -120.2 }, { latitude: 40.7, longitude: -120.95 }, { latitude: 43.252, longitude: -126.453 }]),
+		"_p~iF~ps|U_ulLnnqC_mqNvxq`@", "§13 lib/polyline.js encodes Google's own example");
+	w.clock = NOW + 61 * 1000;
+	const again = await call(w, "GET", PUBLIC, { token });
+	eq([w.routeCalls.length, rowOf(again, "100000002")?.route?.map((l) => l.path)], [FIRST_LEGS.length, row("100000002").route?.map((l) => l.path) || "a line"],
+		"§13 a reused leg keeps its line");
+	if (ok(DETAIL !== null, "§13 lib/fleet-track-detail.js")) {
+		eq([DETAIL.stopPlace("9 Made Up Ln\nSampleburg, TX 75001, USA", []), DETAIL.stopPlace("1 Canary Rd, Testdriver, IA 50010", ["testdriver"]), DETAIL.stopPlace("Sampleburg", [])],
+			["Sampleburg, TX", null, null], "§13 a stop's town: a line break read as a comma, the country dropped; a town that is a driver's name part, or no state, is no town");
+		eq([DETAIL.driverNameOf("  José   Núñez-Sample "), DETAIL.driverNameOf("Call 555-0100"), DETAIL.driverNameOf("made.up@example.test"), DETAIL.driverNameOf("")],
+			["José Núñez-Sample", null, null, null], "§13 a driver's name: letters, spaces and . ' - only (accents allowed)");
+		eq([DETAIL.appointmentText("see the made-up note 4455", { zone: "America/Chicago" }), DETAIL.appointmentText("FCFS 12/06/2026", { zone: "America/Chicago" }),
+			DETAIL.appointmentText("12/06/2026", { zone: "America/Chicago" }), DETAIL.appointmentText("12/06/2026 22:00-02:00", { zone: "America/Chicago" })],
+		[null, "Dec 6, first come, first served", "Dec 6", "Dec 6, 10:00 PM CST - Dec 7, 2:00 AM CST"], "§13 an appointment as parsed, written again; text it can't read is never shown");
+	}
+}
+
+// ------------------------------------------------------------------ §14
+async function waitFor(test, ms = 3000) {
+	const until = Date.now() + ms;
+	while (!test() && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
+	return test();
+}
+async function gapChecks() {
+	section("§14 the v1 review's runner gaps and the fix-age window");
+	const w = await serve(world());
+	const made = await createLink(w);
+	const token = tokenOf(made);
+	let release = null;
+	w.sheetGate = new Promise((resolve) => { release = resolve; });
+	const pending = call(w, "GET", PUBLIC, { token });
+	ok(await waitFor(() => w.sheetReads === 1), "§14 (check) the build has started");
+	CTL.revokeLink(w.db, made.json.link.id, "made_up_admin", NOW);
+	release();
+	w.sheetGate = null;
+	const revoked = await pending;
+	eq([revoked.status, revoked.text], [404, NOT_FOUND_TEXT], "§14 L9(a) a link revoked while its page was being built: refused, 404");
+
+	const town = "Carriercodexville";
+	const ex = await serve(world({ sheet: SHEET().map((x) => (x["Load ID"] === "100000003" ? { ...x, "Pickup Address": `1 Made Up Rd, ${town}, IA 50010` } : x)) }));
+	const et = tokenOf(await createLink(ex));
+	const ea = await call(ex, "GET", PUBLIC, { token: et });
+	const exDigest = await ex.job.build(NOW);
+	eq([ea.status, ea.text, exDigest.flags.held], [503, UNAVAILABLE_TEXT, false],
+		"§14 L9(b) the CHR connection's own code anywhere in the answer (here inside a stop's town the email never shows): 503 from the page's own check");
+	ok(!ex.log.lines.join("\n").toLowerCase().includes(EXACT), "§14 ...the value in no log line");
+	const plain = await serve(world({ denyExact: [], sheet: SHEET().map((x) => (x["Load ID"] === "100000003" ? { ...x, "Pickup Address": `1 Made Up Rd, ${town}, IA 50010` } : x)) }));
+	const pt = tokenOf(await createLink(plain));
+	const pa = await call(plain, "GET", PUBLIC, { token: pt });
+	eq([pa.status, rowOf(pa, "100000003") && rowOf(pa, "100000003").origin], [200, `${town}, IA`], "§14 (check) without the connection's values the same answer is served");
+
+	const nd = await serve(world({ denyList: "" }));
+	const ndToken = tokenOf(await createLink(nd));
+	const bads = [];
+	for (const t of [undefined, "not-a-token", crypto.randomBytes(32).toString("base64url")]) bads.push((await call(nd, "GET", PUBLIC, t === undefined ? {} : { token: t })).text);
+	const goodNd = await call(nd, "GET", PUBLIC, { token: ndToken });
+	eq([[...new Set(bads)], goodNd.status], [[NOT_FOUND_TEXT], 503], "§14 L9(c) no deny list loaded: a missing, malformed or unknown token still gets the 404; only a good one learns 503");
+
+	eq(eldPosition.PUBLIC_TRACK_MAX_FIX_AGE_MS, 3 * 60 * MIN, "§14 L1 the per-load tracker's window: 3 hours");
+	const old = await serve(world({ ages: { 5: 179, 6: 181 } }));
+	const oldToken = tokenOf(await createLink(old));
+	const oa = await call(old, "GET", PUBLIC, { token: oldToken });
+	const inside = rowOf(oa, "100000005") || {};
+	const past = rowOf(oa, "100000006") || {};
+	eq([inside.stale, inside.fixAgeMinutes, inside.position], [true, 179, { lat: 41.7, lng: -92.5 }], "§14 L1 a fix 2 h 59 min old: stale, with its age and position");
+	eq([past.stale, past.fixAgeMinutes, past.position, past.movement], [true, null, null, null], "§14 L1 a fix 3 h 1 min old: stale, with no age, no position, no movement");
+}
+
+// ------------------------------------------------------------------ §15
+async function emailChecks() {
+	section("§15 the R24 email is the same with or without the page's build");
+	const w = world({ page: false });
+	const plainBuild = await w.job.build(NOW);
+	const pageBuild = await w.job.build(NOW, { page: true });
+	eq([JSON.stringify(pageBuild.chr), JSON.stringify(pageBuild.internal), JSON.stringify(pageBuild.flags)],
+		[JSON.stringify(plainBuild.chr), JSON.stringify(plainBuild.internal), JSON.stringify(plainBuild.flags)], "§15 CHR's copy, the internal copy and the flags: byte for byte the same");
+	eq(pageBuild.rows.map((x) => JSON.stringify({ ...x, page: undefined })), plainBuild.rows.map((x) => JSON.stringify(x)), "§15 ...each row too, apart from the page's own inputs");
+	eq([plainBuild.rows.some((x) => "page" in x), pageBuild.rows.every((x) => x.page && typeof x.page === "object")], [false, true], "§15 (check) only the page's build carries them");
+	ok(!/canary|testdriver|pickupton/i.test(JSON.stringify(plainBuild.chr)), "§15 (check) CHR's copy names no driver and no stop");
+}
+
+// ------------------------------------------------------------------ §16
+async function legacyChecks() {
+	section("§16 a link made before this change");
+	const w = await serve(world());
+	const token = crypto.randomBytes(32).toString("base64url");
+	// The row exactly as the first version wrote it.
+	w.db.prepare("INSERT INTO customer_track_links (customer, token_hash, created_at, created_by) VALUES ('chr', ?, '2026-12-01T15:00:00.000Z', 'made_up_admin')").run(sha256(token));
+	eq(w.db.prepare("PRAGMA table_info(customer_track_links)").all().map((c) => c.name),
+		["id", "customer", "token_hash", "created_at", "created_by", "revoked_at", "revoked_by", "last_used_at"], "§16 the table's columns are the first version's");
+	eq([CTL.TOKEN_HEADER, CTL.PUBLIC_PATH, CTL.PAGE_PATH, CTL.hashToken(token)], ["X-Fleet-Track-Token", PUBLIC, PAGE, sha256(token)], "§16 the header, the paths and the hash are the same");
+	const r = await call(w, "GET", PUBLIC, { token });
+	eq([r.status, ((r.json && r.json.rows) || []).length], [200, LISTED.length], "§16 its token, in the same header, still opens the page");
+}
+
 async function main() {
 	if (!CTL) {
 		ok(false, "lib/customer-track-links.js exists (the customer tracking link module)");
@@ -745,6 +1179,12 @@ async function main() {
 	await denyChecks();
 	await routesChecks();
 	await faultChecks();
+	await settingsChecks();
+	await hoursChecks();
+	await panelChecks();
+	await gapChecks();
+	await emailChecks();
+	await legacyChecks();
 	eq([outbound.fetch, outbound.https], [0, 0], "no request left the loopback listener");
 }
 

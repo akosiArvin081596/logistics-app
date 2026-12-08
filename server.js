@@ -76623,19 +76623,28 @@ if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.st
 // THE CUSTOMER TRACKING LINK (lib/customer-track-links.js): C.H. Robinson's secret link to
 // /track-fleet, the ETA digest's rows built by etaDigest above, so the email and the page agree.
 // A link answers only once a Super Admin creates it; CUSTOMER_TRACK_LINK_ENABLED is the emergency
-// off-switch. Above app.get("*"); scripts/test-customer-track-link.js lifts this block.
+// off-switch. Hours of service come from dispatch's RouteMate clocks, read only while the page's
+// in-app switch is on. Above app.get("*"); scripts/test-customer-track-link.js lifts this block.
 const customerTrackLinks = require("./lib/customer-track-links").create({
 	db,
 	enabled: !/^(false|0|no|off)$/i.test(String(process.env.CUSTOMER_TRACK_LINK_ENABLED ?? "").trim()),
 	digest: etaDigest,
+	hos: require("./lib/fleet-track-hos").create({
+		db,
+		configured: ROUTEMATE_ENABLED && Boolean(ROUTEMATE_API_KEY),
+		listHosClocks: (paging) => routemate.listHosClocks(routemateCreds(), paging),
+		log: console,
+	}),
 	logAudit,
+	notifyChange,
 	log: console,
 });
 customerTrackLinks.mount(app, {
 	requireRole,
 	refuseCrossOrigin,
-	// Per address, before the token is read; a request may build the page.
-	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, message: { error: "rate_limited" }, standardHeaders: true }),
+	// Per address, before the token is read; a request may build the page. Only refusals count,
+	// so an open page's once-a-minute refresh never locks its viewer out.
+	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
 });
 // </customer-track-links-wiring>
 
