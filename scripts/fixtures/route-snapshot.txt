@@ -310,7 +310,7 @@ POST /api/periods/:period/finalize · requireRole("Super Admin")=anon@12b84c4b01
 POST /api/periods/:period/reopen · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@d263c86e2a5b
 GET /api/poi/fuel-stops · requireRole("Super Admin", "Dispatcher", "Driver")=anon@12b84c4b0134 · poiLimiter=limiter · inline@11a96f7acab9
 POST /api/public/apply · publicFormLimiter=limiter · inline@0e5c9abc3339
-GET /api/public/fleet-track · limiter · customerFleetTrack@6e0f77d37f1b · (lib mount)
+GET /api/public/fleet-track · limiter · customerFleetTrack@7932f9125d8c · (lib mount)
 POST /api/public/investor-apply · publicFormLimiter=limiter · inline@20d2d9d04ebb
 GET /api/public/investor-invite · investorInviteLookupLimiter=limiter · inline@17d7299f0d24
 POST /api/public/investor-preview-pdf/:docKey · pdfPreviewLimiter=limiter · inline@8fe0db92dc7a

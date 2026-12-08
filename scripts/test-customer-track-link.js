@@ -701,6 +701,34 @@ async function routesChecks() {
 	ok(w.routeCalls.length > FIRST_LEGS.length, "§9 the next business day: calls resume", w.routeCalls.length);
 }
 
+// ------------------------------------------------------------------ §10
+async function faultChecks() {
+	section("§10 a database fault answers 500 and never rejects the handler");
+	const rejections = [];
+	const onRejection = (err) => rejections.push(err);
+	process.on("unhandledRejection", onRejection);
+	const timed = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r({ status: "no answer" }), 3000))]);
+	try {
+		for (const [label, sqlRe] of [["reading the links", /SELECT id, customer, token_hash/], ["re-reading the link after the build", /SELECT 1 AS one .* WHERE id = \?/]]) {
+			const w = await serve(world());
+			const token = tokenOf(await createLink(w));
+			const realPrepare = w.db.prepare.bind(w.db);
+			w.db.prepare = (sql) => {
+				if (sqlRe.test(sql)) throw new Error("SQLITE_IOERR: made-up disk fault");
+				return realPrepare(sql);
+			};
+			const r = await timed(call(w, "GET", PUBLIC, { token }));
+			w.db.prepare = realPrepare;
+			eq([r.status, r.text], [500, JSON.stringify({ error: "failed" })], `§10 a fault ${label}: 500, the page keeps its rows`);
+			ok(!w.log.lines.join("\n").includes(token), `§10 ...the token in no log line (${label})`);
+		}
+		await new Promise((r) => setImmediate(r));
+		eq(rejections.length, 0, "§10 no unhandled rejection");
+	} finally {
+		process.off("unhandledRejection", onRejection);
+	}
+}
+
 async function main() {
 	if (!CTL) {
 		ok(false, "lib/customer-track-links.js exists (the customer tracking link module)");
@@ -716,6 +744,7 @@ async function main() {
 	await switchChecks();
 	await denyChecks();
 	await routesChecks();
+	await faultChecks();
 	eq([outbound.fetch, outbound.https], [0, 0], "no request left the loopback listener");
 }
 
