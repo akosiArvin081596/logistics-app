@@ -92,6 +92,16 @@ A few practical points:
 - **Search engines won't index it.** The page sets `X-Robots-Tag: noindex, nofollow`, so it won't appear in Google search results.
 - **Rate limited.** A bad actor can't scrape every Load ID in sequence — the rate limiter kicks in. (And even if they did, they'd only get city-level position and status, nothing sensitive.)
 
+## C.H. Robinson's all-trucks link
+
+C.H. Robinson can also have one secret link that shows all its loads on one page: every CHR load that is Assigned or In Transit, with the unit, status, town, miles left and ETA, each truck on a map, refreshed every minute. The rows are built the same way as the twice-daily CHR ETA email. A load behind its appointment shows in red, a truck whose last ELD position is over 30 minutes old is marked stale, and the page says ETAs don't include required breaks. There is no driver name or phone, no rate and no dispatch notes on it.
+
+- **A Super Admin creates it** under **Customer Tracking Links**. Until a link exists, nothing opens. The full link shows once, right after **Create link** or **Regenerate**: copy all of it, including the part after the `#`.
+- **Regenerate** makes a new link and stops the old one at once. **Revoke** stops it at once, and CHR sees nothing until a new link is created. Anyone holding the link can open it, so treat it like a password.
+- **"This link isn't valid."** The link was revoked or regenerated, or part of it was lost when it was copied. Ask a Super Admin for the current one.
+- **"Tracking is temporarily unavailable."** A safety check on the server is holding the page back. Tell a Super Admin; the page comes back by itself once it's cleared.
+- The server also has an emergency off-switch, `CUSTOMER_TRACK_LINK_ENABLED=false`, which turns every link off without deleting it.
+
 ## Brokers who hate it
 
 Some brokers will say "just call me with updates instead of sending a link." Fine. Some prefer phone. The link is a tool, not a mandate.

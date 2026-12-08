@@ -1,0 +1,300 @@
+<template>
+  <div v-if="visible" class="ctl-page admin-page" style="overflow-y:auto;min-height:auto;flex:none;">
+    <div class="page-header ctl-header">
+      <div class="ctl-heading">
+        <h2>Customer tracking links</h2>
+        <p class="ctl-desc">
+          A secret link that shows a customer every one of its loads that is Assigned or In Transit: each truck's town, miles left
+          and ETA, on a map, refreshed every minute. No driver's name or phone is ever on it. Anyone holding the link can open it,
+          so send it only to the customer.
+        </p>
+      </div>
+    </div>
+
+    <SkeletonLoader v-if="loading && !loaded && !off" :rows="3" :cols="4" />
+    <div v-else-if="off" class="ctl-note" role="status">
+      Customer tracking links are switched off on the server (CUSTOMER_TRACK_LINK_ENABLED). Every link answers as not found
+      until the switch is back on; the links themselves are kept.
+    </div>
+    <div v-else-if="!loaded && error" class="ctl-error" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" class="btn btn-secondary btn-sm" @click="load">Retry</button>
+    </div>
+    <template v-else-if="loaded">
+      <p v-if="error" class="ctl-error" role="alert">
+        <span>{{ error }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="load">Retry</button>
+      </p>
+      <p v-if="!denyListLoaded" class="ctl-warn" role="alert">
+        The carrier deny list isn't loaded on the server, so the page shows "Tracking is temporarily unavailable" until it is.
+      </p>
+
+      <section class="ctl-card" :aria-label="`${customerName} link`">
+        <h3 class="ctl-card-title">{{ customerName }}</h3>
+        <template v-if="active">
+          <dl class="ctl-fields">
+            <div class="ctl-field"><dt>Status</dt><dd><span class="ctl-on">Active</span> (link {{ active.id }})</dd></div>
+            <div class="ctl-field"><dt>Created</dt><dd>{{ fmtAppInstant(active.createdAt) }}{{ active.createdBy ? ` by ${active.createdBy}` : '' }}</dd></div>
+            <div class="ctl-field"><dt>Last opened</dt><dd>{{ active.lastUsedAt ? fmtAppInstant(active.lastUsedAt) : 'Not yet' }}</dd></div>
+          </dl>
+          <div class="ctl-actions">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="ask('regenerate')">Regenerate</button>
+            <button type="button" class="btn btn-secondary btn-sm ctl-revoke" :disabled="busy" @click="ask('revoke')">Revoke</button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="ctl-none">No link. {{ customerName }} sees nothing until you create one.</p>
+          <div class="ctl-actions">
+            <button type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="ask('create')">Create link</button>
+          </div>
+        </template>
+
+        <!-- The full link exists only here, once, after a create or regenerate: only its fingerprint is stored. -->
+        <div v-if="freshUrl" class="ctl-fresh" role="status">
+          <label class="ctl-fresh-label" for="ctl-fresh-url">The new link. Copy it now: it is shown only this once.</label>
+          <div class="ctl-fresh-row">
+            <input id="ctl-fresh-url" class="ctl-fresh-url" type="text" readonly :value="freshUrl" @focus="$event.target.select()" />
+            <button type="button" class="btn btn-primary btn-sm" @click="copyFresh">Copy</button>
+            <button type="button" class="btn btn-secondary btn-sm" @click="freshUrl = ''">Done</button>
+          </div>
+        </div>
+      </section>
+
+      <h3 class="ctl-sub">Recent links</h3>
+      <EmptyState v-if="!links.length">No links yet.</EmptyState>
+      <ul v-else-if="isMobile" class="ctl-cards" aria-label="Recent links">
+        <li v-for="l in links" :key="l.id" class="ctl-item">
+          <div class="ctl-item-head">Link {{ l.id }} · <span :class="l.active ? 'ctl-on' : 'ctl-off'">{{ l.active ? 'Active' : 'Revoked' }}</span></div>
+          <dl class="ctl-fields">
+            <div class="ctl-field"><dt>Created</dt><dd>{{ fmtAppInstant(l.createdAt) }}{{ l.createdBy ? ` by ${l.createdBy}` : '' }}</dd></div>
+            <div v-if="!l.active" class="ctl-field"><dt>Revoked</dt><dd>{{ fmtAppInstant(l.revokedAt) }}{{ l.revokedBy ? ` by ${l.revokedBy}` : '' }}</dd></div>
+            <div class="ctl-field"><dt>Last opened</dt><dd>{{ l.lastUsedAt ? fmtAppInstant(l.lastUsedAt) : 'Never' }}</dd></div>
+          </dl>
+        </li>
+      </ul>
+      <Table v-else>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Link</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Created</TableHead>
+            <TableHead>Revoked</TableHead>
+            <TableHead>Last opened</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow v-for="l in links" :key="l.id">
+            <TableCell>{{ l.id }}</TableCell>
+            <TableCell><span :class="l.active ? 'ctl-on' : 'ctl-off'">{{ l.active ? 'Active' : 'Revoked' }}</span></TableCell>
+            <TableCell>{{ fmtAppInstant(l.createdAt) }}{{ l.createdBy ? ` by ${l.createdBy}` : '' }}</TableCell>
+            <TableCell>{{ l.active ? '—' : `${fmtAppInstant(l.revokedAt)}${l.revokedBy ? ` by ${l.revokedBy}` : ''}` }}</TableCell>
+            <TableCell>{{ l.lastUsedAt ? fmtAppInstant(l.lastUsedAt) : 'Never' }}</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    </template>
+
+    <ConfirmModal
+      :open="!!pending"
+      :title="confirmView.title"
+      :message="confirmView.message"
+      :confirm-text="confirmView.confirmText"
+      :danger="pending === 'revoke'"
+      :confirm-disabled="busy"
+      @confirm="doAction"
+      @cancel="pending = ''"
+    />
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useApi } from '../composables/useApi'
+import { useViewport } from '../composables/useViewport'
+import { useToast } from '../composables/useToast'
+import { useAuthStore } from '../stores/auth'
+import { fmtAppInstant } from '../utils/datetime'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import SkeletonLoader from '../components/shared/SkeletonLoader.vue'
+import EmptyState from '../components/shared/EmptyState.vue'
+import ConfirmModal from '../components/shared/ConfirmModal.vue'
+
+// GET/POST /api/admin/customer-track-links, Super Admin only (router meta and requireRole on the routes).
+const BASE = '/api/admin/customer-track-links'
+const api = useApi()
+const auth = useAuthStore()
+const { show: toast } = useToast()
+const { isMobile } = useViewport()
+const visible = computed(() => auth.user?.role === 'Super Admin')
+
+const loading = ref(false)
+const loaded = ref(false)
+const off = ref(false)
+const error = ref('')
+const customer = ref({ key: 'chr', name: 'C.H. Robinson' })
+const denyListLoaded = ref(true)
+const links = ref([])
+const active = ref(null)
+const busy = ref(false)
+const pending = ref('')
+// The link with its token, held in memory for this one showing; never stored or logged.
+const freshUrl = ref('')
+const customerName = computed(() => customer.value.name)
+
+const CONFIRM = {
+  create: {
+    title: 'Create the tracking link?',
+    message: 'Anyone holding the link sees every Assigned and In Transit load of this customer, with each truck\'s town and ETA. Send it only to the customer.',
+    confirmText: 'Create link',
+  },
+  regenerate: {
+    title: 'Regenerate the link?',
+    message: 'The current link stops working at once. Send the customer the new one.',
+    confirmText: 'Regenerate',
+  },
+  revoke: {
+    title: 'Revoke the link?',
+    message: 'The link stops working at once, and the customer sees nothing until you create a new one.',
+    confirmText: 'Revoke',
+  },
+}
+const confirmView = computed(() => CONFIRM[pending.value] || { title: '', message: '', confirmText: 'Confirm' })
+
+function errorText(err, fallback) {
+  if (err && err.status === 403) return 'Only a Super Admin can manage tracking links.'
+  if (err && err.status === 0) return err.message
+  return (err && err.message) || fallback
+}
+
+async function load() {
+  if (!visible.value) return
+  loading.value = true
+  try {
+    const res = await api.get(BASE)
+    customer.value = res.customer || customer.value
+    denyListLoaded.value = res.denyListLoaded === true
+    links.value = Array.isArray(res.links) ? res.links : []
+    active.value = res.active || null
+    off.value = false
+    loaded.value = true
+    error.value = ''
+  } catch (err) {
+    if (err && err.status === 404 && err.code === 'FEATURE_OFF') off.value = true
+    else error.value = errorText(err, 'The links could not be loaded.')
+  } finally {
+    loading.value = false
+  }
+}
+
+function ask(action) {
+  if (busy.value) return
+  pending.value = action
+}
+
+async function doAction() {
+  const action = pending.value
+  if (!action || busy.value) return
+  busy.value = true
+  try {
+    if (action === 'revoke') {
+      if (active.value) await api.post(`${BASE}/${active.value.id}/revoke`, {})
+      freshUrl.value = ''
+      toast('Link revoked. It no longer opens.', 'success')
+    } else {
+      const res = await api.post(BASE, { customer: customer.value.key, regenerate: action === 'regenerate' })
+      freshUrl.value = `${window.location.origin}${res.path}`
+      toast(res.regenerated ? 'New link made; the old one no longer opens.' : 'Link created.', 'success')
+    }
+    pending.value = ''
+  } catch (err) {
+    pending.value = ''
+    if (err && err.code === 'FEATURE_OFF') off.value = true
+    else toast(errorText(err, 'The change could not be saved.'), 'error')
+  } finally {
+    busy.value = false
+    load()
+  }
+}
+
+async function copyFresh() {
+  try {
+    await navigator.clipboard.writeText(freshUrl.value)
+    toast('Link copied', 'success')
+  } catch {
+    toast('Could not copy: select the link and copy it.', 'error')
+  }
+}
+
+onBeforeUnmount(() => { freshUrl.value = '' })
+load()
+</script>
+
+<style scoped>
+.ctl-header { align-items: flex-start; }
+.ctl-heading { min-width: 0; }
+.ctl-desc { margin: 0.25rem 0 0; font-size: 0.82rem; color: var(--text-dim); max-width: 60rem; }
+.ctl-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 1rem 1.1rem;
+  margin: 0 0 1.25rem;
+  min-width: 0;
+}
+.ctl-card-title { margin: 0 0 0.6rem; font-size: 1rem; }
+.ctl-none { margin: 0 0 0.6rem; font-size: 0.85rem; color: var(--text-dim); }
+.ctl-fields { margin: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.ctl-field { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.5rem; font-size: 0.82rem; }
+.ctl-field dt { color: var(--text-dim); font-weight: 600; }
+.ctl-field dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ctl-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+.ctl-actions .btn { min-height: 2.25rem; }
+.ctl-revoke { color: #b91c1c; }
+.ctl-on { color: #15803d; font-weight: 600; }
+.ctl-off { color: var(--text-dim); font-weight: 600; }
+.ctl-fresh {
+  margin-top: 0.9rem;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: var(--warning-dim, #fef3c7);
+}
+.ctl-fresh-label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.4rem; }
+.ctl-fresh-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ctl-fresh-url {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: 0.45rem 0.6rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 8px;
+  background: var(--bg, #fff);
+  color: inherit;
+}
+.ctl-sub { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.ctl-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.ctl-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 0.85rem 1rem;
+  min-width: 0;
+}
+.ctl-item-head { font-weight: 700; font-size: 0.88rem; margin-bottom: 0.45rem; }
+.ctl-note, .ctl-warn, .ctl-error {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius);
+  font-size: 0.82rem;
+}
+.ctl-note { background: var(--surface); border: 1px solid var(--border); }
+.ctl-warn { background: var(--warning-dim, #fef3c7); color: #92400e; }
+.ctl-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: var(--danger-dim);
+  color: #b91c1c;
+}
+</style>
