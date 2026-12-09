@@ -404,12 +404,14 @@ function liftArchive(folder) {
 					{ cwd, env: childEnv(cwd, { LOGISX_ROOT: root, GEMINI_API_KEY: "fake-gemini-key-r2" }), encoding: "utf8", timeout: 20_000 });
 				return { code: r.status, out: `${r.stdout || ""}${r.stderr || ""}`, calls: callLines() };
 			};
-			// A checkout of its own (LOGISX_ROOT): the shipped server.js and lib/,
-			// linked, and a .env only when a case writes one.
+			// A checkout of its own (LOGISX_ROOT): the shipped server.js, lib/ and
+			// routes/ (server.js's source includes its route modules), linked, and a
+			// .env only when a case writes one.
 			const checkout = () => {
 				const d = fs.mkdtempSync(path.join(tmp, "root-"));
 				fs.symlinkSync(SERVER, path.join(d, "server.js"));
 				fs.symlinkSync(path.join(ROOT, "lib"), path.join(d, "lib"));
+				fs.symlinkSync(path.join(ROOT, "routes"), path.join(d, "routes"));
 				return d;
 			};
 			const r = run(checkout());

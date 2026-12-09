@@ -1016,10 +1016,12 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 
 		await section("§6 scripts/repair-job-tracking-addresses.js", () => {
 			const script = path.join("scripts", "repair-job-tracking-addresses.js");
+			// server.js's source includes its route modules, so routes/ is linked beside it.
 			const checkout = () => {
 				const d = fs.mkdtempSync(path.join(tmp, "root-"));
 				fs.symlinkSync(SERVER, path.join(d, "server.js"));
 				fs.symlinkSync(path.join(ROOT, "lib"), path.join(d, "lib"));
+				fs.symlinkSync(path.join(ROOT, "routes"), path.join(d, "routes"));
 				return d;
 			};
 			const run = (args, env = {}) => {
