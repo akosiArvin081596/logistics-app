@@ -17,6 +17,7 @@
 //   amounts are refused · unit numbers with control characters are refused · the
 //   driver's "has a photo" follows the stored bytes (planted) · two renames to case
 //   variants of one unit number at the same moment leave one truck with it (local only)
+//   R17 the driver's position reads and the retired POST /api/location answer through routes/driver-app.js
 // Sign-out / sign-in section (S1-S7; runnable alone with ONLY=signout):
 //   S1 sign-out (the sidebar's, the driver app's) ends with a full page load of /login
 //   S2 a DIFFERENT person signing in after an expired session gets a full page load
@@ -403,7 +404,7 @@ const cell = (s) => visible(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').repl
 function writeResults(final = false) {
   const counts = rows.reduce((a, r) => { const k = r.verdict.split(' ')[0]; a[k] = (a[k] || 0) + 1; return a }, {})
   const title = 'LogisX E2E — ' + [
-    runs('trucks') && 'trucks (steps 1-12, R1-R16)',
+    runs('trucks') && 'trucks (steps 1-12, R1-R17)',
     runs('signout') && 'sign-out / sign-in (S1-S7)',
     runs('dispatcher') && 'Dispatcher data (D1-D3)',
     runs('maintenance') && 'maintenance notice (M1)',
@@ -2401,6 +2402,21 @@ async function truckSteps() {
       if (!s) s = await shot(driver, 'r15-has-photo-follows-bytes')
       record({ step: 'R15', title, expected, observed, verdict: verdict(ok), shot: s })
     }
+  }
+
+  // ============ R17 — routes the driver app calls that no other step sends, through routes/driver-app.js
+  {
+    const title = 'The signed-in driver reads GET /api/driver/position and its /me alias, and sends POST /api/location'
+    const expected = 'Both position reads answer 200 with ok: true (a position or null); POST /api/location answers 410 (phone GPS is retired)'
+    let observed; let ok = false
+    try {
+      const a = await api(driver, 'GET', '/api/driver/position')
+      const b = await api(driver, 'GET', '/api/driver/me/position')
+      const c = await api(driver, 'POST', '/api/location', {})
+      ok = a.status === 200 && a.json?.ok === true && b.status === 200 && b.json?.ok === true && c.status === 410
+      observed = `GET /api/driver/position → ${a.status} (ok ${a.json?.ok}); /me/position → ${b.status} (ok ${b.json?.ok}); POST /api/location → ${c.status}`
+    } catch (e) { observed = `error: ${e.message}` }
+    record({ step: 'R17', title, expected, observed, verdict: verdict(ok), shot: '' })
   }
 
   // ============ R12 — the unused driver-files route is gone: it answers no files

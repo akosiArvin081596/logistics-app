@@ -863,6 +863,9 @@ function pinFindings(src) {
 		const j = headOf(i);
 		const head = j < 0 ? "" : code[j];
 		if (ALLOW_HEADS.some((h) => head.startsWith(h))) return;
+		// The generated mount block hands route modules the names they take, one bare name a line;
+		// a use in a module's code is still read where the module is spliced in.
+		if (head.startsWith("const ROUTE_CONTEXT = {") && /^[A-Za-z_$][\w$]*,$/.test(l.trim())) return;
 		if (head.startsWith("db.exec(") && statementText(j).includes("CREATE TABLE IF NOT EXISTS driver_emergency_contacts (")) return;
 		if (head.startsWith(PAYLOAD_HEAD) && SPREAD_RE.test(l.trim()) && inReply(j, i)) { exempt.spread.push(i + 1); return; }
 		if (head.startsWith('app.delete("/api/users/:id",') && DELETE_RE.test(l.trim())) { exempt.del.push(i + 1); return; }

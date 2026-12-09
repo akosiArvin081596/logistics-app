@@ -101,8 +101,8 @@
 		]
 	},
 	"driver-app": {
-		"about": "Driver app routes: position, the driver's view, files, status, location.",
-		"moved": false,
+		"about": "Driver app routes: position, the driver's view, files, status, location, own time off and emergency contacts.",
+		"moved": true,
 		"routes": [
 			"GET [\"/api/driver/position\", \"/api/driver/me/position\"]",
 			"GET /api/driver/:driverName",
@@ -111,7 +111,12 @@
 			"GET /api/driver/shared-documents/:id/download",
 			"GET /api/driver/truck-documents/:id/view",
 			"PUT /api/driver/status",
-			"POST /api/location"
+			"POST /api/location",
+			"GET /api/driver/me/availability",
+			"POST /api/driver/me/availability",
+			"POST /api/driver/me/availability/:id/cancel",
+			"GET /api/driver/me/emergency-contacts",
+			"PUT /api/driver/me/emergency-contacts"
 		]
 	},
 	"drivers": {
@@ -127,7 +132,6 @@
 			"POST /api/drivers-directory/:id/availability",
 			"PUT /api/driver-availability/:id",
 			"POST /api/driver-availability/:id/cancel",
-			"GET /api/driver/me/availability",
 			"GET /api/driver-availability",
 			"POST /api/drivers-directory/:id/profile-picture"
 		]
