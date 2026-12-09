@@ -11,6 +11,11 @@
 //      class gives no line
 //   §4 the view: it takes its words from the helper, the list's status cell and
 //      the panel's first fact show the stop line, and the map label doesn't
+//   §5 trucks without a load: the section's words, its columns with names off
+//      and on, "Last seen" in whole hours, "Location not available" greyed as
+//      the server's own placeholder
+//   §6 the view's second table: shown only when the answer has idleTrucks,
+//      known fields only, no point kept, never on the map, no click panel
 //
 // Made-up names, places and loads only. No DOM, no server. Files under test come
 // from LOGISX_ROOT (default: this checkout).
@@ -144,6 +149,43 @@ eq('§4 the panel\'s first fact is the status', firstDt && firstDt[1], 'Status')
 eq('§4 ...and it shows the stop line', dl >= 0 && /<dt>Status<\/dt>\s*<dd>\s*<span[^>]*>\{\{\s*statusText\(selected\)\s*\}\}<\/span>/.test(view.slice(dl)), true)
 const pin = view.match(/function truckPin\([^)]*\)\s*\{[\s\S]*?\n\}/)
 eq('§4 the map label carries no stop line', !!pin && /markerLabel\(row\)/.test(pin[0]) && !/stopLine|statusText/.test(pin[0]), true)
+
+section('§5 trucks without a load: the words')
+eq('§5 the section\'s title, empty and unavailable words', [L.IDLE_TITLE, L.IDLE_EMPTY, L.IDLE_UNAVAILABLE],
+  ['Trucks without a load', 'No trucks without a load right now.', "The list of trucks without a load isn't available right now."])
+const labels = (namesOn) => (call('idleColumns', namesOn) || []).map((c) => `${c.key}:${c.label}`)
+eq('§5 names off: Unit, Location, Last seen', labels(false), ['unit:Unit', 'location:Location', 'lastSeen:Last seen'])
+eq('§5 names on: Driver, Location, Last seen, Hours of service (no unit)', labels(true), ['driver:Driver', 'location:Location', 'lastSeen:Last seen', 'hos:Hours of service'])
+eq('§5 last seen: under an hour, whole hours, 72 hours',
+  [call('lastSeenText', 0), call('lastSeenText', 1), call('lastSeenText', 5), call('lastSeenText', 72)],
+  ['under 1 h ago', '1 h ago', '5 h ago', '72 h ago'])
+eq('§5 last seen: nothing for no place, a fraction, a negative or a string',
+  [call('lastSeenText', null), call('lastSeenText', undefined), call('lastSeenText', 1.5), call('lastSeenText', -1), call('lastSeenText', '3')],
+  ['', '', '', '', ''])
+{
+  let idleLib = ''
+  try { idleLib = fs.readFileSync(path.join(ROOT, 'lib', 'fleet-track-idle.js'), 'utf8') } catch { idleLib = '' }
+  eq('§5 "Location not available" is the server\'s own word (lib/fleet-track-idle.js), greyed as a placeholder',
+    [L.LOCATION_NOT_AVAILABLE, idleLib.includes(`const LOCATION_NOT_AVAILABLE = ${JSON.stringify(L.LOCATION_NOT_AVAILABLE)};`), call('isPending', 'Location not available')],
+    ['Location not available', true, true])
+}
+
+section('§6 the view\'s second table')
+const idleCard = view.indexOf('fleet-idle-card')
+const idleBlock = idleCard >= 0 ? view.slice(view.lastIndexOf('<div', idleCard), view.indexOf('</table>', idleCard)) : ''
+eq('§6 the card is shown only when the answer has the list', /<div v-if="idle" class="fleet-card fleet-list-card fleet-idle-card">/.test(view), true)
+eq('§6 ...its words from the helper: title, unavailable, empty',
+  [/\{\{ IDLE_TITLE \}\}/, /v-if="!idle\.available"[^>]*>\{\{ IDLE_UNAVAILABLE \}\}/, /v-else-if="!idle\.rows\.length"[^>]*>\{\{ IDLE_EMPTY \}\}/].map((re) => re.test(idleBlock)),
+  [true, true, true])
+eq('§6 ...its columns from idleColumns() by the names switch', /const idleCols = computed\(\(\) => idleColumns\(namesOn\.value\)\)/.test(view), true)
+eq('§6 ...no click, no Details button, no marker', [/@click|openDetail|fleet-details-btn|fleet-row/.test(idleBlock)], [false])
+const shapeIdleFn = view.match(/function shapeIdle\([^)]*\)\s*\{[\s\S]*?\n\}/)
+const idleKeys = shapeIdleFn ? [...shapeIdleFn[0].matchAll(/^\s{4}(\w+):/gm)].map((m) => m[1]) : []
+eq('§6 an idle row keeps only its key, unit, driver, location, last seen and hours: no point', idleKeys, ['key', 'unit', 'driver', 'location', 'lastSeenHours', 'hos'])
+const idleHosFn = view.match(/function shapeIdleHos\([^)]*\)\s*\{[\s\S]*?\n\}/)
+eq('§6 ...its hours the clocks only (no duty status, no driving flag)', !!idleHosFn && !/dutyStatus|driving/.test(idleHosFn[0]), true)
+const markersFn = view.match(/function renderMarkers\(\)\s*\{[\s\S]*?\n\}/)
+eq('§6 the map draws the load rows only', !!markersFn && /rows\.value\.forEach/.test(markersFn[0]) && !/idle/.test(markersFn[0]), true)
 
 console.log(`\ntest-fleet-track-text: ${pass} passed, ${failures.length} failed`)
 if (failures.length) process.exit(1)

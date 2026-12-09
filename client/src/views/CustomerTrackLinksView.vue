@@ -45,13 +45,29 @@
             role="switch"
             :checked="settings.showDriverAndHours"
             :disabled="busy"
-            @change="onSwitch($event)"
+            @change="onSwitch('showDriverAndHours', $event)"
           />
           <span>Show driver names and hours of service</span>
         </label>
         <p class="ctl-switch-help">
           On, the page names each load's driver in place of the truck's unit number and shows the driver's hours of service
           from the ELD ("Hours not available" when the ELD has none); off, it shows neither.
+        </p>
+        <label class="ctl-switch ctl-switch-next">
+          <input
+            type="checkbox"
+            role="switch"
+            :checked="settings.showIdleTrucks"
+            :disabled="busy"
+            @change="onSwitch('showIdleTrucks', $event)"
+          />
+          <span>Show trucks without a load</span>
+        </label>
+        <p class="ctl-switch-help">
+          On, the page also lists the company's trucks that have a driver and no load, each with its city and state and how
+          many hours ago it was there (a place up to 72 hours old). Never a map point or a street. A truck in the shop, out of
+          service, retired, an owner-operator's, or whose driver is off today is not listed. With driver names on, each row
+          names its driver instead of the unit.
         </p>
         <p v-if="settings.updatedAt" class="ctl-switch-meta">
           Last changed {{ fmtAppInstant(settings.updatedAt) }}{{ settings.updatedBy ? ` by ${settings.updatedBy}` : '' }}.
@@ -128,7 +144,7 @@
       :title="confirmView.title"
       :message="confirmView.message"
       :confirm-text="confirmView.confirmText"
-      :danger="pending === 'revoke' || pending === 'showOn'"
+      :danger="pending === 'revoke' || pending === 'showOn' || pending === 'idleOn'"
       :confirm-disabled="busy"
       @confirm="doAction"
       @cancel="pending = ''"
@@ -167,7 +183,7 @@ const customer = ref({ key: 'chr', name: 'C.H. Robinson' })
 const denyListLoaded = ref(true)
 const links = ref([])
 const active = ref(null)
-const settings = ref({ showDriverAndHours: false, updatedAt: null, updatedBy: null })
+const settings = ref({ showDriverAndHours: false, showIdleTrucks: false, updatedAt: null, updatedBy: null })
 const heldSince = ref(null)
 const busy = ref(false)
 const pending = ref('')
@@ -196,7 +212,26 @@ const CONFIRM = {
     message: 'Within a minute, the customer\'s page names each load\'s driver and shows the driver\'s hours of service from the ELD. You can turn it off at any time.',
     confirmText: 'Turn on',
   },
+  idleOn: {
+    title: 'Show trucks without a load?',
+    message: 'Within a minute, the customer\'s page also lists the trucks that have a driver and no load, each with its city and state. You can turn it off at any time.',
+    confirmText: 'Turn on',
+  },
 }
+// Each switch: the confirmation that turning it on asks, and the toast for each state.
+const SWITCHES = {
+  showDriverAndHours: {
+    ask: 'showOn',
+    on: 'Driver names and hours of service are now shown.',
+    off: 'Driver names and hours of service are now hidden.',
+  },
+  showIdleTrucks: {
+    ask: 'idleOn',
+    on: 'Trucks without a load are now shown.',
+    off: 'Trucks without a load are now hidden.',
+  },
+}
+const SWITCH_OF_ASK = { showOn: 'showDriverAndHours', idleOn: 'showIdleTrucks' }
 const confirmView = computed(() => CONFIRM[pending.value] || { title: '', message: '', confirmText: 'Confirm' })
 
 function errorText(err, fallback) {
@@ -230,6 +265,7 @@ async function load() {
 function readSettings(s) {
   return {
     showDriverAndHours: Boolean(s && s.showDriverAndHours === true),
+    showIdleTrucks: Boolean(s && s.showIdleTrucks === true),
     updatedAt: s && typeof s.updatedAt === 'string' ? s.updatedAt : null,
     updatedBy: s && typeof s.updatedBy === 'string' ? s.updatedBy : null,
   }
@@ -240,21 +276,22 @@ function ask(action) {
   pending.value = action
 }
 
-// Turning the switch on asks first; turning it off shows the customer less, so it doesn't.
-function onSwitch(ev) {
+// Turning a switch on asks first; turning it off shows the customer less, so it doesn't.
+// Each save sends its own switch alone, so the other keeps its stored state.
+function onSwitch(key, ev) {
   const want = ev.target.checked
-  ev.target.checked = settings.value.showDriverAndHours
-  if (want) ask('showOn')
-  else saveSwitch(false)
+  ev.target.checked = settings.value[key]
+  if (want) ask(SWITCHES[key].ask)
+  else saveSwitch(key, false)
 }
 
-async function saveSwitch(on) {
+async function saveSwitch(key, on) {
   if (busy.value) return
   busy.value = true
   try {
-    const res = await api.put(SETTINGS, { showDriverAndHours: on })
+    const res = await api.put(SETTINGS, { [key]: on })
     settings.value = readSettings(res.settings)
-    toast(on ? 'Driver names and hours of service are now shown.' : 'Driver names and hours of service are now hidden.', 'success')
+    toast(on ? SWITCHES[key].on : SWITCHES[key].off, 'success')
   } catch (err) {
     toast(errorText(err, 'The setting could not be saved.'), 'error')
   } finally {
@@ -266,9 +303,9 @@ async function saveSwitch(on) {
 async function doAction() {
   const action = pending.value
   if (!action || busy.value) return
-  if (action === 'showOn') {
+  if (SWITCH_OF_ASK[action]) {
     pending.value = ''
-    saveSwitch(true)
+    saveSwitch(SWITCH_OF_ASK[action], true)
     return
   }
   busy.value = true
@@ -354,6 +391,7 @@ load()
 .ctl-switch { display: inline-flex; align-items: center; gap: 0.55rem; font-size: 0.88rem; font-weight: 600; cursor: pointer; min-height: 2.25rem; }
 .ctl-switch input { width: 1.1rem; height: 1.1rem; cursor: pointer; }
 .ctl-switch-help { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--text-dim); max-width: 48rem; }
+.ctl-switch-next { margin-top: 0.9rem; }
 .ctl-switch-meta { margin: 0.35rem 0 0; font-size: 0.76rem; color: var(--text-dim); }
 .ctl-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .ctl-item {

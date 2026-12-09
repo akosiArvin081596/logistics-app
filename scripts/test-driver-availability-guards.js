@@ -258,6 +258,8 @@ const ALLOW_HEADS = [
 	"function eldFeedSnapshot(",
 	...ELD_ALLOW_HEADS,
 	...CHR_DRAFT_ALLOW_HEADS,
+	// The all-trucks page leaves out a truck whose drivers are all off today; display only, no money path reads it.
+	'const customerTrackLinks = require("./lib/customer-track-links").create({',
 	'app.get("/api/drivers-directory/:id/availability",',
 	'app.post("/api/drivers-directory/:id/availability",',
 	'app.put("/api/driver-availability/:id",',
