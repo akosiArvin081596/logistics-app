@@ -14,14 +14,18 @@
 //      each flagged; page count and order kept in a mixed 5-page upload; the whitelist's refusals
 //   §4 the row's counts, "unknown" for a client that sends no page sources, and the audit words
 //   §5 the shared cap (N6): its number, uploads hold at most cap - 1, a job whose upload has answered
-//      never starts, a full queue answers at once
+//      never starts, a full queue answers at once; once a slot wait or a child limited by the upload's
+//      remainder runs out, no later page of that upload queues, even when the timer that ended it ran
+//      a few ms ahead of the upload's clock (forced with a clock set ahead); a photo's own time limit
+//      leaves the later pages their chance
 //   §6 Part A (N9, N1): read-only and counts only, on a made-up database; pdfkit's image uploads only;
 //      the loads that fit after both steps (the upload steps, then way 1); a file it can't read is
 //      counted, never printed
 //   §7 mutants: one per new check, each caught against its passing control
 //
 // Every case needs the new modules, so each fails on the old code; the guards that pass on the base by
-// design are the upload route's (scripts/test-documents-role-gates.js §7). Made-up photos only
+// design are the upload route's (scripts/test-documents-role-gates.js §7) and §5's "(guard)" case, which
+// holds both before and after the upload's time-up rule. Made-up photos only
 // (scripts/lib/made-up-jpeg.js). Temporary folders only; no port and no network.
 //   node scripts/test-pod-upload-shape.js      # exits 1 on any failure
 
@@ -242,7 +246,7 @@ function realShaper(over = {}) {
 	};
 	ok(await holds(() => slow(shape)), "§3 FAILS ON THE OLD CODE: a slow child is killed at its time limit, and its page goes as it came, flagged (time)");
 	withMutant("§3's slow child: a timed-out child read as a child error", slow, "lib/pod-upload-shape.js",
-		"return answer.timedOut ? { timeUp: true } : answer;", "return answer;");
+		"return answer.timedOut ? timeUp : answer;", "return answer;");
 	const childErr = async (lib) => {
 		const sh = lib.createShaper({ encode: lib.createEncoder({ slots: slotsLib.createUploadSlots(), childPath: ERRS }), info: FIXED });
 		const r = await sh.shape([P.big, P.small]);
@@ -354,7 +358,60 @@ function realShaper(over = {}) {
 		return r.pages.map((p) => `${p.outcome}:${p.reason}`).join() === "large:time,large:time" && started === 1 && st.started === 1 && st.held === 0;
 	};
 	ok(await holds(() => shaperWaits(shape)), "§5 FAILS ON THE OLD CODE: an upload whose time runs out while its page waits for a slot goes as it came (time), its later pages are not queued, and no child of it starts after it answered");
-	withMutant("§5's upload time: a page that waited past it still queued again", shaperWaits, "lib/pod-upload-shape.js", "if (remaining <= 0) return large(buf, \"time\");", "");
+	withMutant("§5's upload time: a page that waited past it still queued again", shaperWaits, "lib/pod-upload-shape.js", "if (expired || remaining <= 0) return large(buf, \"time\");", "");
+	const pageOutcomes = (r) => r.pages.map((p) => `${p.outcome}:${p.reason}`).join();
+	// A timer keeps a clock of its own, so it can end a wait before the shaper's clock reaches the
+	// deadline. Forced here: the slots' clock runs 60 ms ahead while page 1 waits, then agrees again.
+	const slotRunsAhead = async (lib) => {
+		let ahead = 60;
+		const slots = slotsLib.createUploadSlots({ reserved: 2, now: () => Date.now() + ahead });
+		const holder = await slots.take();
+		const encode = lib.createEncoder({ slots, childPath: ERRS });
+		let started = 0;
+		const counted = async (...a) => {
+			started++;
+			const r = await encode(...a);
+			ahead = 0;
+			return r;
+		};
+		const sh = lib.createShaper({ encode: counted, budgetMs: 300, info: FIXED });
+		const r = await sh.shape([P.big, P.blank820]);
+		holder();
+		const st = slots.stats();
+		return pageOutcomes(r) === "large:time,large:time" && started === 1 && st.started === 1 && st.held === 0 && st.waiting === 0;
+	};
+	ok(await holds(() => slotRunsAhead(shape)), "§5 FAILS ON THE OLD CODE: a slot wait that times out before the upload's clock reads its deadline still ends the upload: page 1 goes as it came (time) and page 2 goes as it came without queueing");
+	withMutant("§5's upload expiry: a page after a slot wait that timed out still queued", slotRunsAhead, "lib/pod-upload-shape.js", "if (r.uploadTimeUp) expired = true;", "");
+	withMutant("§5's upload expiry: a slot wait that timed out not reported as the upload's time", slotRunsAhead, "lib/pod-upload-shape.js",
+		"if (typeof release !== \"function\") return { timeUp: true, uploadTimeUp: true };", "if (typeof release !== \"function\") return { timeUp: true };");
+	// The same race on a child limited by the upload's remainder: the encoder's clock runs 60 ms ahead,
+	// so the child is killed 60 ms before the shaper's deadline.
+	const childRunsAhead = async (lib) => {
+		const slots = slotsLib.createUploadSlots({ reserved: 1 });
+		let started = 0;
+		const encode = lib.createEncoder({ slots, childPath: HANG, now: () => Date.now() + 60 });
+		const counted = async (...a) => { started++; return encode(...a); };
+		const sh = lib.createShaper({ encode: counted, budgetMs: 300, info: FIXED });
+		const r = await sh.shape([P.big, P.blank820]);
+		const st = slots.stats();
+		return pageOutcomes(r) === "large:time,large:time" && started === 1 && st.started === 1 && st.held === 0;
+	};
+	ok(await holds(() => childRunsAhead(shape)), "§5 FAILS ON THE OLD CODE: a child whose limit was the upload's remainder, killed before the upload's clock reads its deadline, still ends the upload: page 2 goes as it came (time) without queueing");
+	withMutant("§5's upload expiry: a child limited by the upload's remainder read as the photo's own limit", childRunsAhead, "lib/pod-upload-shape.js",
+		"const uploadLimit = left <= timeoutMs || left <= 0;", "const uploadLimit = left <= 0;");
+	const imageLimit = async (lib) => {
+		const slots = slotsLib.createUploadSlots({ reserved: 1 });
+		let started = 0;
+		const encode = lib.createEncoder({ slots, childPath: HANG });
+		const counted = async (...a) => { started++; return encode(...a); };
+		const sh = lib.createShaper({ encode: counted, imageTimeoutMs: 150, budgetMs: 10_000, info: FIXED });
+		const r = await sh.shape([P.big, P.blank820]);
+		const st = slots.stats();
+		return pageOutcomes(r) === "large:time,large:time" && started === 2 && st.started === 2 && st.held === 0;
+	};
+	ok(await holds(() => imageLimit(shape)), "§5 (guard) a photo's own time limit, shorter than the upload's remainder, leaves the upload open: its page goes as it came (time) and the next page still gets a slot and a child");
+	withMutant("§5's photo time limit: read as the upload's time up", imageLimit, "lib/pod-upload-shape.js",
+		"const uploadLimit = left <= timeoutMs || left <= 0;", "const uploadLimit = true;");
 
 	// ---------------------------------------------------------------- §6
 	section("§6 Part A (scripts/pod-upload-shape-look.js)");
