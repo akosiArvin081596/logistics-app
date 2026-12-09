@@ -80,7 +80,7 @@ const gate = tryLib("voice-note-gate");
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER = "Tamsin Vale";
+const DRIVER = "Thalia Vogt";
 const DRIVER_B = "Orrin Cade";
 const WITHHELD_ID = "5550100163";
 const CHROME = fx.chromeFixture();
@@ -328,8 +328,8 @@ function telemetry(db, { agoMs, speed }) {
 		ok("§3 an id that is not a number: 404", (await play(U.sa, "abc")).status === 404);
 		ok("§3 a text message's id: 404", (await play(U.sa, 1)).status === 404);
 		ok("§3 signed out: 401", (await play(null)).status === 401);
-		db.prepare("UPDATE users SET driver_name = ? WHERE id = ?").run("Tamsin Vale-Okoro", U.drv.id);
-		ok("§3 the driver renamed (same account): he still plays his note", (await play({ ...U.drv, driverName: "Tamsin Vale-Okoro" })).status === 200);
+		db.prepare("UPDATE users SET driver_name = ? WHERE id = ?").run("Thalia Vogt-Okoro", U.drv.id);
+		ok("§3 the driver renamed (same account): he still plays his note", (await play({ ...U.drv, driverName: "Thalia Vogt-Okoro" })).status === 200);
 		db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name) VALUES (12, 'drv_new', 'x', 'Driver', ?)").run(DRIVER);
 		ok("§3 a new Driver account given his old name: 404", (await play({ id: 12, role: "Driver", username: "drv_new", driverName: DRIVER })).status === 404);
 		ok("§3 an investor whose username is the driver's old name: 404", (await play({ id: 52, role: "Investor", username: DRIVER })).status === 404);
@@ -459,7 +459,7 @@ function telemetry(db, { agoMs, speed }) {
 		const parties = msgs.filter((e) => e.except.includes("dispatch"));
 		ok("§8 the rest of the dispatch room gets the load as \"[contact withheld]\", once", staff.length === 1 && staff[0].payload.loadId === "[contact withheld]", staff.map((e) => e.payload.loadId));
 		ok("§8 Super Admins get it as stored, once", admins.length === 1 && admins[0].payload.loadId === WITHHELD_ID);
-		ok("§8 the driver's own rooms get it as stored, without the dispatch room", parties.length === 1 && parties[0].payload.loadId === WITHHELD_ID && parties[0].rooms.some((x) => /tamsin vale/i.test(x)), parties.map((e) => e.rooms));
+		ok("§8 the driver's own rooms get it as stored, without the dispatch room", parties.length === 1 && parties[0].payload.loadId === WITHHELD_ID && parties[0].rooms.some((x) => /thalia vogt/i.test(x)), parties.map((e) => e.rooms));
 		ok("§8 every copy is typed voice, carries the measured duration and the label, no URL",
 			msgs.length === 3 && msgs.every((e) => e.payload.attachment_type === "voice" && e.payload.voice_duration_ms > 3000 && e.payload.message === "Voice note (0:03)" && e.payload.attachment_url === ""),
 			msgs.map((e) => e.payload));
@@ -713,7 +713,7 @@ function telemetry(db, { agoMs, speed }) {
 			const names = ["vn_800_00000000000000a1.m4a", "vn_801_00000000000000b2.m4a", "vn_802_00000000000000c3.m4a", "vn_803_00000000000000d4.m4a"];
 			ins.run("Dispatch", DRIVER, names[0], "k-del-0000001", 2, U.drv.id);          // to him, by name
 			ins.run(DRIVER, "Dispatch", names[1], "k-del-0000002", U.drv.id, U.drv.id);   // from him, by name
-			ins.run("Dispatch", "Tamsin Vale-Old", names[2], "k-del-0000003", 2, U.drv.id); // his, under an old name
+			ins.run("Dispatch", "Thalia Vogt-Old", names[2], "k-del-0000003", 2, U.drv.id); // his, under an old name
 			ins.run("Dispatch", DRIVER_B, names[3], "k-del-0000004", 2, U.drvB.id);       // another driver's
 			for (const n of names) fs.writeFileSync(path.join(vdir, n), CHROME);
 			const files = fns.userVoiceNoteFiles(U.drv.id, DRIVER.toLowerCase());
@@ -731,7 +731,7 @@ function telemetry(db, { agoMs, speed }) {
 
 	// §18 the conversation list's last-message line
 	{
-		const ldb = oldDb(); // Tamsin Vale's General thread: five text messages already
+		const ldb = oldDb(); // Thalia Vogt's General thread: five text messages already
 		migrate(ldb);
 		const listDir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-note-list-"));
 		let t = 0;

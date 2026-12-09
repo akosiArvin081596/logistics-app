@@ -454,9 +454,9 @@ async function createRouteSections() {
 		const post = (body) => w.call("POST", "/api/data", { user: W.USERS.sa, body });
 		const rows = () => w.sheet.tabs["Job Tracking"].length;
 		w.db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at, request_status, source)
-			VALUES (?, 'Tamsin Vale', 'vacation', '2026-10-18', '2026-10-22', '', 'dispatch_t', 2, '2026-10-10T12:00:00Z', 'approved', 'staff')`).run(W.DIR.tamsin);
+			VALUES (?, 'Thalia Vogt', 'vacation', '2026-10-18', '2026-10-22', '', 'dispatch_t', 2, '2026-10-10T12:00:00Z', 'approved', 'staff')`).run(W.DIR.thalia);
 		const offId = tomb(w.db, "7121", 0, "2026-10-09 12:00:00");
-		const offRow = W.jtRow({ id: "7121", driver: "Tamsin Vale", pickup: "10/20/2026 08:00", dropoff: "10/21/2026 17:00", status: "Dispatched", assigned: "10/15/2026" });
+		const offRow = W.jtRow({ id: "7121", driver: "Thalia Vogt", pickup: "10/20/2026 08:00", dropoff: "10/21/2026 17:00", status: "Dispatched", assigned: "10/15/2026" });
 		const before = fingerprint(w.db);
 		const n0 = rows();
 		const kept = await post({ values: offRow, deletedLoadChoice: asNewChoice(offId, 1) });

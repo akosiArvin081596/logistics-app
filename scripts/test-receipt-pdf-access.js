@@ -153,7 +153,7 @@ ok("found the driver list's photoData column", !!DRIVER_PHOTO_EXPR);
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER_A = "Tamsin Vale";
+const DRIVER_A = "Thalia Vogt";
 const DRIVER_B = "Orrin Cade";
 const F = {
 	A_JPG: "1789000000001-a1a1a1a1a1a1.jpg",        // Driver A's photo receipt
@@ -167,7 +167,7 @@ const U = {
 	sa: { id: 1, role: "Super Admin", username: "admin_t" },
 	disp: { id: 2, role: "Dispatcher", username: "dispatch_t" },
 	drvA: { id: 10, role: "Driver", username: "drv_a", driverName: DRIVER_A },
-	drvAspaced: { id: 10, role: "Driver", username: "drv_a", driverName: "  tamsin   VALE " },
+	drvAspaced: { id: 10, role: "Driver", username: "drv_a", driverName: "  thalia   VOGT " },
 	drvB: { id: 11, role: "Driver", username: "drv_b", driverName: DRIVER_B },
 	inv: { id: 50, role: "Investor", username: "inv_t" },          // owns truck T-1 (Driver A's)
 	invOther: { id: 51, role: "Investor", username: "inv_u" },     // owns truck T-2 (Driver B's)

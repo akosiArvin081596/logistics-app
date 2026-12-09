@@ -56,7 +56,7 @@ try { chatFiles = require("../lib/chat-files"); } catch (err) { ok(`lib/chat-fil
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER_A = "Tamsin Vale";
+const DRIVER_A = "Thalia Vogt";
 const DRIVER_B = "Orrin Cade";
 const INVESTOR = "inv_t";
 const F = {
@@ -73,7 +73,7 @@ const U = {
 	sa: { id: 1, role: "Super Admin", username: "admin_t" },
 	disp: { id: 2, role: "Dispatcher", username: "dispatch_t" },
 	drvA: { id: 10, role: "Driver", username: "drv_a", driverName: DRIVER_A },
-	drvAcase: { id: 10, role: "Driver", username: "drv_a", driverName: " tamsin vale " },
+	drvAcase: { id: 10, role: "Driver", username: "drv_a", driverName: " thalia vogt " },
 	drvB: { id: 11, role: "Driver", username: "drv_b", driverName: DRIVER_B },
 	drvBlank: { id: 12, role: "Driver", username: "drv_blank", driverName: "" },
 	inv: { id: 50, role: "Investor", username: INVESTOR },

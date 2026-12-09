@@ -74,7 +74,7 @@ const SRC = require("./lib/server-source").serverSource();
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER_A = "Tamsin Vale";
+const DRIVER_A = "Thalia Vogt";
 const DRIVER_B = "Orrin Cade";
 const INVESTOR = "inv_t";
 const INVESTOR_2 = "inv_u";
@@ -235,7 +235,7 @@ async function section1() {
 		{ from: "Dispatch", to: INVESTOR, message: "Statement attached" },
 		{ name: "stored to the investor", test: (row) => row.f === "Dispatch" && row.t.toLowerCase() === INVESTOR });
 	await expectSent("§1 the dispatch inbox: a driver named in another case (the fleet list's spelling)", m, db, U.disp,
-		{ from: "Dispatch", to: "tamsin vale", message: "Check in please" },
+		{ from: "Dispatch", to: "thalia vogt", message: "Check in please" },
 		{ name: "stored to that driver", test: (row) => row.t.toLowerCase() === DRIVER_A.toLowerCase() });
 	await expectSent("§1 a Super Admin in the driver app: his own name to \"Dispatch\"", m, db, U.sa,
 		{ from: U.sa.username, to: "Dispatch", message: "Testing the driver chat" },

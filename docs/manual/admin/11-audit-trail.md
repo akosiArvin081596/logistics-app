@@ -73,8 +73,8 @@ For `driver_renamed`:
 
 ```json
 {
-  "old_name": "Leonora Jonhson",
-  "new_name": "Leonora Johnson",
+  "old_name": "Lavinia Jaimson",
+  "new_name": "Lavinia Jamison",
   "rows_updated": {
     "job_tracking": 86,
     "carrier_database": 1,

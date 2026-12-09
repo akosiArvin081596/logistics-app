@@ -23,7 +23,7 @@ const insert = db.prepare(`
 
 const trucks = [
 	["TRK-101", "Freightliner", "Cascadia", 2022, "3AKJHHDR5NSLA1234", "TX-8472-KL", "Active",
-		"Leonora Johnson", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50],
+		"Lavinia Jamison", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50],
 	["TRK-102", "Kenworth", "T680", 2023, "1XKYD49X1NJ456789", "TX-9381-MR", "Active",
 		"Kendall Davis", kevin.id, 65000, "Clean", 900, 275, 45, 550, 1800, 275, 50],
 	["TRK-201", "Peterbilt", "579", 2021, "2NP2HJ7X5MM987654", "LA-5521-DK", "Active",

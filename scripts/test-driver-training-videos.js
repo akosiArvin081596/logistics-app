@@ -28,7 +28,7 @@ const { ok, eq, section } = R;
 const { USERS } = W;
 
 const LIB = path.join(W.ROOT, "lib", "driver-training-videos.js");
-const HIS = encodeURIComponent("Hollis Renner");
+const HIS = encodeURIComponent("Hobart Rawley");
 const STATUSES = [null, "documents_pending", "documents_signed", "fully_onboarded"];
 const EXPECTED = { null: "kit", documents_pending: null, documents_signed: "onboarding", fully_onboarded: "kit" };
 const DRUG_COLUMNS = ["drug_test_result", "drug_test_file_url", "drug_test_uploaded_at"];
@@ -43,7 +43,7 @@ function plantStatus(w, status) {
 	w.db.prepare("DELETE FROM driver_onboarding WHERE user_id = ?").run(USERS.driver.id);
 	if (status !== null) {
 		w.db.prepare(`INSERT INTO driver_onboarding (user_id, application_id, driver_name, status, drug_test_result, drug_test_file_url, drug_test_uploaded_at, onboarded_at)
-			VALUES (?, 0, 'Hollis Renner', ?, 'pass', ?, ?, ?)`)
+			VALUES (?, 0, 'Hobart Rawley', ?, 'pass', ?, ?, ?)`)
 			.run(USERS.driver.id, status, PLANTED_FILE, PLANTED_AT, status === "fully_onboarded" ? "2026-08-01T12:00:00Z" : "");
 	}
 }

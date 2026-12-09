@@ -150,7 +150,7 @@ function insertInvoice(db, f) {
 		`INSERT INTO invoices (invoice_number, driver, week_start, week_end, loads_count, rate_per_load, total_earnings, status, pdf_file_name, adjustment, adjustment_note, is_manual, load_ids, render_data)
 		 VALUES (@invoice_number, @driver, @week_start, @week_end, @loads_count, @rate_per_load, @total_earnings, @status, @pdf_file_name, @adjustment, @adjustment_note, @is_manual, @load_ids, @render_data)`
 	).run({
-		driver: "Soren King", week_start: "2026-10-03", week_end: "2026-10-09", loads_count: 5, rate_per_load: 250,
+		driver: "Silas Knox", week_start: "2026-10-03", week_end: "2026-10-09", loads_count: 5, rate_per_load: 250,
 		total_earnings: 1500, status: "Draft", adjustment: 0, adjustment_note: "", is_manual: 0, load_ids: "[]", render_data: "",
 		pdf_file_name: `${f.invoice_number}.pdf`, ...f,
 	}).lastInsertRowid;
@@ -266,7 +266,7 @@ async function batterySubmit(src) {
 	t("§2 the adjustment reason is escaped",
 		submitRows(hostile.html).slice(-2)[0][0], "Admin adjustment <em>&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &#39;more&#39;</em>");
 	t("§2 the subject carries no amount and the recipient is the admin inbox's variable",
-		[plain.subject, manual.subject], ["New Invoice: INV-SK-2026W41-04 - Soren King", "New Invoice: INV-MAN-2026W41-01 - Ana Office"]);
+		[plain.subject, manual.subject], ["New Invoice: INV-SK-2026W41-04 - Silas Knox", "New Invoice: INV-MAN-2026W41-01 - Ana Office"]);
 	t("§2 the submit email never reads total_earnings",
 		/total_earnings/.test(liftRoute(src, SUBMIT)), false);
 	return out;
@@ -279,11 +279,11 @@ async function batterySubmit(src) {
 // read "Days paid / Daily rate / Loads" where they read "Loads"; every other
 // email here, the manual one's included, is still e48f89c's byte for byte.
 const MAIN_GOLDEN = {
-	"status approve": "5ac559a4fd7d38758d300f8103d51faee124250e142bc93cc88de1dcc9d244df",
-	"status processing": "2bf58b26762c934d303f2203d596ccd49fcce9b5a3ee048990084e1e1e24ccb4",
-	"status paid": "c6bdfc345db9249bffcd48c8f0ff216be038e83b92ee6ea023a691743379ef13",
-	"status reject": "506ed0077ebedb397dc6c53edd57347bc7504d4d0e878eae21ad5e8038e29f3c",
-	"submit": "d706b4c7ef02451941a0903d377b3b82392ddfecd344184353ebb4614ca53197",
+	"status approve": "7fdab74a9f32d99fd2b1cb5c8acfe845a4741233caab03d3f63fd6c50be63804",
+	"status processing": "269d54e100022bdcaf0790cc087bb2949ce74ad4ef9a0441e1371e9810c7d79d",
+	"status paid": "bc21945c658d30c063c130951f2ebd5dd5e3b64a17f3c0b18c17d918b6e645b4",
+	"status reject": "2e50d24c944dfff35638384409d1bbe50798dbb44ef05a6483de125dff5762e9",
+	"submit": "5d06c9f013cbf03a15bf170a7c12596af9f6c006339e4ab397ed71a80b687077",
 	"submit manual": "2cde1faa17fbb2d5f0bd52fc3465155597178168f43e370220072c4126d45ca2",
 };
 // Each email's HTML with its (per-row unique) invoice number folded to "INV".

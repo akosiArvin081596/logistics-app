@@ -225,7 +225,7 @@ const DISPATCHER = { id: 2, username: "kevin", role: "Dispatcher" };
 const VIN_A = "1FUJGLDR5CLBP0001";
 const VIN_B = "3AKJHHDR7KSKA0002";
 
-// LogisX-#41 has a driver (Soren King) and a VIN; LogisX-#91 has neither and
+// LogisX-#41 has a driver (Silas Knox) and a VIN; LogisX-#91 has neither and
 // no assignment history, so it can be deleted.
 function makeDb() {
 	const db = new Database(":memory:");
@@ -233,15 +233,15 @@ function makeDb() {
 	const user = db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name, full_name, company_name) VALUES (?, ?, 'x', ?, ?, ?, ?)");
 	user.run(1, "super_admin", "Super Admin", "", "", "");
 	user.run(2, "kevin", "Dispatcher", "", "Kevin Dispatch", "");
-	user.run(3, "sking", "Driver", "Soren King", "Soren King", "");
+	user.run(3, "sknox", "Driver", "Silas Knox", "Silas Knox", "");
 	user.run(5, "acme", "Investor", "", "Acme Holdings", "Acme Holdings");
-	db.prepare("INSERT INTO drivers_directory (id, driver_name, city, state, trucks) VALUES (1, 'Soren King', 'Houston', 'TX', 'LogisX-#41')").run();
+	db.prepare("INSERT INTO drivers_directory (id, driver_name, city, state, trucks) VALUES (1, 'Silas Knox', 'Houston', 'TX', 'LogisX-#41')").run();
 	db.prepare(`INSERT INTO trucks (id, unit_number, make, model, year, vin, status, assigned_driver, owner_id, driver_pay_daily, created_at)
-		VALUES (1, 'LogisX-#41', 'Freightliner', 'Cascadia', 2021, ?, 'Active', 'Soren King', 5, 250, '2026-04-15 03:10:50')`).run(VIN_A);
+		VALUES (1, 'LogisX-#41', 'Freightliner', 'Cascadia', 2021, ?, 'Active', 'Silas Knox', 5, 250, '2026-04-15 03:10:50')`).run(VIN_A);
 	db.prepare(`INSERT INTO trucks (id, unit_number, make, status, assigned_driver, owner_id, created_at)
 		VALUES (2, 'LogisX-#91', 'Volvo', 'Active', '', 5, '2026-05-21 12:07:08')`).run();
-	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (1, 'Soren King', '2026-09-01')").run();
-	db.prepare("INSERT INTO carrier_driver_history (carrier_name, driver_name, started_at) VALUES ('Acme Holdings', 'Soren King', '2026-09-01')").run();
+	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (1, 'Silas Knox', '2026-09-01')").run();
+	db.prepare("INSERT INTO carrier_driver_history (carrier_name, driver_name, started_at) VALUES ('Acme Holdings', 'Silas Knox', '2026-09-01')").run();
 	return db;
 }
 
@@ -687,10 +687,10 @@ async function driverSection() {
 	section("§7 PUT /api/trucks/:id — a driver change is audited, old -> new");
 	const driverRows = (db) => audits(db, "update_truck_driver");
 	for (const [label, user, id, body, details] of [
-		["the driver cleared", SUPER, 1, { assignedDriver: "" }, "Driver for LogisX-#41: Soren King → no driver"],
-		["the driver cleared with null", SUPER, 1, { assignedDriver: null }, "Driver for LogisX-#41: Soren King → no driver"],
+		["the driver cleared", SUPER, 1, { assignedDriver: "" }, "Driver for LogisX-#41: Silas Knox → no driver"],
+		["the driver cleared with null", SUPER, 1, { assignedDriver: null }, "Driver for LogisX-#41: Silas Knox → no driver"],
 		["a driver set on a truck that had none", DISPATCHER, 2, { assignedDriver: "Made Up Driver" }, "Driver for LogisX-#91: no driver → Made Up Driver"],
-		["a driver moved here from another truck", SUPER, 2, { assignedDriver: "Soren King" }, "Driver for LogisX-#91: no driver → Soren King"],
+		["a driver moved here from another truck", SUPER, 2, { assignedDriver: "Silas Knox" }, "Driver for LogisX-#91: no driver → Silas Knox"],
 	]) {
 		const db = makeDb();
 		const app = mountAll(db);
@@ -702,23 +702,23 @@ async function driverSection() {
 			`§7 ${label}: on truck ${id}, under ${user.username} (got ${JSON.stringify(rows.map((x) => [x.entity, x.entity_id, x.username]))})`);
 	}
 	for (const [label, body] of [
-		["the driver resent as stored", () => ({ assignedDriver: "Soren King", notes: "new tires" })],
-		["the driver resent padded", () => ({ assignedDriver: "  Soren King  " })],
-		["the driver resent in another case and spacing", () => ({ assignedDriver: "soren  KING" })],
+		["the driver resent as stored", () => ({ assignedDriver: "Silas Knox", notes: "new tires" })],
+		["the driver resent padded", () => ({ assignedDriver: "  Silas Knox  " })],
+		["the driver resent in another case and spacing", () => ({ assignedDriver: "silas  KNOX" })],
 		["a whole-row resend", (db) => truckFormBody(truckRow(db, 1))],
 		["a save that sends no driver", () => ({ notes: "new tires" })],
 	]) {
 		const db = makeDb();
 		const app = mountAll(db);
 		const r = await app.put(SUPER, 1, body(db));
-		ok(r.status === 200 && truckRow(db, 1).assigned_driver === "Soren King" && driverRows(db).length === 0,
+		ok(r.status === 200 && truckRow(db, 1).assigned_driver === "Silas Knox" && driverRows(db).length === 0,
 			`§7 ${label}: 200, the driver kept, no update_truck_driver line (got ${r.status}, ${JSON.stringify(truckRow(db, 1).assigned_driver)}, ${driverRows(db).length} lines)`);
 	}
 	{
 		const db = makeDb();
 		const app = mountAll(db, { blockEdit: true });
 		const r = await app.put(SUPER, 1, { assignedDriver: "" });
-		ok(r.status === 409 && truckRow(db, 1).assigned_driver === "Soren King" && driverRows(db).length === 0,
+		ok(r.status === 409 && truckRow(db, 1).assigned_driver === "Silas Knox" && driverRows(db).length === 0,
 			`§7 a driver change the month-end lock refuses: 409, the driver kept, no line (got ${r.status}, ${driverRows(db).length} lines)`);
 	}
 }

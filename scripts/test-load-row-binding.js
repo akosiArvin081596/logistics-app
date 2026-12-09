@@ -96,12 +96,12 @@ function mk(loadId, status, driver) {
 }
 // rows[0] is sheet row 2.
 const ROWS = [
-	/* row 2  */ mk("562620213", "Dispatched", "Hollis Renner"),
-	/* row 3  */ mk("#513987502", "In Transit", "Soren King"),
-	/* row 4  */ mk("2216467", "Delivered", "Roland Brown"),
-	/* row 5  */ mk("", "Completed", "Leonora Johnson"),      // one of the 8 blank-id rows
+	/* row 2  */ mk("562620213", "Dispatched", "Hobart Rawley"),
+	/* row 3  */ mk("#513987502", "In Transit", "Silas Knox"),
+	/* row 4  */ mk("2216467", "Delivered", "Reuben Brant"),
+	/* row 5  */ mk("", "Completed", "Lavinia Jamison"),      // one of the 8 blank-id rows
 	/* row 6  */ mk("514964283", "Completed", "Kendall Davis"), // duplicate, copy 1
-	/* row 7  */ mk("7086762", "At Receiver", "Soren King"),
+	/* row 7  */ mk("7086762", "At Receiver", "Silas Knox"),
 	/* row 8  */ mk("514964283", "Completed", "Kendall Davis"), // duplicate, copy 2
 ];
 const bind = (rowIndex, loadId, rows = ROWS, headers = H) =>

@@ -57,7 +57,7 @@ const SRC = require("./lib/server-source").serverSource();
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER = "Tamsin Vale";
+const DRIVER = "Thalia Vogt";
 const INVESTOR = "inv_t";
 const INVESTOR_2 = "inv_u";
 const U = {

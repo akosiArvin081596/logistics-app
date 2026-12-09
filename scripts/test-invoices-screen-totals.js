@@ -167,7 +167,7 @@ async function callRoute(w, key, req) {
 }
 
 const SUPER = { id: 1, role: "Super Admin", username: "super_admin", driverName: "" };
-const SOREN = { id: 2, role: "Driver", username: "sking", driverName: "Soren King" };
+const SILAS = { id: 2, role: "Driver", username: "sknox", driverName: "Silas Knox" };
 
 function insertInvoice(db, row) {
 	const r = {
@@ -186,11 +186,11 @@ const W39 = { start: "2026-09-19", end: "2026-09-25" };
 const W40 = { start: "2026-09-26", end: "2026-10-02" };
 const W41 = { start: "2026-10-03", end: "2026-10-09" };
 function seed(db) {
-	insertInvoice(db, { invoice_number: "INV-SK-2026W40-01", driver: "Soren King", week_start: W40.start, week_end: W40.end, total_earnings: 1500, adjustment: -300, adjustment_note: "Advance recoupment" });
-	insertInvoice(db, { invoice_number: "INV-SK-2026W39-01", driver: "soren  king", week_start: W39.start, week_end: W39.end, total_earnings: 1200, adjustment: 150.25, status: "Approved" });
-	insertInvoice(db, { invoice_number: "INV-SK-2026W38-01", driver: "SOREN KING", week_start: W38.start, week_end: W38.end, total_earnings: 1050, status: "Paid" });
-	insertInvoice(db, { invoice_number: "INV-SK-2026W41-01", driver: "Soren King", week_start: W41.start, week_end: W41.end, total_earnings: 200, adjustment: -300, status: "Draft" });
-	insertInvoice(db, { invoice_number: "INV-SK-2026W37-01", driver: "Soren King", week_start: W37.start, week_end: W37.end, total_earnings: 0.1, adjustment: 0.2, status: "Processing" });
+	insertInvoice(db, { invoice_number: "INV-SK-2026W40-01", driver: "Silas Knox", week_start: W40.start, week_end: W40.end, total_earnings: 1500, adjustment: -300, adjustment_note: "Advance recoupment" });
+	insertInvoice(db, { invoice_number: "INV-SK-2026W39-01", driver: "silas  knox", week_start: W39.start, week_end: W39.end, total_earnings: 1200, adjustment: 150.25, status: "Approved" });
+	insertInvoice(db, { invoice_number: "INV-SK-2026W38-01", driver: "SILAS KNOX", week_start: W38.start, week_end: W38.end, total_earnings: 1050, status: "Paid" });
+	insertInvoice(db, { invoice_number: "INV-SK-2026W41-01", driver: "Silas Knox", week_start: W41.start, week_end: W41.end, total_earnings: 200, adjustment: -300, status: "Draft" });
+	insertInvoice(db, { invoice_number: "INV-SK-2026W37-01", driver: "Silas Knox", week_start: W37.start, week_end: W37.end, total_earnings: 0.1, adjustment: 0.2, status: "Processing" });
 	insertInvoice(db, { invoice_number: "INV-HR-2026W40-01", driver: "Hal Rowe", week_start: W40.start, week_end: W40.end, total_earnings: 800, adjustment: 50 });
 	insertInvoice(db, { invoice_number: "INV-HR-2026W39-01", driver: "Hal Rowe", week_start: W39.start, week_end: W39.end, total_earnings: 700, adjustment: -20, status: "Rejected" });
 	insertInvoice(db, { invoice_number: "INV-HR-2026W38-01", driver: "Hal Rowe", week_start: W38.start, week_end: W38.end, total_earnings: 999, adjustment: 1, status: "Paid", deleted_at: "2026-10-01T12:00:00.000Z" });
@@ -235,7 +235,7 @@ async function batteryList(src) {
 	const deleted = withDeleted.find((r) => r.invoice_number === "INV-HR-2026W38-01");
 	t("§1 the \"show deleted\" view lists the deleted invoice with its total_due", deleted?.total_due, 1000);
 
-	const mine = (await callRoute(w, "GET /api/invoices", { session: { user: SOREN } })).body.invoices;
+	const mine = (await callRoute(w, "GET /api/invoices", { session: { user: SILAS } })).body.invoices;
 	t("§1 a Driver's own list carries total_due too",
 		mine.map((r) => [r.invoice_number, r.total_due]).sort(),
 		[["INV-SK-2026W37-01", 0.3], ["INV-SK-2026W38-01", 1050], ["INV-SK-2026W39-01", 1350.25], ["INV-SK-2026W40-01", 1200], ["INV-SK-2026W41-01", -100]]);
@@ -278,9 +278,9 @@ async function batterySummary(src) {
 	// The cards follow the list the route answers: the screen sends no filter, so
 	// they cover every live invoice; a filtered call (the route's own ?driver=)
 	// summarizes the rows it lists, and agrees with the payment report for them.
-	const soren = await list({ driver: "Soren  King" });
-	const report = w.buildPaymentReport("Soren King", "2026-09-01", "2026-10-31");
-	const s = soren.summary || {};
+	const silas = await list({ driver: "Silas  Knox" });
+	const report = w.buildPaymentReport("Silas Knox", "2026-09-01", "2026-10-31");
+	const s = silas.summary || {};
 	t("§2 a payee's cards agree with the payment report for the same invoices (paid, pending, draft)",
 		[s.Paid?.total_due, round2((s.Submitted?.total_due || 0) + (s.Approved?.total_due || 0) + (s.Processing?.total_due || 0)), s.Draft?.total_due],
 		[report.summary.totalPaid, report.summary.totalPending, report.summary.totalDraft]);

@@ -30,7 +30,7 @@ const desoren = db.prepare("SELECT id FROM users WHERE username = ?").get("desor
 
 // -- Drivers --
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
-  .run("leonora", hash, "Driver", "Leonora Johnson", "leonorajohnson@example.com", "Leonora Johnson");
+  .run("lavinia", hash, "Driver", "Lavinia Jamison", "laviniajamison@example.com", "Lavinia Jamison");
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
   .run("kendall", hash, "Driver", "Kendall Davis", "kendalldavis@example.com", "Kendall Davis");
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
@@ -47,7 +47,7 @@ db.prepare(`INSERT INTO trucks (unit_number, make, model, year, vin, license_pla
   purchase_price, title_status, maintenance_fund_monthly, insurance_monthly, eld_monthly, hvut_annual, irp_annual, driver_pay_daily, admin_fee_pct)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   .run("TRK-101", "Freightliner", "Cascadia", 2022, "3AKJHHDR5NSLA1234", "TX-8472-KL", "Active",
-    "Leonora Johnson", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50);
+    "Lavinia Jamison", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50);
 
 db.prepare(`INSERT INTO trucks (unit_number, make, model, year, vin, license_plate, status, assigned_driver, owner_id,
   purchase_price, title_status, maintenance_fund_monthly, insurance_monthly, eld_monthly, hvut_annual, irp_annual, driver_pay_daily, admin_fee_pct)

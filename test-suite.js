@@ -1951,7 +1951,7 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
     const guarded = danger.every(v => csvCell(v) === '"\'' + v.replace(/"/g, '""') + '"');
     // ...and a benign value must NOT be mangled. Over-escaping is its own bug:
     // a Payment cell that came back as "'$ 1,800.00" would break every sum.
-    const safe = ["$ 1,800.00", "Leonora Johnson", "AMES, IA 50010", "2026-08-03", ""];
+    const safe = ["$ 1,800.00", "Lavinia Jamison", "AMES, IA 50010", "2026-08-03", ""];
     const untouched = safe.every(v => csvCell(v) === '"' + v + '"');
     const nullish = csvCell(null) === '""' && csvCell(undefined) === '""';
     test("135. csvCell prefixes = + - @ TAB with ' and leaves safe values alone",

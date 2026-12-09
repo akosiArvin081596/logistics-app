@@ -118,9 +118,10 @@ column or, better, a new SQLite table keyed on `load_id` — the `deleted_loads`
   session user *is* the dispatcher and the write is free. The n8n email path has no session and no
   human — nobody has claimed the load. Every email-ingested load would carry a null dispatcher and
   fail closed. That is the majority path: 151 of 163 Job Details rows came from n8n.
-- **There is nothing to backfill from.** Across **302** `load_status_history` rows the `actor`
-  vocabulary is `Hollis Renner` (108), `Soren King` (100), `super_admin` (77), `Roland Brown` (15),
-  `Leonora Johnson` (1), `""` (1). **Neither Dispatcher account appears once.** Dispatch actions
+- **There is nothing to backfill from.** Across the `load_status_history` rows the `actor`
+  vocabulary is the drivers' own names (`Hobart Rawley`, `Silas Knox`, `Reuben Brant`,
+  `Lavinia Jamison`), the shared `super_admin` login and a blank (`""`). **Neither Dispatcher
+  account appears once.** Dispatch actions
   are recorded under the shared `super_admin` login, which by design cannot identify a person. So
   the column would start empty for all ~413 existing loads and could only be populated going
   forward.

@@ -201,9 +201,9 @@ function scanData(jpeg) {
 		fs.writeFileSync(path.join(dir, "2-bb.pdf"), pdf);
 		const db = new Database(":memory:");
 		db.exec("CREATE TABLE expenses (id INTEGER PRIMARY KEY, driver TEXT, photo_data TEXT)");
-		db.prepare("INSERT INTO expenses (id, driver, photo_data) VALUES (1, 'Tamsin Vale', '/uploads/expense-receipts/1-aa.jpg'), (2, 'Tamsin Vale', '/uploads/expense-receipts/2-bb.pdf')").run();
+		db.prepare("INSERT INTO expenses (id, driver, photo_data) VALUES (1, 'Thalia Vogt', '/uploads/expense-receipts/1-aa.jpg'), (2, 'Thalia Vogt', '/uploads/expense-receipts/2-bb.pdf')").run();
 		const SA = { id: 1, role: "Super Admin" };
-		const DRV = { id: 10, role: "Driver", driverName: "Tamsin Vale" };
+		const DRV = { id: 10, role: "Driver", driverName: "Thalia Vogt" };
 		const DISP = { id: 2, role: "Dispatcher" };
 		const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 		const servers = [];
@@ -361,7 +361,7 @@ function scanData(jpeg) {
 		const big = Buffer.concat([clean.jpeg.subarray(0, clean.jpeg.indexOf(Buffer.from([0xFF, 0xDA])) + 2 + clean.jpeg.readUInt16BE(clean.jpeg.indexOf(Buffer.from([0xFF, 0xDA])) + 2)),
 			Buffer.alloc(16 * 1024 * 1024, 0x11), Buffer.from([0xFF, 0xD9])]);
 		fs.writeFileSync(path.join(dir, "3-cc.jpg"), big);
-		db.prepare("INSERT INTO expenses (id, driver, photo_data) VALUES (3, 'Tamsin Vale', '/uploads/expense-receipts/3-cc.jpg')").run();
+		db.prepare("INSERT INTO expenses (id, driver, photo_data) VALUES (3, 'Thalia Vogt', '/uploads/expense-receipts/3-cc.jpg')").run();
 		const guard6 = receiptFiles.createExpenseReceiptGuard({ db, receiptsDir: dir, normalizeDriverName: norm, maxConcurrentReads: 1, queueWaitMs: 3000, sendTimeoutMs: 300 });
 		const app6 = express();
 		app6.use((req, res, next) => { req.session = { user: JSON.parse(req.headers["x-test-user"]) }; next(); });

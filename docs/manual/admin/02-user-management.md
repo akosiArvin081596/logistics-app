@@ -100,7 +100,7 @@ The user record has two link fields:
 
 **`driver_name`** for Driver users. This is the name LogisX uses to match the user account to their dispatch identity on Job Tracking loads. The match is case-insensitive. Examples:
 
-- User account `LogisX-4778` with `driver_name = "Leonora Johnson"` → sees all loads assigned to "Leonora Johnson" (or "LEONORA JOHNSON" or any case variant).
+- User account `LogisX-4778` with `driver_name = "Lavinia Jamison"` → sees all loads assigned to "Lavinia Jamison" (or "LAVINIA JAMISON" or any case variant).
 
 **`company_name`** for Investor users. Links to the Carrier Database carrier names. Examples:
 
@@ -116,7 +116,7 @@ Common scenarios:
 
 1. Their `driver_name` field on the user record.
 2. The driver names actually on Job Tracking (Data Manager → Job Tracking → look at the Driver column).
-3. Are they spelled the same? Case-insensitive match, but typos matter ("Jonhson" vs. "Johnson" — actually happened historically; we fixed it).
+3. Are they spelled the same? Case-insensitive match, but typos matter ("Jaimson" vs. "Jamison" — actually happened historically; we fixed it).
 
 **Investor signs in and sees $0 earnings.** Check:
 
@@ -153,7 +153,7 @@ Why it went: it held the role literally "Super Admin", its password was publishe
 the public repo, and the only protection was a check on the HTTP method. That meant
 every Super-Admin page in the app was readable by anyone who found the account,
 including the full database download. Nothing automated used it (the screenshot
-scripts sign in as `super_admin`, `dispatch1`, `leonora` and `kevin`), and it had no
+scripts sign in as `super_admin`, `dispatch1`, `lavinia` and `kevin`), and it had no
 recorded activity in nine months.
 
 If you want a demo account again, ask for one to be built properly: its own

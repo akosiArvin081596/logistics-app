@@ -54,7 +54,7 @@ Accounts the capture signs in as — on a **local** database, after step 2 above
 |---|---|---|
 | `super_admin` | Super Admin | `scripts/prepare-test-fixtures.js` (its local test password) |
 | `dispatch1` | Dispatcher | `scripts/seed-staging.js` (`SEED_STAGING_PASSWORD`) |
-| `leonora` | Driver | `scripts/seed-staging.js` (`SEED_STAGING_PASSWORD`) |
+| `lavinia` | Driver | `scripts/seed-staging.js` (`SEED_STAGING_PASSWORD`) |
 | `kevin` | Investor (owns 2 trucks) | `scripts/seed-staging.js` (`SEED_STAGING_PASSWORD`) |
 
 `capture-screenshots.js` carries these usernames as its defaults and reads the seeded accounts' password from `SEED_STAGING_PASSWORD`, so pass it the same value the seed used. They exist only on a local database those two scripts have written to: a refreshed copy accepts none of them, because `scripts/refresh-env.js` gives every account its own random password.

@@ -56,9 +56,9 @@ const EM_SPACE = String.fromCharCode(0x2003)
 const BOM = String.fromCharCode(0xfeff)
 const INPUTS = [
   undefined, null, '', ' ', '\t\n',
-  'Roland Brown', 'roland brown', 'ROLAND BROWN',
-  '  Roland   Brown  ', 'Roland\tBrown', 'Roland\nBrown', 'Roland \t \n Brown',
-  `Roland${NBSP}Brown`, `${NBSP}Roland${EM_SPACE}${EM_SPACE}Brown${NBSP}`, `${BOM}Roland Brown`,
+  'Reuben Brant', 'reuben brant', 'REUBEN BRANT',
+  '  Reuben   Brant  ', 'Reuben\tBrant', 'Reuben\nBrant', 'Reuben \t \n Brant',
+  `Reuben${NBSP}Brant`, `${NBSP}Reuben${EM_SPACE}${EM_SPACE}Brant${NBSP}`, `${BOM}Reuben Brant`,
   'Mary Ann  De La Cruz', 'O\'Neil', 'José  Núñez',
 ]
 
@@ -70,7 +70,7 @@ function differences(serverRule) {
 const serverRule = liftServerRule(SRC)
 const diffs = differences(serverRule)
 ok(`normDriver() matches normalizeDriverName() on every input (differs on ${JSON.stringify(diffs)})`, diffs.length === 0)
-ok('two spacings of one name share a key', normDriver(' Roland  Brown') === normDriver('roland brown'))
+ok('two spacings of one name share a key', normDriver(' Reuben  Brant') === normDriver('reuben brant'))
 ok('a blank name keys to the empty string', normDriver(null) === '' && normDriver('   ') === '')
 
 // The comparison can fail: a server copy without the whitespace collapse.

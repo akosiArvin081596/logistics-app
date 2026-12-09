@@ -113,7 +113,7 @@ drivers only. Do not post them publicly or send them outside the company.
 these were recorded on: the driver's street address, phone, cell, email, and two
 dispatch messages. Everything else — the load, the route, the fuel readings, the
 prices, the invoices, the truck paperwork — is real. If you want those six to be
-real, send Hollis Renner's actual contact details and videos 09 and 10 can be
+real, send the demo driver's actual contact details and videos 09 and 10 can be
 redone in a couple of minutes.
 
 ---

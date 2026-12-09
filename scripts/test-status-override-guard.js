@@ -313,8 +313,8 @@ LOCKS_READABLE = true;
 // ==================================================== 6. duplicate load ids
 section("6. ambiguity — refuse, never guess");
 LOCKED = new Set();
-const dupOpenA = row(PROD_HEADERS, { "Load ID": "7052901", "Job Status": "Delivered", "Assigned Date": "7/12/2026, 9:00:00 AM" });
-const dupOpenB = row(PROD_HEADERS, { "Load ID": "7052901", "Job Status": "Cancelled", "Assigned Date": "7/15/2026, 9:00:00 AM" });
+const dupOpenA = row(PROD_HEADERS, { "Load ID": "9900123", "Job Status": "Delivered", "Assigned Date": "7/12/2026, 9:00:00 AM" });
+const dupOpenB = row(PROD_HEADERS, { "Load ID": "9900123", "Job Status": "Cancelled", "Assigned Date": "7/15/2026, 9:00:00 AM" });
 eq(
 	statusOverrideBlocker(PROD_HEADERS, [dupOpenA, dupOpenB], edits(PROD_HEADERS, "In Transit")),
 	{ code: "AMBIGUOUS_LOAD", periods: [] },

@@ -178,7 +178,7 @@ async function typeInto(el, text) {
 }
 
 // ── fixtures (made up) ─────────────────────────────────────────────────────────
-const DRIVER = 'Tamsin Vale'
+const DRIVER = 'Thalia Vogt'
 const INVESTORS_ANSWER = {
   investors: [
     { id: null, username: 'Anouk Prell', CompanyName: 'Anouk Prell', accountUsername: null },

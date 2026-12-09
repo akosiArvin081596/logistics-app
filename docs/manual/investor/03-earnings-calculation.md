@@ -73,7 +73,7 @@ The percentage comes from each load's pay split (typically 70% to driver, but co
 
 ### Example
 
-TRK-101 has daily-rate driver Leonora:
+TRK-101 has daily-rate driver Lavinia:
 - 4 loads spanning Apr 5-15. Unique active days: Apr 5, 6, 7, 8, 9, 10, 14, 15 = 8 days.
 - 8 × $250 = **$2,000**.
 

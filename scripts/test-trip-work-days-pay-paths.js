@@ -777,7 +777,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B22 (the owner's decision of 2026-10-15) Late days start at FROM's first week, not at the rule's first invoice: with FROM=2026-10, W40 (10/3-10/9) made before the rule's first invoice week (the stored marker says 10/10) still takes the late Thu 10/8 and Fri 10/9 of a load delivered after it, in place; W41 pays its own Sat-Mon. Base: refused as before the floor", async ({ eq, ok }) => {
-		const D = "Tam Vale";
+		const D = "Tal Vogt";
 		const w = W.startWorld({
 			env: TRIP("2026-10"),
 			drivers: [{ name: D }],

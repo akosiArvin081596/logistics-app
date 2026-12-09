@@ -29,7 +29,7 @@ const ok = (name, cond) => {
 const clean = [
 	{ id: 1, role: "Super Admin", username: "boss_t", driver_name: "" },
 	{ id: 2, role: "Dispatcher", username: "desk_t", driver_name: "" },
-	{ id: 10, role: "Driver", username: "drv_a", driver_name: "Tamsin Vale" },
+	{ id: 10, role: "Driver", username: "drv_a", driver_name: "Thalia Vogt" },
 	{ id: 11, role: "Driver", username: "drv_b", driver_name: "Orrin Cade" },
 	{ id: 50, role: "Investor", username: "inv_t", driver_name: "" },
 	{ id: 51, role: "Investor", username: "admin_wren", driver_name: "" },
@@ -43,7 +43,7 @@ ok("§1 an Investor named \" Admin \": (a) 1, STOP", withRow({ id: 52, role: "In
 ok("§1 a staff account named \"DISPATCH\": (a) 1", withRow({ id: 3, role: "Dispatcher", username: "DISPATCH", driver_name: "" }).a_desk_named_accounts === 1);
 ok("§1 a driver named \"Investor\": (a) 1", withRow({ id: 12, role: "Driver", username: "drv_c", driver_name: "Investor" }).a_desk_named_accounts === 1);
 {
-	const r = withRow({ id: 53, role: "Investor", username: "tamsin  VALE", driver_name: "" });
+	const r = withRow({ id: 53, role: "Investor", username: "thalia  VOGT", driver_name: "" });
 	ok("§1 a username that is another account's driver name (case and spacing aside): (b) 1, STOP",
 		r.b1_username_is_another_accounts_driver_name === 1 && r.b_name_collisions === 1 && r.gate === "STOP");
 }

@@ -140,12 +140,12 @@ function jtRow({ id, driver = "", pickup = "", dropoff = "", status = "Unassigne
 const USERS = {
 	sa: { id: 1, role: "Super Admin", username: "super_admin", driverName: "" },
 	disp: { id: 2, role: "Dispatcher", username: "dispatch_t", driverName: "" },
-	driver: { id: 10, role: "Driver", username: "drv_hollis", driverName: "Hollis Renner" },
-	otherDriver: { id: 11, role: "Driver", username: "drv_soren", driverName: "Soren King" },
+	driver: { id: 10, role: "Driver", username: "drv_hobart", driverName: "Hobart Rawley" },
+	otherDriver: { id: 11, role: "Driver", username: "drv_silas", driverName: "Silas Knox" },
 	inv: { id: 5, role: "Investor", username: "inv5", driverName: "" },
 };
 // Directory ids of the seeded drivers.
-const DIR = { hollis: 1, soren: 2, tamsin: 3 };
+const DIR = { hobart: 1, silas: 2, thalia: 3 };
 const TRUCK = { t91: 11, t33: 12 };
 const VID = { t91: "vid-91-dark", t33: "vid-33-live" };
 
@@ -241,67 +241,67 @@ function seed(db, clockMs) {
 	for (const u of Object.values(USERS)) user.run(u.id, u.username, u.role, u.driverName, u.role === "Investor" ? "Acme Carrier" : "");
 	db.prepare("INSERT INTO investors (user_id, full_name, carrier_name) VALUES (5, 'Ivy Investor', 'Acme Carrier')").run();
 	const dir = db.prepare("INSERT INTO drivers_directory (id, driver_name, carrier_name, status, pay_daily) VALUES (?, ?, 'Acme Carrier', 'active', 300)");
-	dir.run(DIR.hollis, "Hollis Renner");
-	dir.run(DIR.soren, "Soren King");
-	dir.run(DIR.tamsin, "Tamsin Vale");
+	dir.run(DIR.hobart, "Hobart Rawley");
+	dir.run(DIR.silas, "Silas Knox");
+	dir.run(DIR.thalia, "Thalia Vogt");
 	const truck = db.prepare(`INSERT INTO trucks (id, unit_number, owner_id, status, in_service_date, created_at, assigned_driver, routemate_vehicle_id)
 		VALUES (?, ?, 5, 'Active', '2026-08-01', '2026-08-01 00:00:00', ?, ?)`);
-	truck.run(TRUCK.t91, "LogisX-#91", "Hollis Renner", VID.t91);
-	truck.run(TRUCK.t33, "LogisX-#33", "Soren King", VID.t33);
+	truck.run(TRUCK.t91, "LogisX-#91", "Hobart Rawley", VID.t91);
+	truck.run(TRUCK.t33, "LogisX-#33", "Silas Knox", VID.t33);
 	const assign = db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (?, ?, '2026-08-12T23:17:00.000Z')");
-	assign.run(TRUCK.t91, "Hollis Renner");
-	assign.run(TRUCK.t33, "Soren King");
+	assign.run(TRUCK.t91, "Hobart Rawley");
+	assign.run(TRUCK.t33, "Silas Knox");
 	// #91 parked and dark for three days; #33 reporting every half hour.
 	const tel = db.prepare("INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, odometer, location_date_ms, dropped_reason, source) VALUES (?, 29.7, -95.4, 0, 1000, ?, '', 'routemate')");
 	for (let i = 0; i < 20; i++) tel.run(VID.t91, clockMs - 3 * DAY - i * 30 * 60000);
 	for (let i = 0; i < 40; i++) tel.run(VID.t33, clockMs - 5 * 60000 - i * 30 * 60000);
 }
 
-// The fixture sheet: a future load for Hollis (Oct 20-22), one for Soren, an
+// The fixture sheet: a future load for Hobart (Oct 20-22), one for Silas, an
 // unassigned one, and a delivered past load.
 function defaultRows() {
 	return [
 		HEADERS.slice(),
-		jtRow({ id: "7001", driver: "Hollis Renner", pickup: "10/20/2026 08:00", dropoff: "10/22/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
-		jtRow({ id: "7002", driver: "Soren King", pickup: "10/16/2026 09:00", dropoff: "10/17/2026 15:00", status: "Dispatched", truck: "LogisX-#33", owner: "5" }),
+		jtRow({ id: "7001", driver: "Hobart Rawley", pickup: "10/20/2026 08:00", dropoff: "10/22/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7002", driver: "Silas Knox", pickup: "10/16/2026 09:00", dropoff: "10/17/2026 15:00", status: "Dispatched", truck: "LogisX-#33", owner: "5" }),
 		jtRow({ id: "7003", pickup: "10/18/2026 10:00", dropoff: "10/19/2026 12:00", status: "Unassigned" }),
-		jtRow({ id: "7004", driver: "Hollis Renner", pickup: "10/1/2026", dropoff: "10/3/2026", status: "Delivered", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7004", driver: "Hobart Rawley", pickup: "10/1/2026", dropoff: "10/3/2026", status: "Delivered", truck: "LogisX-#91", owner: "5" }),
 	];
 }
 
-// R11b's fixture: defaultRows() plus more of Hollis's loads, each a case the
+// R11b's fixture: defaultRows() plus more of Hobart's loads, each a case the
 // time-off warning decides ("today" 2026-10-15):
 //   7501  Oct 26-27, Dispatched, #91        warns when a save covers it
 //   7502  Oct 28, Cancelled                 never warns
 //   7503  Oct 29, Dispatched                the runner soft-deletes it (deleted_loads): never warns
 //   7504  "TBD" / "TBD"                     no readable day: skipped
-//   7505  Nov 3-4, "  hollis   RENNER "     his name in other spacing and case: warns
+//   7505  Nov 3-4, "  hobart   RAWLEY "     his name in other spacing and case: warns
 //   7506  Oct 12-14, Delivered              ended yesterday: never warns
 function hisLoadsRows() {
 	return [
 		...defaultRows(),
-		jtRow({ id: "7501", driver: "Hollis Renner", pickup: "10/26/2026 08:00", dropoff: "10/27/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
-		jtRow({ id: "7502", driver: "Hollis Renner", pickup: "10/28/2026 08:00", dropoff: "10/28/2026 17:00", status: "Cancelled", truck: "LogisX-#91", owner: "5" }),
-		jtRow({ id: "7503", driver: "Hollis Renner", pickup: "10/29/2026 08:00", dropoff: "10/29/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
-		jtRow({ id: "7504", driver: "Hollis Renner", pickup: "TBD", dropoff: "TBD", status: "Dispatched" }),
-		jtRow({ id: "7505", driver: "  hollis   RENNER ", pickup: "11/3/2026 08:00", dropoff: "11/4/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
-		jtRow({ id: "7506", driver: "Hollis Renner", pickup: "10/12/2026 08:00", dropoff: "10/14/2026 17:00", status: "Delivered", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7501", driver: "Hobart Rawley", pickup: "10/26/2026 08:00", dropoff: "10/27/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7502", driver: "Hobart Rawley", pickup: "10/28/2026 08:00", dropoff: "10/28/2026 17:00", status: "Cancelled", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7503", driver: "Hobart Rawley", pickup: "10/29/2026 08:00", dropoff: "10/29/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7504", driver: "Hobart Rawley", pickup: "TBD", dropoff: "TBD", status: "Dispatched" }),
+		jtRow({ id: "7505", driver: "  hobart   RAWLEY ", pickup: "11/3/2026 08:00", dropoff: "11/4/2026 17:00", status: "Dispatched", truck: "LogisX-#91", owner: "5" }),
+		jtRow({ id: "7506", driver: "Hobart Rawley", pickup: "10/12/2026 08:00", dropoff: "10/14/2026 17:00", status: "Delivered", truck: "LogisX-#91", owner: "5" }),
 	];
 }
 
 // The time-off ELD check's made-up fixtures: trucks T1 (id 21, device vid-t1)
-// and T2 (id 22, device vid-t2), Hollis on T1 and Soren on T2 since Aug 1 (the
+// and T2 (id 22, device vid-t2), Hobart on T1 and Silas on T2 since Aug 1 (the
 // seed's own assignments removed), and a yard at 29.70, -95.40 (Central time).
 const ELD = { t1: 21, t2: 22, vid1: "vid-t1", vid2: "vid-t2", yard: { lat: 29.7, lng: -95.4 } };
 function eldFixtures(db) {
 	db.prepare("DELETE FROM truck_assignments").run();
 	const truck = db.prepare(`INSERT INTO trucks (id, unit_number, owner_id, status, in_service_date, created_at, assigned_driver, routemate_vehicle_id)
 		VALUES (?, ?, 5, 'Active', '2026-08-01', '2026-08-01 00:00:00', ?, ?)`);
-	truck.run(ELD.t1, "T1", "Hollis Renner", ELD.vid1);
-	truck.run(ELD.t2, "T2", "Soren King", ELD.vid2);
+	truck.run(ELD.t1, "T1", "Hobart Rawley", ELD.vid1);
+	truck.run(ELD.t2, "T2", "Silas Knox", ELD.vid2);
 	const assign = db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (?, ?, '2026-08-01T12:00:00.000Z')");
-	assign.run(ELD.t1, "Hollis Renner");
-	assign.run(ELD.t2, "Soren King");
+	assign.run(ELD.t1, "Hobart Rawley");
+	assign.run(ELD.t2, "Silas Knox");
 }
 // Clean fixes for `vid`, each { ms, odo, eh, lat, lng, speed, source }; by default
 // a parked RouteMate truck at the yard.

@@ -1188,7 +1188,7 @@ app.put("/api/driver/status", requireRole("Super Admin", "Dispatcher", "Driver")
 			const unbound = resolveLoadBinding(headers, dataRows, rowIndex, loadId, loadIdBindingOpts(req, loadId, {
 				// ⚠️ See the rung-4 ⚠️ in resolveLoadBinding(): measured on the
 				// production sheet, a blanket AMBIGUOUS_LOAD would have refused 4 real
-				// driver taps on load 7052901 and stranded the driver mid-load. The
+				// driver taps on load 9900123 and stranded the driver mid-load. The
 				// caller's row must still carry the caller's own load id.
 				callerRowWinsAmongDuplicates: true,
 			}));
@@ -1232,8 +1232,8 @@ app.put("/api/driver/status", requireRole("Super Admin", "Dispatcher", "Driver")
 		// check in scripts/test-driver-status-row-binding.js counts that literal across
 		// the whole file to prove exactly one route opts in, and a prose copy would
 		// defeat it, which is the same trap its own "COMMENTS STRIPPED FIRST" note
-		// describes), and for the same measured reason (load 7052901: row 383 live,
-		// row 388 a cancelled "#7052901" copy). Having the binding accept a
+		// describes), and for the same measured reason (load 9900123: row 383 live,
+		// row 388 a cancelled "#9900123" copy). Having the binding accept a
 		// duplicated id and then having the very next guard refuse the caller
 		// BECAUSE it is duplicated is the two halves of one route disagreeing about
 		// what a load is.
