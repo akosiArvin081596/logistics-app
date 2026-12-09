@@ -69,14 +69,14 @@
                   :key="col.key"
                   role="cell"
                   :data-label="col.label"
-                  :class="{ 'is-pending': isPending(row.cells[col.key]) }"
+                  :class="{ 'is-pending': cellPending(row, col.key) }"
                 >
                   <span class="fleet-cell-value">
                     <template v-if="col.key === 'load' && row.trackUrl">
                       <a :href="row.trackUrl" target="_blank" rel="noopener noreferrer" class="fleet-load-link">{{ row.cells.load }}</a>
                     </template>
                     <template v-else-if="col.key === 'status'">
-                      <span class="fleet-chip" :class="statusChip(row.statusClass)">{{ cellText(row.cells.status) }}</span>
+                      <span class="fleet-chip fleet-chip-line" :class="statusChip(row.statusClass)">{{ statusText(row) }}</span>
                     </template>
                     <template v-else-if="col.key === 'hos'">
                       <span :class="hosClass(row.hos)">{{ cellText(row.cells.hos) }}</span>
@@ -123,13 +123,17 @@
         <button ref="closeBtn" type="button" class="fleet-panel-close" aria-label="Close details" @click="closeDetail()">&times;</button>
       </div>
 
-      <div class="fleet-panel-chips">
-        <span class="fleet-chip" :class="statusChip(selected.statusClass)">{{ cellText(selected.cells.status) }}</span>
+      <div v-if="etaBadge || selected.stale" class="fleet-panel-chips">
         <span v-if="etaBadge" class="fleet-badge" :class="etaBadge.cls">{{ etaBadge.text }}</span>
         <span v-if="selected.stale" class="fleet-stale">Stale ELD</span>
       </div>
 
       <dl class="fleet-detail">
+        <dt>Status</dt>
+        <dd>
+          <span class="fleet-chip fleet-chip-line" :class="statusChip(selected.statusClass)">{{ statusText(selected) }}</span>
+        </dd>
+
         <template v-if="namesOn">
           <dt>Driver</dt>
           <dd :class="{ 'is-pending': isPending(selected.cells.driver) }">{{ cellText(selected.cells.driver) }}</dd>
@@ -210,13 +214,11 @@ import { useGoogleMaps, createDotPin } from '../composables/useGoogleMaps'
 import { fixAgeMs } from '../lib/fixAge'
 import { formatAgeMs } from '../lib/duration'
 import { decodePolyline } from '../lib/polyline'
+import { PENDING_TEXT, isPending, driverName, markerLabel as labelFor, stopLine } from '../lib/fleetTrackText'
 
 const ENDPOINT = '/api/public/fleet-track'
 const TOKEN_HEADER = 'X-Fleet-Track-Token'
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
-const PENDING_TEXT = 'Update to follow'
-// Texts the server sends in place of a value: shown, but greyed like a pending cell.
-const PLACEHOLDER_TEXTS = new Set([PENDING_TEXT, 'Driver to follow', 'Hours not available', 'Pickup ETA to follow'])
 const DEFAULT_REFRESH_SECONDS = 60
 const MIN_REFRESH_SECONDS = 15
 const MAX_REFRESH_SECONDS = 600
@@ -226,7 +228,6 @@ const LOAD_RE = /^\d{9}$/
 // The columns this page knows; any other served column is never rendered.
 const KNOWN_COLUMNS = new Set(['load', 'unit', 'driver', 'location', 'status', 'miles', 'eta', 'hos', 'notes'])
 const ROUTE_LEGS = new Set(['to_receiver', 'to_shipper', 'loaded'])
-const MARKER_LABEL_MAX = 40
 const NARROW_MQ = '(max-width: 760px)'
 
 // The token lives only in the fragment (never sent to a server by the browser)
@@ -489,8 +490,15 @@ const updatedText = computed(() => {
 function cellText(v) {
   return v ? v : '—'
 }
-function isPending(v) {
-  return !v || PLACEHOLDER_TEXTS.has(v)
+
+// The list's status cell and the panel's first fact say where the truck is in
+// its trip; a class this page doesn't know keeps the server's own status.
+function statusText(row) {
+  return stopLine(row) || cellText(row.cells.status)
+}
+function cellPending(row, key) {
+  if (key === 'status') return !stopLine(row) && isPending(row.cells.status)
+  return isPending(row.cells[key])
 }
 
 const STATUS_CHIPS = {
@@ -528,25 +536,11 @@ function hosLines(h) {
 }
 
 // -- Names on the map and in the panel.
-function placeText(row) {
-  const p = (row.cells.location || '').trim()
-  return p && !isPending(p) ? p : ''
-}
-function driverText(row) {
-  const d = (row.cells.driver || '').trim()
-  return namesOn.value && d && !isPending(d) ? d : ''
-}
 function rowName(row) {
-  return driverText(row) || (row.load ? `Load ${row.load}` : 'this load')
+  return driverName(row, namesOn.value) || (row.load ? `Load ${row.load}` : 'this load')
 }
-function clip(s) {
-  return s.length > MARKER_LABEL_MAX ? `${s.slice(0, MARKER_LABEL_MAX - 1)}…` : s
-}
-// Switch on: "Name · City, ST"; off: "Load 123456789 · City, ST".
 function markerLabel(row) {
-  const who = driverText(row) || (row.load ? `Load ${row.load}` : 'Truck')
-  const place = placeText(row)
-  return clip(place ? `${who} · ${place}` : who)
+  return labelFor(row, namesOn.value)
 }
 function positionText(p) {
   return `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`
@@ -1033,6 +1027,19 @@ onBeforeUnmount(() => {
 .chip-transit  { background: #fef3c7; color: #b45309; }
 .chip-pickup   { background: #dbeafe; color: #1d4ed8; }
 .chip-assigned { background: #f1f5f9; color: #475569; }
+/* The status is a short sentence: it wraps inside its chip, so it never widens
+   the table or runs off a phone. */
+.fleet-chip-line {
+  display: inline-block;
+  max-width: 18rem;
+  align-self: flex-start;
+  white-space: normal;
+  text-align: left;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
 
 .fleet-stale {
   padding: 0.12rem 0.45rem;
