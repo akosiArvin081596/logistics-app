@@ -339,7 +339,7 @@
 	},
 	"maps": {
 		"about": "Maps routes: driving routes, geocoding, weather, maps key usage.",
-		"moved": false,
+		"moved": true,
 		"routes": [
 			"GET /api/route",
 			"GET /api/admin/maps-key-usage",
