@@ -66,7 +66,7 @@ function findRoot(start) {
 	}
 }
 const ROOT = findRoot(__dirname);
-const SRC = fs.readFileSync(process.env.SERVER_JS || path.join(ROOT, "server.js"), "utf8");
+const SRC = require("./lib/server-source").serverSource();
 const Database = require("better-sqlite3");
 const { normalizeLoadId } = require(path.join(ROOT, "lib", "ratecon-load.js"));
 
