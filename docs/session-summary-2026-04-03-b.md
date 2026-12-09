@@ -192,7 +192,7 @@ Updated investor API to include all expense sources in totalExpenses:
 |----|----------|------|-----------|---------|
 | 1 | super_admin | Super Admin | — | — |
 | 2 | kevin | Investor | Kevin Testinvestor | Example Test Trucking LLC |
-| 3 | desoren | Investor | Desoren King | ABC Inc |
+| 3 | desilas | Investor | Desilas Knox | ABC Inc |
 | 4 | lavinia | Driver | Lavinia Jamison | — |
 | 5 | kendall | Driver | Kendall Davis | — |
 | 6 | andrew | Driver | Andrew Rutherford | — |
@@ -205,8 +205,8 @@ Updated investor API to include all expense sources in totalExpenses:
 |-------|-----------|------|--------|-------|---------------|
 | TRK-101 | Freightliner Cascadia | 2022 | Lavinia Jamison | Kevin (Example Test Trucking) | $58,000 |
 | TRK-102 | Kenworth T680 | 2023 | Kendall Davis | Kevin (Example Test Trucking) | $65,000 |
-| TRK-201 | Peterbilt 579 | 2021 | Andrew Rutherford | Desoren (ABC Inc) | $52,000 |
-| TRK-202 | Volvo VNL 760 | 2024 | Milton Williams | Desoren (ABC Inc) | $72,000 |
+| TRK-201 | Peterbilt 579 | 2021 | Andrew Rutherford | Desilas (ABC Inc) | $52,000 |
+| TRK-202 | Volvo VNL 760 | 2024 | Milton Williams | Desilas (ABC Inc) | $72,000 |
 
 ---
 

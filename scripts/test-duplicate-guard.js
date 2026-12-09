@@ -2,7 +2,7 @@
 // Locks the duplicate-receipt guard: the WRITE-time block/override decision and
 // the UNIQUE PARTIAL index that stands behind it.
 //
-// WHY THIS EXISTS. Desoren's ask was "make sure that the receipt doesn't have
+// WHY THIS EXISTS. Desilas's ask was "make sure that the receipt doesn't have
 // any duplicate and if it has duplicate just let it automatically send me a
 // ping." Two of the three pieces that answer it are one-line predicates whose
 // WRONG version is indistinguishable from the right one at a glance, and whose

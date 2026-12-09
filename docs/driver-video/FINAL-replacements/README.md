@@ -88,7 +88,7 @@ noisy truck stop.
 
 ## Update — 5 Sep
 
-**Video 05 was re-recorded** after Desoren reported the fuel panel offering
+**Video 05 was re-recorded** after Desilas reported the fuel panel offering
 regular gas stations. The app was ranking a cheap convenience store above a real
 truck stop, so the list came back as a grocery store and a row of Casey's with no
 Pilot or Love's in it. That is fixed: the panel now returns **truck stops only** —

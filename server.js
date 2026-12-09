@@ -740,7 +740,7 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_expenses_receipt_hash ON expenses(
 // ---------------------------------------------------------------------------
 // MIGRATION: idx_expenses_receipt_hash → UNIQUE, PARTIAL
 //
-// Client ask (Desoren): "make sure that the receipt doesn't have any duplicate."
+// Client ask (Desilas): "make sure that the receipt doesn't have any duplicate."
 // POST /api/expenses already SELECTs on receipt_hash and 409s on a hit — but a
 // SELECT-then-INSERT is check-then-act, and the bulk receipt uploader saves three
 // rows CONCURRENTLY. Two copies of one receipt in one batch can both pass the
@@ -5816,7 +5816,7 @@ if (configCount === 0) {
 // INSERT OR IGNORE out here.
 //
 // settlement_grace_days: how long after a work month ends the books stay open for
-// straggler receipts before the period is finalized and frozen. Client (Desoren)
+// straggler receipts before the period is finalized and frozen. Client (Desilas)
 // asked for 7 — receipts routinely land in the first days of the following month,
 // and re-settling by hand every time was the thing to kill. Global only
 // (owner_id = 0): one carrier, one month-end. A per-investor grace makes the
@@ -24276,7 +24276,7 @@ async function generateInvoiceHandler(req, res) {
 // ============================================================
 // Automatic weekly invoice generation — Fridays 4:00 PM Eastern
 // ============================================================
-// Client (Desoren) request: drivers/staff forget to submit invoices, so the
+// Client (Desilas) request: drivers/staff forget to submit invoices, so the
 // system generates AND submits each driver's weekly invoice automatically. It
 // reuses generateInvoiceHandler in-process (no duplicated pay math), then flips
 // each fresh Draft -> Submitted so it lands in the admin approval queue.
@@ -27049,7 +27049,7 @@ function duplicateReceiptGroups() {
 // ═══════════════════════════════════════════════════════════════════════════
 // DUPLICATE-RECEIPT ALERTING
 //
-// Client ask (Desoren), verbatim: "make sure that the receipt doesn't have any
+// Client ask (Desilas), verbatim: "make sure that the receipt doesn't have any
 // duplicate and if it has duplicate just let it automatically send me a ping."
 // POST /api/expenses answers the first half at WRITE time. This answers the
 // second: the pairs that got in BEFORE the guard existed, the ones a conscious
@@ -48520,7 +48520,7 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		// Pre-resolve origin/destination address columns so we can enrich every
 		// job row with plain "City, ST ZIP" strings that the new Pickup/Drop-off
-		// table columns render. Desoren asked for this 2026-04-20 because the
+		// table columns render. Desilas asked for this 2026-04-20 because the
 		// raw "Pickup Info" sheet column carries broker-facing references like
 		// "Brothers WMS RDC - MPS REF/PU#: 29284990" that are useless for
 		// scanning the dispatch board.
@@ -53875,7 +53875,7 @@ app.post("/api/expenses", requireAuth, driverWriteLimiter, async (req, res) => {
 		const driverTruck = findTruckForDriverStamp(driver, { activeAssignment: true });
 		const expOwnerId = driverTruck ? driverTruck.owner_id : 0;
 		const expTruckUnit = driverTruck ? driverTruck.unit_number : '';
-		// DEDUP: Desoren bulk-uploads receipts drivers text him, and the same
+		// DEDUP: Desilas bulk-uploads receipts drivers text him, and the same
 		// photo routinely arrives twice. Hash the receipt payload (sha256 of the
 		// base64) and reject a re-upload before it double-books the P&L. Only a
 		// data-URI payload carries a receipt to hash; an already-stored URL/path
@@ -69580,7 +69580,7 @@ app.post("/api/investor/payouts/:id/status", requireRole("Super Admin"), refuseC
 		// the settlement STATE — so old and new are equal by design; the value is in
 		// the transition itself. Without this the timeline would show a month's
 		// figure changing and then go silent about it being paid, which is the half
-		// of the story Desoren is most likely to be asking about.
+		// of the story Desilas is most likely to be asking about.
 		recordPayoutChange({
 			payoutId: id,
 			ownerId: payout.owner_id,
