@@ -1046,7 +1046,7 @@ const arrivalClock = computed(() => {
 // ⚠️ THE LABEL MUST NAME WHICH END OF THE HAUL, because this map's ETA is not
 // always the delivery. Pre-pickup the route is drawn truck→SHIPPER, so a bare
 // "Estimated arrival" on a Dispatched load reads as the delivery time and is
-// off by the entire length of the lane. Caught in review: load 561876790
+// off by the entire length of the lane. Caught in review: load 990100310
 // (Dispatched) rendered "1.1 mi to Pickup" beside a 7-minute ETA — correct, and
 // unmistakably not a delivery.
 //

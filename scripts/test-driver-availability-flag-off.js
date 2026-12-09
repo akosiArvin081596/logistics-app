@@ -341,7 +341,7 @@ const pageSays = (r) => [r.status, Array.isArray(r.body && r.body.loads) && r.bo
 	});
 
 	// The note to CHR's contact (plan B PR 5) off: DRIVER_TIME_OFF_CHR_DRAFT_ENABLED unset with requests on (production
-	// until Arvin's own go-ahead). The only change from before it: the approval and its notice carry the line to copy
+	// until the developer's own go-ahead). The only change from before it: the approval and its notice carry the line to copy
 	// ("off"), and a staff record its by-hand line; nothing reads the drafts table and nothing calls Gmail.
 	section("§10 requests on, the CHR draft switch unset");
 	await R.guard("§10", async () => {

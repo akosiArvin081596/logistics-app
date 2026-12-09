@@ -44,14 +44,14 @@ function test(name, fn) {
 	for (const p of problems.slice(0, 4)) console.log(`        - ${p}`);
 }
 
-const W39 = { driver: "amy birch", week_start: "2026-09-26", week_end: "2026-10-02", total_earnings: 1200, adjustment: 0, personal_share_total: 0, render_data: "{}" };
+const W39 = { driver: "amy byrle", week_start: "2026-09-26", week_end: "2026-10-02", total_earnings: 1200, adjustment: 0, personal_share_total: 0, render_data: "{}" };
 const GRID_DAYS = ["2026-09-28", "2026-09-29", "2026-10-01", "2026-10-02"];
 const at300 = () => 300;
 
 console.log("lib/invoice-month-split.js: an invoice's share of each month");
 
 test("S1 Each paid day counts in the books' month for that driver-day; a day the books do not pay counts in its own month", (eq) => {
-	const books = { "amy birch\t2026-09-28": "2026-09", "amy birch\t2026-09-29": "2026-09", "amy birch\t2026-10-01": "2026-09" };
+	const books = { "amy byrle\t2026-09-28": "2026-09", "amy byrle\t2026-09-29": "2026-09", "amy byrle\t2026-10-01": "2026-09" };
 	const r = S.invoiceMonthShares(W39, { paidDays: GRID_DAYS, dayAmount: at300, booksMonthOf: (d, day) => books[`${d}\t${day}`] || "" });
 	eq("shares", r.shares, { "2026-09": 90000, "2026-10": 30000 });
 	eq("method and split", [r.method, r.split, r.months], ["days", true, ["2026-09", "2026-10"]]);
@@ -130,14 +130,14 @@ test("S6 A $0 invoice counts once at $0 in week_end's month; an unreadable perio
 });
 
 test("S7 monthInvoiceTotals(): the month's shares, its adjustments (week_end's month only) and the split count, per driver", (eq) => {
-	const a = { driver: "amy birch", ...S.invoiceMonthShares({ ...W39, adjustment: 100 }, { paidDays: GRID_DAYS, dayAmount: at300 }) };
-	const b = { driver: "amy birch", ...S.invoiceMonthShares({ ...W39, week_start: "2026-10-03", week_end: "2026-10-09", total_earnings: 300 }) };
+	const a = { driver: "amy byrle", ...S.invoiceMonthShares({ ...W39, adjustment: 100 }, { paidDays: GRID_DAYS, dayAmount: at300 }) };
+	const b = { driver: "amy byrle", ...S.invoiceMonthShares({ ...W39, week_start: "2026-10-03", week_end: "2026-10-09", total_earnings: 300 }) };
 	const c = { driver: "", ...S.invoiceMonthShares({ ...W39 }) };
 	const sep = S.monthInvoiceTotals([a, b, c], "2026-09");
 	const oct = S.monthInvoiceTotals([a, b, c], "2026-10");
-	eq("September", { ...sep["amy birch"] }, { count: 1, invoicedCents: 60000, adjustmentCents: 0, splitCount: 1 });
-	eq("October", { ...oct["amy birch"] }, { count: 2, invoicedCents: 70000 + 30000, adjustmentCents: 10000, splitCount: 1 });
-	eq("no row for a blank driver, and a null-prototype result", [Object.keys(oct), Object.getPrototypeOf(oct)], [["amy birch"], null]);
+	eq("September", { ...sep["amy byrle"] }, { count: 1, invoicedCents: 60000, adjustmentCents: 0, splitCount: 1 });
+	eq("October", { ...oct["amy byrle"] }, { count: 2, invoicedCents: 70000 + 30000, adjustmentCents: 10000, splitCount: 1 });
+	eq("no row for a blank driver, and a null-prototype result", [Object.keys(oct), Object.getPrototypeOf(oct)], [["amy byrle"], null]);
 	eq("a month no invoice holds", Object.keys(S.monthInvoiceTotals([a, b], "2026-11")), []);
 });
 

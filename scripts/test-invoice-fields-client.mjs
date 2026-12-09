@@ -106,7 +106,7 @@ const HIDDEN_MSG = "Remove the hidden character (a tab or line break from a past
 // [value, accepted?]. Shared by §1 and §2.
 const CASES = [
   // accepted
-  ['7101850-$700 ADV', true],
+  ['9900310-$700 ADV', true],
   ["A (ADV): 50% + fee & 'tax' @ dock", true],
   ['Caf' + cp(0xe9) + ' 12', true],
   ['SHP2607-A3BJ112', true],
@@ -156,23 +156,23 @@ eq('whitespace only → the "required" message (trimmed first)', orderNumberErro
 eq('null / undefined → the "required" message', [orderNumberError(null), orderNumberError(undefined)], [REQUIRED_MSG, REQUIRED_MSG])
 eq('a bad character → the hint', orderNumberError('a<b'), ORDER_NUMBER_HINT)
 eq('81 characters → the hint', orderNumberError('A' + 'b'.repeat(80)), ORDER_NUMBER_HINT)
-eq('surrounding spaces are trimmed before the check', orderNumberError('  7101850-$700 ADV  '), '')
+eq('surrounding spaces are trimmed before the check', orderNumberError('  9900310-$700 ADV  '), '')
 
 // Hidden characters: the specific sentence, not the generic hint over a value
 // that looks fine in the field.
 eq('ORDER_NUMBER_HIDDEN_CHAR wording', ORDER_NUMBER_HIDDEN_CHAR, HIDDEN_MSG)
 for (const [label, v] of [
-  ['a tab pasted from a spreadsheet cell', '7101850' + TAB + 'ADV'],
-  ['a line break (U+2028)', '7101850' + LINE_SEP + 'ADV'],
-  ['a line feed', '7101850' + cp(0x0a) + 'ADV'],
+  ['a tab pasted from a spreadsheet cell', '9900310' + TAB + 'ADV'],
+  ['a line break (U+2028)', '9900310' + LINE_SEP + 'ADV'],
+  ['a line feed', '9900310' + cp(0x0a) + 'ADV'],
   ['a soft hyphen', 'SHP' + SOFT_HYPHEN + '2607'],
-  ['a zero-width space', '7101850' + ZWSP + 'ADV'],
+  ['a zero-width space', '9900310' + ZWSP + 'ADV'],
   ['a zero-width space alone (trim leaves it)', ZWSP],
   ['a NEL control', 'a' + NEL + 'b'],
   ['a byte-order mark mid-value', 'a' + BOM + 'b'],
   ['a bidi override', 'a' + RLO + 'b'],
 ]) eq(`${label} → the hidden-character message`, orderNumberError(v), HIDDEN_MSG)
-eq('a trailing tab is trimmed, not reported (it never reaches the invoice)', orderNumberError('7101850' + TAB), '')
+eq('a trailing tab is trimmed, not reported (it never reaches the invoice)', orderNumberError('9900310' + TAB), '')
 eq('a private-use character is not a "hidden character" — the generic hint', orderNumberError('A' + PRIVATE_USE), ORDER_NUMBER_HINT)
 eq('< still gets the generic hint', orderNumberError('a<b'), ORDER_NUMBER_HINT)
 
@@ -430,7 +430,7 @@ const BODY_SRC = `${liftFn(MODAL, 'has')}\n${liftFn(MODAL, 'buildOverrideBody')}
 // `over` sets form values, edited flags and the "no PO #" tick for one case.
 function bodyBuilder(src, notes, dryRunKeys = {}, over = {}) {
   const form = {
-    invoiceId: 'INV-1', invoiceDate: '2026-09-29', orderNumber: '7101850-$700 ADV', total: '3000.00',
+    invoiceId: 'INV-1', invoiceDate: '2026-09-29', orderNumber: '9900310-$700 ADV', total: '3000.00',
     billToName: '', brokerName: '', poNumber: '', deliveryDate: '', notes, emailBody: '', ...over.form,
   }
   const edited = { billToName: false, brokerName: false, poNumber: false, deliveryDate: false, notes: false, ...over.edited }
@@ -448,13 +448,13 @@ for (const forPreview of [true, false]) {
   const multi = bodyBuilder(BODY_SRC, MULTI)({ forPreview })
   eq(`the ${which} body carries the note raw (the server normalizes it)`, multi.notes, MULTI)
   eq(`the ${which} body carries the Order # trimmed, unchanged otherwise`,
-    bodyBuilder(BODY_SRC, '')({ forPreview }).orderNumber, '7101850-$700 ADV')
+    bodyBuilder(BODY_SRC, '')({ forPreview }).orderNumber, '9900310-$700 ADV')
 }
 
 // The typed email message: the approve carries it only when it was edited, raw;
 // an unedited one is left out so the server writes its own. A preview never
 // carries it, edited or not.
-const TYPED_MESSAGE = 'Hello,' + cp(0x0a, 0x0a) + 'Order # 7101850 is attached.  '
+const TYPED_MESSAGE = 'Hello,' + cp(0x0a, 0x0a) + 'Order # 9900310 is attached.  '
 for (const emailEdited of [true, false]) {
   const over = { form: { emailBody: TYPED_MESSAGE }, edited: { emailBody: emailEdited } }
   const approveBody = bodyBuilder(BODY_SRC, '', {}, over)({ forPreview: false })
@@ -794,8 +794,8 @@ console.log('\n§6  DISCRIMINATION — defang each piece, require an assertion t
 {
   const refLine = MODAL.match(/\nconst REF_RE = (\/[^\n]+\/)\n/)
   const OLD_REF_RE = refLine ? new Function(`return ${refLine[1]}`)() : null
-  ok('MUTANT: the PO # rule (the old Order # rule) refuses "7101850-$700 ADV", the new rule accepts it',
-    OLD_REF_RE instanceof RegExp && !OLD_REF_RE.test('7101850-$700 ADV') && orderNumberError('7101850-$700 ADV') === '')
+  ok('MUTANT: the PO # rule (the old Order # rule) refuses "9900310-$700 ADV", the new rule accepts it',
+    OLD_REF_RE instanceof RegExp && !OLD_REF_RE.test('9900310-$700 ADV') && orderNumberError('9900310-$700 ADV') === '')
 }
 {
   const LIB_SRC = fs.readFileSync(LIB_PATH, 'utf8')
@@ -833,7 +833,7 @@ console.log('\n§6  DISCRIMINATION — defang each piece, require an assertion t
   const noHidden = LIB_SRC.replace('  if (HIDDEN_CHAR_RE.test(n)) return ORDER_NUMBER_HIDDEN_CHAR\n', '')
   const m2 = await load(noHidden)
   ok('MUTANT: without the hidden-character check a pasted tab gets the generic hint — caught by §1',
-    noHidden !== LIB_SRC && m2.orderNumberError('7101850' + TAB + 'ADV') === m2.ORDER_NUMBER_HINT)
+    noHidden !== LIB_SRC && m2.orderNumberError('9900310' + TAB + 'ADV') === m2.ORDER_NUMBER_HINT)
   const rawCount = LIB_SRC.replace(".normalize('NFC').length", '.length')
   const m3 = await load(rawCount)
   ok('MUTANT: Notes counted on the raw text is caught by §3 (251 × U+0958 passes the editor, the server refuses it)',

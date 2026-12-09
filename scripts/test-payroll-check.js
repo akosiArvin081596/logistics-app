@@ -66,28 +66,28 @@ function requireFix() {
 }
 
 // ── the made-up fleet ─────────────────────────────────────────────────────────
-const ADA = "Ada Quill";
-const BRAM = "Bram Toft";
-const CYD = "Cyd Marr";
-const DAX = "Dax Penn";
-const ELI = "Eli Rusk";
-const FAY = "Fay Lorn";
-const GUS = "Gus Hale"; // a percentage driver
-const HAL = "Hal Brin";
-const IVO = "Ivo Senn";
-const JO = "Jo Kade";
-const KIT = "Kit Moss";
-const LU = "Lu Penn";
-const MO = "Mo Reyes";
-const NED = "Ned Ruiz";
-const PAT = "Pat Voss"; // $262.37 a day
-const ORA = "Ora Lind";
-const SAL = "Sal Brook";
-const TEA = "Tea Rowe";
-const UNA = "Una Pike";
-const WES = "Wes Abel";
-const YAN = "Yan Cole";
-const GIL = "Gil Varn"; // a receipt's driver no Drivers Database row names
+const ADA = "Ada Quarn";
+const BRAM = "Bram Torv";
+const CYD = "Cyd Mibb";
+const DAX = "Dax Pelk";
+const ELI = "Eli Rurk";
+const FAY = "Fay Lirn";
+const GUS = "Gus Hobb"; // a percentage driver
+const HAL = "Hal Brox";
+const IVO = "Ivo Sorb";
+const JO = "Jo Kesk";
+const KIT = "Kit Mabe";
+const LU = "Lu Pelk";
+const MO = "Mo Ruvas";
+const NED = "Ned Rubo";
+const PAT = "Pat Vesk"; // $262.37 a day
+const ORA = "Ora Lerd";
+const SAL = "Sal Brold";
+const TEA = "Tea Rade";
+const UNA = "Una Pask";
+const WES = "Wes Asch";
+const YAN = "Yan Cusk";
+const GIL = "Gil Vosh"; // a receipt's driver no Drivers Database row names
 
 const ENV = { PAYROLL_CHECK_ENABLED: "true", PERSONAL_EXPENSE_DEDUCTIONS_ENABLED: "true", PERSONAL_RECEIPT_WEEK_ENABLED: "true" };
 const WEEK_END = "2026-10-16";
@@ -225,7 +225,7 @@ async function buildFleet(env = ENV) {
 	const halDraft = addManualInvoice(w.db, { number: "INV-M-HB-2026W41-01", driver: HAL, weekStart: "2026-10-03", weekEnd: "2026-10-09", correctionOf: inv[`${HAL} 2026-10-09`].id, days: ["2026-10-08", "2026-10-09"] });
 	// A hand-made invoice for Dax with one line dated 10/7 (no paidDays, no correction): it may pay that day.
 	w.db.prepare(`INSERT INTO invoices (invoice_number, driver, week_start, week_end, loads_count, rate_per_load, total_earnings, expenses_total, status, pdf_file_name,
-		load_ids, expense_ids, render_data, is_manual, created_by) VALUES ('INV-M-DP-2026W41-01', 'dax penn', '2026-10-03', '2026-10-09', 1, 0, 260, 0, 'Submitted', 'INV-M-DP-2026W41-01.pdf', '[]', '[]', ?, 1, 'made-up-admin')`)
+		load_ids, expense_ids, render_data, is_manual, created_by) VALUES ('INV-M-DP-2026W41-01', 'dax pelk', '2026-10-03', '2026-10-09', 1, 0, 260, 0, 'Submitted', 'INV-M-DP-2026W41-01.pdf', '[]', '[]', ?, 1, 'made-up-admin')`)
 		.run(JSON.stringify({ __templateName: "service_invoice_manual", lineItems: [{ date: "2026-10-07", description: "Made-up hand invoice: an extra stop", amount: 260 }], totalDue: 260 }));
 	w.addOverrides([{ driver: ORA, day: "2026-10-13", action: "remove" }]);
 	// The batch of Friday 10/16.

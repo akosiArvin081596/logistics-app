@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * "NEEDS CONFIRMATION" PICKUPS (Arvin, 2026-10-21; plan Revision 3, decisions N1-N12): the pure
+ * "NEEDS CONFIRMATION" PICKUPS (the developer, 2026-10-21; plan Revision 3, decisions N1-N12): the pure
  * rules, lib/ratecon-pickup-confirmation.js and lib/load-review-flags.js, plus the first-pickup-tap
  * helper lib/trip-work-days.js exports and the modal line lib/ratecon-load.js adds when told.
  * Every value here is made up (load numbers, dates, rate-con text); none is copied from a real

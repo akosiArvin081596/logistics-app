@@ -315,8 +315,8 @@ function seedOnboardedDriver(db) {
 	// A user who was never onboarded must behave exactly as before — the three
 	// new DELETEs are no-ops, not a behaviour change.
 	const db = scratch();
-	db.prepare("INSERT INTO users (id, username, driver_name, role) VALUES (9,'amir','Amir Salcedo','Dispatcher')").run();
-	const { removed, threw } = runCascade(db, { id: 9, username: "amir", driver_name: "Amir Salcedo", role: "Dispatcher" }, "amir salcedo", 9);
+	db.prepare("INSERT INTO users (id, username, driver_name, role) VALUES (9,'aldo','Aldo Sorvine','Dispatcher')").run();
+	const { removed, threw } = runCascade(db, { id: 9, username: "aldo", driver_name: "Aldo Sorvine", role: "Dispatcher" }, "aldo sorvine", 9);
 	check("never-onboarded: cascade completes", threw, null);
 	check("never-onboarded: the three child deletes are no-ops",
 		[removed.onboarding_documents, removed.driver_onboarding, removed.driver_payment_info], [0, 0, 0]);

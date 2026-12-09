@@ -19,11 +19,11 @@
  * choice: the cases look for the values anywhere in the JSON.
  *
  * Fixture (investor 5, $260 a day, split 50%), made-up data only:
- *   F101  Ann Vey   no appointments, no Assigned Date; At Shipper Tue 10/6 09:00 ET,
+ *   F101  Ann Vix   no appointments, no Assigned Date; At Shipper Tue 10/6 09:00 ET,
  *                   Delivered Wed 10/7: today 0 days, the rule 10/6-10/7 (October)
- *   F105  Ann Vey   Assigned 9/30 (before FROM), appointments 10/1-10/3, completed
+ *   F105  Ann Vix   Assigned 9/30 (before FROM), appointments 10/1-10/3, completed
  *                   after W39: its 10/1 and 10/2 are refused late days
- *   F201  Bo Wyn    Assigned 10/5, $5,000 (October revenue); F202 Bo Wyn 9/15
+ *   F201  Bo Wem    Assigned 10/5, $5,000 (October revenue); F202 Bo Wem 9/15
  *   Invoices made today: Bo, week 9/12-9/18 (9/15); Ann W40 (10/3, $260); Bo W40 (10/5)
  *   Expected: Ann's W40 +2 days, +$520; October driver pay +$520, payout -$260;
  *   backfill rows include Bo 2026-09-15 on his 9/12-9/18 invoice.
@@ -39,8 +39,8 @@ const { loadRow, etMs } = W;
 
 const ENV = { TRIP_WORK_DAYS_FROM: "2026-10" };
 const s = (lid, status, at, source = "manual", actor = "") => [lid, status, source, at, actor];
-const ANN = "Ann Vey";
-const BO = "Bo Wyn";
+const ANN = "Ann Vix";
+const BO = "Bo Wem";
 
 async function fixture() {
 	const w = W.startWorld({
@@ -100,7 +100,7 @@ const R = W.createRunner("B12 F: the work-days dry run (route and script)");
 		eq("script: the database file unchanged", o.scriptFile[1], o.scriptFile[0]);
 	});
 
-	await R.test("F2 Per-day lines carry the load, the timestamp behind the day and its flags (Ann Vey 2026-10-06: load F101, At Shipper 2026-10-06 13:00:00 UTC)", async ({ ok }) => {
+	await R.test("F2 Per-day lines carry the load, the timestamp behind the day and its flags (Ann Vix 2026-10-06: load F101, At Shipper 2026-10-06 13:00:00 UTC)", async ({ ok }) => {
 		const o = await get();
 		requireBoth(ok, o);
 		for (const [name, json] of sources(o)) {
@@ -123,14 +123,14 @@ const R = W.createRunner("B12 F: the work-days dry run (route and script)");
 		}
 	});
 
-	await R.test("F4 The backfill rows (Bo Wyn 2026-09-15 on his 9/12-9/18 invoice) and the refused late days (Ann Vey 2026-10-01 and 2026-10-02 of F105, a load settling before FROM) are listed", async ({ ok }) => {
+	await R.test("F4 The backfill rows (Bo Wem 2026-09-15 on his 9/12-9/18 invoice) and the refused late days (Ann Vix 2026-10-01 and 2026-10-02 of F105, a load settling before FROM) are listed", async ({ ok }) => {
 		const o = await get();
 		requireBoth(ok, o);
 		const early = o.f.boEarly.invoice && o.f.boEarly.invoice.invoice_number;
 		for (const [name, json] of sources(o)) {
-			ok(`${name}: backfill row Bo Wyn 2026-09-15 ${early}`, W.objects(json).some((x) => W.scalars(x).includes("2026-09-15") && W.scalars(x).includes(early)), JSON.stringify(json).slice(0, 200));
+			ok(`${name}: backfill row Bo Wem 2026-09-15 ${early}`, W.objects(json).some((x) => W.scalars(x).includes("2026-09-15") && W.scalars(x).includes(early)), JSON.stringify(json).slice(0, 200));
 			for (const day of ["2026-10-01", "2026-10-02"]) {
-				ok(`${name}: refused late day ${day}`, W.objects(json).some((x) => W.scalars(x).includes(day) && /F105|ann vey/i.test(JSON.stringify(x)) && Object.keys(x).some((k) => /reason|refus/i.test(k))), JSON.stringify(json).slice(0, 200));
+				ok(`${name}: refused late day ${day}`, W.objects(json).some((x) => W.scalars(x).includes(day) && /F105|ann vix/i.test(JSON.stringify(x)) && Object.keys(x).some((k) => /reason|refus/i.test(k))), JSON.stringify(json).slice(0, 200));
 			}
 		}
 	});
@@ -149,7 +149,7 @@ const R = W.createRunner("B12 F: the work-days dry run (route and script)");
 	});
 
 	await R.test("F6 A load settling in FROM with trip days before FROM's first week: those days are refused as before the floor, listed though they fall before FROM; in a week with no invoice yet they are their own kind (beforeFloorWeekNotInvoiced), and in an invoiced week a day it did not pay is the floor gap (beforeFloor)", async ({ eq }) => {
-		const D = "Cleo Dyer";
+		const D = "Cleo Dosk";
 		const world = () => W.startWorld({
 			env: ENV,
 			drivers: [{ name: D }],
@@ -175,7 +175,7 @@ const R = W.createRunner("B12 F: the work-days dry run (route and script)");
 	});
 
 	await R.test("F7 (money review of 1cf2c20) The floor week, the dry run as live: FROM=2026-10, September closed, a load Assigned 10/1 with trip days 9/30-10/3, W39 already invoiced: the dry run adds only 10/1 and 10/2 ($520) to W39, as a correction (its week touches September), and lists 9/30 as refused (closed month, $260); live writes that same $520 correction", async ({ eq }) => {
-		const D = "Dot Ellis";
+		const D = "Dot Elvan";
 		const build = (env) => W.startWorld({
 			env,
 			drivers: [{ name: D }],

@@ -64,7 +64,7 @@ const SIGN_HEAD = `app.post("${SIGN_ROUTE}", requireAuth, onboardingSignLimiter,
 delete process.env[FLAG];
 
 // Made-up signer data.
-const LONG_NAME = "Annabel Quinn Testerson-Made";
+const LONG_NAME = "Annabel Quist Testerson-Made";
 const SHORT_NAME = "Al Bo";
 const DATE = "October 31, 2026";
 const ADDRESS = "4821 Made-Up Industrial Parkway, Suite 1200, Testville, ST 00000";
@@ -73,7 +73,7 @@ const LONG_DATA = { fullName: LONG_NAME, signatureText: LONG_NAME, effectiveDate
 const SHORT_DATA = { fullName: SHORT_NAME, signatureText: SHORT_NAME, effectiveDate: DATE };
 const PREVIEW_DATA = { fullName: LONG_NAME, signatureText: "", effectiveDate: DATE };
 // Long enough that the substance policy's "I, ____ ," slot (240px) wraps too.
-const VERY_LONG_NAME = "Annabel Quinn Testerson-Made Example";
+const VERY_LONG_NAME = "Annabel Quist Testerson-Made Example";
 const VERY_LONG_DATA = { fullName: VERY_LONG_NAME, signatureText: VERY_LONG_NAME, effectiveDate: DATE };
 // The date the sign route prints (its own clock, as server.js computes it).
 const TODAY = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });

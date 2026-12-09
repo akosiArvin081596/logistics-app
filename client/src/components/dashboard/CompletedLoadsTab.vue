@@ -470,7 +470,7 @@ const driverLabel = computed(() => (driverOptions.value.find(o => o.key === driv
 // Deliberately NOT timezone-corrected. Every money path (the P&L, the investor
 // payout, invoicing) reads this column's date part literally, so converting it
 // here made the same load show one day on this screen and count on another in
-// the accounting. Load 558865809 was the live example: stored 7/1, displayed
+// the accounting. Load 990100250 was the live example: stored 7/1, displayed
 // Jun 30, and its $1,100 counted in JULY — so a June download listed a load
 // whose revenue was not in June.
 //
@@ -736,7 +736,7 @@ async function refreshDocs() {
   }
 }
 // Confirm names the file: these are near-identical machine names
-// (7083240_POD_1785763065469.pdf), so "are you sure?" alone doesn't tell you
+// (9900308_POD_1785763065469.pdf), so "are you sure?" alone doesn't tell you
 // which of three PODs is about to go.
 async function confirmDeleteDoc(doc) {
   if (!doc || !doc.id || deletingDocId.value) return

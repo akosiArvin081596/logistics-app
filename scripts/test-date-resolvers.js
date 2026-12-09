@@ -209,7 +209,7 @@ eq(NEW.loadWindowDays(row("9/23/2025", "Date: Wed, 24 Sep 2025 23:59:00 -0500"),
 	["2025-09-23", "2025-09-24"], "RFC 2822 drop-off widens the window");
 eq(NEW.loadWindowDays(row("9/23/2025", "25 Sep 2025"), COLS),
 	["2025-09-23", "2025-09-24", "2025-09-25"], "bare RFC 2822 date widens the window");
-// The exact production cell (load 529227269).
+// The exact production cell (load 990100120).
 eq(NEW.loadWindowDays(row("9/22/2025", "2025/09/24 23:59"), COLS),
 	["2025-09-22", "2025-09-23", "2025-09-24"], "production cell '2025/09/24 23:59' widens the window");
 // THE GUARD PROPERTY: a drop-off the strict parser could not read used to hide a
@@ -435,20 +435,20 @@ const LEDGER_WINDOW = new Function("RFC2822_MONTHS", `
 	eq(differ, [], "the ledger site reads every pickup / drop-off / assigned shape exactly as the inline money sites do");
 }
 
-// THE PRODUCTION ROW. Load 529227269: the pickup cell is unreadable by the strict
+// THE PRODUCTION ROW. Load 990100120: the pickup cell is unreadable by the strict
 // parser, so pay used to start the window at the ASSIGNED date (2025-09-22, when the
 // rate-con email landed) instead of at the pickup (2025-09-23).
 eq(moneyRead(MONEY_NEW, "2025/09/23 23:59", "2025/09/24 23:59", "Date: Mon, 22 Sep 2025 08:45:51 -0500").pickup,
-	"2025-09-23", "production row 529227269 now starts its pay window at the PICKUP, not the assigned date");
+	"2025-09-23", "production row 990100120 now starts its pay window at the PICKUP, not the assigned date");
 eq(moneyRead(MONEY_NEW, "Date: 9/23/2025", "", "9/20/2025").pickup, "2025-09-23",
 	"a 'Date:'-prefixed pickup resolves instead of falling through to the assigned date");
 
 console.log("\n   controls — the fallback must still fire where it is supposed to");
 eq(moneyRead(MONEY_NEW, "", "", "9/20/2025").pickup, "2025-09-20", "BLANK pickup still falls back to the assigned date");
 eq(moneyRead(MONEY_NEW, "14:00", "", "6/23/2026, 7:11:25 PM").pickup, "2026-06-23",
-	"production row 557861739's time-only pickup ('14:00') STILL falls back — a time is not a date");
+	"production row 990100240's time-only pickup ('14:00') STILL falls back — a time is not a date");
 eq(moneyRead(MONEY_NEW, "07:00 Appt.", "", "9/20/2025").pickup, "2025-09-20",
-	"'07:00 Appt.' (raw sheet, row #522314810) still falls back");
+	"'07:00 Appt.' (raw sheet, row #990100100) still falls back");
 eq(moneyRead(MONEY_NEW, "9/23/2025", "", "9/20/2025").pickup, "2025-09-23", "US-slash pickup unchanged");
 eq(moneyRead(MONEY_NEW, "2025-09-23", "", "9/20/2025").pickup, "2025-09-23", "ISO pickup unchanged");
 eq(moneyRead(MONEY_NEW, "9/23/25 06:00-18:00 Appt.", "", "9/20/2025").pickup, "2025-09-23",
@@ -537,7 +537,7 @@ const NAIVE_PERIODS = new Function("RFC2822_MONTHS",
 )(RFC2822_MONTHS);
 
 const PICKUP_DISCRIMINATORS = [
-	["money/prod-row-529227269", () => moneyRead(MONEY_OLD, "2025/09/23 23:59", "2025/09/24 23:59", "Date: Mon, 22 Sep 2025 08:45:51 -0500").pickup, "2025-09-23"],
+	["money/prod-row-990100120", () => moneyRead(MONEY_OLD, "2025/09/23 23:59", "2025/09/24 23:59", "Date: Mon, 22 Sep 2025 08:45:51 -0500").pickup, "2025-09-23"],
 	["money/Date-prefixed", () => moneyRead(MONEY_OLD, "Date: 9/23/2025", "", "9/20/2025").pickup, "2025-09-23"],
 	// The guard only DIFFERS where the two readings do not nest. Below, the strict
 	// path falls back to a 30 Sep assigned date with a blank drop-off (a 1-day

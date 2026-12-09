@@ -28,7 +28,7 @@
 //      fleet's history.
 //
 // Fixtures are the REAL production assignment rows for Logisx-#91, including the
-// genuine 2026-08-12 handover from Jensen Morrison to Silas Knox.
+// genuine 2026-08-12 handover from Jorvan Mallowby to Silas Knox.
 //
 // No network, no sheet, no database, no server — pure input/output.
 //
@@ -77,8 +77,8 @@ const HOUR = 3600000;
 
 // The real Logisx-#91 assignment history.
 const ASSIGNMENTS = [
-	{ truck_id: 11, driver_name: "Jensen Morrison", start_date: "2026-08-04T13:08:00.316Z", end_date: "2026-08-11T16:53:15.262Z" },
-	{ truck_id: 11, driver_name: "Jensen Morrison", start_date: "2026-08-11T16:53:15.262Z", end_date: "2026-08-12T23:16:13.964Z" },
+	{ truck_id: 11, driver_name: "Jorvan Mallowby", start_date: "2026-08-04T13:08:00.316Z", end_date: "2026-08-11T16:53:15.262Z" },
+	{ truck_id: 11, driver_name: "Jorvan Mallowby", start_date: "2026-08-11T16:53:15.262Z", end_date: "2026-08-12T23:16:13.964Z" },
 	{ truck_id: 11, driver_name: "Silas Knox",      start_date: "2026-08-12T23:17:51.574Z", end_date: "2026-08-14T11:34:03.958Z" },
 	{ truck_id: 11, driver_name: "Silas Knox",      start_date: "2026-08-14T11:34:03.958Z", end_date: "" },
 ];
@@ -86,7 +86,7 @@ const R = m.buildDriverAtResolver(ASSIGNMENTS);
 
 // --- 1. basic windows --------------------------------------------------------
 check("mid-window resolves to the driver in force",
-	R.atInstant(11, Date.parse("2026-08-06T12:00:00Z")), "Jensen Morrison");
+	R.atInstant(11, Date.parse("2026-08-06T12:00:00Z")), "Jorvan Mallowby");
 check("after the handover, the new driver",
 	R.atInstant(11, Date.parse("2026-08-13T12:00:00Z")), "Silas Knox");
 check("before any assignment: nobody, and not a throw",
@@ -168,7 +168,7 @@ const list = [...buckets.values()].map(b => ({ day: b.localDay, driver: b.driver
 	.sort((a, b) => (a.driver > b.driver ? 1 : -1));
 check("a mid-day handover splits into two driver rows on the SAME day",
 	list, [
-		{ day: "2026-08-12", driver: "Jensen Morrison", miles: 9 },
+		{ day: "2026-08-12", driver: "Jorvan Mallowby", miles: 9 },
 		{ day: "2026-08-12", driver: "Silas Knox", miles: 10 },
 	]);
 check("both halves land on the same truck-local day",

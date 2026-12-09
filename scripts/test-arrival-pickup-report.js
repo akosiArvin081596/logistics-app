@@ -7,7 +7,7 @@
  *
  * Fixture, made up (FROM 2026-10-05; September closed; Central shippers on CDT;
  * W41 is Sat Oct 3 - Fri Oct 9, W42 Oct 10-16):
- *   Amy Birch  $300/day, investor 5 (split 50%), truck T1, no ELD
+ *   Amy Byrle  $300/day, investor 5 (split 50%), truck T1, no ELD
  *     L-3101  sched 10/5-10/7, geofence 10/6, delivered 10/7: -10/5
  *     L-3103  sched 10/12-10/13, geofence 23:20 CDT 10/13 (00:20 Eastern 10/14),
  *             delivered 10/15: -10/12 +10/14 +10/15, 2 days past the drop-off
@@ -16,18 +16,18 @@
  *     L-3109  Assigned 10/2, before FROM; L-3110 no Assigned Date; L-3114 still In
  *             Transit; L-3001 closed September
  *     her W41 invoice (10/5-10/8, $1,200) is Approved
- *   Bo Wyn     $260/day, company truck T2 (owner 0), no ELD
+ *   Bo Wem     $260/day, company truck T2 (owner 0), no ELD
  *     L-3102  sched 10/9, his own tap inside on 10/7, delivered 00:10 CDT 10/10
  *             (23:10 Mountain 10/9 at the receiver): +10/7 +10/8 +10/10, 2 days early
  *     L-3105  a far tap (Delivered 10 minutes later); L-3106 a batch tap; L-3108
  *             completed in a row editor (no Delivered row); L-3112 a first-row
- *             geofence arrival written for Dee Lane
+ *             geofence arrival written for Dee Lask
  *     L-3115  a blank Drop-off: geofence 10/16, delivered 10/17: +10/17 in the
  *             ledger; his W43 invoice already pays 10/17 from the completion date
- *   Dee Lane   $250/day, investor 5, truck T4 with an ELD that drives 10/12-10/15
+ *   Dee Lask   $250/day, investor 5, truck T4 with an ELD that drives 10/12-10/15
  *     L-3113  sched 10/12, geofence 10/13 (a fix from before its dispatch),
  *             delivered 10/15: -10/12 +10/13 +10/14 +10/15
- *   Cy Pratt   30% of revenue (out of scope)
+ *   Cy Pravo   30% of revenue (out of scope)
  *
  *   R1  read-only: the database file is unchanged; the text report runs
  *   R2  refused (exit 2): no FROM, not a date, the future, a closed month, the
@@ -57,10 +57,10 @@ const W = require("./lib/work-days-world");
 const { loadRow } = W;
 
 const SCRIPT = "scripts/arrival-pickup-report.js";
-const AMY = "Amy Birch";
-const BO = "Bo Wyn";
-const DEE = "Dee Lane";
-const CY = "Cy Pratt";
+const AMY = "Amy Byrle";
+const BO = "Bo Wem";
+const DEE = "Dee Lask";
+const CY = "Cy Pravo";
 const FROM = "2026-10-05";
 const NOW = Date.parse("2026-10-20T16:00:00Z");
 const CHI = "America/Chicago";
@@ -180,8 +180,8 @@ async function outputs() {
 	ran.run("2026-10-09", "2026-10-10T00:05:00.000Z", "0 generated & submitted");
 	ran.run("2026-10-16", "2026-10-17T00:05:00.000Z", "baseline (feature enabled, no retroactive run)");
 	const kept = w.db.prepare("INSERT INTO server_state (key, value, updated_at) VALUES (?, ?, ?)");
-	kept.run("arrival_pickup_lines:2026-10-03:amy birch", JSON.stringify({ driver: AMY, invoiceId: 0, lines: ["made-up line"] }), "2026-10-20 12:00:00");
-	kept.run("arrival_pickup_lines:2026-10-10:bo wyn", JSON.stringify({ driver: BO, invoiceId: 0, lines: ["made-up line"] }), "2026-10-20 12:00:00");
+	kept.run("arrival_pickup_lines:2026-10-03:amy byrle", JSON.stringify({ driver: AMY, invoiceId: 0, lines: ["made-up line"] }), "2026-10-20 12:00:00");
+	kept.run("arrival_pickup_lines:2026-10-10:bo wem", JSON.stringify({ driver: BO, invoiceId: 0, lines: ["made-up line"] }), "2026-10-20 12:00:00");
 	const copy = W.saveCopy(w, {});
 	const before = W.fileHash(copy.db);
 	const run = W.runScript(SCRIPT, argsFor(copy, [`--from=${FROM}`, "--json"]));
@@ -322,7 +322,7 @@ const R = W.createRunner("The arrival pickup date's read-only report (scripts/ar
 		const o = await get();
 		const plain = JSON.stringify(json(ok, o.run));
 		// Any spelling: the report reads names normalized to lower case.
-		const named = /\b(amy|birch|bo wyn|dee|lane|cy|pratt|ivy|dispatcher_test)\b/i;
+		const named = /\b(amy|byrle|bo wem|dee|lask|cy|pravo|ivy|dispatcher_test)\b/i;
 		ok("no name in the JSON, with or without --ids", !named.test(plain) && !named.test(o.withIds.stdout), (plain.match(named) || [""])[0]);
 		ok("no name in the text report", !named.test(o.text.stdout), (o.text.stdout.match(named) || [""])[0]);
 		ok("no Load ID or invoice number without --ids", !/L-3\d{3}|"invoiceNumber"/.test(plain) && !/L-3\d{3}/.test(o.text.stdout), (plain.match(/L-3\d{3}|"invoiceNumber"/) || [""])[0]);
@@ -345,8 +345,8 @@ const R = W.createRunner("The arrival pickup date's read-only report (scripts/ar
 		ok("the text report says the columns could not be read", text.code === 0 && /recorder columns could not be read/.test(text.stdout), (text.stderr || text.stdout).slice(0, 300));
 	});
 
-	await R.test("R11 Exit 1 when the money doesn't add up: Eve Moss's $0 load on a company truck makes October active under the rule, so the truck's $900 fixed cost charges beside her $400 of pay", async ({ eq, ok }) => {
-		const EVE = "Eve Moss";
+	await R.test("R11 Exit 1 when the money doesn't add up: Eve Mabe's $0 load on a company truck makes October active under the rule, so the truck's $900 fixed cost charges beside her $400 of pay", async ({ eq, ok }) => {
+		const EVE = "Eve Mabe";
 		const w = W.startWorld({
 			env: {},
 			drivers: [{ name: EVE, payDaily: 200, carrier: "Home Fleet" }],

@@ -465,8 +465,8 @@ function withInvoiceEnv(values, fn) {
 const DRAFT_NEEDLE = '["/api/loads/:loadId/draft-invoice", "/api/loads/:loadId/draft-bison-invoice"],';
 const DRAFT_SHEET = [
 	["Load ID", "Status", "Email", "Broker Contact Name", "Driver", "Trailer", "Delivery Date", "  Payment  "],
-	["563367203", "Delivered", "dispatch@acme-freight.example.test", "Jane Agent", "Driver A", "", "09/28/2026", "3000"],
-	["30080873", "Delivered", "agent@bisontransport.com", "Bob Agent", "Driver B", "", "09/27/2026", "2500"],
+	["990100350", "Delivered", "dispatch@acme-freight.example.test", "Jane Agent", "Driver A", "", "09/28/2026", "3000"],
+	["99000201", "Delivered", "agent@bisontransport.com", "Bob Agent", "Driver B", "", "09/27/2026", "2500"],
 ];
 function liftDraftRoute(src) {
 	const lines = src.split("\n");
@@ -943,40 +943,40 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 				h.seen.posts.length === 0 && h.seen.audits.length === 0 && h.records() === 0;
 			await withInvoiceEnv({}, async () => {
 				const h = draftHarness(L);
-				const r = await h.call("563367203");
+				const r = await h.call("990100350");
 				check(`§4 unset, another broker: the draft is refused 503 INVOICE_RECIPIENT_UNCONFIGURED, naming DEFAULT_INVOICE_EMAIL (got ${r.status} ${r.body && r.body.code})`,
 					r.status === 503 && r.body && r.body.code === "INVOICE_RECIPIENT_UNCONFIGURED" && /DEFAULT_INVOICE_EMAIL/.test(r.body.error || ""));
 				check(`§4 …no invoice number used, nothing rendered, drafted, recorded or audited (minted ${h.seen.minted}, drafts ${h.seen.drafts.map((d) => d.to).join(", ") || "none"})`, nothingMade(h));
 				const hb = draftHarness(L);
-				const rb = await hb.call("30080873", { body: { orderNumber: "7007280", poNumber: "4471" } });
+				const rb = await hb.call("99000201", { body: { orderNumber: "9900305", poNumber: "4471" } });
 				check(`§4 unset, a Bison load: refused 503, naming BISON_INVOICE_EMAIL (got ${rb.status} ${rb.body && rb.body.code})`,
 					rb.status === 503 && rb.body && rb.body.code === "INVOICE_RECIPIENT_UNCONFIGURED" && /BISON_INVOICE_EMAIL/.test(rb.body.error || ""));
 				check("§4 …and nothing made", nothingMade(hb));
 				const hd = draftHarness(L);
-				const rd = await hd.call("563367203", { query: { dryRun: "1" } });
+				const rd = await hd.call("990100350", { query: { dryRun: "1" } });
 				check(`§4 unset: the ?dryRun=1 preview still answers 200, with an empty recipient (got ${rd.status} ${JSON.stringify(rd.body && rd.body.to)})`,
 					rd.status === 200 && rd.body && rd.body.dryRun === true && rd.body.to === "");
 				check("§4 …and uses no invoice number", hd.seen.minted === 0 && hd.seen.drafts.length === 0);
 				const ht = draftHarness(L);
-				const rt = await ht.call("563367203", { body: { recipientEmail: "billing@acme-freight.example.test" } });
+				const rt = await ht.call("990100350", { body: { recipientEmail: "billing@acme-freight.example.test" } });
 				check(`§4 unset: a recipient the reviewer typed still drafts (got ${rt.status}, ${ht.seen.drafts.map((d) => d.to).join(", ") || "no draft"})`,
 					rt.status === 200 && ht.seen.drafts.length === 1 && ht.seen.drafts[0].to === "billing@acme-freight.example.test");
 			});
 			await withInvoiceEnv({ BISON_INVOICE_EMAIL: BISON_TO }, async () => {
 				const h = draftHarness(L);
-				const r = await h.call("563367203");
+				const r = await h.call("990100350");
 				check(`§4 only BISON_INVOICE_EMAIL set, another broker: refused 503 (got ${r.status})`, r.status === 503 && nothingMade(h));
 			});
 			await withInvoiceEnv({ BISON_INVOICE_EMAIL: BISON_TO, DEFAULT_INVOICE_EMAIL: DEFAULT_TO }, async () => {
 				const h = draftHarness(L);
-				const r = await h.call("563367203");
+				const r = await h.call("990100350");
 				check(`§4 set, another broker: one draft, to DEFAULT_INVOICE_EMAIL (got ${r.status}, ${h.seen.drafts.map((d) => d.to).join(", ") || "no draft"})`,
 					r.status === 200 && h.seen.drafts.length === 1 && h.seen.drafts[0].to === DEFAULT_TO && h.seen.minted === 1);
 				const notSet = (html) => html.split(`</strong> ${brokerInvoice.BANK_DETAILS_NOT_SET}</div>`).length - 1;
 				check(`§4 …with INVOICE_BANK_ROUTING / INVOICE_BANK_ACCOUNT unset the draft is still made, and its invoice prints "Bank details not set" in both bank slots (${h.seen.html.map(notSet).join(", ") || "no render"})`,
 					h.seen.html.length === 1 && notSet(h.seen.html[0]) === 2);
 				const hb = draftHarness(L);
-				const rb = await hb.call("30080873", { body: { orderNumber: "7007280", poNumber: "4471" } });
+				const rb = await hb.call("99000201", { body: { orderNumber: "9900305", poNumber: "4471" } });
 				check(`§4 set, a Bison load: one draft, to BISON_INVOICE_EMAIL (got ${rb.status}, ${hb.seen.drafts.map((d) => d.to).join(", ") || "no draft"})`,
 					rb.status === 200 && hb.seen.drafts.length === 1 && hb.seen.drafts[0].to === BISON_TO);
 			});

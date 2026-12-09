@@ -383,7 +383,7 @@ if (v) {
     ['extra stops', { extraStops: true }, "This load has extra stops that aren't counted. You may need more fuel."],
     ['stale reading', { fuelSource: 'stale', readAge: 18 * 60 }, 'No fuel reading for 18 hrs. Check your gauge.'],
     ['estimated distance', { routeSource: 'straight_line_estimate' }, 'Distance is estimated.'],
-    // Before pickup with no truck position (Arvin's option (a)); the re-linked device
+    // Before pickup with no truck position (the developer's option (a)); the re-linked device
     // reaches the block in the same shape as the silent one (no reading, no fix).
     ['no position before pickup: no ELD device', { hasDevice: false, fromLivePosition: false, leg: 'to_delivery', routeMiles: 280 }, NO_POSITION_LINE],
     ['no position before pickup: no fuel level, ELD silent', { fuelSource: 'none', fromLivePosition: false, leg: 'to_delivery', routeMiles: 280 }, NO_POSITION_LINE],

@@ -185,7 +185,7 @@ function writeConcat(out) {
 
 function encode(out) {
   const ffmpeg = findFfmpeg()
-  if (!ffmpeg) die(2, 'ffmpeg is not installed (it is not on PATH, /opt/homebrew/bin or /usr/local/bin). Installing it (brew install ffmpeg) needs Arvin; nothing was encoded')
+  if (!ffmpeg) die(2, 'ffmpeg is not installed (it is not on PATH, /opt/homebrew/bin or /usr/local/bin). Installing it (brew install ffmpeg) needs the developer; nothing was encoded')
   const { file: concat, totalMs } = writeConcat(out)
   const mp4 = path.join(out, NAMES.mp4)
   const tmp = path.join(out, `.encoding-${process.pid}.mp4`)

@@ -63,7 +63,7 @@ function eq(actual, expected, label) {
 const ok = (cond, label) => eq(Boolean(cond), true, label);
 const section = (t) => console.log(`\n${t}`);
 
-// The plan's key: RSA 4096 in PEM, as Arvin made it on the box. Made here, for this run only.
+// The plan's key: RSA 4096 in PEM, as the developer made it on the box. Made here, for this run only.
 const CLIENT = crypto.generateKeyPairSync("rsa", { modulusLength: 4096, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const OTHER_CLIENT = generateKeyPairSync("ed25519");
 const HOST_ED = generateKeyPairSync("ed25519");

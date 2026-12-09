@@ -152,7 +152,7 @@ ok("lifted the thumbnail and ZIP routes", !!L.thumbRoute && !!L.zipRoute);
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
 const DRIVER_A = "Thalia Vogt";
-const DRIVER_B = "Orrin Cade";
+const DRIVER_B = "Orrin Corb";
 const F = {
 	A_JPG: "1788000000001-a1a1a1a1a1a1.jpg",     // Driver A's photo receipt, GPS EXIF
 	B_JPG: "1788000000002-b2b2b2b2b2b2.jpg",     // Driver B's photo receipt

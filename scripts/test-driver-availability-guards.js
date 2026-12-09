@@ -322,7 +322,7 @@ function scanMentions(code) {
 }
 
 // ── §1 behaviour: the money paths with and without a month off ──────────────────
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 const PLAN_DDL = `CREATE TABLE IF NOT EXISTS driver_availability (
 	id INTEGER PRIMARY KEY AUTOINCREMENT, directory_id INTEGER NOT NULL, driver_name TEXT NOT NULL,
 	kind TEXT NOT NULL, from_date TEXT NOT NULL, to_date TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',

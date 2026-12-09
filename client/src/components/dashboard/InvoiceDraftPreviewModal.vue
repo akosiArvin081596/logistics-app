@@ -224,7 +224,7 @@
           <!-- The Order # silently became our own load id. This used to be a
                server-side console.log ONLY, so the field below rendered populated
                and completely ordinary, and a wrong number went to Bison AP on
-               load 30080873. Say it where the person approving is looking. -->
+               load 99000201. Say it where the person approving is looking. -->
           <div v-if="orderNumberIsFallback" class="idp-warn" role="status">
             <strong>The Order # could not be read from the rate confirmation.</strong>
             What is shown below is <em>our</em> load number, not the broker's order
@@ -855,7 +855,7 @@ const fieldErrors = computed(() => {
 
   if (!ISO_DATE_RE.test(form.invoiceDate)) e.invoiceDate = 'Pick an invoice date.'
 
-  // Required, and wider than PO #: a dispatcher's short note ("7101850-$700 ADV")
+  // Required, and wider than PO #: a dispatcher's short note ("9900310-$700 ADV")
   // belongs on this line. The rule and its wording are in lib/invoiceFields.js.
   const ordErr = orderNumberError(form.orderNumber)
   if (ordErr) e.orderNumber = ordErr

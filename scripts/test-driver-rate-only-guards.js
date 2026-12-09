@@ -38,8 +38,8 @@
  * world. The rule first runs on 10/16 (boot, and a ledger read), then October
  * closes on 11/15 and the guards are asked on 11/20.
  *
- * Made-up data only: investor 5's T1 ($150 a day on the truck) carries Cal Burke
- * (no rate of his own, on T1 since August); T4 ($150) carries Ned Fair (no
+ * Made-up data only: investor 5's T1 ($150 a day on the truck) carries Cal Bivel
+ * (no rate of his own, on T1 since August); T4 ($150) carries Ned Fyke (no
  * rate, hired October 1). September and October are closed. Pure: no server,
  * no app.db, no network.
  *
@@ -64,8 +64,8 @@ const M = require(path.join(ROOT, "scripts", "lib", "money-plans-world.js"));
 const { closure } = require(path.join(ROOT, "scripts", "lib", "server-lift.js"));
 const { loadRow } = M;
 
-const CAL = "Cal Burke";
-const NED = "Ned Fair";
+const CAL = "Cal Bivel";
+const NED = "Ned Fyke";
 const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const ON = { DRIVER_RATE_ONLY_ENABLED: "true", DRIVER_RATE_ONLY_FROM: "2026-10" };
 const BOOT = Date.parse("2026-10-16T17:00:00Z");

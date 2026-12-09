@@ -130,7 +130,7 @@ function buildDeleted(deletedSrc = DELETED_SRC, { rows = [], throws = null } = {
 function buildGuard({
 	guardSrc = GUARD_SRC, unverifiedSrc = UNVERIFIED_SRC, deletedSrc = DELETED_SRC,
 	sheet = { headers: HEADERS, data: ROWS }, sheetThrows = null, sheetRejects = null,
-	deleted = ["209875716"], deletedThrows = null,
+	deleted = ["990100905"], deletedThrows = null,
 } = {}) {
 	const logs = [];
 	const fakeConsole = { warn: (...a) => logs.push(a.join(" ")), error: (...a) => logs.push(a.join(" ")), log() {} };
@@ -163,9 +163,9 @@ function fakeRes() {
 // Real header names from production's Job Tracking tab.
 const HEADERS = ["Load ID", "Driver", "Job Status", "Pickup Address"];
 const ROWS = [
-	{ _rowIndex: 2, "Load ID": "564157463", Driver: "Desilas Knox", "Job Status": "In Transit", "Pickup Address": "" },
-	{ _rowIndex: 3, "Load ID": "#30080873", Driver: "Silas  Knox", "Job Status": "Dispatched", "Pickup Address": "" },
-	{ _rowIndex: 4, "Load ID": "209875716", Driver: "Desilas Knox", "Job Status": "Cancelled", "Pickup Address": "" },
+	{ _rowIndex: 2, "Load ID": "990100380", Driver: "Desilas Knox", "Job Status": "In Transit", "Pickup Address": "" },
+	{ _rowIndex: 3, "Load ID": "#99000201", Driver: "Silas  Knox", "Job Status": "Dispatched", "Pickup Address": "" },
+	{ _rowIndex: 4, "Load ID": "990100905", Driver: "Desilas Knox", "Job Status": "Cancelled", "Pickup Address": "" },
 ];
 const SHEETS_DOWN = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
 const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code: "SQLITE_IOERR" });
@@ -175,40 +175,40 @@ const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code:
 	console.log("\n§1  loadBelongsToDriver() — true / false / null");
 	// =========================================================================
 	const { fn: guard } = buildGuard();
-	ok("the owning driver is ADMITTED (true)", (await guard("564157463", "Desilas Knox")) === true);
+	ok("the owning driver is ADMITTED (true)", (await guard("990100380", "Desilas Knox")) === true);
 	ok("case, whitespace and a leading # are folded on both sides",
-		(await guard("#564157463", "  desilas   KNOX ")) === true &&
-		(await guard("30080873", "Silas Knox")) === true);
+		(await guard("#990100380", "  desilas   KNOX ")) === true &&
+		(await guard("99000201", "Silas Knox")) === true);
 	ok("another driver is REFUSED with false — a real answer, not null",
-		(await guard("564157463", "Silas Knox")) === false);
+		(await guard("990100380", "Silas Knox")) === false);
 	ok('whole-value compare: "Silas Knox" does not own "Desilas Knox"\'s load',
-		(await guard("564157463", "Silas Knox")) === false);
+		(await guard("990100380", "Silas Knox")) === false);
 	ok("an unknown load is false", (await guard("999999999", "Desilas Knox")) === false);
 	ok("a soft-deleted load is false even for the driver named on it",
-		(await guard("209875716", "Desilas Knox")) === false);
+		(await guard("990100905", "Desilas Knox")) === false);
 	ok("no loadId / no driverName is false, not null (nothing failed to read)",
-		(await guard("", "Desilas Knox")) === false && (await guard("564157463", "")) === false &&
+		(await guard("", "Desilas Knox")) === false && (await guard("990100380", "")) === false &&
 		(await guard(null, null)) === false);
 
 	const { fn: throwing, logs: throwLogs } = buildGuard({ sheetThrows: SHEETS_DOWN });
-	const onThrow = await throwing("564157463", "Desilas Knox");
+	const onThrow = await throwing("990100380", "Desilas Knox");
 	ok("Job Tracking read THROWS → null (could not verify), even for the real owner", onThrow === null);
-	ok("...and it is logged with the reason", throwLogs.some((l) => /could not verify load "564157463".*Job Tracking read failed.*socket hang up/.test(l)));
+	ok("...and it is logged with the reason", throwLogs.some((l) => /could not verify load "990100380".*Job Tracking read failed.*socket hang up/.test(l)));
 
 	const { fn: rejecting } = buildGuard({ sheetRejects: SHEETS_DOWN });
-	ok("Job Tracking read REJECTS → null", (await rejecting("564157463", "Desilas Knox")) === null);
+	ok("Job Tracking read REJECTS → null", (await rejecting("990100380", "Desilas Knox")) === null);
 	ok("...and a stranger gets the same null — refused, never admitted",
-		(await rejecting("564157463", "Silas Knox")) === null);
+		(await rejecting("990100380", "Silas Knox")) === null);
 
 	const { fn: dbDown } = buildGuard({ deletedThrows: DB_DOWN });
 	ok("deleted_loads read fails → null, even for the owner of a LIVE load",
-		(await dbDown("564157463", "Desilas Knox")) === null);
+		(await dbDown("990100380", "Desilas Knox")) === null);
 	ok("deleted_loads read fails → null for the soft-deleted load's own driver " +
 		"(the default empty-Set fallback would have admitted them)",
-		(await dbDown("209875716", "Desilas Knox")) === null);
+		(await dbDown("990100905", "Desilas Knox")) === null);
 	ok("NO ORACLE during a Sheets outage: a soft-deleted id answers null like every " +
 		"other id (a deleted-first check answered it false → 403, the rest 503)",
-		(await throwing("209875716", "Desilas Knox")) === null && (await throwing("209875716", "x")) === null);
+		(await throwing("990100905", "Desilas Knox")) === null && (await throwing("990100905", "x")) === null);
 	ok("...because both reads happen before any answer",
 		GUARD_SRC.indexOf("getJobTrackingCached()") > -1 &&
 		GUARD_SRC.indexOf("getJobTrackingCached()") < GUARD_SRC.indexOf("if (deleted.has(targetLid)) return false;"));
@@ -217,15 +217,15 @@ const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code:
 	const { fn: noLoadCol } = buildGuard({ sheet: { headers: ["Driver", "Job Status"], data: ROWS } });
 	const { fn: emptySheet } = buildGuard({ sheet: { headers: [], data: [] } });
 	ok("a sheet with no Driver column → null (the question cannot be answered)",
-		(await noDriverCol("564157463", "Desilas Knox")) === null);
-	ok("a sheet with no Load ID column → null", (await noLoadCol("564157463", "Desilas Knox")) === null);
-	ok("an empty read (no header row at all) → null", (await emptySheet("564157463", "Desilas Knox")) === null);
+		(await noDriverCol("990100380", "Desilas Knox")) === null);
+	ok("a sheet with no Load ID column → null", (await noLoadCol("990100380", "Desilas Knox")) === null);
+	ok("an empty read (no header row at all) → null", (await emptySheet("990100380", "Desilas Knox")) === null);
 
 	ok("⚠️ the could-not-verify answer is FALSY, so a bare `if (!owned)` still refuses",
 		!onThrow === true);
 	const answers = new Set();
 	for (const g of [guard, throwing, rejecting, dbDown, noDriverCol]) {
-		for (const [l, d] of [["564157463", "Desilas Knox"], ["564157463", "x"], ["", "y"], ["209875716", "Desilas Knox"]]) {
+		for (const [l, d] of [["990100380", "Desilas Knox"], ["990100380", "x"], ["", "y"], ["990100905", "Desilas Knox"]]) {
 			answers.add(await g(l, d));
 		}
 	}
@@ -404,9 +404,9 @@ const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code:
 	ok("{ strict: true } RETHROWS a failed read", threw === DB_DOWN);
 	ok("the default still answers an empty Set (excludeDroppedLoads and friends unchanged)",
 		lenient() instanceof Set && lenient().size === 0);
-	const working = buildDeleted(DELETED_SRC, { rows: [" 209875716 ", "ABC"] });
+	const working = buildDeleted(DELETED_SRC, { rows: [" 990100905 ", "ABC"] });
 	ok("a working read is identical either way (trimmed, lower-cased)",
-		[...working()].join() === "209875716,abc" && [...working({ strict: true })].join() === "209875716,abc");
+		[...working()].join() === "990100905,abc" && [...working({ strict: true })].join() === "990100905,abc");
 	ok("the guard asks for the strict read", /getDeletedLoadIds\(\{ strict: true \}\)/.test(GUARD_SRC));
 
 	// =========================================================================
@@ -539,14 +539,14 @@ const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code:
 	ok("(mutation anchor present)", GUARD_SRC.includes(JT_CATCH));
 
 	const failOpen = buildGuard({ guardSrc: GUARD_SRC.replace(JT_CATCH, "catch { return true; }"), sheetThrows: SHEETS_DOWN }).fn;
-	const foStranger = await failOpen("564157463", "Silas Knox");
+	const foStranger = await failOpen("990100380", "Silas Knox");
 	ok("MUTANT fail-open (`catch { return true; }`): §1's null assertion flips — and a STRANGER is admitted",
 		foStranger === true && foStranger !== null);
 	ok("MUTANT fail-open: at a real call site the stranger PROCEEDS",
 		runSite(lines[callSites[0] + 1], lines[callSites[0] + 2], foStranger).proceeded === true);
 
 	const legacy = buildGuard({ guardSrc: GUARD_SRC.replace(JT_CATCH, "catch { return false; }"), sheetThrows: SHEETS_DOWN }).fn;
-	const legacyAnswer = await legacy("564157463", "Desilas Knox");
+	const legacyAnswer = await legacy("990100380", "Desilas Knox");
 	const legacySite = runSite(lines[callSites[0] + 1], lines[callSites[0] + 2], legacyAnswer);
 	ok("MUTANT the original bug (`catch { return false; }`): §1 flips, and the owner is told " +
 		"\"not assigned to you\" with a 403 the upload client never retries",
@@ -557,13 +557,13 @@ const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code:
 		deletedThrows: DB_DOWN,
 	}).fn;
 	ok("MUTANT lenient deleted_loads read: the soft-deleted load's driver is ADMITTED when that read fails",
-		(await lenientGuard("209875716", "Desilas Knox")) === true);
+		(await lenientGuard("990100905", "Desilas Knox")) === true);
 
 	const truthySentinel = buildGuard({
 		unverifiedSrc: UNVERIFIED_SRC.replace("return null;", "return { unverified: true };"),
 		sheetThrows: SHEETS_DOWN,
 	}).fn;
-	const truthy = await truthySentinel("564157463", "Silas Knox");
+	const truthy = await truthySentinel("990100380", "Silas Knox");
 	ok("MUTANT truthy sentinel: the falsy assertion flips — and at a call site the stranger PROCEEDS",
 		!truthy === false && runSite(lines[callSites[0] + 1], lines[callSites[0] + 2], truthy).proceeded === true);
 
@@ -577,7 +577,7 @@ const DB_DOWN = Object.assign(new Error("SQLITE_IOERR: disk I/O error"), { code:
 		sheet: { headers: ["Load ID"], data: ROWS },
 	}).fn;
 	ok("MUTANT missing-column → false: §1's null assertion flips",
-		(await noColumnsFalse("564157463", "Desilas Knox")) === false);
+		(await noColumnsFalse("990100380", "Desilas Knox")) === false);
 
 	const ROLE_LINE = 'if (req.session?.user?.role !== "Driver") return false;';
 	const STATUS_LINE = /if \(!CANCELED_STATUS_RE\.test\([^\n]+\) return false;/;

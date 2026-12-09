@@ -256,11 +256,11 @@ function helperBattery(build) {
 	db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name) VALUES (2, 'dispatch1', 'x', 'Dispatcher', NULL)").run();
 	addUser(db, 3, "sknox", "Silas Knox");
 	addUser(db, 4, "jsmith", "John Smith");
-	addUser(db, 5, "jnunez", "José Núñez");
+	addUser(db, 5, "jnunox", "José Núñox");
 	addUser(db, 6, "blankish", "   ");
 	addDirectory(db, "Silas Knox"); // row 1 — that account's own row
 	addDirectory(db, "Desilas Knox"); // row 2 — in the directory, no account
-	addDirectory(db, "Maria Lopez"); // row 3 — in the directory, no account
+	addDirectory(db, "Maria Lorza"); // row 3 — in the directory, no account
 	const find = build(db);
 	const tag = (r) => (!r ? "null" : r.source === "reserved" ? `reserved:${r.name}` : `${r.source}:${r.id}`);
 	const expect = (label, name, opts, want) => {
@@ -276,7 +276,7 @@ function helperBattery(build) {
 	expect("internal tab", "Silas\tKnox", undefined, "users:3");
 	expect("internal no-break space", "Silas\u00a0Knox", undefined, "users:3");
 	expect("case and spacing together", "  sILAS   kNOX ", undefined, "users:3");
-	expect("non-ASCII case", "JOSÉ NÚÑEZ", undefined, "users:5");
+	expect("non-ASCII case", "JOSÉ NÚÑOX", undefined, "users:5");
 	expect("a driver in the directory with no account", "Desilas Knox", undefined, "drivers_directory:2");
 	expect("...spacing and case variant", "desilas   KNOX", undefined, "drivers_directory:2");
 	expect("a different name", "Silas Knoxston", undefined, "null");
@@ -310,8 +310,8 @@ function helperBattery(build) {
 	expect("users:false leaves accounts out", "Silas Knox", { users: false }, "drivers_directory:1");
 	expect("users:false leaves usernames out", "dispatch1", { users: false }, "null");
 	expect("users:false leaves the reserved names out", "Dispatch", { users: false }, "null");
-	expect("directory:false leaves the directory out", "Maria Lopez", { directory: false }, "null");
-	expect("users:false still finds a directory-only driver", "Maria Lopez", { users: false }, "drivers_directory:3");
+	expect("directory:false leaves the directory out", "Maria Lorza", { directory: false }, "null");
+	expect("users:false still finds a directory-only driver", "Maria Lorza", { users: false }, "drivers_directory:3");
 	expect("both sides off checks nothing", "Silas Knox", { users: false, directory: false }, "null");
 
 	expect("exceptUserId skips that account; the directory is still checked", "Silas Knox", { exceptUserId: 3 }, "drivers_directory:1");
@@ -330,7 +330,7 @@ function helperBattery(build) {
 	t("return shape for an account: { source, field, id, username, driver_name }",
 		JSON.stringify(find("john smith")) === JSON.stringify({ source: "users", field: "driver_name", id: 4, username: "jsmith", driver_name: "John Smith" }));
 	t("return shape for a directory row: { source, id, driver_name }",
-		JSON.stringify(find("MARIA LOPEZ")) === JSON.stringify({ source: "drivers_directory", id: 3, driver_name: "Maria Lopez" }));
+		JSON.stringify(find("MARIA LORZA")) === JSON.stringify({ source: "drivers_directory", id: 3, driver_name: "Maria Lorza" }));
 	t("return shape for a reserved name: { source, name }",
 		JSON.stringify(find("dispatch")) === JSON.stringify({ source: "reserved", name: "dispatch" }));
 
@@ -356,7 +356,7 @@ const SPELLINGS = [
 	["John Smith", "John \t Smith"],
 	["John Smith", "John\u00a0Smith"],
 	["John  Smith", "john smith"],
-	["José Núñez", "JOSÉ NÚÑEZ"],
+	["José Núñox", "JOSÉ NÚÑOX"],
 	["Silas Knox", "Desilas Knox"],
 	["Desilas Knox", "Silas Knox"],
 	["John Smith", "Jon Smith"],
@@ -439,14 +439,14 @@ async function acceptBattery({ routeSrc = ACCEPT_SRC, clashSrc = CLASH_SRC } = {
 	// A free name: the account, its onboarding rows, the status, as before.
 	{
 		const db = acceptFixture();
-		const appId = addApplication(db, "Ava Brooks", "713-555-0111");
+		const appId = addApplication(db, "Ava Brenko", "713-555-0111");
 		const { call, log } = mountAccept(db, { routeSrc, clashSrc });
 		const r = await quiet(() => call(appId));
 		const creds = (r.body && r.body.credentials) || {};
 		const u = db.prepare("SELECT * FROM users WHERE id = ?").get(creds.userId) || {};
 		t("a free name is accepted: 200 with a new account", r.status === 200 && r.body && r.body.accountCreated === true);
 		t("...a Driver under the applicant's name, forced to change its password",
-			u.role === "Driver" && u.driver_name === "Ava Brooks" && u.must_change_password === 1);
+			u.role === "Driver" && u.driver_name === "Ava Brenko" && u.must_change_password === 1);
 		t("...with its onboarding row and every onboarding document",
 			db.prepare("SELECT COUNT(*) AS n FROM driver_onboarding WHERE user_id = ? AND application_id = ?").get(creds.userId, appId).n === 1 &&
 			db.prepare("SELECT COUNT(*) AS n FROM onboarding_documents WHERE user_id = ?").get(creds.userId).n === ONBOARDING_DOCS.length);
@@ -459,7 +459,7 @@ async function acceptBattery({ routeSrc = ACCEPT_SRC, clashSrc = CLASH_SRC } = {
 	// The success audit quotes the applicant's name capped and on one line.
 	{
 		const db = acceptFixture();
-		const appId = addApplication(db, `Ava\nBrooks ${"x".repeat(300)}`, "713-555-0112");
+		const appId = addApplication(db, `Ava\nBrenko ${"x".repeat(300)}`, "713-555-0112");
 		const { call, log } = mountAccept(db, { routeSrc, clashSrc });
 		await quiet(() => call(appId));
 		const row = log.audits.find((a) => a.action === "accept_application");
@@ -467,7 +467,7 @@ async function acceptBattery({ routeSrc = ACCEPT_SRC, clashSrc = CLASH_SRC } = {
 			!!row && !/[\r\n]/.test(row.details) && row.details.length < 220);
 		const adminMail = log.mail.find((m) => m.to === "admin@example.test");
 		t("the admin email's subject quotes the name the same way: capped and on one line",
-			!!adminMail && adminMail.subject.startsWith("Driver Accepted: Ava Brooks") && !/[\r\n]/.test(adminMail.subject) &&
+			!!adminMail && adminMail.subject.startsWith("Driver Accepted: Ava Brenko") && !/[\r\n]/.test(adminMail.subject) &&
 			adminMail.subject.length <= "Driver Accepted: ".length + 120);
 	}
 
@@ -530,19 +530,19 @@ async function acceptBattery({ routeSrc = ACCEPT_SRC, clashSrc = CLASH_SRC } = {
 	// Re-accepting is not a clash with the account this application created.
 	{
 		const db = acceptFixture();
-		const appId = addApplication(db, "Ava Brooks", "713-555-0144");
+		const appId = addApplication(db, "Ava Brenko", "713-555-0144");
 		const { call } = mountAccept(db, { routeSrc, clashSrc });
 		const r1 = await quiet(() => call(appId));
 		const r2 = await quiet(() => call(appId));
 		t("re-accepting an accepted application answers \"already exists\", not a clash with its own account",
 			r1.status === 200 && r2.status === 200 && r2.body && /already exists/.test(r2.body.message || ""));
-		t("...and still leaves exactly one account", accountsNamed(db, "Ava Brooks") === 1);
+		t("...and still leaves exactly one account", accountsNamed(db, "Ava Brenko") === 1);
 	}
 
 	// A double submit: two accepts of one application, started together.
 	{
 		const db = acceptFixture();
-		const appId = addApplication(db, "Ava Brooks", "713-555-0155");
+		const appId = addApplication(db, "Ava Brenko", "713-555-0155");
 		const { call } = mountAccept(db, { routeSrc, clashSrc });
 		const rs = await quiet(() => Promise.all([call(appId), call(appId)]));
 		const created = rs.filter((r) => r.status === 200 && r.body && r.body.accountCreated).length;
@@ -550,21 +550,21 @@ async function acceptBattery({ routeSrc = ACCEPT_SRC, clashSrc = CLASH_SRC } = {
 		t(`a double-submitted accept: one creates the account, the other answers "already exists" (got ${rs.map((r) => r.status).join("/")})`,
 			created === 1 && already === 1);
 		t("...one account, one onboarding row",
-			accountsNamed(db, "Ava Brooks") === 1 &&
+			accountsNamed(db, "Ava Brenko") === 1 &&
 			db.prepare("SELECT COUNT(*) AS n FROM driver_onboarding WHERE application_id = ?").get(appId).n === 1);
 	}
 
 	// Two applicants under one name, accepted together.
 	{
 		const db = acceptFixture();
-		const a = addApplication(db, "Ava Brooks", "713-555-0166");
-		const b = addApplication(db, "AVA  BROOKS", "713-555-0177");
+		const a = addApplication(db, "Ava Brenko", "713-555-0166");
+		const b = addApplication(db, "AVA  BRENKO", "713-555-0177");
 		const { call } = mountAccept(db, { routeSrc, clashSrc });
 		const rs = await quiet(() => Promise.all([call(a), call(b)]));
 		t(`two applicants with one name, accepted together: one account and one 409 DRIVER_NAME_TAKEN (got ${rs.map((r) => r.status).join("/")})`,
 			rs.filter((r) => r.status === 200 && r.body && r.body.accountCreated).length === 1 &&
 			rs.filter((r) => r.status === 409 && r.body && r.body.code === "DRIVER_NAME_TAKEN").length === 1);
-		t("...exactly one account under that name", accountsNamed(db, "ava brooks") === 1);
+		t("...exactly one account under that name", accountsNamed(db, "ava brenko") === 1);
 	}
 
 	// Every other status is written as before, whatever the name.
@@ -594,7 +594,7 @@ async function acceptBattery({ routeSrc = ACCEPT_SRC, clashSrc = CLASH_SRC } = {
 	// account left behind would hold the name and refuse the retry.
 	{
 		const db = acceptFixture();
-		const appId = addApplication(db, "Ava Brooks", "713-555-0199");
+		const appId = addApplication(db, "Ava Brenko", "713-555-0199");
 		const before = counts(db);
 		db.exec("CREATE TRIGGER clash_test_fail BEFORE INSERT ON driver_onboarding BEGIN SELECT RAISE(ABORT, 'injected failure'); END");
 		const r = await quiet(() => mountAccept(db, { routeSrc, clashSrc }).call(appId));
@@ -687,11 +687,11 @@ async function otherCreatePaths({ clashSrc = CLASH_SRC, directorySrc = DIRECTORY
 		const r2 = await call({ username: "dknox", password: "Pw-123456!", role: "Driver", driverName: "Desilas Knox" });
 		t("POST /api/users: a driver already in the directory can be given a login (accounts only)",
 			r2.status === 200 && !!db.prepare("SELECT 1 FROM users WHERE username = 'dknox' AND driver_name = 'Desilas Knox'").get());
-		const r3 = await call({ username: "abrooks", password: "Pw-123456!", role: "Driver", driverName: "Ava Brooks" });
+		const r3 = await call({ username: "abrenko", password: "Pw-123456!", role: "Driver", driverName: "Ava Brenko" });
 		t("POST /api/users: a free driver name is created", r3.status === 200);
 		const r4 = await call({ username: "dispatch2", password: "Pw-123456!", role: "Dispatcher", driverName: "" });
 		t("POST /api/users: a blank driver name (a non-driver account) is no clash", r4.status === 200);
-		const r7 = await call({ username: "Lee Park", password: "Pw-123456!", role: "Driver", driverName: "Lee Park" });
+		const r7 = await call({ username: "Lee Pord", password: "Pw-123456!", role: "Driver", driverName: "Lee Pord" });
 		t("POST /api/users: a driver name equal to the new account's own username is no clash", r7.status === 200);
 		// A name that reads as a built-in property name is reserved.
 		for (const [i, name] of ["__proto__", " Constructor ", "toString"].entries()) {
@@ -712,7 +712,7 @@ async function otherCreatePaths({ clashSrc = CLASH_SRC, directorySrc = DIRECTORY
 	{
 		const db = makeDb();
 		addUser(db, 1, "super_admin", "", "Super Admin");
-		addUser(db, 2, "jhill", "Jonas Hill"); // an account whose directory row does not exist yet
+		addUser(db, 2, "jhork", "Jonas Hork"); // an account whose directory row does not exist yet
 		const silasRow = addDirectory(db, "Silas Knox");
 		const { call } = mountPost(directorySrc, db, clashSrc);
 		const post = (name) => call({ headers: ["Driver"], values: [name] });
@@ -722,9 +722,9 @@ async function otherCreatePaths({ clashSrc = CLASH_SRC, directorySrc = DIRECTORY
 		const d2 = await post("  Silas Knox  ");
 		t("POST /api/drivers-directory: outer whitespace is refused too", d2.status === 409 && d2.body && d2.body.code === "DRIVER_EXISTS");
 		t("...and no second row was written", db.prepare("SELECT COUNT(*) AS n FROM drivers_directory").get().n === 1);
-		const d3 = await post("Jonas Hill");
+		const d3 = await post("Jonas Hork");
 		t("POST /api/drivers-directory: a name only an account holds is created — it is that account's row (directory only)",
-			d3.status === 200 && !!db.prepare("SELECT 1 FROM drivers_directory WHERE driver_name = 'Jonas Hill'").get());
+			d3.status === 200 && !!db.prepare("SELECT 1 FROM drivers_directory WHERE driver_name = 'Jonas Hork'").get());
 		const d4 = await post("Brand New");
 		t("POST /api/drivers-directory: a free name is created", d4.status === 200);
 		const d5 = await post("   ");

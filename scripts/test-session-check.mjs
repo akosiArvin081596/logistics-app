@@ -94,21 +94,21 @@ const firefoxOffline = () => new TypeError('NetworkError when attempting to fetc
 
 const DRIVER = {
   id: 7,
-  username: 'd.jones',
+  username: 'd.jusko',
   role: 'Driver',
-  driverName: 'Dwayne Jones',
+  driverName: 'Delmar Jusko',
   email: 'dj@example.invalid',
-  fullName: 'Dwayne Jones',
+  fullName: 'Delmar Jusko',
   companyName: '',
   mustChangePassword: false,
 }
 // DRIVER as the hint must store it: the fixed field list, in order, no email.
 const DRIVER_HINT = {
   id: 7,
-  username: 'd.jones',
+  username: 'd.jusko',
   role: 'Driver',
-  driverName: 'Dwayne Jones',
-  fullName: 'Dwayne Jones',
+  driverName: 'Delmar Jusko',
+  fullName: 'Delmar Jusko',
   companyName: '',
   mustChangePassword: false,
 }
@@ -330,8 +330,8 @@ function suiteGuardInputs(impl, eq) {
 function suiteIdentity(impl, eq) {
   const d = (a, b) => impl.isDifferentUser(a, b)
   eq('identity: same id, same names → the same person', d(DRIVER_HINT, DRIVER), false)
-  eq('identity: same id, NEW username → still the same person', d(DRIVER_HINT, { ...DRIVER, username: 'dwayne.jones' }), false)
-  eq('identity: same id, renamed driver → still the same person', d(DRIVER_HINT, { ...DRIVER, driverName: 'Dwayne A. Jones' }), false)
+  eq('identity: same id, NEW username → still the same person', d(DRIVER_HINT, { ...DRIVER, username: 'delmar.jusko' }), false)
+  eq('identity: same id, renamed driver → still the same person', d(DRIVER_HINT, { ...DRIVER, driverName: 'Delmar A. Jusko' }), false)
   eq('identity: a DIFFERENT id under the same username → a different person', d(DRIVER_HINT, { ...DRIVER, id: 70 }), true)
   eq('identity: a different id and username → a different person', d(DRIVER_HINT, OTHER), true)
   eq('identity: nobody shown (the login page) is never "different"', d(null, DRIVER), false)
@@ -341,7 +341,7 @@ function suiteIdentity(impl, eq) {
 function suitePageEffect(impl, eq) {
   const e = (a, b) => impl.pageEffect(a, b)
   eq('page: same person, nothing changed → nothing', e(DRIVER_HINT, DRIVER), 'none')
-  eq('page: same id under a new username → nothing, NOT a reload', e(DRIVER_HINT, { ...DRIVER, username: 'dwayne.jones' }), 'none')
+  eq('page: same id under a new username → nothing, NOT a reload', e(DRIVER_HINT, { ...DRIVER, username: 'delmar.jusko' }), 'none')
   eq('page: a different id under the same username → full reload', e(DRIVER_HINT, { ...DRIVER, id: 70 }), 'reload')
   eq('page: same person, new role → re-run the guard', e(DRIVER_HINT, { ...DRIVER, role: 'Dispatcher' }), 'reroute')
   eq('page: signed out → re-run the guard (to /login), not a reload', e(DRIVER_HINT, null), 'reroute')
@@ -389,7 +389,7 @@ function suiteTabChange(impl, eq) {
   eq('tab change: a pending logout and no answer → leave for the app\'s own /login (no fresh page to load)', d('unreachable', true), LEAVE_IN_APP)
   eq('tab change: signed out (no pending record) → leave, fresh /login', d('signed-out', false), LEAVE_FRESH)
   eq('tab change: the same person → keep the page', d('authenticated', false, DRIVER), { action: 'keep', freshPage: false })
-  eq('tab change: the same id under a new username → still keep the page', d('authenticated', false, { ...DRIVER, username: 'dwayne.jones' }), { action: 'keep', freshPage: false })
+  eq('tab change: the same id under a new username → still keep the page', d('authenticated', false, { ...DRIVER, username: 'delmar.jusko' }), { action: 'keep', freshPage: false })
   eq('tab change: someone else → reload from them', d('authenticated', false, OTHER), { action: 'reload', freshPage: false })
   // No answer and nothing recorded: the owner changed and nothing proves it is still this person.
   eq('tab change: no answer, nothing pending → leave for the app\'s own /login (the safe side)', d('unreachable', false), LEAVE_IN_APP)
@@ -1204,7 +1204,7 @@ const STORE_SCENARIOS = [
     const p = await signedIn(c, 'A')
     c.expect('signed in, not reconnecting, not loading', p.store.isAuthenticated && !p.store.isReconnecting && !p.store.isLoading)
     c.expect("the user in memory is the server's, email and all", p.store.user?.email === DRIVER.email)
-    c.expect('saved for this tab, without the email', c.saved('A')?.driverName === 'Dwayne Jones' && !('email' in (c.saved('A') || {})))
+    c.expect('saved for this tab, without the email', c.saved('A')?.driverName === 'Delmar Jusko' && !('email' in (c.saved('A') || {})))
     c.expect('one request, with the short foreground timeout', c.sent().length === 1 && c.requested().includes(real.FOREGROUND.timeoutMs))
   }],
   ['the production bounce: a known driver reloads with no signal', async (c) => {
@@ -1217,7 +1217,7 @@ const STORE_SCENARIOS = [
     await c.settle(p.store.checkSession())
     c.expect('STILL SIGNED IN, not sent to /login', p.store.isAuthenticated)
     c.expect('marked reconnecting', p.store.isReconnecting)
-    c.expect('the saved driver is the one shown, and home is /driver', p.store.user?.driverName === 'Dwayne Jones' && p.store.roleHome === '/driver')
+    c.expect('the saved driver is the one shown, and home is /driver', p.store.user?.driverName === 'Delmar Jusko' && p.store.roleHome === '/driver')
     c.expect('two attempts, 1 s apart', c.sent().length === 2 && c.requested().filter((ms) => ms === 1000).length === 1)
   }],
   ['background silence backs off and never signs out', async (c) => {
@@ -1315,7 +1315,7 @@ const STORE_SCENARIOS = [
     world.local.setItem(PENDING_KEY, JSON.stringify({ v: 1, at: Date.now() }))
     c.answer(json({ success: true, user: DRIVER }))
     const p = await c.load('A')
-    await c.settle(p.store.login('d.jones', 'x'))
+    await c.settle(p.store.login('d.jusko', 'x'))
     c.expect('record cleared, user saved, signed in', c.local(PENDING_KEY) === null && c.saved('A') !== null && p.store.isAuthenticated)
   }],
   ['the browser "online" event re-checks at once', async (c) => {
@@ -1470,7 +1470,7 @@ const STORE_SCENARIOS = [
     await c.settle(p.store.logout())
     c.log()
     c.answer(json({ success: true, user: DRIVER }))
-    await c.settle(p.store.login('d.jones', 'x'))
+    await c.settle(p.store.login('d.jusko', 'x'))
     c.expect('even the same person: the POST, then one location.replace of their home', c.log().join() === 'POST /api/auth/login,replace /driver')
     c.expect('…and that sign-in supersedes the unfinished logout', c.local(PENDING_KEY) === null && p.store.isAuthenticated)
   }],
@@ -1564,7 +1564,7 @@ const STORE_SCENARIOS = [
     const p = await signedIn(c, 'A')
     c.log()
     c.answer(json({ success: true, user: DRIVER }))
-    const returned = await c.settle(p.store.login('d.jones', 'x'))
+    const returned = await c.settle(p.store.login('d.jusko', 'x'))
     c.expect('the POST alone: no location.replace, no reload', c.log().join() === 'POST /api/auth/login' && p.leaving() === false)
     c.expect("login() returns the server's user", returned?.id === DRIVER.id)
   }],
@@ -1574,7 +1574,7 @@ const STORE_SCENARIOS = [
     await c.settle(p.store.checkSession())
     c.log()
     c.answer(json({ success: true, user: DRIVER }))
-    await c.settle(p.store.login('d.jones', 'x'))
+    await c.settle(p.store.login('d.jusko', 'x'))
     c.expect('signed in; the POST alone, no location.replace', p.store.isAuthenticated && c.log().join() === 'POST /api/auth/login' && p.leaving() === false)
   }],
   // A restored from the saved copy, then _applySignedOut(): the record still knows A.
@@ -1589,7 +1589,7 @@ const STORE_SCENARIOS = [
     [`A restored from the saved copy, signed out by ${how}: A signing back in stays in-app (control)`, async (c) => {
       const p = await restoredFromSavedCopyThenSignedOut(c, endAnswer)
       c.answer(json({ success: true, user: DRIVER }))
-      await c.settle(p.store.login('d.jones', 'x'))
+      await c.settle(p.store.login('d.jusko', 'x'))
       c.expect('the POST alone: no location.replace, not leaving', c.log().join() === 'POST /api/auth/login' && p.leaving() === false)
     }],
   ]),
@@ -1600,7 +1600,7 @@ const STORE_SCENARIOS = [
     c.expect("someone else: the POST, then one location.replace of the new admin's home", c.log().join() === 'POST /api/auth/setup,replace /dashboard')
     p = await restoredFromSavedCopyThenSignedOut(c, json(SIGNED_OUT))
     c.answer(json({ success: true, user: DRIVER }))
-    await c.settle(p.store.setup('d.jones', 'pw', ''))
+    await c.settle(p.store.setup('d.jusko', 'pw', ''))
     c.expect('A again (control): the POST alone, no location.replace', c.log().join() === 'POST /api/auth/setup' && p.leaving() === false)
   }],
   ['a page still here after asking for a fresh one (its load was stopped): any sign-in loads one', async (c) => {
@@ -1609,7 +1609,7 @@ const STORE_SCENARIOS = [
     await c.settle(p.store.logout())
     c.log()
     c.answer(json({ success: true, user: DRIVER }))
-    await c.settle(p.store.login('d.jones', 'x'))
+    await c.settle(p.store.login('d.jusko', 'x'))
     c.expect('even the same person: the POST, then a fresh page at their home', c.log().join() === 'POST /api/auth/login,replace /driver')
   }],
   ['setup() decides like login()', async (c) => {
@@ -1624,7 +1624,7 @@ const STORE_SCENARIOS = [
     c.expect('setup() still returns the signed-in user', returned?.username === 'admin' && returned?.role === 'Super Admin')
     p = await signedIn(c, 'A')
     c.answer(json({ success: true, user: DRIVER }))
-    await c.settle(p.store.setup('d.jones', 'pw', ''))
+    await c.settle(p.store.setup('d.jusko', 'pw', ''))
     c.expect('the same person again: no location.replace', c.replaces().length === 0 && p.leaving() === false)
   }],
   // Other tabs. This tab shows the driver; another tab of the same browser (the
@@ -1679,7 +1679,7 @@ const STORE_SCENARIOS = [
     c.expect('in-app: no location.replace, the guard re-runs, the page is leaving', c.replaces().length === 0 && p.rerouted() === 1 && p.leaving() === true)
     c.log()
     c.answer(json({ success: true, user: DRIVER }))
-    await c.settle(p.store.login('d.jones', 'x'))
+    await c.settle(p.store.login('d.jusko', 'x'))
     c.expect('the next sign-in, the same person included, loads a fresh page', c.log().join() === 'POST /api/auth/login,replace /driver')
   }],
   ['another tab signs someone else in: this tab reloads, from them', async (c) => {

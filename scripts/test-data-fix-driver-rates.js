@@ -9,7 +9,7 @@
  *
  * Made-up data only. Pat Sample drives T-11 ($160 a day on the truck) with no
  * rate of his own ($0, a $0 seed row); the plan gives him $160 from Thu Oct 1,
- * his Drivers Database rate included. Lee Rowan drives T-12 at $360 (a $360
+ * his Drivers Database rate included. Lee Ruvel drives T-12 at $360 (a $360
  * seed row); the plan gives him $310 through Oct 1 and $360 from Fri Oct 2.
  * Kim Doe is not in the plan. The seed rows are dated Fri 10/2, 11 PM Eastern
  * (2026-10-03T03:00:20.343Z). August and September are closed.
@@ -95,20 +95,20 @@ function buildFixture(name, o = {}) {
 	const db = new Database(file);
 	db.exec(SCHEMA);
 	db.prepare("INSERT INTO period_locks (period, status, finalized_at) VALUES ('2026-08', 'locked', '2026-09-08T05:00:00.000Z'), ('2026-09', 'locked', '2026-10-08T05:00:25.792Z')").run();
-	db.prepare("INSERT INTO trucks (id, unit_number, owner_id, driver_pay_daily, assigned_driver) VALUES (11, 'T-11', 5, ?, 'Pat Sample'), (12, 'T-12', 5, 200, 'Lee Rowan'), (13, 'T-13', 6, 280, 'Kim Doe')").run(opt.patTruckRate);
-	db.prepare("INSERT INTO drivers_directory (id, driver_name, pay_daily) VALUES (1, 'Pat Sample', 0), (2, 'Lee Rowan', ?), (3, 'Kim Doe', 280)").run(opt.leeRate);
+	db.prepare("INSERT INTO trucks (id, unit_number, owner_id, driver_pay_daily, assigned_driver) VALUES (11, 'T-11', 5, ?, 'Pat Sample'), (12, 'T-12', 5, 200, 'Lee Ruvel'), (13, 'T-13', 6, 280, 'Kim Doe')").run(opt.patTruckRate);
+	db.prepare("INSERT INTO drivers_directory (id, driver_name, pay_daily) VALUES (1, 'Pat Sample', 0), (2, 'Lee Ruvel', ?), (3, 'Kim Doe', 280)").run(opt.leeRate);
 	if (opt.extraPat) db.prepare("INSERT INTO drivers_directory (id, driver_name, pay_daily) VALUES (4, 'pat  sample', 0)").run();
 	const seed = db.prepare("INSERT INTO pay_rate_history (subject, subject_key, rate, effective_from, source) VALUES (?, ?, ?, ?, 'seed')");
 	seed.run("truck", "11", opt.patTruckRate, SEED_AT);
 	seed.run("truck", "12", 200, SEED_AT);
 	seed.run("truck", "13", 280, SEED_AT);
 	seed.run("driver", "pat sample", 0, SEED_AT);
-	seed.run("driver", "lee rowan", opt.leeRate, SEED_AT);
+	seed.run("driver", "lee ruvel", opt.leeRate, SEED_AT);
 	seed.run("driver", "kim doe", 280, SEED_AT);
 	for (const h of opt.history) db.prepare("INSERT INTO pay_rate_history (subject, subject_key, rate, effective_from, source) VALUES ('driver', ?, ?, ?, ?)").run(h.key, h.rate, h.from, h.source);
 	for (const [k, v] of opt.settings) db.prepare("INSERT INTO app_settings (key, value) VALUES (?, ?)").run(k, JSON.stringify(v));
 	db.prepare("INSERT INTO financials_ledger_freezes (freeze_id, period, source, frozen_at, item_count) VALUES ('2026-09:close:1', '2026-09', 'close', '2026-10-08T05:00:25.792Z', 2)").run();
-	db.prepare("INSERT INTO financials_ledger_items (period, owner_id, kind, day, cents, driver, truck, pay_type, freeze_id, frozen_at) VALUES ('2026-09', 5, 'driver_pay', '2026-09-14', 15000, 'pat sample', 'T-11', 'fixed', '2026-09:close:1', '2026-10-08T05:00:25.792Z'), ('2026-09', 5, 'driver_pay', '2026-09-15', 30000, 'lee rowan', 'T-12', 'fixed', '2026-09:close:1', '2026-10-08T05:00:25.792Z')").run();
+	db.prepare("INSERT INTO financials_ledger_items (period, owner_id, kind, day, cents, driver, truck, pay_type, freeze_id, frozen_at) VALUES ('2026-09', 5, 'driver_pay', '2026-09-14', 15000, 'pat sample', 'T-11', 'fixed', '2026-09:close:1', '2026-10-08T05:00:25.792Z'), ('2026-09', 5, 'driver_pay', '2026-09-15', 30000, 'lee ruvel', 'T-12', 'fixed', '2026-09:close:1', '2026-10-08T05:00:25.792Z')").run();
 	db.prepare("INSERT INTO investor_payouts (owner_id, period, amount, due_date, finalized_at) VALUES (5, '2026-09', 1234.5, '2026-10-15', '2026-10-08T05:00:25.792Z')").run();
 	db.close();
 	return file;
@@ -118,7 +118,7 @@ const PLAN = {
 	approval: APPROVAL,
 	drivers: [
 		{ name: "Pat Sample", expect: { payDaily: 0 }, payDaily: 160, rates: [{ from: "2026-10-01", rate: 160 }] },
-		{ name: "Lee Rowan", expect: { payDaily: 360 }, rates: [{ from: "2026-10-01", rate: 310 }, { from: "2026-10-02", rate: 360 }] },
+		{ name: "Lee Ruvel", expect: { payDaily: 360 }, rates: [{ from: "2026-10-01", rate: 310 }, { from: "2026-10-02", rate: 360 }] },
 	],
 };
 function planFile(name, plan = PLAN) {
@@ -199,7 +199,7 @@ console.log("F1-F4: dry run, apply, the server's reader, replay");
 	check(counts(db).pat === 160, "F2 Pat's Drivers Database rate is $160");
 	const added = rows(db, "SELECT id, subject_key, rate, effective_from, source FROM pay_rate_history WHERE source = 'data-fix' ORDER BY id");
 	check(JSON.stringify(added.map((r) => [r.subject_key, r.rate, r.effective_from])) === JSON.stringify([
-		["pat sample", 160, OCT1_ET], ["pat sample", 160, SEED_AT], ["lee rowan", 310, OCT1_ET], ["lee rowan", 360, OCT2_ET],
+		["pat sample", 160, OCT1_ET], ["pat sample", 160, SEED_AT], ["lee ruvel", 310, OCT1_ET], ["lee ruvel", 360, OCT2_ET],
 	]), "F2 four history rows appended, as planned", JSON.stringify(added));
 	check(rows(db, "SELECT rate FROM pay_rate_history WHERE subject_key = 'pat sample' AND source = 'seed'")[0].rate === 0, "F2 Pat's $0 seed row is left as it was (appended, never edited)");
 	check(audit.slice(1).every((r, i) => r.entity === "pay_rate_history" && r.entity_id === String(added[i].id)), "F2 each history audit row names its row");
@@ -209,7 +209,7 @@ console.log("F1-F4: dry run, apply, the server's reader, replay");
 	const read = (k, day) => at.at("driver", k, day);
 	check(read("pat sample", "2026-09-15") === 160 && read("pat sample", "2026-10-01") === 160 && read("pat sample", "2026-10-02") === 160 && read("pat sample", "2026-10-20") === 160,
 		"F3 the server's reader: Pat $160 every day (the $0 seed never prices a day)");
-	check(read("lee rowan", "2026-10-01") === 310 && read("lee rowan", "2026-10-02") === 360 && read("lee rowan", "2026-10-20") === 360,
+	check(read("lee ruvel", "2026-10-01") === 310 && read("lee ruvel", "2026-10-02") === 360 && read("lee ruvel", "2026-10-20") === 360,
 		"F3 the server's reader: Lee $310 on Oct 1, $360 from Oct 2");
 	check(read("kim doe", "2026-10-01") === 280, "F3 a driver not in the plan reads as before");
 	const n0 = s.db.prepare("SELECT COUNT(*) AS n FROM pay_rate_history").get().n;
@@ -237,7 +237,7 @@ function refusedUntouched(label, file, out, re) {
 console.log("F5-F9: refusals");
 {
 	const db = buildFixture("closed");
-	const plan = planFile("closed", { approval: APPROVAL, drivers: [{ name: "Lee Rowan", expect: { payDaily: 360 }, rates: [{ from: "2026-09-30", rate: 310 }, { from: "2026-10-02", rate: 360 }] }] });
+	const plan = planFile("closed", { approval: APPROVAL, drivers: [{ name: "Lee Ruvel", expect: { payDaily: 360 }, rates: [{ from: "2026-09-30", rate: 310 }, { from: "2026-10-02", rate: 360 }] }] });
 	const env = envFile("closed");
 	const h = hash(db);
 	refusedUntouched("F5 a dated row on Sep 30 (closed)", db, applyRun(db, plan, env), /dated 2026-09-30, in or before the latest closed month 2026-09/);
@@ -286,15 +286,15 @@ console.log("F10: skips");
 {
 	// Lee's rate was saved at $370 on Sat 10/10 and back to $360 on Thu 10/15.
 	const db = buildFixture("person", { history: [
-		{ key: "lee rowan", rate: 370, from: "2026-10-10T15:00:00.000Z", source: "change" },
-		{ key: "lee rowan", rate: 360, from: "2026-10-15T15:00:00.000Z", source: "change" },
+		{ key: "lee ruvel", rate: 370, from: "2026-10-10T15:00:00.000Z", source: "change" },
+		{ key: "lee ruvel", rate: 360, from: "2026-10-15T15:00:00.000Z", source: "change" },
 	] });
 	const env = envFile("person");
 	const h = hash(db);
 	const out = applyRun(db, planFile("person"), env);
 	check(out.code === 2 && /SKIPPED: a rate saved on 2026-10-10 \(row \d+, \$370\.00, source change\) differs from the plan's \$360\.00/.test(out.out), "F10 a rate a person saved after the first day: skipped, never covered", out.out.slice(-600));
 	check(/Result: skipped/.test(out.out) && hash(db) === h, "F10 the apply wrote nothing, for Pat either");
-	const sameRate = buildFixture("person-same", { history: [{ key: "lee rowan", rate: 360, from: "2026-10-10T15:00:00.000Z", source: "change" }] });
+	const sameRate = buildFixture("person-same", { history: [{ key: "lee ruvel", rate: 360, from: "2026-10-10T15:00:00.000Z", source: "change" }] });
 	const ok = dry(sameRate, planFile("person-same"), envFile("person-same"));
 	check(ok.code === 0 && !/SKIPPED/.test(ok.out), "F10 control: a saved rate equal to the plan's is no conflict", ok.out.slice(-600));
 }
@@ -312,7 +312,7 @@ console.log("F10: skips");
 	const env = envFile("gone");
 	check(applyRun(db, plan, env).code === 0, "F10 setup: applied once");
 	const w = new Database(db);
-	w.prepare("DELETE FROM pay_rate_history WHERE source = 'data-fix' AND subject_key = 'lee rowan' AND rate = 310").run();
+	w.prepare("DELETE FROM pay_rate_history WHERE source = 'data-fix' AND subject_key = 'lee ruvel' AND rate = 310").run();
 	w.close();
 	const h = hash(db);
 	const out = applyRun(db, plan, env);

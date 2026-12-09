@@ -87,33 +87,33 @@ const day = (driverName, weekStart, d, extra) => ({
 })
 const SECTIONS_IN = {
   ledgerDays: [
-    day('Avery Lund', '2026-10-03', '2026-10-08', { loadId: 'PX101', loadCompleted: '2026-10-12', invoiceNumber: 'INV-AL-2026W41-01', invoiceStatus: 'Submitted', reason: 'completedAfterInvoice', text: 'its load PX101 was completed on 2026-10-12, in a later week; INV-AL-2026W41-01 bills only the loads completed in its own week' }),
-    day('Avery Lund', '2026-10-03', '2026-10-09', { loadId: 'PX101', loadCompleted: '2026-10-12', invoiceNumber: 'INV-AL-2026W41-01', invoiceStatus: 'Submitted', reason: 'completedAfterInvoice', text: 'its load PX101 was completed on 2026-10-12, in a later week; INV-AL-2026W41-01 bills only the loads completed in its own week' }),
-    day('Avery Lund', '2026-10-10', '2026-10-13', { loadId: 'PX102', invoiceNumber: 'INV-AL-2026W42-01', invoiceStatus: 'Draft', reason: 'unexplained', text: 'no known reason: INV-AL-2026W42-01 bills load PX102 and its window holds the day, but the load\'s truck reports to no ELD' }),
-    day('Blair Moss', '2026-10-03', '2026-10-07', { added: true, cents: 26237, invoiceNumber: 'INV-BM-2026W41-01', invoiceStatus: 'Approved', reason: 'addedAfterInvoice', text: 'added on Driver Pay Overrides after INV-BM-2026W41-01 was made' }),
-    day('Casey Rowe', '2026-10-03', '2026-10-06', { loadId: 'PX301', reason: 'noWeeklyInvoice', text: 'the week of 2026-10-03 to 2026-10-09 has no weekly invoice' }),
+    day('Avery Lorv', '2026-10-03', '2026-10-08', { loadId: 'PX101', loadCompleted: '2026-10-12', invoiceNumber: 'INV-AL-2026W41-01', invoiceStatus: 'Submitted', reason: 'completedAfterInvoice', text: 'its load PX101 was completed on 2026-10-12, in a later week; INV-AL-2026W41-01 bills only the loads completed in its own week' }),
+    day('Avery Lorv', '2026-10-03', '2026-10-09', { loadId: 'PX101', loadCompleted: '2026-10-12', invoiceNumber: 'INV-AL-2026W41-01', invoiceStatus: 'Submitted', reason: 'completedAfterInvoice', text: 'its load PX101 was completed on 2026-10-12, in a later week; INV-AL-2026W41-01 bills only the loads completed in its own week' }),
+    day('Avery Lorv', '2026-10-10', '2026-10-13', { loadId: 'PX102', invoiceNumber: 'INV-AL-2026W42-01', invoiceStatus: 'Draft', reason: 'unexplained', text: 'no known reason: INV-AL-2026W42-01 bills load PX102 and its window holds the day, but the load\'s truck reports to no ELD' }),
+    day('Blair Mabe', '2026-10-03', '2026-10-07', { added: true, cents: 26237, invoiceNumber: 'INV-BM-2026W41-01', invoiceStatus: 'Approved', reason: 'addedAfterInvoice', text: 'added on Driver Pay Overrides after INV-BM-2026W41-01 was made' }),
+    day('Casey Rade', '2026-10-03', '2026-10-06', { loadId: 'PX301', reason: 'noWeeklyInvoice', text: 'the week of 2026-10-03 to 2026-10-09 has no weekly invoice' }),
   ],
   invoiceDays: [
-    { driverKey: 'drew pike', driverName: 'Drew Pike', weekStart: '2026-10-10', day: '2026-10-13', invoiceNumber: 'INV-DP-2026W42-01', status: 'Draft', source: 'grid', loadIds: ['PX401'], cents: 26000,
+    { driverKey: 'drew pask', driverName: 'Drew Pask', weekStart: '2026-10-10', day: '2026-10-13', invoiceNumber: 'INV-DP-2026W42-01', status: 'Draft', source: 'grid', loadIds: ['PX401'], cents: 26000,
       reason: 'removeOverride', text: 'a "remove" on Driver Pay Overrides takes it out of the books; INV-DP-2026W42-01 paid it and stays as issued' },
   ],
   personalLines: [
     { driverKey: 'gray unlisted', driverName: 'Gray Unlisted', weekStart: '2026-10-03', lineId: 7, expenseId: 31, state: 'carried', cents: 4550, shareCents: 0, merchant: 'Made-up Fuel Stop', receiptDate: '2026-10-07',
       reason: 'unknownDriver', text: 'the receipt\'s driver matches no driver in the Drivers Database, so no weekly invoice takes the line' },
-    { driverKey: 'emery tull', driverName: 'Emery Tull', weekStart: '2026-10-03', lineId: 8, expenseId: 32, state: 'pending', cents: 3000, shareCents: 900, merchant: 'Made-up Diner', receiptDate: '2026-10-06',
+    { driverKey: 'emery tosk', driverName: 'Emery Tosk', weekStart: '2026-10-03', lineId: 8, expenseId: 32, state: 'pending', cents: 3000, shareCents: 900, merchant: 'Made-up Diner', receiptDate: '2026-10-06',
       reason: 'pending', text: 'waits for its week\'s weekly invoice' },
   ],
   pendingReceipts: [
-    { driverKey: 'avery lund', driverName: 'Avery Lund', weekStart: '2026-10-10', expenseId: 41, date: '2026-10-14', type: 'Maintenance', loadId: '', cents: 6125 },
+    { driverKey: 'avery lorv', driverName: 'Avery Lorv', weekStart: '2026-10-10', expenseId: 41, date: '2026-10-14', type: 'Maintenance', loadId: '', cents: 6125 },
   ],
   correctionDrafts: [
-    { driverKey: 'finley hart', driverName: 'Finley Hart', weekStart: '2026-10-03', weekEnd: '2026-10-09', invoiceNumber: 'INV-M-FH-2026W41-01', status: 'Draft', kind: 'days', correctionOf: 'INV-FH-2026W41-01', cents: 52000 },
-    { driverKey: 'finley hart', driverName: 'Finley Hart', weekStart: '2026-10-10', weekEnd: '2026-10-16', invoiceNumber: 'INV-M-FH-2026W42-01', status: 'Submitted', kind: 'personal', correctionOf: '', cents: -4550 },
+    { driverKey: 'finley hask', driverName: 'Finley Hask', weekStart: '2026-10-03', weekEnd: '2026-10-09', invoiceNumber: 'INV-M-FH-2026W41-01', status: 'Draft', kind: 'days', correctionOf: 'INV-FH-2026W41-01', cents: 52000 },
+    { driverKey: 'finley hask', driverName: 'Finley Hask', weekStart: '2026-10-10', weekEnd: '2026-10-16', invoiceNumber: 'INV-M-FH-2026W42-01', status: 'Submitted', kind: 'personal', correctionOf: '', cents: -4550 },
   ],
   percentageLoads: [
-    { driverKey: 'emery tull', driverName: 'Emery Tull', weekStart: '2026-10-03', loadId: 'PX502', completed: '2026-10-09', paymentCents: 200000, reason: 'completedAfterInvoice',
+    { driverKey: 'emery tosk', driverName: 'Emery Tosk', weekStart: '2026-10-03', loadId: 'PX502', completed: '2026-10-09', paymentCents: 200000, reason: 'completedAfterInvoice',
       text: 'it was completed (2026-10-09) after INV-ET-2026W41-01 was made; a weekly invoice bills only the loads completed when it is made' },
-    { driverKey: 'emery tull', driverName: 'Emery Tull', weekStart: '', loadId: 'PX503', completed: '', paymentCents: null, reason: 'loadUndated',
+    { driverKey: 'emery tosk', driverName: 'Emery Tosk', weekStart: '', loadId: 'PX503', completed: '', paymentCents: null, reason: 'loadUndated',
       text: 'it has no Status Update Date or Completion Date, so no weekly invoice bills it' },
   ],
 }
@@ -215,7 +215,7 @@ if (VIEW) {
   ])
   const part = (k) => VIEW.sections.flatMap((s) => s.parts).find((p) => p.key === k)
   eq('days no invoice pays: grouped per driver and week, in the server\'s order', part('ledgerDays').groups.map((g) => [g.label, g.rows.length]), [
-    ['Avery Lund · Oct 3 – Oct 9, 2026', 2], ['Avery Lund · Oct 10 – Oct 16, 2026', 1], ['Blair Moss · Oct 3 – Oct 9, 2026', 1], ['Casey Rowe · Oct 3 – Oct 9, 2026', 1],
+    ['Avery Lorv · Oct 3 – Oct 9, 2026', 2], ['Avery Lorv · Oct 10 – Oct 16, 2026', 1], ['Blair Mabe · Oct 3 – Oct 9, 2026', 1], ['Casey Rade · Oct 3 – Oct 9, 2026', 1],
   ])
   eq('…each row: the day, its load, the week\'s invoice, the amount, the tag and the server\'s sentence as sent', part('ledgerDays').groups[0].rows[0],
     { key: 'ledgerDays:0', cells: { day: 'Oct 8, 2026', load: 'PX101', invoice: 'INV-AL-2026W41-01 (Submitted)', amount: '$260.00' }, tag: 'Completed after the invoice', text: SECTIONS_IN.ledgerDays[0].text })
@@ -223,33 +223,33 @@ if (VIEW) {
     [{ day: 'Oct 7, 2026', load: 'Added day', invoice: 'INV-BM-2026W41-01 (Approved)', amount: '$262.37' }, { day: 'Oct 6, 2026', load: 'PX301', invoice: 'None', amount: '$260.00' }])
   eq('…its columns, then Why', [part('ledgerDays').columns.map((c) => c.label), part('ledgerDays').reasons], [['Day', 'Load', 'Week\'s invoice', 'Amount'], true])
   eq('days an invoice paid that the books no longer count', part('invoiceDays').groups.map((g) => [g.label, g.rows.map((r) => [r.cells, r.tag])]), [
-    ['Drew Pike · Oct 10 – Oct 16, 2026', [[{ day: 'Oct 13, 2026', invoice: 'INV-DP-2026W42-01 (Draft)', load: 'PX401', amount: '$260.00' }, 'Removed on overrides']]],
+    ['Drew Pask · Oct 10 – Oct 16, 2026', [[{ day: 'Oct 13, 2026', invoice: 'INV-DP-2026W42-01 (Draft)', load: 'PX401', amount: '$260.00' }, 'Removed on overrides']]],
   ])
   eq('Personal lines: the receipt, the amount (and a share returned), the tag; drivers in the server\'s order', part('personalLines').groups.map((g) => [g.label, g.rows.map((r) => [r.cells, r.tag])]), [
-    ['Emery Tull · Oct 3 – Oct 9, 2026', [[{ date: 'Oct 6, 2026', vendor: 'Made-up Diner', amount: '$30.00 (share returned +$9.00)' }, 'Waiting for its invoice']]],
+    ['Emery Tosk · Oct 3 – Oct 9, 2026', [[{ date: 'Oct 6, 2026', vendor: 'Made-up Diner', amount: '$30.00 (share returned +$9.00)' }, 'Waiting for its invoice']]],
     ['Gray Unlisted · Oct 3 – Oct 9, 2026', [[{ date: 'Oct 7, 2026', vendor: 'Made-up Fuel Stop', amount: '$45.50' }, 'Driver not in the Drivers Database']]],
   ])
   eq('receipts still Pending: no reason column (a person decides each)', [part('pendingReceipts').reasons, part('pendingReceipts').groups[0].rows[0].cells],
     [false, { date: 'Oct 14, 2026', type: 'Maintenance', load: '—', amount: '$61.25' }])
   eq('correction invoices waiting: what each is for, what it corrects, its total due as sent (a credit too)', part('correctionDrafts').groups.map((g) => [g.label, g.rows[0].cells]), [
-    ['Finley Hart · Oct 3 – Oct 9, 2026', { invoice: 'INV-M-FH-2026W41-01', status: 'Draft', kind: 'Missed days', corrects: 'INV-FH-2026W41-01', amount: '$520.00' }],
-    ['Finley Hart · Oct 10 – Oct 16, 2026', { invoice: 'INV-M-FH-2026W42-01', status: 'Submitted', kind: 'Personal', corrects: '—', amount: '-$45.50' }],
+    ['Finley Hask · Oct 3 – Oct 9, 2026', { invoice: 'INV-M-FH-2026W41-01', status: 'Draft', kind: 'Missed days', corrects: 'INV-FH-2026W41-01', amount: '$520.00' }],
+    ['Finley Hask · Oct 10 – Oct 16, 2026', { invoice: 'INV-M-FH-2026W42-01', status: 'Submitted', kind: 'Personal', corrects: '—', amount: '-$45.50' }],
   ])
   eq('percentage drivers\' loads: revenue as the books read it, or a dash; an undated load in no week (first, as the server sorts it)', part('percentageLoads').groups.map((g) => [g.label, g.rows[0].cells, g.rows[0].tag]), [
-    ['Emery Tull · no week', { load: 'PX503', completed: 'No date', amount: '—' }, 'Load has no date'],
-    ['Emery Tull · Oct 3 – Oct 9, 2026', { load: 'PX502', completed: 'Oct 9, 2026', amount: '$2,000.00' }, 'Completed after the invoice'],
+    ['Emery Tosk · no week', { load: 'PX503', completed: 'No date', amount: '—' }, 'Load has no date'],
+    ['Emery Tosk · Oct 3 – Oct 9, 2026', { load: 'PX502', completed: 'Oct 9, 2026', amount: '$2,000.00' }, 'Completed after the invoice'],
   ])
   // The undated load's revenue is unknown in its list (a dash) and 0 in the server's roll-up sum: each as sent.
   eq('the roll-up: one row per driver and week, the server\'s count and amount per list', VIEW.drivers.map((r) => [r.driver, r.week, r.cells.filter((c) => c.count).map((c) => `${c.key} ${c.text}`)]), [
-    ['Avery Lund', 'Oct 3 – Oct 9, 2026', ['ledgerDays 2 · $520.00']],
-    ['Avery Lund', 'Oct 10 – Oct 16, 2026', ['ledgerDays 1 · $260.00', 'pendingReceipts 1 · $61.25']],
-    ['Blair Moss', 'Oct 3 – Oct 9, 2026', ['ledgerDays 1 · $262.37']],
-    ['Casey Rowe', 'Oct 3 – Oct 9, 2026', ['ledgerDays 1 · $260.00']],
-    ['Drew Pike', 'Oct 10 – Oct 16, 2026', ['invoiceDays 1 · $260.00']],
-    ['Emery Tull', 'no week', ['percentageLoads 1 · $0.00']],
-    ['Emery Tull', 'Oct 3 – Oct 9, 2026', ['personalLines 1 · $30.00', 'percentageLoads 1 · $2,000.00']],
-    ['Finley Hart', 'Oct 3 – Oct 9, 2026', ['correctionDrafts 1 · $520.00']],
-    ['Finley Hart', 'Oct 10 – Oct 16, 2026', ['correctionDrafts 1 · -$45.50']],
+    ['Avery Lorv', 'Oct 3 – Oct 9, 2026', ['ledgerDays 2 · $520.00']],
+    ['Avery Lorv', 'Oct 10 – Oct 16, 2026', ['ledgerDays 1 · $260.00', 'pendingReceipts 1 · $61.25']],
+    ['Blair Mabe', 'Oct 3 – Oct 9, 2026', ['ledgerDays 1 · $262.37']],
+    ['Casey Rade', 'Oct 3 – Oct 9, 2026', ['ledgerDays 1 · $260.00']],
+    ['Drew Pask', 'Oct 10 – Oct 16, 2026', ['invoiceDays 1 · $260.00']],
+    ['Emery Tosk', 'no week', ['percentageLoads 1 · $0.00']],
+    ['Emery Tosk', 'Oct 3 – Oct 9, 2026', ['personalLines 1 · $30.00', 'percentageLoads 1 · $2,000.00']],
+    ['Finley Hask', 'Oct 3 – Oct 9, 2026', ['correctionDrafts 1 · $520.00']],
+    ['Finley Hask', 'Oct 10 – Oct 16, 2026', ['correctionDrafts 1 · -$45.50']],
     ['Gray Unlisted', 'Oct 3 – Oct 9, 2026', ['personalLines 1 · $45.50']],
   ])
   eq('…an empty list in a row reads a dash', VIEW.drivers[0].cells.find((c) => c.key === 'invoiceDays').text, '—')

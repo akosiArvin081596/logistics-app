@@ -264,14 +264,14 @@ function makeDb() {
 	user.run(60, "dnewhire", "Driver", NEW_HIRE, NEW_HIRE, ""); // the new hire's account, minted on acceptance
 	const dir = db.prepare("INSERT INTO drivers_directory (driver_name, status, pay_type, pay_percentage, pay_daily) VALUES (?, ?, 'fixed', 0, ?)");
 	for (const [name, status, daily] of [
-		["Hobart Rawley", "active", 0], ["Jensen Morrison", "active", 0], ["Reuben Brant", "active", 0],
+		["Hobart Rawley", "active", 0], ["Jorvan Mallowby", "active", 0], ["Reuben Brant", "active", 0],
 		["Lavinia Jamison", "active", 0], ["Silas Knox", "active", 300], ["Fleet Test Driver", "active", 0],
 		[NEW_HIRE, "pending", 0],
 	]) dir.run(name, status, daily);
 	const truck = db.prepare(`INSERT INTO trucks (id, unit_number, status, owner_id, assigned_driver, driver_pay_daily, in_service_date, created_at,
 		insurance_monthly, eld_monthly, truck_payment_monthly, hvut_annual, irp_annual) VALUES (?, ?, 'Active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 	truck.run(2, "LogisX-#33", 5, "Hobart Rawley", 150, "", "2026-04-15 03:10:50", 1630, 50, 1200, 580, 1380);
-	truck.run(3, "LogisX-#2372", 0, "Jensen Morrison", 250, "", "2026-04-17 14:28:15", 1630, 50, 0, 295, 2007);
+	truck.run(3, "LogisX-#2372", 0, "Jorvan Mallowby", 250, "", "2026-04-17 14:28:15", 1630, 50, 0, 295, 2007);
 	truck.run(4, "LogisX-#302", 41, "Reuben Brant", 20, "", "2026-04-20 19:31:37", 1520, 0, 0, 0, 0);
 	truck.run(5, "INV-24-A", 42, "Lavinia Jamison", 0, "", "2026-04-20 20:16:38", 0, 0, 0, 0, 0);
 	truck.run(11, "Logisx-#91", 5, "Silas Knox", 300, "2026-08-04", "2026-05-21 12:07:08", 1680, 50, 1210, 580, 1410);
@@ -279,7 +279,7 @@ function makeDb() {
 	const assign = db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, ?, '')");
 	assign.run(2, "Hobart Rawley", "2026-05-13T10:47:01.338Z");
 	assign.run(11, "Silas Knox", "2026-08-12T23:17:51.574Z");
-	assign.run(3, "Jensen Morrison", "2026-04-17T14:28:15.000Z");
+	assign.run(3, "Jorvan Mallowby", "2026-04-17T14:28:15.000Z");
 	assign.run(4, "Reuben Brant", "2026-04-20T19:31:37.000Z");
 	const hist = db.prepare("INSERT INTO carrier_driver_history (carrier_name, driver_name, started_at) VALUES (?, ?, ?)");
 	hist.run("Jasper Ridge Spirits", "Hobart Rawley", "2026-05-13T10:47:01.338Z");
@@ -326,7 +326,7 @@ const BACKGROUND = [
 	load("Hobart Rawley", { id: "T-2101", assigned: "Date: Tue, 20 Jan 2026 11:30:35 -0500", pickup: "1/20/26 11:00 Appt.", drop: "1/22/26 08:00 Appt.", update: "1/22/2026, 3:10:00 PM", completion: "2026-01-22", truck: "LogisX-#33", owner: "5" }),
 	load("Hobart Rawley", { id: "T-2105", assigned: "Date: Wed, 13 May 2026 08:02:11 -0500", pickup: "5/14/26 07:00 Appt.", drop: "5/15/26 12:00 Appt.", update: "5/15/2026, 4:00:00 PM", completion: "2026-05-15", truck: "LogisX-#33", owner: "5" }),
 	load("Silas Knox", { id: "T-2108", assigned: "Date: Tue, 04 Aug 2026 07:45:00 -0500", pickup: "8/5/26 06:00 Appt.", drop: "8/6/26 15:00 Appt.", update: "8/6/2026, 5:30:00 PM", completion: "2026-08-06", truck: "Logisx-#91", owner: "5" }),
-	load("Jensen Morrison", { id: "T-2006", assigned: "Date: Mon, 16 Jun 2025 09:00:00 -0500", pickup: "6/17/25 08:00 Appt.", drop: "6/18/25 10:00 Appt.", completion: "2025-06-18" }),
+	load("Jorvan Mallowby", { id: "T-2006", assigned: "Date: Mon, 16 Jun 2025 09:00:00 -0500", pickup: "6/17/25 08:00 Appt.", drop: "6/18/25 10:00 Appt.", completion: "2025-06-18" }),
 	// A different person whose name merely starts the same way.
 	load("Dana Newhire Jr.", { id: "T-2007", assigned: "Date: Tue, 15 Jul 2025 13:20:00 -0500", pickup: "7/16/25 09:00 Appt.", completion: "2025-07-17" }),
 ];

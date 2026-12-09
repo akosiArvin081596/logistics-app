@@ -97,9 +97,9 @@ const SAMPLES = [
   ['LD-7001', true],
   ['  LD-7001  ', true],
   ['\tLD-7001\r\n', true],
-  ['#30080873', true],
-  ['30080873', true],
-  ['209875716', true],
+  ['#99000201', true],
+  ['99000201', true],
+  ['990100905', true],
   ['LD_7001.2-B', true],
   ['A#1', false],
   ['LD-7001#', false],
@@ -137,9 +137,9 @@ for (const [id, opens] of SAMPLES) {
   ok(opens ? refusal === null : (refusal && refusal.code === 'INVALID_LOAD_ID' && refusal.field === 'Load ID' && refusal.error === rule.LOAD_ID_RULE_MESSAGE),
     `§1 newLoadIdRefusal(${JSON.stringify(id)}) ${opens ? 'is null' : 'is 400 INVALID_LOAD_ID with the rule message'} (got ${JSON.stringify(refusal)})`)
 }
-ok(rule.trimLoadId('  LD-7001 ') === 'LD-7001' && rule.trimLoadId(30080873) === '30080873' && rule.trimLoadId(null) === '' && rule.trimLoadId({}) === '' && rule.trimLoadId(['LD-7001']) === '',
+ok(rule.trimLoadId('  LD-7001 ') === 'LD-7001' && rule.trimLoadId(99000201) === '99000201' && rule.trimLoadId(null) === '' && rule.trimLoadId({}) === '' && rule.trimLoadId(['LD-7001']) === '',
   '§1 trimLoadId trims text, reads a number as its digits, and anything else as blank')
-ok(rule.loadIdOpenable(30080873) === true && rule.loadIdOpenable({ toString: () => 'LD-7001' }) === false,
+ok(rule.loadIdOpenable(99000201) === true && rule.loadIdOpenable({ toString: () => 'LD-7001' }) === false,
   '§1 a number Load ID opens; an object never does')
 ok(/no spaces/.test(rule.LOAD_ID_RULE_MESSAGE) && /40 characters/.test(rule.LOAD_ID_RULE_MESSAGE),
   `§1 the message names the spaces and the length (got ${JSON.stringify(rule.LOAD_ID_RULE_MESSAGE)})`)
@@ -153,11 +153,11 @@ ok(clientRule.LOAD_ROUTE_ID_RE.flags === '' && clientRule.RATECON_PDF_ID_RE.flag
 ok(clientRule.LOAD_ID_RULE_MESSAGE === rule.LOAD_ID_RULE_MESSAGE, '§2 the client copy has the same message')
 // A number Load ID (a sheet cell can hold one) reads as its digits on both
 // sides, and anything that is neither text nor a number as blank.
-for (const raw of [30080873, 7001.5, Number.NaN, Infinity, null, undefined, {}, ['LD-7001'], { toString: () => 'LD-7001' }]) {
+for (const raw of [99000201, 7001.5, Number.NaN, Infinity, null, undefined, {}, ['LD-7001'], { toString: () => 'LD-7001' }]) {
   ok(clientRule.trimLoadId(raw) === rule.trimLoadId(raw), `§2 client trimLoadId(${String(raw)}) matches the server's (got ${JSON.stringify(clientRule.trimLoadId(raw))} vs ${JSON.stringify(rule.trimLoadId(raw))})`)
   ok(clientRule.loadIdOpenable(raw) === rule.loadIdOpenable(raw), `§2 client loadIdOpenable(${String(raw)}) matches the server's (got ${clientRule.loadIdOpenable(raw)} vs ${rule.loadIdOpenable(raw)})`)
 }
-ok(clientRule.trimLoadId(30080873) === '30080873' && clientRule.loadIdOpenable(30080873) === true && clientRule.loadIdFieldMessage(30080873) === '',
+ok(clientRule.trimLoadId(99000201) === '99000201' && clientRule.loadIdOpenable(99000201) === true && clientRule.loadIdFieldMessage(99000201) === '',
   '§2 the client reads a number Load ID as its digits: it opens, and the field shows no message')
 ok(clientRule.loadIdOpenable(7001.5) === true && clientRule.loadIdOpenable(Number.NaN) === false && clientRule.loadIdFieldMessage(Number.NaN) === '',
   '§2 the client reads 7001.5 as "7001.5" (opens) and NaN as blank (no message; the form asks for a Load ID)')
@@ -240,7 +240,7 @@ for (const id of ['QA-R11B 555-010-0199', 'LD 7001', 'A#1', '-7001', 'x'.repeat(
 }
 for (const [label, sent, stored] of [
   ['an ID that opens', 'LD-7001', 'LD-7001'],
-  ['an ID that opens, with a # in front', '#30080873', '#30080873'],
+  ['an ID that opens, with a # in front', '#99000201', '#99000201'],
   ['an ID padded with spaces', '  LD-7002  ', 'LD-7002'],
   ['an ID padded with a tab and a line break', '\tLD-7003\r\n', 'LD-7003'],
 ]) {

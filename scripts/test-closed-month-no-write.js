@@ -409,11 +409,11 @@ const ROW_COLS = "period, amount, status, finalized_at, finalized_amount, finali
 		truck.run(3, "T6", 6, "2026-03-01", "2026-03-01 00:00:00", 500, 0, 0, 0, 0);
 		const dirB = B.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_daily) VALUES (?, ?, 'fixed', 0)");
 		dirB.run(E, "Acme Carrier");
-		dirB.run("Fay Fox", "Beta Haul");
+		dirB.run("Fay Fyn", "Beta Haul");
 		setClock("2026-03-01T17:00:00Z");
 		B.api.assignDriverToTruck(1, E);
-		B.api.assignDriverToTruck(3, "Fay Fox");
-		SHEET.push(load("7301", "Fay Fox", "4/6/2026", "4/7/2026 8:00", "4/8/2026 10:00", "$3,000.00", "T6", "6"));
+		B.api.assignDriverToTruck(3, "Fay Fyn");
+		SHEET.push(load("7301", "Fay Fyn", "4/6/2026", "4/7/2026 8:00", "4/8/2026 10:00", "$3,000.00", "T6", "6"));
 		const rowB = (owner, period) => B.db.prepare("SELECT amount, adjustment, finalized_at, finalized_amount FROM investor_payouts WHERE owner_id = ? AND period = ?").get(owner, period);
 		const lockB = (period) => B.db.prepare("SELECT status, finalized_at FROM period_locks WHERE period = ?").get(period);
 		setClock("2026-09-10T17:00:00Z");

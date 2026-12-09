@@ -142,9 +142,9 @@ function seed(w) {
 	insertInvoice(w.db, { invoice_number: "INV-SK-2026W39-01", driver: "silas  knox", week_start: W39.start, week_end: W39.end, total_earnings: 1200, adjustment: 150.25, status: "Approved" });
 	insertInvoice(w.db, { invoice_number: "INV-SK-2026W38-01", driver: "SILAS KNOX", week_start: W38.start, week_end: W38.end, total_earnings: 1050, status: "Paid" });
 	insertInvoice(w.db, { invoice_number: "INV-SK-2026W41-01", driver: "Silas Knox", week_start: W41.start, week_end: W41.end, total_earnings: 200, adjustment: -300, status: "Draft" });
-	insertInvoice(w.db, { invoice_number: "INV-HR-2026W40-01", driver: "Hal Rowe", week_start: W40.start, week_end: W40.end, total_earnings: 800, adjustment: 50 });
+	insertInvoice(w.db, { invoice_number: "INV-HR-2026W40-01", driver: "Hal Rade", week_start: W40.start, week_end: W40.end, total_earnings: 800, adjustment: 50 });
 	// Personal lines: $100 repaid, a $25 share returned.
-	insertInvoice(w.db, { invoice_number: "INV-HR-2026W41-01", driver: "Hal Rowe", week_start: W41.start, week_end: W41.end, total_earnings: 800, personal_total: 100, personal_share_total: 25 });
+	insertInvoice(w.db, { invoice_number: "INV-HR-2026W41-01", driver: "Hal Rade", week_start: W41.start, week_end: W41.end, total_earnings: 800, personal_total: 100, personal_share_total: 25 });
 }
 
 function batteryDriverList(src) {
@@ -173,7 +173,7 @@ function batteryDriverList(src) {
 	t("§2 `driver` is still not returned", list.every((r) => !("driver" in r)), true);
 	t("§2 every row carries exactly the listed fields (adjustment yes; driver, adjustment_note, adjusted_by no)",
 		[...new Set(list.map((r) => JSON.stringify(Object.keys(r).sort())))], [JSON.stringify(DRIVER_ROW_FIELDS)]);
-	const hal = Object.fromEntries(w.driverAppList("Hal Rowe").map((r) => [r.invoice_number, r]));
+	const hal = Object.fromEntries(w.driverAppList("Hal Rade").map((r) => [r.invoice_number, r]));
 	t("§2 Personal lines: the list's total_due is the invoice's ($800 + $25 - $100), with both columns",
 		[hal["INV-HR-2026W41-01"].total_due, hal["INV-HR-2026W41-01"].personal_total, hal["INV-HR-2026W41-01"].personal_share_total], [725, 100, 25]);
 	return out;

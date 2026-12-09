@@ -253,7 +253,7 @@ for (const spelling of ["Cancelled", "cancelled", "Canceled", "CANCEL", " cancel
 check("the cancel refusal points at the route that records a reason",
 	/POST \/api\/dispatch\/cancel/.test(judge("Cancelled").body.error), true);
 check("the cancel audit row carries the load id",
-	(judge("Cancelled", { loadId: "562620213" }).audits[0] || {}).entityId, "562620213");
+	(judge("Cancelled", { loadId: "990100320" }).audits[0] || {}).entityId, "990100320");
 // Every value CANCELED_STATUS_RE matches must take the cancel branch, not the
 // generic one — the two differ in privilege, not in tidiness.
 check("no cancel spelling can reach the generic INVALID_STATUS branch",
@@ -294,7 +294,7 @@ const longId = judge("Cancelled", { loadId: "9".repeat(5000) });
 check("a cancel attempt with a 5 KB loadId still audits", longId.audits.length, 1);
 check("...but the stored entity id is capped at 100", (longId.audits[0] || {}).entityId.length, 100);
 check("a normal load id is stored whole",
-	(judge("Cancelled", { loadId: "562620213" }).audits[0] || {}).entityId, "562620213");
+	(judge("Cancelled", { loadId: "990100320" }).audits[0] || {}).entityId, "990100320");
 
 section("4d. near-miss inputs");
 // "Delivered" inside a longer string must NOT match — the comparison is on the

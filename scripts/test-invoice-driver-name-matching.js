@@ -211,7 +211,7 @@ const SHEET = [
 	delivered("8101", "Silas Knox", "9/21/2026 8:00", "9/22/2026 10:00", "9/22/2026 14:00:00", " $ 1,000.00 "),
 	delivered("8102", "Silas Knox", "9/28/2026 8:00", "9/29/2026 10:00", "9/29/2026 14:00:00", " $ 900.00 "),
 	delivered("8103", "Silas Knox", "10/5/2026 8:00", "10/6/2026 10:00", "10/6/2026 14:00:00", " $ 800.00 "),
-	delivered("8201", "Sam Kelly", "9/23/2026 8:00", "9/23/2026 18:00", "9/23/2026 19:00:00", " $ 700.00 "),
+	delivered("8201", "Sam Korby", "9/23/2026 8:00", "9/23/2026 18:00", "9/23/2026 19:00:00", " $ 700.00 "),
 	delivered("8301", "Pat Percent", "9/21/2026 8:00", "9/22/2026 10:00", "9/22/2026 14:00:00", " $ 1,000.00 "),
 	delivered("8302", "Pat Percent", "9/23/2026 8:00", "9/24/2026 10:00", "9/24/2026 14:00:00", " $ 500.00 "),
 	delivered("8401", "Tom Truck", "9/21/2026 8:00", "9/22/2026 10:00", "9/22/2026 14:00:00", " $ 600.00 "),
@@ -252,19 +252,19 @@ function seedBase(db) {
 	const u = db.prepare("INSERT INTO users (id, username, email, role, driver_name) VALUES (?, ?, ?, ?, ?)");
 	u.run(1, "super_admin", "admin@example.test", "Super Admin", "");
 	u.run(2, "sknox", "sknox@example.test", "Driver", "Silas Knox");
-	u.run(3, "skelly", "skelly@example.test", "Driver", "Sam Kelly");
+	u.run(3, "skorby", "skorby@example.test", "Driver", "Sam Korby");
 	u.run(4, "ppercent", "pp@example.test", "Driver", "Pat Percent");
 	u.run(5, "ttruck", "tt@example.test", "Driver", "Tom Truck");
 	u.run(6, "dispatch1", "d@example.test", "Dispatcher", "");
 	const d = db.prepare("INSERT INTO drivers_directory (driver_name, pay_type, pay_percentage, pay_daily, address, city, state, zip, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 	d.run("Silas  Knox", "fixed", 0, 300, "1 Main St", "Houston", "TX", "77002", "555-0101");
-	d.run("Sam Kelly", "fixed", 0, 0, "", "", "", "", "");
+	d.run("Sam Korby", "fixed", 0, 0, "", "", "", "", "");
 	d.run("Pat  Percent", "percentage", 20, 0, "", "", "", "", "");
 	d.run("Tom Truck", "fixed", 0, 0, "", "", "", "", "");
 	d.run("Dee  Dayrate", "fixed", 0, 310, "", "", "", "", "");
 	const t = db.prepare("INSERT INTO trucks (unit_number, assigned_driver, driver_pay_daily) VALUES (?, ?, ?)");
 	t.run("101", "Silas Knox", 275);
-	t.run("102", "Sam Kelly", 260);
+	t.run("102", "Sam Korby", 260);
 	t.run("103", "Tom Truck", 275);
 	t.run("104", "Tom  Truck", 325);
 	t.run("105", "Dee Dayrate", 0);
@@ -570,11 +570,11 @@ async function batteryNumbering(src) {
 		// Same initials, same week, two drivers.
 		const w = buildWorld({ src });
 		const silas = await generate(w, SUPER, "Silas Knox", W38);
-		const sam = await generate(w, SUPER, "Sam Kelly", W38);
+		const sam = await generate(w, SUPER, "Sam Korby", W38);
 		const s1 = silas.body && silas.body.invoice, s2 = sam.body && sam.body.invoice;
 		t("§2 two drivers with the same initials in one week: both invoices are written", [silas.statusCode, sam.statusCode], [200, 200]);
 		t("§2 …the second takes the next free number", [s1 && s1.invoice_number, s2 && s2.invoice_number], [`INV-SK-${W38.tag}-01`, `INV-SK-${W38.tag}-02`]);
-		t("§2 …each row's PDF is its own", [s1 && who(w, s1.pdf_file_name), s2 && who(w, s2.pdf_file_name)], ["Silas Knox", "Sam Kelly"]);
+		t("§2 …each row's PDF is its own", [s1 && who(w, s1.pdf_file_name), s2 && who(w, s2.pdf_file_name)], ["Silas Knox", "Sam Korby"]);
 		const nums = w.db.prepare("SELECT invoice_number, pdf_file_name FROM invoices").all();
 		t("§2 …no number or file name is held twice",
 			[new Set(nums.map((r) => r.invoice_number.toLowerCase())).size, new Set(nums.map((r) => r.pdf_file_name.toLowerCase())).size], [nums.length, nums.length]);
@@ -621,7 +621,7 @@ async function batteryNumbering(src) {
 			session: { user: SUPER },
 			body: { payee, periodStart: W38.start, periodEnd: "2026-09-25", lineItems: [{ description: "Yard work", amount: 100 }], payeeAddress: "", payeePhone: "" },
 		});
-		const m1 = await manual("Sam Kelly");
+		const m1 = await manual("Sam Korby");
 		const m2 = await manual("Silas Knox");
 		t("§2 two manual payees with the same initials in one period both get invoices", [m1.statusCode, m2.statusCode], [200, 200]);
 		t("§2 …numbered -01 and -02",
@@ -629,7 +629,7 @@ async function batteryNumbering(src) {
 			[`INV-M-SK-${W38.tag}-01`, `INV-M-SK-${W38.tag}-02`]);
 		t("§2 …each with its own PDF",
 			[m1.body && m1.body.invoice && who(w, m1.body.invoice.pdf_file_name), m2.body && m2.body.invoice && who(w, m2.body.invoice.pdf_file_name)],
-			["Sam Kelly", "Silas Knox"]);
+			["Sam Korby", "Silas Knox"]);
 	}
 	{
 		// Every number the old count would mint that nobody holds is minted unchanged.
@@ -638,7 +638,7 @@ async function batteryNumbering(src) {
 		insertInvoice(w.db, { invoice_number: `INV-O-${W39.tag}-01`, driver: "o'brien", week_start: W39.start });
 		insertInvoice(w.db, { invoice_number: `INV-O-${W39.tag}-02`, driver: "o'brien", week_start: W39.start, deleted_at: "x" });
 		insertInvoice(w.db, { invoice_number: `INV-SK-${W40.tag}-01`, driver: "Silas Knox", week_start: W40.start });
-		const cases = [["Silas Knox", W38], ["Mary Jane Watson", W38], ["O'Brien", W39], ["Silas Knox", W40], ["Pat Percent", W39], ["a/b c/d", W40]];
+		const cases = [["Silas Knox", W38], ["Mary Jane Wexton", W38], ["O'Brien", W39], ["Silas Knox", W40], ["Pat Percent", W39], ["a/b c/d", W40]];
 		const newer = cases.map(([n, wk]) => w.generateInvoiceNumber(n, wk.start));
 		const older = cases.map(([n, wk]) => OLD_generateInvoiceNumber(w.db, n, wk.start));
 		t("§2 where the old count's number is free, the number is byte-identical to origin/main's", newer, older);
@@ -657,7 +657,7 @@ async function batteryPdfs(src) {
 	{
 		// Before the request: another driver's row holds -01 and its PDF.
 		const w = buildWorld({ src });
-		insertInvoice(w.db, { invoice_number: `INV-SK-${W38.tag}-01`, driver: "sam kelly", week_start: W38.start, status: "Paid" });
+		insertInvoice(w.db, { invoice_number: `INV-SK-${W38.tag}-01`, driver: "sam korby", week_start: W38.start, status: "Paid" });
 		putFile(w, `INV-SK-${W38.tag}-01.pdf`, "SAM'S PAID INVOICE");
 		const r = await generate(w, SUPER, "Silas Knox", W38);
 		t("§3 another driver holding the number: this invoice takes the next one", [r.statusCode, r.body && r.body.invoice && r.body.invoice.invoice_number], [200, `INV-SK-${W38.tag}-02`]);
@@ -666,7 +666,7 @@ async function batteryPdfs(src) {
 	{
 		// During the render: another row takes the NUMBER (and writes its file).
 		const w = buildWorld({ src, onRender: (data, { db }) => {
-			insertInvoice(db, { invoice_number: num(data), driver: "sam kelly", week_start: W38.start });
+			insertInvoice(db, { invoice_number: num(data), driver: "sam korby", week_start: W38.start });
 			putFile(w, `${num(data)}.pdf`, "OTHER");
 		} });
 		const r = await generate(w, SUPER, "Silas Knox", W38);
@@ -677,7 +677,7 @@ async function batteryPdfs(src) {
 	{
 		// During the render: another row takes the FILE NAME under a different number.
 		const w = buildWorld({ src, onRender: (data, { db }) => {
-			insertInvoice(db, { invoice_number: "LEGACY-99", driver: "sam kelly", week_start: "2025-01-04", pdf_file_name: `${num(data)}.pdf` });
+			insertInvoice(db, { invoice_number: "LEGACY-99", driver: "sam korby", week_start: "2025-01-04", pdf_file_name: `${num(data)}.pdf` });
 			putFile(w, `${num(data)}.pdf`, "LEGACY DOCUMENT");
 		} });
 		const r = await generate(w, SUPER, "Silas Knox", W38);
@@ -817,7 +817,7 @@ async function batteryPdfs(src) {
 		const w = buildWorld({ src });
 		const snapshot = JSON.stringify({ __templateName: "service_invoice", driverName: "Silas Knox", invoiceNumberSuffix: "X" });
 		const a = insertInvoice(w.db, { invoice_number: "LEGACY-A", driver: "silas knox", week_start: "2025-01-04", pdf_file_name: "SHARED.pdf", render_data: snapshot, adjustment: 50 });
-		insertInvoice(w.db, { invoice_number: "LEGACY-B", driver: "sam kelly", week_start: "2025-01-11", pdf_file_name: "SHARED.pdf", render_data: snapshot });
+		insertInvoice(w.db, { invoice_number: "LEGACY-B", driver: "sam korby", week_start: "2025-01-11", pdf_file_name: "SHARED.pdf", render_data: snapshot });
 		putFile(w, "SHARED.pdf", "B'S DOCUMENT");
 		let thrown = "";
 		try { await w.rerenderInvoicePdfFromStoredData(rowById(w, a)); } catch (e) { thrown = e.message; }
@@ -836,7 +836,7 @@ async function batteryPdfs(src) {
 		} });
 		const r = await callRoute(w, "POST /api/invoices/manual", {
 			session: { user: SUPER },
-			body: { payee: "Sam Kelly", periodStart: W38.start, periodEnd: "2026-09-25", lineItems: [{ description: "Yard work", amount: 100 }], payeeAddress: "", payeePhone: "" },
+			body: { payee: "Sam Korby", periodStart: W38.start, periodEnd: "2026-09-25", lineItems: [{ description: "Yard work", amount: 100 }], payeeAddress: "", payeePhone: "" },
 		});
 		t("§3 manual: a number taken during the render is 409 INVOICE_NUMBER_TAKEN", [r.statusCode, r.body && r.body.code], [409, "INVOICE_NUMBER_TAKEN"]);
 		t("§3 manual: …and the other invoice's PDF is untouched", pdfOf(w, `INV-M-SK-${W38.tag}-01.pdf`), "OTHER MANUAL");
@@ -866,7 +866,7 @@ function OLD_getDeductibleExpensesByDriverMonth(db, EXPENSE_PERIOD_EXPR, EXPENSE
 }
 const OLD_perTruckExpenseMap = (rows) => Object.fromEntries(rows.map(r => [r.d, r.t]));
 
-// Pat Lee's receipts in the spellings the P&L used to lose, the rows its filters
+// Pat Lum's receipts in the spellings the P&L used to lose, the rows its filters
 // must keep out, a name stored in three cases, and a blank name in every shape.
 // Owner 7 is an investor; the one owner-8 receipt tells that investor's per-truck
 // map from the fleet's. The tab is built from its code point so it stays visible
@@ -877,25 +877,25 @@ function seedDeductions(db) {
 	const e = db.prepare("INSERT INTO expenses (driver, date, amount, type, status, posted_period, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
 	const at = "2026-09-30 12:00:00";
 	// (a) one driver, five spellings: a doubled space, edge spaces, capitals.
-	e.run("Pat  Lee", "2026-09-05", 100, "Fuel", "", "", INVESTOR, at);
-	e.run(" pat lee ", "2026-09-12", 40, "Maintenance", "Approved", "", INVESTOR, at);
-	e.run("PAT LEE", "2026-09-20", 7.25, "Fuel", "Pending", "", INVESTOR, at);
-	e.run("Pat Lee", "2026-09-21", 2.5, "Fuel", "", "", OTHER_INVESTOR, at);
+	e.run("Pat  Lum", "2026-09-05", 100, "Fuel", "", "", INVESTOR, at);
+	e.run(" pat lum ", "2026-09-12", 40, "Maintenance", "Approved", "", INVESTOR, at);
+	e.run("PAT LUM", "2026-09-20", 7.25, "Fuel", "Pending", "", INVESTOR, at);
+	e.run("Pat Lum", "2026-09-21", 2.5, "Fuel", "", "", OTHER_INVESTOR, at);
 	// (b) Rejected, in a spelling that folds (a tab): never deducted. A Toll: the
 	// per-truck maps count every type, the deduction only Fuel and Maintenance.
-	e.run(`Pat${TAB}Lee`, "2026-09-06", 999, "Fuel", "Rejected", "", INVESTOR, at);
-	e.run("pat  lee", "2026-09-07", 500, "Toll", "", "", INVESTOR, at);
+	e.run(`Pat${TAB}Lum`, "2026-09-06", 999, "Fuel", "Rejected", "", INVESTOR, at);
+	e.run("pat  lum", "2026-09-07", 500, "Toll", "", "", INVESTOR, at);
 	// (c) posted_period decides the month: an August receipt logged after August
 	// closed books to September, a September one posted to October books there,
 	// and a blank date falls back to created_at's month.
-	e.run("Pat  Lee", "2026-08-28", 60, "Fuel", "", "2026-09", INVESTOR, at);
-	e.run("pat lee ", "2026-09-29", 30, "Maintenance", "", "2026-10", INVESTOR, at);
-	e.run(" Pat Lee", "", 11, "Fuel", "", "", INVESTOR, "2026-07-15 10:00:00");
+	e.run("Pat  Lum", "2026-08-28", 60, "Fuel", "", "2026-09", INVESTOR, at);
+	e.run("pat lum ", "2026-09-29", 30, "Maintenance", "", "2026-10", INVESTOR, at);
+	e.run(" Pat Lum", "", 11, "Fuel", "", "", INVESTOR, "2026-07-15 10:00:00");
 	// A name stored in three cases and one spacing. SQLite sums $0.10 + $0.20 +
 	// $0.30 to 0.6; a JS sum of the three per-spelling SUMs does not.
-	e.run("Sam Kelly", "2026-09-08", 0.1, "Fuel", "", "", INVESTOR, at);
-	e.run("sam kelly", "2026-09-09", 0.2, "Fuel", "", "", INVESTOR, at);
-	e.run("SAM KELLY", "2026-09-10", 0.3, "Fuel", "", "", INVESTOR, at);
+	e.run("Sam Korby", "2026-09-08", 0.1, "Fuel", "", "", INVESTOR, at);
+	e.run("sam korby", "2026-09-09", 0.2, "Fuel", "", "", INVESTOR, at);
+	e.run("SAM KORBY", "2026-09-10", 0.3, "Fuel", "", "", INVESTOR, at);
 	// (f) a blank name in every shape. The real column is NOT NULL; this one is
 	// not, so the NULL case runs too.
 	e.run("", "2026-09-03", 13, "Fuel", "", "", INVESTOR, at);
@@ -910,7 +910,7 @@ async function batteryPay(src) {
 	const cases = [
 		["Silas Knox", "Silas Knox"], ["Silas Knox", "Silas  Knox"], ["Silas Knox", "SILAS KNOX"],
 		["Tom Truck", "Tom Truck"], ["Tom Truck", "Tom  Truck"],
-		["Dee Dayrate", "Dee Dayrate"], ["Sam Kelly", "Sam Kelly"],
+		["Dee Dayrate", "Dee Dayrate"], ["Sam Korby", "Sam Korby"],
 		["Pat Percent", "Pat Percent"], ["Pat Percent", "pat  percent"],
 	];
 	for (const [driver, spelling] of cases) {
@@ -931,7 +931,7 @@ async function batteryPay(src) {
 	}
 	{
 		// The absolute figures, so an agreement between two wrong answers cannot pass.
-		const expect = { "Silas Knox": [300, 600], "Tom Truck": [325, 650], "Dee Dayrate": [310, 620], "Sam Kelly": [260, 260] };
+		const expect = { "Silas Knox": [300, 600], "Tom Truck": [325, 650], "Dee Dayrate": [310, 620], "Sam Korby": [260, 260] };
 		for (const [driver, [rate, total]] of Object.entries(expect)) {
 			const w = buildWorld({ src });
 			const r = await generate(w, SUPER, driver, W38);
@@ -974,24 +974,24 @@ async function batteryPay(src) {
 		const w = buildWorld({ src, seed: seedDeductions });
 		const pnl = w.getDeductibleExpensesByDriverMonth();
 		const old = OLD_getDeductibleExpensesByDriverMonth(w.db, w.EXPENSE_PERIOD_EXPR, w.EXPENSE_PNL_FILTER);
-		const pat = pnl[w.normalizeDriverName("Pat Lee")] || {};
-		t("§4 premise: origin/main's P&L found only the two spellings LOWER() folds ($7.25 + $2.50)", (old["pat lee"] || {})["2026-09"], 9.75);
+		const pat = pnl[w.normalizeDriverName("Pat Lum")] || {};
+		t("§4 premise: origin/main's P&L found only the two spellings LOWER() folds ($7.25 + $2.50)", (old["pat lum"] || {})["2026-09"], 9.75);
 		t("§4 (a) the P&L deducts Pat's September in every spelling: $100 + $40 + $7.25 + $2.50, and $60 posted in (Toll and Rejected left out)",
 			pat["2026-09"], 209.75);
 		t("§4 (a) …all time, with October's $30 and July's $11", pat._total, 250.75);
 		t("§4 (a) …and no other key holds a spelling of his name",
-			Object.keys(pnl).filter((k) => k !== "pat lee" && w.normalizeDriverName(k) === "pat lee"), []);
+			Object.keys(pnl).filter((k) => k !== "pat lum" && w.normalizeDriverName(k) === "pat lum"), []);
 		// (b) The filter excludes the $999, not an accident of spelling: approved,
 		// the same row counts.
 		w.db.prepare("UPDATE expenses SET status = 'Approved' WHERE amount = 999").run();
-		const approved = (w.getDeductibleExpensesByDriverMonth()["pat lee"] || {})["2026-09"];
+		const approved = (w.getDeductibleExpensesByDriverMonth()["pat lum"] || {})["2026-09"];
 		w.db.prepare("UPDATE expenses SET status = 'Rejected' WHERE amount = 999").run();
 		t("§4 (b) a Rejected receipt in a spelling that folds is not deducted; approved, it is", [pat["2026-09"], approved], [209.75, 1208.75]);
 		t("§4 (c) posted_period decides the month: August's receipt counts in September, a September one posted to October there, a blank date in created_at's month",
 			[pat["2026-08"] === undefined, pat["2026-10"], pat["2026-07"]], [true, 30, 11]);
 		t("§4 a name stored in three cases and one spacing sums exactly as origin/main summed it, to the last bit",
-			JSON.stringify(pnl["sam kelly"]), JSON.stringify(old["sam kelly"]));
-		t("§4 …SQLite's own SUM of $0.10 + $0.20 + $0.30", (pnl["sam kelly"] || {})["2026-09"], 0.6);
+			JSON.stringify(pnl["sam korby"]), JSON.stringify(old["sam korby"]));
+		t("§4 …SQLite's own SUM of $0.10 + $0.20 + $0.30", (pnl["sam korby"] || {})["2026-09"], 0.6);
 		for (const [label, k] of [["''", ""], ["three spaces", "   "], ["a tab", TAB], ["NULL", "null"]]) {
 			t(`§4 (f) a blank name (${label}) keys exactly as origin/main keyed it`, JSON.stringify(pnl[k]), JSON.stringify(old[k]));
 		}
@@ -1005,12 +1005,12 @@ async function batteryPay(src) {
 		const read = (map, assignedDriver) => map[w.normalizeDriverName(assignedDriver)] || 0;
 		const inv = w.investorTruckExp(INVESTOR);
 		const invOld = w.investorTruckExp(INVESTOR, OLD_perTruckExpenseMap);
-		t("§4 premise: origin/main's per-truck map found only \"PAT LEE\" for the investor ($7.25)",
-			read(invOld, "Pat Lee"), 7.25);
+		t("§4 premise: origin/main's per-truck map found only \"PAT LUM\" for the investor ($7.25)",
+			read(invOld, "Pat Lum"), 7.25);
 		t("§4 (e) GET /api/investor's per-truck map charges Pat's truck his receipts in every spelling and type; Rejected and the other investor's left out",
-			read(inv, "Pat Lee"), 748.25);
-		t("§4 (e) …the other investor's map holds only its own receipt", read(w.investorTruckExp(OTHER_INVESTOR), "Pat Lee"), 2.5);
-		t("§4 (e) …whichever spelling the truck names its driver by", read(inv, " pat  LEE "), 748.25);
+			read(inv, "Pat Lum"), 748.25);
+		t("§4 (e) …the other investor's map holds only its own receipt", read(w.investorTruckExp(OTHER_INVESTOR), "Pat Lum"), 2.5);
+		t("§4 (e) …whichever spelling the truck names its driver by", read(inv, " pat  LUM "), 748.25);
 		for (const assigned of ["", null]) {
 			t(`§4 (f) a truck whose driver is ${JSON.stringify(assigned)} reads what it read on origin/main`,
 				read(inv, assigned), read(invOld, assigned));
@@ -1027,14 +1027,14 @@ async function batteryPay(src) {
 async function batteryBatch(src) {
 	const out = [];
 	const t = (label, actual, expected) => out.push([label, actual, expected]);
-	const sheetShorn = toValues(SHEET.filter((r) => r.Driver === "Silas Knox" || r.Driver === "Sam Kelly"));
+	const sheetShorn = toValues(SHEET.filter((r) => r.Driver === "Silas Knox" || r.Driver === "Sam Korby"));
 	const sheetOnlyShorn = toValues(SHEET.filter((r) => r.Driver === "Silas Knox"));
 	{
 		// Two directory rows for one driver (an older pair the naming check would refuse).
 		const w = buildWorld({ src, sheetValues: sheetShorn, seed: (db) => {
 			seedBase(db);
 			db.prepare("DELETE FROM drivers_directory").run();
-			db.prepare("INSERT INTO drivers_directory (driver_name, pay_type, pay_daily) VALUES ('Silas  Knox', 'fixed', 300), ('Silas Knox', 'fixed', 0), ('Sam Kelly', 'fixed', 0)").run();
+			db.prepare("INSERT INTO drivers_directory (driver_name, pay_type, pay_daily) VALUES ('Silas  Knox', 'fixed', 300), ('Silas Knox', 'fixed', 0), ('Sam Korby', 'fixed', 0)").run();
 		} });
 		const result = await w.runWeeklyInvoiceBatch(W38.param, 1);
 		const marker = w.db.prepare("SELECT * FROM invoice_autogen_runs WHERE week_end = ?").get(W38.param) || {};
@@ -1047,14 +1047,14 @@ async function batteryBatch(src) {
 		// Two live Drafts for Sam: the handler refuses, and that is not "billed".
 		const w = buildWorld({ src, sheetValues: sheetShorn, seed: (db) => {
 			seedBase(db);
-			db.prepare("DELETE FROM drivers_directory WHERE driver_name NOT IN ('Sam Kelly', 'Silas  Knox')").run();
-			insertInvoice(db, { invoice_number: `INV-SK-${W38.tag}-05`, driver: "sam kelly", week_start: W38.start });
-			insertInvoice(db, { invoice_number: `INV-SK-${W38.tag}-06`, driver: "sam  kelly", week_start: W38.start });
+			db.prepare("DELETE FROM drivers_directory WHERE driver_name NOT IN ('Sam Korby', 'Silas  Knox')").run();
+			insertInvoice(db, { invoice_number: `INV-SK-${W38.tag}-05`, driver: "sam korby", week_start: W38.start });
+			insertInvoice(db, { invoice_number: `INV-SK-${W38.tag}-06`, driver: "sam  korby", week_start: W38.start });
 		} });
 		const result = await w.runWeeklyInvoiceBatch(W38.param, 1);
 		const marker = w.db.prepare("SELECT * FROM invoice_autogen_runs WHERE week_end = ?").get(W38.param) || {};
 		t("§5 a 409 that is not INVOICE_EXISTS is an error: the driver stays unbilled and the run retries",
-			[result && result.problem, marker.failed, /WORKED-BUT-UNBILLED \(sam kelly\)/.test(marker.summary || ""), /1 errored/.test(marker.summary || "")],
+			[result && result.problem, marker.failed, /WORKED-BUT-UNBILLED \(sam korby\)/.test(marker.summary || ""), /1 errored/.test(marker.summary || "")],
 			[true, 1, true, true]);
 	}
 	{
@@ -1079,7 +1079,7 @@ async function batteryReaders(src) {
 	const w = buildWorld({ src });
 	const a = insertInvoice(w.db, { invoice_number: `INV-SK-${W38.tag}-01`, driver: "silas knox", week_start: W38.start, week_end: "2026-09-25", status: "Submitted", total_earnings: 600 });
 	const b = insertInvoice(w.db, { invoice_number: `INV-SK-${W39.tag}-01`, driver: "silas  knox", week_start: W39.start, week_end: "2026-10-02", status: "Submitted", total_earnings: 450 });
-	insertInvoice(w.db, { invoice_number: `INV-SK-${W38.tag}-02`, driver: "sam kelly", week_start: W38.start, status: "Submitted" });
+	insertInvoice(w.db, { invoice_number: `INV-SK-${W38.tag}-02`, driver: "sam korby", week_start: W38.start, status: "Submitted" });
 	insertInvoice(w.db, { invoice_number: "INV-SK-2026W37-01", driver: "silas knox", week_start: "2026-09-12", deleted_at: "x" });
 	const ids = (res) => (res.body && res.body.invoices ? res.body.invoices.map((r) => r.invoice_number).sort() : null);
 	const mine = [`INV-SK-${W38.tag}-01`, `INV-SK-${W39.tag}-01`];

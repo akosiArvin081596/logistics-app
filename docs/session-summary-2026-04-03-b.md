@@ -194,19 +194,19 @@ Updated investor API to include all expense sources in totalExpenses:
 | 2 | kevin | Investor | Kevin Testinvestor | Example Test Trucking LLC |
 | 3 | desilas | Investor | Desilas Knox | ABC Inc |
 | 4 | lavinia | Driver | Lavinia Jamison | — |
-| 5 | kendall | Driver | Kendall Davis | — |
-| 6 | andrew | Driver | Andrew Rutherford | — |
-| 7 | marcus | Driver | Milton Williams | — |
-| 8 | dispatch1 | Dispatcher | Azure Estelle | — |
+| 5 | kennard | Driver | Kennard Delby | — |
+| 6 | anselm | Driver | Anselm Ravenstock | — |
+| 7 | marcus | Driver | Merrow Wendlock | — |
+| 8 | dispatch1 | Dispatcher | Aveny Ellmore | — |
 
 **Trucks:**
 
 | Truck | Make/Model | Year | Driver | Owner | Purchase Price |
 |-------|-----------|------|--------|-------|---------------|
 | TRK-101 | Freightliner Cascadia | 2022 | Lavinia Jamison | Kevin (Example Test Trucking) | $58,000 |
-| TRK-102 | Kenworth T680 | 2023 | Kendall Davis | Kevin (Example Test Trucking) | $65,000 |
-| TRK-201 | Peterbilt 579 | 2021 | Andrew Rutherford | Desilas (ABC Inc) | $52,000 |
-| TRK-202 | Volvo VNL 760 | 2024 | Milton Williams | Desilas (ABC Inc) | $72,000 |
+| TRK-102 | Kenworth T680 | 2023 | Kennard Delby | Kevin (Example Test Trucking) | $65,000 |
+| TRK-201 | Peterbilt 579 | 2021 | Anselm Ravenstock | Desilas (ABC Inc) | $52,000 |
+| TRK-202 | Volvo VNL 760 | 2024 | Merrow Wendlock | Desilas (ABC Inc) | $72,000 |
 
 ---
 

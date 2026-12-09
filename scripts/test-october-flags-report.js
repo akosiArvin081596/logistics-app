@@ -10,7 +10,7 @@
  * first ("the script does not exist").
  *
  * Made-up data only. Investor 5 (split 50%) owns T1 ($150 a day on the truck)
- * and T2 ($300). Cal Burke has no rate of his own and drives T1; Ana Moss has
+ * and T2 ($300). Cal Bivel has no rate of his own and drives T1; Ana Mabe has
  * her own $350 and drives T2.
  *   H901  Cal, September (closed 10/15, frozen), $100: a $100 loss share
  *         carried into October
@@ -47,8 +47,8 @@ const M = require("./lib/money-plans-world");
 const { loadRow, et } = M;
 
 const SCRIPT = "scripts/october-flags-report.js";
-const CAL = "Cal Burke";
-const ANA = "Ana Moss";
+const CAL = "Cal Bivel";
+const ANA = "Ana Mabe";
 const W40 = "2026-10-09"; // the week Sat 10/3 - Fri 10/9
 const NOW = Date.parse("2026-10-16T17:00:00Z"); // Fri 10/16, 1 PM Eastern
 // Production's money settings as its .env sets them (the day-once rule on).
@@ -83,21 +83,21 @@ async function fixture({ lockOctober = false } = {}) {
 
 // The B12 invoice cases (review M1, M2, L6), on a second made-up world: $260 a
 // day unless named, each driver on his own truck of investor 5's.
-//   Dot Ellis  W39 Submitted (made 10/2 while F702 was in transit); F702,
+//   Dot Elvan  W39 Submitted (made 10/2 while F702 was in transit); F702,
 //              Assigned 10/1, At Shipper 9/30, delivered 10/3; September closed
 //              10/15: B12 adds 10/1-10/2 on a correction Draft (the week
 //              touches September) and refuses 9/30 (a closed month)
-//   Eve Park   W40 Approved; At Shipper 10/4: B12 adds 10/4 on a correction Draft
-//   Gus Hale   W40 Submitted with a $300 adjustment; At Shipper 10/4: B12
+//   Eve Pord   W40 Approved; At Shipper 10/4: B12 adds 10/4 on a correction Draft
+//   Gus Hobb   W40 Submitted with a $300 adjustment; At Shipper 10/4: B12
 //              does not add 10/4 (the adjustment may already pay it)
-//   Hal Ives   $350 now, $300 in pay_rate_history until 10/10; W40 a Draft at
+//   Hal Iske   $350 now, $300 in pay_rate_history until 10/10; W40 a Draft at
 //              $350: regenerated under B12 it prices 10/5-10/6 at $300
-//   Ike Moe    a percentage driver (30%): his October pay moves in no scenario
-const DOT = "Dot Ellis";
-const EVE = "Eve Park";
-const GUS = "Gus Hale";
-const HAL = "Hal Ives";
-const IKE = "Ike Moe";
+//   Ike Mox    a percentage driver (30%): his October pay moves in no scenario
+const DOT = "Dot Elvan";
+const EVE = "Eve Pord";
+const GUS = "Gus Hobb";
+const HAL = "Hal Iske";
+const IKE = "Ike Mox";
 // `deletedDraft`: a correction Draft for Dot's W39 naming 10/1 and 10/2 was made
 // and then deleted by a Super Admin (as "not valid") before F702 was delivered:
 // the switch-on carries neither day again (2026-10-21 item 2, the MR 10/2 shape).
@@ -113,8 +113,8 @@ async function b12World({ deletedDraft = false, twoMonths = false } = {}) {
 		drivers: [{ name: DOT, ...(twoMonths ? { payDaily: 0 } : {}) }, { name: EVE }, { name: GUS }, { name: HAL, payDaily: 350 }, { name: IKE, payType: "percentage", payPct: 30 }],
 		...(twoMonths ? { trucks: [{ unit: "T1", driver: DOT, payDaily: 150 }, { unit: "T2", driver: EVE }, { unit: "T3", driver: GUS }, { unit: "T4", driver: HAL }, { unit: "T5", driver: IKE }] } : {}),
 		payRates: [
-			{ subject: "driver", key: "hal ives", rate: 300, from: "2026-09-01T12:00:00.000Z" },
-			{ subject: "driver", key: "hal ives", rate: 350, from: "2026-10-10T12:00:00.000Z" },
+			{ subject: "driver", key: "hal iske", rate: 300, from: "2026-09-01T12:00:00.000Z" },
+			{ subject: "driver", key: "hal iske", rate: 350, from: "2026-10-10T12:00:00.000Z" },
 		],
 		rows: [
 			loadRow({ id: "F701", driver: DOT, pickup: "2026-09-28 8:00", dropoff: "2026-09-29 18:00", assigned: "2026-09-28", done: "2026-09-29", truck: "T1" }),
@@ -492,11 +492,11 @@ const R = M.createRunner("The combined October what-would-change report (scripts
 	// Ana's dated rows (Eastern midnight) and its audit rows' references.
 	const applyFix = (w, { rows = true, refs = 5 } = {}) => {
 		if (rows) {
-			const ins = w.db.prepare("INSERT INTO pay_rate_history (subject, subject_key, rate, effective_from, source) VALUES ('driver', 'ana moss', ?, ?, 'data-fix')");
+			const ins = w.db.prepare("INSERT INTO pay_rate_history (subject, subject_key, rate, effective_from, source) VALUES ('driver', 'ana mabe', ?, ?, 'data-fix')");
 			ins.run(300, "2026-10-01T04:00:00.000Z");
 			ins.run(350, "2026-10-06T04:00:00.000Z");
 		}
-		const a = w.db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES ('2026-10-16T12:00:00.000Z', 0, 'system: data-fix-driver-rates', 'system', 'pay_rate_entry', 'driver', 'ana moss', ?)");
+		const a = w.db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES ('2026-10-16T12:00:00.000Z', 0, 'system: data-fix-driver-rates', 'system', 'pay_rate_entry', 'driver', 'ana mabe', ?)");
 		for (let n = 1; n <= refs; n++) a.run(`made-up data fix row. [DRF-20261021-${n}]`);
 	};
 
@@ -580,10 +580,10 @@ const R = M.createRunner("The combined October what-would-change report (scripts
 			{ driver: "Hal Late", pickup: MON, dropoff: TUE, assigned: MON, done: FRI,
 				status: [["At Shipper", MON, "09:00"], ["Loading", MON, "10:00"], ["In Transit", MON, "12:00"], ["At Receiver", TUE, "15:00"], ["Delivered", FRI, "10:00"]],
 				feed: (x) => x.drive(MON, { miles: 300 }).drive(TUE, { miles: 200, to: 13 }).park(WED).drive(THU, { miles: 10, from: 9, to: 11 }).park(FRI) },
-			{ driver: "Kim Fall", pickup: TUE, dropoff: THU, assigned: MON, done: THU,
+			{ driver: "Kim Fosk", pickup: TUE, dropoff: THU, assigned: MON, done: THU,
 				status: [["At Shipper", MON, "10:00"], ["In Transit", WED, "12:00"], ["At Receiver", THU, "10:00"], ["Delivered", THU, "11:00"]],
 				feed: (x) => x.drive(MON, { miles: 200 }).park(TUE).drive(WED, { miles: 200 }).drive(THU, { miles: 100 }) },
-			{ driver: "Lou Tonu", pickup: WED, dropoff: THU, assigned: MON, done: "", rowStatus: "Cancelled",
+			{ driver: "Lou Tavu", pickup: WED, dropoff: THU, assigned: MON, done: "", rowStatus: "Cancelled",
 				status: [["Dispatched", MON, "08:00"], ["Heading to Shipper", MON, "09:00"], ["Cancelled", TUE, "10:00"]],
 				feed: (x) => x.drive(MON, { miles: 200 }).drive(TUE, { miles: 100, to: 10 }) },
 			{ driver: "Mo Early", pickup: MON, dropoff: THU, assigned: MON, done: WED,
@@ -628,8 +628,8 @@ const R = M.createRunner("The combined October what-would-change report (scripts
 		eq("changed driver-days and why", changed, [
 			["Abe Heading", MON, "added", "heading"],
 			["Hal Late", FRI, "added", "unloading"],
-			["Kim Fall", MON, "added", "driving"],
-			["Kim Fall", TUE, "added", "loading-fallback"],
+			["Kim Fosk", MON, "added", "driving"],
+			["Kim Fosk", TUE, "added", "loading-fallback"],
 			["Mo Early", THU, "removed", "outsideSpan"],
 		]);
 		const counts = Object.fromEntries(((r.ruleD && r.ruleD.drivers) || []).map((d) => [d.driver, d]));
@@ -637,10 +637,10 @@ const R = M.createRunner("The combined October what-would-change report (scripts
 		eq("Cy", pick("Cy Wait"), [1, 0, 0, 0, 0, 0, 0, 0]);
 		eq("Eli", pick("Eli Rest"), [0, 1, 0, 0, 0, 0, 0, 0]);
 		eq("Hal", pick("Hal Late"), [0, 0, 0, 0, 1, 0, 0, 0]);
-		eq("Kim", pick("Kim Fall"), [0, 0, 0, 1, 0, 0, 0, 0]);
+		eq("Kim", pick("Kim Fosk"), [0, 0, 0, 1, 0, 0, 0, 0]);
 		eq("Mo", pick("Mo Early"), [0, 0, 0, 0, 0, 0, 1, 0]);
-		eq("Lou", pick("Lou Tonu"), [0, 0, 0, 0, 0, 0, 0, 2]);
-		eq("Lou's cancelled load and its drive days", ((r.ruleD && r.ruleD.cancelled) || []).map((c) => [c.driver, c.loadId, c.days]), [["Lou Tonu", "R05", [MON, TUE]]]);
+		eq("Lou", pick("Lou Tavu"), [0, 0, 0, 0, 0, 0, 0, 2]);
+		eq("Lou's cancelled load and its drive days", ((r.ruleD && r.ruleD.cancelled) || []).map((c) => [c.driver, c.loadId, c.days]), [["Lou Tavu", "R05", [MON, TUE]]]);
 		eq("Mo's kept day", ((r.ruleD && r.ruleD.keptOnIssued) || []).map((k) => [k.driver, k.invoiceNumber, k.days]), [["Mo Early", f.mo, [THU]]]);
 	});
 
@@ -651,7 +651,7 @@ const R = M.createRunner("The combined October what-would-change report (scripts
 		eq("exit code", named.code, 0);
 		const lines = named.stdout.trim().split("\n");
 		ok("25 lines or fewer", lines.length <= 25 && lines.length >= 8, `${lines.length} lines`);
-		ok("Cal: 3 days $450 -> 4 days $1,000", lines.some((l) => /Cal Burke/.test(l) && /3 days, \$450/.test(l) && /4 days, \$1,000/.test(l)), named.stdout);
+		ok("Cal: 3 days $450 -> 4 days $1,000", lines.some((l) => /Cal Bivel/.test(l) && /3 days, \$450/.test(l) && /4 days, \$1,000/.test(l)), named.stdout);
 		ok("the investor payable $975 -> $700", lines.some((l) => /\$975/.test(l) && /\$700/.test(l)), named.stdout);
 		ok("Cal's W40: number, status, +$550, how", lines.some((l) => l.includes(f.cal) && /Submitted/.test(l) && /\+\$550/.test(l)), named.stdout);
 		ok("rule d's counts", lines.some((l) => /waiting/i.test(l) && /cancelled/i.test(l)), named.stdout);
@@ -659,7 +659,7 @@ const R = M.createRunner("The combined October what-would-change report (scripts
 		ok("the send-by dates", lines.some((l) => /Fri Oct 30/.test(l) && /Mon Nov 9/.test(l)), named.stdout);
 		const plain = M.runScript(SCRIPT, args);
 		eq("without --names: exit code", plain.code, 0);
-		ok("without --names: numbered drivers, no name", !/Cal Burke|Ana Moss/.test(plain.stdout) && /driver \d/.test(plain.stdout), plain.stdout.slice(0, 300));
+		ok("without --names: numbered drivers, no name", !/Cal Bivel|Ana Mabe/.test(plain.stdout) && /driver \d/.test(plain.stdout), plain.stdout.slice(0, 300));
 	});
 
 	await R.test("O25 (#555 review M1) --owner-note on a run that found a problem prints no note: with the .env changing during the run (as O18) it exits 1 with \"owner note withheld: 1 problem(s): …\" naming the problem, and prints nothing. Before: a clean-looking note on stdout", async ({ eq, ok }) => {

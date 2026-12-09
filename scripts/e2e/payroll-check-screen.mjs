@@ -89,13 +89,13 @@ const NOW_MS = W.etMs('2026-10-17 12:00')
 const TODAY = '2026-10-17'
 const ENV_ON = { PAYROLL_CHECK_ENABLED: 'true', PERSONAL_EXPENSE_DEDUCTIONS_ENABLED: 'true', PERSONAL_RECEIPT_WEEK_ENABLED: 'true' }
 
-const AVERY = 'Avery Lund'
-const BLAIR = 'Blair Moss'
-const CASEY = 'Casey Rowe'
-const DREW = 'Drew Pike'
-const EMERY = 'Emery Tull' // paid by percentage
-const FINLEY = 'Finley Hart'
-const HARPER = 'Harper Quinn'
+const AVERY = 'Avery Lorv'
+const BLAIR = 'Blair Mabe'
+const CASEY = 'Casey Rade'
+const DREW = 'Drew Pask'
+const EMERY = 'Emery Tosk' // paid by percentage
+const FINLEY = 'Finley Hask'
+const HARPER = 'Harper Quist'
 const GRAY = 'Gray Unlisted' // a receipt's driver no Drivers Database row names
 const DRIVERS = [AVERY, BLAIR, CASEY, DREW, FINLEY, HARPER].map((name) => ({ name })).concat([{ name: EMERY, payType: 'percentage', payPct: 30 }])
 const TRUCKS = DRIVERS.map((d, i) => ({ unit: `QA-T${i + 1}`, driver: d.name, owner: 5, vid: null }))

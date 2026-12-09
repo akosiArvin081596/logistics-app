@@ -85,7 +85,7 @@ const cols = S.jobTrackingMonthCols(HEADERS);
 eq(cols.dateCol, "Assigned Date", "the assigned-date column resolves ahead of the bare /date/ fallback");
 
 const arrayRow = new Array(26).fill("");
-arrayRow[1] = "7083240";
+arrayRow[1] = "9900308";
 arrayRow[20] = "8/3/2026, 2:15:49 PM";
 const objectRow = Object.fromEntries(HEADERS.map((h, i) => [h, arrayRow[i]]));
 
@@ -151,7 +151,7 @@ eq(addressLooksUsable("3311 EAST LINCOLN WAY, AMES, IA 50010"), true, "a repaire
 eq(addressLooksUsable("Suite 200 2930 114th Street, GRAND PRAIRIE, TX 75050"), true, "a repaired drop-off is placeable");
 eq(addressLooksUsable(""), false, "empty is not placeable");
 eq(addressLooksUsable("Awaiting Rate Con"), false, "the sentinel is not placeable");
-// Production row 69 (load 520577076) holds exactly this. It is refused despite
+// Production row 69 (load 990100080) holds exactly this. It is refused despite
 // carrying both a state token and a ZIP, because the JSON quoting defeats the
 // word boundaries both patterns require — which is the documented calibration
 // result (5 flags on 413 rows, all true positives, 0 false positives).

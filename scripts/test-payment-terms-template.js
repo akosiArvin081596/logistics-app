@@ -352,7 +352,7 @@ for (const [label, input, expected] of CASES) {
 		got.value, `§5 ${label}: normalizing the stored value again changes nothing`);
 }
 ok(Object.values(pt.MESSAGES).every((m) => typeof m === "string" && m.length > 10), "§5 every refusal has a message");
-eq(pt.normalizeName(`  Ada ${ZWSP}\n  Lovelace${RLO} `), { ok: true, value: "Ada Lovelace" }, "§5 normalizeName() collapses space and drops invisible characters");
+eq(pt.normalizeName(`  Ada ${ZWSP}\n  Lindqvar${RLO} `), { ok: true, value: "Ada Lindqvar" }, "§5 normalizeName() collapses space and drops invisible characters");
 eq(pt.normalizeName("x".repeat(121)), { ok: false, reason: "too_long" }, "§5 normalizeName() caps at 120");
 eq(pt.normalizeName(7), { ok: false, reason: "not_text" }, "§5 normalizeName() refuses a non-string");
 ok(pt.INVITE_TOKEN_RE.test(pt.newInviteToken()) && pt.newInviteToken() !== pt.newInviteToken(), "§5 newInviteToken() is 43 base64url characters, fresh each time");

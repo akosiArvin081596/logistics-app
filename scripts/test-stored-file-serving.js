@@ -406,18 +406,18 @@ async function getSections() {
 		// their own photo in full.
 		const db2 = makeDb();
 		db2.prepare("UPDATE trucks SET photo = ? WHERE id = 1").run(uri("image/jpeg", JPEG));
-		db2.prepare("UPDATE trucks SET assigned_driver = 'Marcus Hale', photo = ? WHERE id = 3").run(uri("image/png", PNG));
+		db2.prepare("UPDATE trucks SET assigned_driver = 'Marcus Hobb', photo = ? WHERE id = 3").run(uri("image/png", PNG));
 		const get2 = mountRoute(ROUTES.truckPhoto, photoEnv(db2));
 		const E1 = etagOf(uri("image/jpeg", JPEG));
 		const mine = await get2({ session: { user: DRIVER }, headers: { "if-none-match": E1 } });
 		eq(mine.status, 304, "§2 (control) the first driver, sending their photo's ETag: 304");
-		const other = await get2({ session: { user: { id: 4, username: "mhale", role: "Driver", driverName: "Marcus Hale" } }, headers: { "if-none-match": E1 } });
+		const other = await get2({ session: { user: { id: 4, username: "mhobb", role: "Driver", driverName: "Marcus Hobb" } }, headers: { "if-none-match": E1 } });
 		ok(other.status === 200 && other.headers["content-type"] === "image/png" && PNG.equals(bytesOf(other) || Buffer.alloc(0)) &&
 			other.headers.etag === etagOf(uri("image/png", PNG)),
 			`§2 another driver, whose truck has a different photo, sending that ETag: 200 with their own photo under its own ETag (got ${other.status})`);
 		// A truck stored under another spacing of the driver's name is still theirs.
-		db2.prepare("UPDATE trucks SET assigned_driver = 'Marcus  Hale' WHERE id = 3").run();
-		const spaced = await get2({ session: { user: { id: 4, username: "mhale", role: "Driver", driverName: "Marcus Hale" } }, headers: {} });
+		db2.prepare("UPDATE trucks SET assigned_driver = 'Marcus  Hobb' WHERE id = 3").run();
+		const spaced = await get2({ session: { user: { id: 4, username: "mhobb", role: "Driver", driverName: "Marcus Hobb" } }, headers: {} });
 		ok(spaced.status === 200 && PNG.equals(bytesOf(spaced) || Buffer.alloc(0)),
 			`§2 a driver whose truck is stored with a doubled space in the name: 200 with that truck's photo (got ${spaced.status})`);
 	}

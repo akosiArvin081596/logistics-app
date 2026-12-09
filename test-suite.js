@@ -296,7 +296,7 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
   test("28. Public tracker sets noindex header", /noindex/i.test(robotsHeader));
 
   // 29/30 need a load that actually exists in THIS environment. The suite used
-  // to hardcode 554954475, a production load ID — which 404s on staging or any
+  // to hardcode 990100220, a production load ID — which 404s on staging or any
   // fresh DB, failing two tests for reasons unrelated to the tracker. Take a
   // real ID from the dashboard payload already fetched in test 8 instead.
   function firstLoadId(rows) {
@@ -1124,10 +1124,10 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
       to80.name === "Bison Transport" && to80.email === BISON_TO);
 
     // 81. The sheet has NO brokerage column — "Broker Contact Name" holds the
-    //     booking agent ("Della Garcia"), which must never head an Invoice To
+    //     booking agent ("Dessa Galvor"), which must never head an Invoice To
     //     block. The company is derived from the email domain instead, and
     //     everyone who isn't Bison bills the default AP inbox.
-    const to81 = BI.resolveInvoiceTo({ brokerEmail: "Della.Garcia@chrobinson.com", brokerContactName: "Della Garcia" });
+    const to81 = BI.resolveInvoiceTo({ brokerEmail: "Dessa.Galvor@chrobinson.com", brokerContactName: "Dessa Galvor" });
     test("81. resolveInvoiceTo maps a known domain and bills the default AP inbox",
       to81.name === "C.H. Robinson" && to81.email === DEFAULT_TO);
 
@@ -1139,9 +1139,9 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
 
     // 83. Last resort with no usable email: the agent's name beats an empty
     //     "Invoice To".
-    const to83 = BI.resolveInvoiceTo({ brokerContactName: "Della Garcia" });
+    const to83 = BI.resolveInvoiceTo({ brokerContactName: "Dessa Galvor" });
     test("83. resolveInvoiceTo falls back to the broker contact name",
-      to83.name === "Della Garcia" && to83.email === DEFAULT_TO);
+      to83.name === "Dessa Galvor" && to83.email === DEFAULT_TO);
 
     for (const [k, v] of Object.entries(savedInvoiceTo)) {
       if (v === undefined) delete process.env[k];
@@ -1172,7 +1172,7 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
       geminiExtract: async () => ({ "Order Number": "#7,007,280.", "Total Rate": "$0.00", "Trailer Number": "None" }),
     });
     test("85. A Gemini 'None'/'$0.00' answer never shadows the sheet fallback",
-      merged85.totalRate === "" && merged85.trailerNumber === "" && merged85.orderNumber === "7007280");
+      merged85.totalRate === "" && merged85.trailerNumber === "" && merged85.orderNumber === "9900305");
 
     // 86. THE regression. The deterministic scan only understands Bison's
     //     "Billing Information" block, but its labels used to match ordinary
@@ -1193,11 +1193,11 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
     // 87. ...while the real thing still parses. Same helper, same run: the fix
     //     for 86 is only correct if it did not blind the Bison path.
     const s87 = BI.scanBillingBlock(
-      ["Billing Information", "Order #: 7076944", "LEG #:", "PO #: 2782962",
-       "Move #: 20050535", "Trailer: 118013", "Total Rate: $1,800.00"].join("\n"));
+      ["Billing Information", "Order #: 9900307", "LEG #:", "PO #: 9900402",
+       "Move #: 99000102", "Trailer: 990013", "Total Rate: $1,800.00"].join("\n"));
     test("87. scanBillingBlock still reads a real Bison billing block",
-      s87.orderNumber === "7076944" && s87.trailerNumber === "118013" &&
-      s87.moveNumber === "20050535" && BI.parseMoney(s87.totalRate) === 1800);
+      s87.orderNumber === "9900307" && s87.trailerNumber === "990013" &&
+      s87.moveNumber === "99000102" && BI.parseMoney(s87.totalRate) === 1800);
 
     // 88. UPDATED 2026-08-04. This asserted that a C.H. Robinson email still cited
     //     "Order # …". Per the client decision of 2026-07-30 (see the comment above
@@ -1209,9 +1209,9 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
     //     What still matters, and is what this now pins: a non-Bison email must not
     //     leak any of that Bison vocabulary — the original bug was an invoice
     //     reading "...is  &amp; PO #", which looks broken to the person paying it.
-    const html88 = BI.buildInvoiceEmailHtml({ brokerName: "C.H. Robinson", orderNumber: "560909669", loadNumber: "560909669" });
+    const html88 = BI.buildInvoiceEmailHtml({ brokerName: "C.H. Robinson", orderNumber: "990100280", loadNumber: "990100280" });
     test("88. Non-Bison invoice email is a plain cover note with no Order#/PO/driver-ID language",
-      html88.includes("load number 560909669") &&
+      html88.includes("load number 990100280") &&
       !/driver ID/i.test(html88) && !/PO\s*#/i.test(html88) && !/&amp;\s*PO/i.test(html88) &&
       !/Order\s*#/i.test(html88));
 
@@ -1221,7 +1221,7 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
     //     notice. That regression is still worth guarding, but the PO is now
     //     rendered ONLY on the Bison path, so the guard has to live there or it
     //     tests nothing. Verified: Bison still renders it intact.
-    const html89 = BI.buildInvoiceEmailHtml({ isBison: true, brokerName: "Bison Transport", orderNumber: "560909669", moveNumber: "20050535", poNumber: "SHP2607-A3BJ112" });
+    const html89 = BI.buildInvoiceEmailHtml({ isBison: true, brokerName: "Bison Transport", orderNumber: "990100280", moveNumber: "99000102", poNumber: "SHP2607-A3BJ112" });
     test("89. Invoice email preserves an alphanumeric PO (Bison path)",
       html89.includes("SHP2607-A3BJ112") && !/PO\s*#?\s*2607\b/.test(html89));
 
@@ -1229,7 +1229,7 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
     //      broker must not resurrect the purchase-order sentence. Without this,
     //      "render the PO intact" (89) and "no PO language" (88) could both be
     //      satisfied by a build that quietly reintroduced it for everyone.
-    const html89b = BI.buildInvoiceEmailHtml({ brokerName: "C.H. Robinson", orderNumber: "560909669", loadNumber: "560909669", poNumber: "SHP2607-A3BJ112" });
+    const html89b = BI.buildInvoiceEmailHtml({ brokerName: "C.H. Robinson", orderNumber: "990100280", loadNumber: "990100280", poNumber: "SHP2607-A3BJ112" });
     test("89b. A PO on a non-Bison load does not reintroduce PO language",
       !/PO\s*#/i.test(html89b) && !html89b.includes("SHP2607-A3BJ112"));
   }
@@ -1959,12 +1959,12 @@ function skip(name, why) { results.push({ name, pass: true, skipped: why }); }
 
     // A quote, a comma and a dangerous lead in one table: the row must stay
     // three lines and two columns wide, or every column after it shifts.
-    const body = csvRows([["Load ID", "Driver"], ["7083240", 'Say "hi", now'], ["-45886", null]]);
+    const body = csvRows([["Load ID", "Driver"], ["9900308", 'Say "hi", now'], ["-45886", null]]);
     const lines = body.split("\r\n");
     test("136. csvRows joins rows with CRLF and never lets a cell shift a column",
       lines.length === 3
       && lines[0] === '"Load ID","Driver"'
-      && lines[1] === '"7083240","Say ""hi"", now"'
+      && lines[1] === '"9900308","Say ""hi"", now"'
       && lines[2] === '"\'-45886",""'
       && !/(^|[^\r])\n/.test(body));
   }

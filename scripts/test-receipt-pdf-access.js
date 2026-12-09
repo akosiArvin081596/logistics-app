@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * scripts/test-receipt-pdf-access.js — a PDF receipt's file opens for staff only
- * (Arvin, 2026-10-22, driver privacy DP1 and DP3).
+ * (the developer, 2026-10-22, driver privacy DP1 and DP3).
  *
  * The rule: a PDF receipt under /uploads/expense-receipts/ opens only for Super
  * Admin and Dispatcher (the roles that review receipts). The receipt's own driver
@@ -154,7 +154,7 @@ ok("found the driver list's photoData column", !!DRIVER_PHOTO_EXPR);
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
 const DRIVER_A = "Thalia Vogt";
-const DRIVER_B = "Orrin Cade";
+const DRIVER_B = "Orrin Corb";
 const F = {
 	A_JPG: "1789000000001-a1a1a1a1a1a1.jpg",        // Driver A's photo receipt
 	A_PDF: "1789000000002-a2a2a2a2a2a2.pdf",        // a PDF receipt filed for Driver A (truck T-1)

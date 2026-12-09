@@ -155,29 +155,29 @@ check("...an unrelated option does not switch it on",
 // ============================================ 2. the relaxation is NARROW
 section("2. the relaxation touches rung 4 ONLY — every other rung is unchanged");
 
-const ONE = [row("562620213", { status: "In Transit", driver: "Amir" }), row("999999", { status: "Delivered" })];
+const ONE = [row("990100320", { status: "In Transit", driver: "Amir" }), row("999999", { status: "Delivered" })];
 // This is the defect itself: a Driver's rowIndex pointing at a different load.
 check("ROW_LOAD_MISMATCH still refuses, opt-in or not",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "562620213", OPT)), "ROW_LOAD_MISMATCH");
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "990100320", OPT)), "ROW_LOAD_MISMATCH");
 check("...and it names the row the load IS on, so the caller can refresh",
-	G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "562620213", OPT).rowIndex, 2);
+	G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "990100320", OPT).rowIndex, 2);
 // ⚠️ NO ORACLE: the body must be byte-identical for every wrong N, or a Driver
 // could sweep rowIndex 2..N with their own load id and read the sheet's ids back.
 check("...the mismatch body never leaks what the TARGET row holds",
-	JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "562620213", OPT)).includes("999999"), false);
+	JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "990100320", OPT)).includes("999999"), false);
 check("LOAD_NOT_ON_SHEET still refuses",
 	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "no-such-load", OPT)), "LOAD_NOT_ON_SHEET");
 check("LOAD_ID_REQUIRED still refuses (omitting the id would bypass the guard)",
 	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "", OPT)), "LOAD_ID_REQUIRED");
 check("...including a whitespace-padded oversize id",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, " ".repeat(200000) + "562620213", OPT)), "LOAD_ID_REQUIRED");
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, " ".repeat(200000) + "990100320", OPT)), "LOAD_ID_REQUIRED");
 check("SHEET_LOAD_ID_MISSING still fails closed on a sheet with no Load ID column",
-	code(G.resolveLoadBinding(["A", "B"], [["x", "y"]], 2, "562620213", OPT)), "SHEET_LOAD_ID_MISSING");
+	code(G.resolveLoadBinding(["A", "B"], [["x", "y"]], 2, "990100320", OPT)), "SHEET_LOAD_ID_MISSING");
 check("a correct single-row binding is allowed",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "562620213", OPT)), null);
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "990100320", OPT)), null);
 // The header row and off-the-end rows carry no load id, so they can never bind.
-check("row 1 (headers) can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 1, "562620213", OPT)), "ROW_LOAD_MISMATCH");
-check("a row past the end can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 9999, "562620213", OPT)), "ROW_LOAD_MISMATCH");
+check("row 1 (headers) can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 1, "990100320", OPT)), "ROW_LOAD_MISMATCH");
+check("a row past the end can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 9999, "990100320", OPT)), "ROW_LOAD_MISMATCH");
 
 // ⚠️ The security invariant the relaxation preserves, stated as a test: a row can
 // only be accepted by CARRYING THE CALLER'S OWN LOAD ID. Reaching another load's
@@ -199,7 +199,7 @@ for (let n = 2; n <= 4; n++) {
 check("a string rowIndex fails CLOSED through the relaxation, never open",
 	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, "2", "9900123", OPT)), "AMBIGUOUS_LOAD");
 check("...and through the single-row branch too",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, "2", "562620213", OPT)), "ROW_LOAD_MISMATCH");
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, "2", "990100320", OPT)), "ROW_LOAD_MISMATCH");
 check("resolveSheetDataRow returns a Number, which is what makes that moot",
 	/function resolveSheetDataRow\(res, value\) \{\n\tconst rowIndex = Number\(value\);/.test(SRC), true);
 

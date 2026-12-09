@@ -49,7 +49,7 @@
 // every scenario, the closed months' frozen-row fingerprint, and the earlier
 // figures this report replaces, each beside this run's own.
 //
-// The headline (pay plan 2026-10-21, section 6; Arvin's e of 2026-10-21, which
+// The headline (pay plan 2026-10-21, section 6; the developer's e of 2026-10-21, which
 // replaces the 2026-10-16 "each change alone and all three together") is "both":
 // B12 + the daily rate (allThreeB4AsDesigned), today vs both, beside each change
 // alone. B4 is opt-in: without --b4-ready its scenarios read as today's (B4

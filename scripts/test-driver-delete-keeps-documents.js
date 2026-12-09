@@ -187,7 +187,7 @@ function scratch() {
 // --- fixtures (made up) ----------------------------------------------------
 const ADMIN = { id: 1, username: "super_admin", driver_name: "", role: "Super Admin" };
 const TVOGT = { id: 7, username: "tvogt", driver_name: "Thalia Vogt", role: "Driver" };
-const OPIKE = { id: 9, username: "opike", driver_name: "Orrin Pike", role: "Driver" };
+const OPIKE = { id: 9, username: "opask", driver_name: "Orrin Pask", role: "Driver" };
 const DOC_HINT = "A document filed in error can be removed from its load's Documents panel first.";
 
 function account(db, u) {
@@ -225,8 +225,8 @@ function world(opts = {}) {
 	db.prepare("INSERT INTO load_responses (driver_name) VALUES (?)").run(t.toLowerCase());
 	db.prepare("INSERT INTO trucks (id, unit_number, assigned_driver) VALUES (1, 'MADE-UP-101', ?)").run(t);
 	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (1, ?, '2026-10-01', '')").run(t);
-	db.prepare("INSERT INTO expenses (driver, amount, date, created_at) VALUES ('Orrin Pike', 40.00, '2026-10-06', '2026-10-06 12:00:00')").run();
-	doc(db, root, { load: "L-9100", driver: "Orrin Pike", type: "POD", file: "L-9100_POD_op.jpg" });
+	db.prepare("INSERT INTO expenses (driver, amount, date, created_at) VALUES ('Orrin Pask', 40.00, '2026-10-06', '2026-10-06 12:00:00')").run();
+	doc(db, root, { load: "L-9100", driver: "Orrin Pask", type: "POD", file: "L-9100_POD_op.jpg" });
 	doc(db, root, { load: "L-9001", driver: "", type: "RATECON", file: "L-9001.pdf", url: "/uploads/rate-cons/L-9001.pdf" });
 	for (const d of opts.docs || []) doc(db, root, d);
 	for (const e of opts.expenses || []) {
@@ -431,18 +431,18 @@ for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 // username, matched exactly, and the text says "account".
 // ---------------------------------------------------------------------------
 {
-	const DISPATCHER = { id: 7, username: "rhea quill", driver_name: "", role: "Dispatcher" };
-	const w = world({ target: DISPATCHER, docs: [{ load: "L-9006", driver: "Rhea Quill", type: "POD", file: "L-9006_POD_rq.jpg" }] });
+	const DISPATCHER = { id: 7, username: "rhea quarn", driver_name: "", role: "Dispatcher" };
+	const w = world({ target: DISPATCHER, docs: [{ load: "L-9006", driver: "Rhea Quarn", type: "POD", file: "L-9006_POD_rq.jpg" }] });
 	const r = del(w, DISPATCHER.id);
 	eq("§5 a live POD under the username refuses the delete", [r.status, r.body.code], [409, "DRIVER_HAS_DOCUMENTS"]);
 	eq("§5 ...and the row stays", docRows(w.db, "L-9006_POD_rq.jpg"), 1);
 	ok("§5 ...the message says \"this account\"",
-		/^Cannot delete rhea quill: 1 load document \(1 POD\) is filed under this account\. /.test(String(r.body.error || "")), r.body.error);
+		/^Cannot delete rhea quarn: 1 load document \(1 POD\) is filed under this account\. /.test(String(r.body.error || "")), r.body.error);
 	done(w);
 }
 {
-	const DISPATCHER = { id: 7, username: "rhea  quill", driver_name: "", role: "Dispatcher" };
-	const w = world({ target: DISPATCHER, docs: [{ load: "L-9007", driver: "Rhea Quill", type: "POD", file: "L-9007_POD_rq.jpg" }] });
+	const DISPATCHER = { id: 7, username: "rhea  quarn", driver_name: "", role: "Dispatcher" };
+	const w = world({ target: DISPATCHER, docs: [{ load: "L-9007", driver: "Rhea Quarn", type: "POD", file: "L-9007_POD_rq.jpg" }] });
 	const r = del(w, DISPATCHER.id);
 	eq("§5 a username is not a driver identity: another spacing of it is not matched (200)", r.status, 200);
 	eq("§5 ...and that row is untouched", count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE file_name = 'L-9007_POD_rq.jpg' AND deleted_at IS NULL"), 1);
@@ -551,8 +551,8 @@ const OPEN_RCPT = { driver: "Thalia Vogt", amount: 84.10, date: "2026-10-05" };
 	], [1, [TVOGT.id], ["delete"]]);
 	eq("§7 ...no refusal recorded", r.refusals.length, 0);
 	eq("§7 ...another driver's POD and receipt and the rate-con archive row are untouched", [
-		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE driver = 'Orrin Pike' AND deleted_at IS NULL"),
-		count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE driver = 'Orrin Pike'"),
+		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE driver = 'Orrin Pask' AND deleted_at IS NULL"),
+		count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE driver = 'Orrin Pask'"),
 		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE driver = '' AND type = 'RATECON'"),
 	], [1, 1, 1]);
 	ok("§7 ...their files are still on disk", fileThere(w, "/uploads/L-9100_POD_op.jpg") && fileThere(w, "/uploads/rate-cons/L-9001.pdf"));

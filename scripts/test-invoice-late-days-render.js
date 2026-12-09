@@ -49,7 +49,7 @@ const stored = (w, id) => JSON.parse(w.db.prepare("SELECT render_data FROM invoi
 // W39 pays a Mon-Tue load; a load At Shipper Thu 10/1 is delivered Mon 10/5,
 // after W39 was made, so W40's run puts Thu and Fri onto W39 (a Draft).
 // `expose`, `setup(w)` before W39 is made and `between(w, g39)` after: D5 and D6.
-async function boundaryWeek({ driver = "Rex Ames", payDaily = 260, payRates = [], env = TRIP, expose = [], setup = null, between = null } = {}) {
+async function boundaryWeek({ driver = "Rex Asko", payDaily = 260, payRates = [], env = TRIP, expose = [], setup = null, between = null } = {}) {
 	const w = W.startWorld({
 		env,
 		expose,
@@ -95,9 +95,9 @@ const R = W.createRunner("B12 D: late days print in their own week's invoice");
 		const one = await boundaryWeek();
 		const row39 = one.w.db.prepare("SELECT total_earnings FROM invoices WHERE id = ?").get(one.g39.invoice.id);
 		eq("one rate: W39 and W40 totals", [row39.total_earnings, stored(one.w, one.g39.invoice.id).totalDue, one.g.data && one.g.data.totalDue, one.g.invoice && one.g.invoice.total_earnings], [1040, 1040, 780, 780]);
-		const key = norm("Sue Kemp");
+		const key = norm("Sue Kift");
 		const two = await boundaryWeek({
-			driver: "Sue Kemp", payDaily: 320, env: DATED,
+			driver: "Sue Kift", payDaily: 320, env: DATED,
 			payRates: [{ subject: "driver", key, rate: 280, from: "2026-09-01T12:00:00.000Z" }, { subject: "driver", key, rate: 320, from: "2026-10-03T13:00:00.000Z" }],
 		});
 		const d39 = stored(two.w, two.g39.invoice.id);
@@ -107,7 +107,7 @@ const R = W.createRunner("B12 D: late days print in their own week's invoice");
 		eq("two rates: W40 Total Due", two.g.data && two.g.data.totalDue, 960);
 		eq("two rates: the PDF's Saturday row (W40)", fieldMap(two.g.data || {}).text["Saturday total"], "320.00");
 		eq("two rates: the PDF's Thursday row (W39)", fieldMap(d39).text["Thursday total"], "280.00");
-		const D = "Ola Stone";
+		const D = "Ola Stoyt";
 		const w = W.startWorld({
 			env: DATED,
 			drivers: [{ name: D, payDaily: 320 }],
@@ -132,7 +132,7 @@ const R = W.createRunner("B12 D: late days print in their own week's invoice");
 	});
 
 	await R.test("D4 An invoice with no earlier days renders exactly as today: the same render data, stored row and PDF fields with the flag on as off", async ({ eq }) => {
-		const D = "Tom Vick";
+		const D = "Tom Vell";
 		const snap = async (env) => {
 			const w = W.startWorld({
 				env,

@@ -357,15 +357,15 @@ const PHOTO_FAILURE_RE = new Function(`return ${PHOTO_RE_SRC}`)();
 	ok("no rows → null; junk entries are ignored", lib.bestExpenseWindow([]) === null && lib.bestExpenseWindow([null, { state: "bogus" }]) === null);
 	const closedWin = at(T + 8 * DAY);
 	const sentences = {
-		closed: lib.refusalMessage(closedWin, "564157463"),
-		unknown: lib.refusalMessage(judge("Delivered", null, T), "564157463"),
-		cancelled: lib.refusalMessage(judge("Cancelled", null, T), "564157463"),
-		none: lib.refusalMessage(judge("Unassigned", null, T), "564157463"),
+		closed: lib.refusalMessage(closedWin, "990100380"),
+		unknown: lib.refusalMessage(judge("Delivered", null, T), "990100380"),
+		cancelled: lib.refusalMessage(judge("Cancelled", null, T), "990100380"),
+		none: lib.refusalMessage(judge("Unassigned", null, T), "990100380"),
 	};
 	ok("closed: names the load and the closing time on the business clock (US Eastern), with its zone label",
-		sentences.closed.includes("load 564157463") && sentences.closed.includes("Sep 23, 2026, 11:00 AM EDT") && /7 days after it was delivered/.test(sentences.closed));
-	ok("unknown: says there is no record of the delivery", /no record of when load 564157463 was delivered/.test(sentences.unknown));
-	ok("cancelled: says so", /^Load 564157463 was cancelled/.test(sentences.cancelled));
+		sentences.closed.includes("load 990100380") && sentences.closed.includes("Sep 23, 2026, 11:00 AM EDT") && /7 days after it was delivered/.test(sentences.closed));
+	ok("unknown: says there is no record of the delivery", /no record of when load 990100380 was delivered/.test(sentences.unknown));
+	ok("cancelled: says so", /^Load 990100380 was cancelled/.test(sentences.cancelled));
 	for (const [k, s] of Object.entries(sentences)) {
 		ok(`${k}: tells the driver what to do (dispatch)`, /dispatch/i.test(s));
 		ok(`${k}: contains no word the app reads as "the PHOTO was the problem"`, !PHOTO_FAILURE_RE.test(s));

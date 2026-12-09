@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * "NEEDS CONFIRMATION" PICKUPS (Arvin, 2026-10-21; plan Revision 3, decisions N1-N12): the server
+ * "NEEDS CONFIRMATION" PICKUPS (the developer, 2026-10-21; plan Revision 3, decisions N1-N12): the server
  * side of PR 1. The routes and helpers are lifted from server.js (scripts/lib/server-lift.js) over
  * an in-memory database (period_locks and load_status_history from server.js's own CREATE TABLEs)
  * and a stand-in Job Tracking; Gemini, the role gate, the audit and the shown-Load-ID rule are

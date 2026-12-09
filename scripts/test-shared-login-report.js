@@ -52,7 +52,7 @@ const tableDdl = (name) => {
 	return `CREATE TABLE ${name} (${m[1]}\n)`;
 };
 // What must never be printed.
-const SECRETS = ["super_admin", "owner_named", "arvin_named", "spare_admin", "disp.one", "disp.two", "dan.driver", "inv.one",
+const SECRETS = ["super_admin", "owner_named", "devel_named", "spare_admin", "disp.one", "disp.two", "dan.driver", "inv.one",
 	"example.test", "boss@", "203.0.113.", "NamedLoginsTest"];
 
 // A database ready for the disable: #7 and #8 named, signed in, password
@@ -70,13 +70,13 @@ function makeDb(tweak = () => {}) {
 	const u = db.prepare("INSERT INTO users (id, username, password_hash, role, email, full_name, must_change_password, last_login_at) VALUES (?, ?, 'x', ?, ?, ?, ?, ?)");
 	u.run(1, "super_admin", "Super Admin", "boss@example.test", "Shared Login", 0, iso(20 * DAY));
 	u.run(7, "owner_named", "Super Admin", "Boss@Example.test", "Owner Person", 0, iso(1 * DAY));
-	u.run(8, "arvin_named", "Super Admin", "arvin@example.test", "Arvin Person", 0, iso(2 * DAY));
+	u.run(8, "devel_named", "Super Admin", "devel@example.test", "Developer Person", 0, iso(2 * DAY));
 	u.run(9, "spare_admin", "Super Admin", "", "", 0, "");
 	u.run(20, "disp.one", "Dispatcher", "disp@example.test", "", 0, iso(3 * DAY));
 	u.run(21, "Disp.One", "Dispatcher", "", "", 0, "");
 	u.run(30, "dan.driver", "Driver", "disp@example.test", "Dan Driver", 0, iso(1 * DAY));
 	u.run(40, "inv.one", "Investor", "", "", 0, "");
-	u.run(41, "arvin@example.test", "Investor", "", "", 0, "");
+	u.run(41, "devel@example.test", "Investor", "", "", 0, "");
 	const s = db.prepare("INSERT INTO sessions (sid, sess, expire) VALUES (?, ?, ?)");
 	const sess = (id, role, signedInAgo, maxAge = DAY) => {
 		const expires = Date.now() - signedInAgo + maxAge;

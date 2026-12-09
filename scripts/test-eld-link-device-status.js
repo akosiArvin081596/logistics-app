@@ -454,9 +454,9 @@ function routeWorld(db, verb, route, deps = {}) {
 		eq(two.locations.map((l) => l.driver), ["Silas Knox", "Silas  Knox"], "§7.7 two directory spellings of one name keep a row each");
 		eq(two.locations.map((l) => two.readByDriver(fixes, l.driver) || null), [null, "fix-91"],
 			"§7.8 ...and each reads only its own spelling, never the other's GPS");
-		const one = keysFor([{ id: 1, driver_name: "Dominick  Jackson" }]);
+		const one = keysFor([{ id: 1, driver_name: "Dorrance  Jarrold" }]);
 		const oneFixes = Object.create(null);
-		one.fileByDriver(oneFixes, "Dominick Jackson")[one.spellingOf("Dominick Jackson")] = "fix-356";
+		one.fileByDriver(oneFixes, "Dorrance Jarrold")[one.spellingOf("Dorrance Jarrold")] = "fix-356";
 		eq(one.locations.map((l) => one.readByDriver(oneFixes, l.driver) || null), ["fix-356"],
 			"§7.9 one directory spelling still reads a fix filed under other spacing");
 	}

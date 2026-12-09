@@ -9,8 +9,8 @@
  * and Owner ID. Those decide whose P&L the money lands on, and a miss stamps
  * Owner ID 0, which moves a load's revenue to the company. They matched the
  * truck with LOWER(assigned_driver) = LOWER(?), which folds case but not
- * spacing, so a truck stored as "Lena  Fox" was missed for the driver
- * "Lena Fox". They now ask findTruckForDriverStamp(): the truck naming the
+ * spacing, so a truck stored as "Lena  Fyn" was missed for the driver
+ * "Lena Fyn". They now ask findTruckForDriverStamp(): the truck naming the
  * driver case aside, then, for the dispatch routes, the active
  * truck_assignments row naming them case aside, the two lookups the stamps
  * always used; only then either one through normalizeDriverName(), the truck
@@ -201,22 +201,22 @@ function makeDb({ accounts = [], trucks = [], assignments = [], investors = [], 
 	for (const [carrier, name, ended = null] of pairings) p.run(carrier, name, ended);
 	return db;
 }
-const SK = [2, "Lena Fox"];
-const DK = [3, "Marlena Fox"];
+const SK = [2, "Lena Fyn"];
+const DK = [3, "Marlena Fyn"];
 // A second account naming the same driver in another spelling (a legacy row).
-const SK_OTHER = [4, "Lena   Fox"];
-// Lena Fox's truck, stored with a doubled space, and Marlena Fox's.
-const T101 = [1, "101", "Lena  Fox", 5, "RM-101"];
-const T205 = [2, "205", "Marlena Fox", 7, "RM-205"];
-const A101 = [1, "Lena  Fox", "2026-09-01T12:00:00.000Z"];
-const A205 = [2, "Marlena Fox", "2026-09-01T12:00:00.000Z"];
+const SK_OTHER = [4, "Lena   Fyn"];
+// Lena Fyn's truck, stored with a doubled space, and Marlena Fyn's.
+const T101 = [1, "101", "Lena  Fyn", 5, "RM-101"];
+const T205 = [2, "205", "Marlena Fyn", 7, "RM-205"];
+const A101 = [1, "Lena  Fyn", "2026-09-01T12:00:00.000Z"];
+const A205 = [2, "Marlena Fyn", "2026-09-01T12:00:00.000Z"];
 const withTruck = (base, over) => { const r = base.slice(); for (const [i, v] of Object.entries(over)) r[i] = v; return r; };
 // The drift the dispatch stamps' assignment fallback exists for: the driver's
 // own active assignment, spelled exactly, is on truck 300, whose
 // assigned_driver has drifted to blank, while truck 101 is a stale truck still
 // naming them with a doubled space.
 const T300 = [3, "300", "", 9, "RM-300"];
-const DRIFTED = { accounts: [SK], trucks: [T101, T300], assignments: [[3, "Lena Fox", "2026-09-01T12:00:00.000Z"]] };
+const DRIFTED = { accounts: [SK], trucks: [T101, T300], assignments: [[3, "Lena Fyn", "2026-09-01T12:00:00.000Z"]] };
 
 // ─────────────────────────────────────────────────────────────── §1 helpers
 function helperSection(over = {}) {
@@ -226,72 +226,72 @@ function helperSection(over = {}) {
 		const db = makeDb({ accounts: [SK, DK], trucks: [T101, T205] });
 		const m = buildHelpers(db, over);
 		t("findTruckForDriver(), a spacing variant: the truck with its owner and ELD vehicle, stored spelling, matchedBy normalized",
-			[brief(m.findTruckForDriver("Lena Fox")), (m.findTruckForDriver("Lena Fox") || {}).assigned_driver], [[1, "101", 5, "RM-101", "normalized"], "Lena  Fox"]);
+			[brief(m.findTruckForDriver("Lena Fyn")), (m.findTruckForDriver("Lena Fyn") || {}).assigned_driver], [[1, "101", 5, "RM-101", "normalized"], "Lena  Fyn"]);
 		t("findTruckForDriver(), case aside: the same fields, matchedBy case",
-			brief(m.findTruckForDriver("MARLENA FOX")), [2, "205", 7, "RM-205", "case"]);
+			brief(m.findTruckForDriver("MARLENA FYN")), [2, "205", 7, "RM-205", "case"]);
 	}
 	{
 		// The active assignment, found the same two ways, the newest first.
 		const db = makeDb({ accounts: [SK], trucks: [withTruck(T101, { 2: "" }), [3, "300", "", 9, ""]],
-			assignments: [[3, "Lena  Fox", "2026-08-01T00:00:00.000Z"], [1, " lena fox ", "2026-09-01T00:00:00.000Z"]] });
+			assignments: [[3, "Lena  Fyn", "2026-08-01T00:00:00.000Z"], [1, " lena fyn ", "2026-09-01T00:00:00.000Z"]] });
 		const m = buildHelpers(db, over);
 		t("findActiveAssignmentTruckForDriver(), spacing variants only: the newest active row's truck, matchedBy normalized",
-			brief(m.findActiveAssignmentTruckForDriver("Lena Fox")), [1, "101", 5, "RM-101", "normalized"]);
-		db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (3, 'LENA FOX', '2026-07-01T00:00:00.000Z')").run();
+			brief(m.findActiveAssignmentTruckForDriver("Lena Fyn")), [1, "101", 5, "RM-101", "normalized"]);
+		db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (3, 'LENA FYN', '2026-07-01T00:00:00.000Z')").run();
 		t("findActiveAssignmentTruckForDriver(), a case-aside row is preferred to a newer spacing variant",
-			brief(m.findActiveAssignmentTruckForDriver("Lena Fox")), [3, "300", 9, "", "case"]);
+			brief(m.findActiveAssignmentTruckForDriver("Lena Fyn")), [3, "300", 9, "", "case"]);
 		db.prepare("UPDATE truck_assignments SET end_date = '2026-09-02' WHERE truck_id = 3").run();
 		db.prepare("UPDATE truck_assignments SET end_date = '2026-09-02' WHERE truck_id = 1").run();
 		t("findActiveAssignmentTruckForDriver(), a closed row is no match; a blank name matches nothing",
-			[m.findActiveAssignmentTruckForDriver("Lena Fox"), m.findActiveAssignmentTruckForDriver(""), m.findActiveAssignmentTruckForDriver(null)], [null, null, null]);
+			[m.findActiveAssignmentTruckForDriver("Lena Fyn"), m.findActiveAssignmentTruckForDriver(""), m.findActiveAssignmentTruckForDriver(null)], [null, null, null]);
 	}
 	{
-		const db = makeDb({ accounts: [SK, DK, [5, "lena fox"]] });
+		const db = makeDb({ accounts: [SK, DK, [5, "lena fyn"]] });
 		const m = buildHelpers(db, over);
 		t("driverNameHeldByOtherSpelling(): the name's own spelling, case aside, is not another spelling",
-			[m.driverNameHeldByOtherSpelling("Lena Fox"), m.driverNameHeldByOtherSpelling(" LENA FOX ")], [false, false]);
+			[m.driverNameHeldByOtherSpelling("Lena Fyn"), m.driverNameHeldByOtherSpelling(" LENA FYN ")], [false, false]);
 		t("driverNameHeldByOtherSpelling(): a spacing variant nobody holds, a stranger's name, a blank name: false",
 			[m.driverNameHeldByOtherSpelling("Pat Newhire"), m.driverNameHeldByOtherSpelling(""), m.driverNameHeldByOtherSpelling(null)], [false, false, false]);
 		t("driverNameHeldByOtherSpelling(): a spelling no account has, beside the account that has the name: true",
-			m.driverNameHeldByOtherSpelling("Lena  Fox"), true);
-		db.prepare("INSERT INTO users (id, username, role, driver_name) VALUES (4, 'LogisX-1004', 'Driver', 'Lena   Fox')").run();
+			m.driverNameHeldByOtherSpelling("Lena  Fyn"), true);
+		db.prepare("INSERT INTO users (id, username, role, driver_name) VALUES (4, 'LogisX-1004', 'Driver', 'Lena   Fyn')").run();
 		t("driverNameHeldByOtherSpelling(): another account holds the name in another spacing: true",
-			m.driverNameHeldByOtherSpelling("Lena Fox"), true);
+			m.driverNameHeldByOtherSpelling("Lena Fyn"), true);
 		db.prepare("INSERT INTO users (id, username, role, driver_name) VALUES (6, 'Pat  Newhire', 'Dispatcher', '')").run();
 		t("driverNameHeldByOtherSpelling(): a username is not a driver name", m.driverNameHeldByOtherSpelling("Pat Newhire"), false);
 	}
 	{
 		const stamp = (world, name, opts) => brief(buildHelpers(makeDb(world), over).findTruckForDriverStamp(name, opts));
 		t("findTruckForDriverStamp(), a spacing-variant truck, no other account: that truck",
-			stamp({ accounts: [SK, DK], trucks: [T101, T205] }, "Lena Fox"), [1, "101", 5, "RM-101", "normalized"]);
+			stamp({ accounts: [SK, DK], trucks: [T101, T205] }, "Lena Fyn"), [1, "101", 5, "RM-101", "normalized"]);
 		t("findTruckForDriverStamp(), a directory-only driver (no account at all): that truck",
-			stamp({ trucks: [T101] }, "lena fox"), [1, "101", 5, "RM-101", "normalized"]);
+			stamp({ trucks: [T101] }, "lena fyn"), [1, "101", 5, "RM-101", "normalized"]);
 		t("findTruckForDriverStamp(), another account holds the name in another spacing: no truck, as before",
-			stamp({ accounts: [SK, SK_OTHER], trucks: [T101] }, "Lena Fox"), null);
+			stamp({ accounts: [SK, SK_OTHER], trucks: [T101] }, "Lena Fyn"), null);
 		t("findTruckForDriverStamp(), ...a case-aside truck is still found",
-			stamp({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FOX" })] }, "Lena Fox"), [1, "101", 5, "RM-101", "case"]);
+			stamp({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FYN" })] }, "Lena Fyn"), [1, "101", 5, "RM-101", "case"]);
 		t("findTruckForDriverStamp(), ...and the other account's own spelling finds its truck case aside",
-			stamp({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "Lena   Fox" })] }, "Lena   Fox"), [1, "101", 5, "RM-101", "case"]);
+			stamp({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "Lena   Fyn" })] }, "Lena   Fyn"), [1, "101", 5, "RM-101", "case"]);
 		t("findTruckForDriverStamp(), no truck names the driver: the active assignment only when asked for",
-			[stamp({ accounts: [SK], trucks: [withTruck(T101, { 2: "" })], assignments: [A101] }, "Lena Fox"),
-				stamp({ accounts: [SK], trucks: [withTruck(T101, { 2: "" })], assignments: [A101] }, "Lena Fox", { activeAssignment: true })],
+			[stamp({ accounts: [SK], trucks: [withTruck(T101, { 2: "" })], assignments: [A101] }, "Lena Fyn"),
+				stamp({ accounts: [SK], trucks: [withTruck(T101, { 2: "" })], assignments: [A101] }, "Lena Fyn", { activeAssignment: true })],
 			[null, [1, "101", 5, "RM-101", "normalized"]]);
 		t("findTruckForDriverStamp(), the refused spacing step falls to a case-aside assignment",
-			stamp({ accounts: [SK, SK_OTHER], trucks: [T101, [3, "300", "", 9, ""]], assignments: [[3, "lena fox", "2026-09-01T00:00:00.000Z"]] }, "Lena Fox", { activeAssignment: true }),
+			stamp({ accounts: [SK, SK_OTHER], trucks: [T101, [3, "300", "", 9, ""]], assignments: [[3, "lena fyn", "2026-09-01T00:00:00.000Z"]] }, "Lena Fyn", { activeAssignment: true }),
 			[3, "300", 9, "", "case"]);
 		t("findTruckForDriverStamp(), ...and a spacing-variant assignment is refused the same way",
-			stamp({ accounts: [SK, SK_OTHER], trucks: [T101], assignments: [A101] }, "Lena Fox", { activeAssignment: true }), null);
+			stamp({ accounts: [SK, SK_OTHER], trucks: [T101], assignments: [A101] }, "Lena Fyn", { activeAssignment: true }), null);
 		t("findTruckForDriverStamp(), a blank name: no truck", stamp({ trucks: [withTruck(T101, { 2: "" })] }, "", { activeAssignment: true }), null);
 		// The order of the four steps: both case-aside steps before either spacing
 		// step, so a spacing match only fills what used to be Owner ID 0.
 		t("findTruckForDriverStamp(), a stale spacing-variant truck beside the driver's case-aside active assignment: the assignment, as before the spacing steps",
-			stamp(DRIFTED, "Lena Fox", { activeAssignment: true }), [3, "300", 9, "RM-300", "case"]);
+			stamp(DRIFTED, "Lena Fyn", { activeAssignment: true }), [3, "300", 9, "RM-300", "case"]);
 		t("findTruckForDriverStamp(), ...without the assignment step (the public tracker): the truck case aside, then across spacing",
-			stamp(DRIFTED, "Lena Fox"), [1, "101", 5, "RM-101", "normalized"]);
+			stamp(DRIFTED, "Lena Fyn"), [1, "101", 5, "RM-101", "normalized"]);
 		t("findTruckForDriverStamp(), a case-aside truck still comes before a case-aside assignment",
-			stamp({ ...DRIFTED, trucks: [withTruck(T101, { 2: "LENA FOX" }), T300] }, "Lena Fox", { activeAssignment: true }), [1, "101", 5, "RM-101", "case"]);
+			stamp({ ...DRIFTED, trucks: [withTruck(T101, { 2: "LENA FYN" }), T300] }, "Lena Fyn", { activeAssignment: true }), [1, "101", 5, "RM-101", "case"]);
 		t("findTruckForDriverStamp(), and a spacing-variant truck before a spacing-variant assignment",
-			stamp({ ...DRIFTED, assignments: [[3, "Lena   Fox", "2026-09-01T12:00:00.000Z"]] }, "Lena Fox", { activeAssignment: true }), [1, "101", 5, "RM-101", "normalized"]);
+			stamp({ ...DRIFTED, assignments: [[3, "Lena   Fyn", "2026-09-01T12:00:00.000Z"]] }, "Lena Fyn", { activeAssignment: true }), [1, "101", 5, "RM-101", "normalized"]);
 	}
 	return results;
 }
@@ -360,7 +360,7 @@ function mountExpense(db, routeSrc, helperOver) {
 }
 async function expenseSection(routeSrc = ROUTES.expense, helperOver = {}) {
 	const { results, t } = collector();
-	const DRIVER_SK = { id: 2, role: "Driver", username: "LogisX-1002", driverName: "Lena Fox" };
+	const DRIVER_SK = { id: 2, role: "Driver", username: "LogisX-1002", driverName: "Lena Fyn" };
 	const ADMIN = { id: 1, role: "Super Admin", username: "super_admin" };
 	const post = async (world, user, over = {}) => {
 		const db = makeDb(world);
@@ -376,27 +376,27 @@ async function expenseSection(routeSrc = ROUTES.expense, helperOver = {}) {
 	{
 		const { r, row } = await post({ accounts: [SK, DK], trucks: [T101, T205] }, DRIVER_SK);
 		t("POST /api/expenses, the driver whose truck is stored with a doubled space: 200, the truck's unit and owner stamped, its ELD vehicle placing the receipt",
-			[r.code, row], [200, ["Lena Fox", "101", 5, "TX", "eld"]]);
+			[r.code, row], [200, ["Lena Fyn", "101", 5, "TX", "eld"]]);
 	}
 	{
-		const { r, row } = await post({ accounts: [SK, DK], trucks: [T101, T205] }, ADMIN, { driver: "lena fox" });
+		const { r, row } = await post({ accounts: [SK, DK], trucks: [T101, T205] }, ADMIN, { driver: "lena fyn" });
 		t("POST /api/expenses, a Super Admin filing for the driver in another spelling: the same truck and owner",
-			[r.code, row], [200, ["lena fox", "101", 5, "TX", "eld"]]);
+			[r.code, row], [200, ["lena fyn", "101", 5, "TX", "eld"]]);
 	}
 	{
-		const { r, row } = await post({ accounts: [SK, DK], trucks: [T101, T205] }, ADMIN, { driver: "Marlena Fox" });
+		const { r, row } = await post({ accounts: [SK, DK], trucks: [T101, T205] }, ADMIN, { driver: "Marlena Fyn" });
 		t("POST /api/expenses, a case-aside match is stamped as before",
-			[r.code, row], [200, ["Marlena Fox", "205", 7, "", ""]]);
+			[r.code, row], [200, ["Marlena Fyn", "205", 7, "", ""]]);
 	}
 	{
 		const { r, row } = await post({ accounts: [SK, DK, SK_OTHER], trucks: [T101, T205] }, DRIVER_SK);
 		t("POST /api/expenses, another account holds the name in another spacing: no truck, owner 0, as before",
-			[r.code, row], [200, ["Lena Fox", "", 0, "", ""]]);
+			[r.code, row], [200, ["Lena Fyn", "", 0, "", ""]]);
 	}
 	{
-		const { r, row } = await post({ accounts: [SK, DK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FOX" }), T205] }, DRIVER_SK);
+		const { r, row } = await post({ accounts: [SK, DK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FYN" }), T205] }, DRIVER_SK);
 		t("POST /api/expenses, ...a truck naming the driver case aside is still stamped",
-			[r.code, row], [200, ["Lena Fox", "101", 5, "TX", "eld"]]);
+			[r.code, row], [200, ["Lena Fyn", "101", 5, "TX", "eld"]]);
 	}
 	{
 		// The expense stamp takes the dispatch stamps' four steps, so the driver's
@@ -405,7 +405,7 @@ async function expenseSection(routeSrc = ROUTES.expense, helperOver = {}) {
 		// ELD vehicle has no fix in this fixture, so no location is added.
 		const { r, row } = await post(DRIFTED, DRIVER_SK);
 		t("POST /api/expenses, a stale spacing-variant truck beside the driver's case-aside active assignment: the assignment's truck and owner, as the dispatch stamps order it",
-			[r.code, row], [200, ["Lena Fox", "300", 9, "", ""]]);
+			[r.code, row], [200, ["Lena Fyn", "300", 9, "", ""]]);
 	}
 	// A name sent for a driver that reads as a built-in property name: 400
 	// DRIVER_NAME_RESERVED naming the field, before anything is written.
@@ -514,24 +514,24 @@ async function dispatchSection(routes = { dispatch: ROUTES.dispatch, reassign: R
 		const run = (world, name) => mountDispatch(makeDb(world), routes[key], helperOver)({ rowIndex: 2, loadId: "111", [field]: name });
 		const brief = (r) => [r.code, r.driver, r.truck, r.owner];
 		t(`${label}, the driver whose truck is stored with a doubled space: Truck and Owner ID are that truck's`,
-			brief(await run({ accounts: [SK, DK], trucks: [T101, T205], assignments: [A101, A205] }, "Lena Fox")), [200, "Lena Fox", "101", "5"]);
+			brief(await run({ accounts: [SK, DK], trucks: [T101, T205], assignments: [A101, A205] }, "Lena Fyn")), [200, "Lena Fyn", "101", "5"]);
 		t(`${label}, the driver named in another case and spacing: the account's spelling, and the same truck`,
-			brief(await run({ accounts: [SK, DK], trucks: [T101, T205] }, "lena fox")), [200, "Lena Fox", "101", "5"]);
+			brief(await run({ accounts: [SK, DK], trucks: [T101, T205] }, "lena fyn")), [200, "Lena Fyn", "101", "5"]);
 		t(`${label}, a case-aside match is stamped as before`,
-			brief(await run({ accounts: [SK, DK], trucks: [T101, T205] }, "Marlena Fox")), [200, "Marlena Fox", "205", "7"]);
+			brief(await run({ accounts: [SK, DK], trucks: [T101, T205] }, "Marlena Fyn")), [200, "Marlena Fyn", "205", "7"]);
 		t(`${label}, no truck names the driver: the active assignment, stored with a doubled space, is the fallback`,
-			brief(await run({ accounts: [SK], trucks: [withTruck(T101, { 2: "" })], assignments: [A101] }, "Lena Fox")), [200, "Lena Fox", "101", "5"]);
+			brief(await run({ accounts: [SK], trucks: [withTruck(T101, { 2: "" })], assignments: [A101] }, "Lena Fyn")), [200, "Lena Fyn", "101", "5"]);
 		t(`${label}, another account holds the name in another spacing: no truck, Owner ID 0, as before`,
-			brief(await run({ accounts: [SK, SK_OTHER], trucks: [T101], assignments: [A101] }, "Lena Fox")), [200, "Lena Fox", "", "0"]);
+			brief(await run({ accounts: [SK, SK_OTHER], trucks: [T101], assignments: [A101] }, "Lena Fyn")), [200, "Lena Fyn", "", "0"]);
 		t(`${label}, ...a truck naming the driver case aside is still stamped`,
-			brief(await run({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FOX" })] }, "Lena Fox")), [200, "Lena Fox", "101", "5"]);
+			brief(await run({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FYN" })] }, "Lena Fyn")), [200, "Lena Fyn", "101", "5"]);
 		t(`${label}, ...and so is a case-aside active assignment`,
-			brief(await run({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "" })], assignments: [[1, "LENA FOX", "2026-09-01T00:00:00.000Z"]] }, "Lena Fox")),
-			[200, "Lena Fox", "101", "5"]);
+			brief(await run({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "" })], assignments: [[1, "LENA FYN", "2026-09-01T00:00:00.000Z"]] }, "Lena Fyn")),
+			[200, "Lena Fyn", "101", "5"]);
 		t(`${label}, a name no truck or assignment names: no truck, Owner ID 0`,
 			brief(await run({ accounts: [SK], trucks: [T101] }, "Pat Newhire")), [200, "Pat Newhire", "", "0"]);
 		t(`${label}, a stale truck naming the driver with a doubled space beside the driver's case-aside active assignment: the assignment's Truck and Owner ID, as before`,
-			brief(await run(DRIFTED, "Lena Fox")), [200, "Lena Fox", "300", "9"]);
+			brief(await run(DRIFTED, "Lena Fyn")), [200, "Lena Fyn", "300", "9"]);
 	}
 	return results;
 }
@@ -546,25 +546,25 @@ function assignSection(helperOver = {}) {
 	const assign = (world, truckId, name) => { const db = makeDb(world); buildHelpers(db, helperOver).assignDriverToTruck(truckId, name); return state(db); };
 	const T2 = [2, "205", "", 7, ""];
 	t("assignDriverToTruck(), the driver's old truck stored with a doubled space: released, with its assignment row; one truck, one active row",
-		assign({ accounts: [SK], trucks: [T101, T2], assignments: [A101] }, 2, "Lena Fox"), ["1:,2:Lena Fox", "2:Lena Fox"]);
+		assign({ accounts: [SK], trucks: [T101, T2], assignments: [A101] }, 2, "Lena Fyn"), ["1:,2:Lena Fyn", "2:Lena Fyn"]);
 	t("assignDriverToTruck(), an old truck and row stored with edge spaces: released too",
-		assign({ accounts: [SK], trucks: [withTruck(T101, { 2: " lena fox " }), T2], assignments: [[1, " lena fox ", "2026-09-01T00:00:00.000Z"]] }, 2, "Lena Fox"),
-		["1:,2:Lena Fox", "2:Lena Fox"]);
+		assign({ accounts: [SK], trucks: [withTruck(T101, { 2: " lena fyn " }), T2], assignments: [[1, " lena fyn ", "2026-09-01T00:00:00.000Z"]] }, 2, "Lena Fyn"),
+		["1:,2:Lena Fyn", "2:Lena Fyn"]);
 	t("assignDriverToTruck(), a directory-only driver (no account): released the same way",
-		assign({ trucks: [T101, T2], assignments: [A101] }, 2, "Lena Fox"), ["1:,2:Lena Fox", "2:Lena Fox"]);
+		assign({ trucks: [T101, T2], assignments: [A101] }, 2, "Lena Fyn"), ["1:,2:Lena Fyn", "2:Lena Fyn"]);
 	t("assignDriverToTruck(), another account holds the name in another spacing: its truck and row are left alone, as before",
-		assign({ accounts: [SK, SK_OTHER], trucks: [T101, T2], assignments: [A101] }, 2, "Lena Fox"), ["1:Lena  Fox,2:Lena Fox", "1:Lena  Fox,2:Lena Fox"]);
+		assign({ accounts: [SK, SK_OTHER], trucks: [T101, T2], assignments: [A101] }, 2, "Lena Fyn"), ["1:Lena  Fyn,2:Lena Fyn", "1:Lena  Fyn,2:Lena Fyn"]);
 	t("assignDriverToTruck(), ...a case-aside truck and row are still released",
-		assign({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FOX" }), T2], assignments: [[1, "LENA FOX", "2026-09-01T00:00:00.000Z"]] }, 2, "Lena Fox"),
-		["1:,2:Lena Fox", "2:Lena Fox"]);
-	t("assignDriverToTruck(), Marlena Fox's truck is never Lena Fox's to release",
-		assign({ accounts: [SK, DK], trucks: [T101, T205, [3, "300", "", 0, ""]], assignments: [A101, A205] }, 3, "Lena Fox"),
-		["1:,2:Marlena Fox,3:Lena Fox", "2:Marlena Fox,3:Lena Fox"]);
+		assign({ accounts: [SK, SK_OTHER], trucks: [withTruck(T101, { 2: "LENA FYN" }), T2], assignments: [[1, "LENA FYN", "2026-09-01T00:00:00.000Z"]] }, 2, "Lena Fyn"),
+		["1:,2:Lena Fyn", "2:Lena Fyn"]);
+	t("assignDriverToTruck(), Marlena Fyn's truck is never Lena Fyn's to release",
+		assign({ accounts: [SK, DK], trucks: [T101, T205, [3, "300", "", 0, ""]], assignments: [A101, A205] }, 3, "Lena Fyn"),
+		["1:,2:Marlena Fyn,3:Lena Fyn", "2:Marlena Fyn,3:Lena Fyn"]);
 	t("assignDriverToTruck(), unassigning (a blank name) clears only that truck",
-		assign({ accounts: [SK], trucks: [T101, withTruck(T2, { 2: "Marlena Fox" })], assignments: [A101, [2, "Marlena Fox", "2026-09-01T00:00:00.000Z"]] }, 1, ""),
-		["1:,2:Marlena Fox", "2:Marlena Fox"]);
+		assign({ accounts: [SK], trucks: [T101, withTruck(T2, { 2: "Marlena Fyn" })], assignments: [A101, [2, "Marlena Fyn", "2026-09-01T00:00:00.000Z"]] }, 1, ""),
+		["1:,2:Marlena Fyn", "2:Marlena Fyn"]);
 	t("assignDriverToTruck(), re-assigning the driver's own truck in another spelling keeps one row",
-		assign({ accounts: [SK], trucks: [T101], assignments: [A101] }, 1, "Lena Fox"), ["1:Lena Fox", "1:Lena Fox"]);
+		assign({ accounts: [SK], trucks: [T101], assignments: [A101] }, 1, "Lena Fyn"), ["1:Lena Fyn", "1:Lena Fyn"]);
 	return results;
 }
 
@@ -590,50 +590,50 @@ function pairingSection(helperOver = {}) {
 		return pairingRows(db);
 	};
 	t("the driver's open pairing stored with a doubled space, a truck of another carrier: that pairing closed, one open under the new carrier",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fox"]] }, "Lena Fox"),
-		["Carrier Five LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fyn"]] }, "Lena Fyn"),
+		["Carrier Five LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...one stored with edge spaces: closed too",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", " lena fox "]] }, "Lena Fox"),
-		["Carrier Five LLC| lena fox |closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", " lena fyn "]] }, "Lena Fyn"),
+		["Carrier Five LLC| lena fyn |closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...a directory-only driver (no account): the same",
-		after({ pairings: [["Carrier Five LLC", "Lena  Fox"]] }, "Lena Fox"),
-		["Carrier Five LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ pairings: [["Carrier Five LLC", "Lena  Fyn"]] }, "Lena Fyn"),
+		["Carrier Five LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("the spacing-variant pairing already under this carrier: left open, and the driver's own spelling opened beside it, as the case-only lookup did",
-		after({ accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fox"]] }, "Lena Fox"),
-		["Carrier Seven LLC|Lena  Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fyn"]] }, "Lena Fyn"),
+		["Carrier Seven LLC|Lena  Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...one under this carrier stored with edge spaces is the driver's own spelling once trimmed, as leg 3 reads it: left open, no second row",
-		after({ accounts: [SK], pairings: [["Carrier Seven LLC", " lena fox "]] }, "Lena Fox"),
-		["Carrier Seven LLC| lena fox |open"]);
+		after({ accounts: [SK], pairings: [["Carrier Seven LLC", " lena fyn "]] }, "Lena Fyn"),
+		["Carrier Seven LLC| lena fyn |open"]);
 	t("two open pairings the old lookup left (a variant under Carrier Five, the name under Carrier Seven): the variant closed, the other kept, no new row",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fox"], ["Carrier Seven LLC", "Lena Fox"]] }, "Lena Fox"),
-		["Carrier Five LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fyn"], ["Carrier Seven LLC", "Lena Fyn"]] }, "Lena Fyn"),
+		["Carrier Five LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("a case-aside pairing under another carrier: closed and replaced, as before",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "LENA FOX"]] }, "Lena Fox"),
-		["Carrier Five LLC|LENA FOX|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "LENA FYN"]] }, "Lena Fyn"),
+		["Carrier Five LLC|LENA FYN|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("a pairing closed earlier is left as it was",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fox", EARLIER]] }, "Lena Fox"),
-		["Carrier Five LLC|Lena  Fox|closed earlier", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fyn", EARLIER]] }, "Lena Fyn"),
+		["Carrier Five LLC|Lena  Fyn|closed earlier", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("another account holds the name in another spacing: its pairing is left open, as before",
-		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "Lena   Fox"]] }, "Lena Fox"),
-		["Carrier Five LLC|Lena   Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "Lena   Fyn"]] }, "Lena Fyn"),
+		["Carrier Five LLC|Lena   Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...while a case-aside pairing is still closed",
-		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "lena fox"]] }, "Lena Fox"),
-		["Carrier Five LLC|lena fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
-	t("Marlena Fox's pairing is never Lena Fox's to close",
-		after({ accounts: [SK, DK], pairings: [["Carrier Five LLC", "Marlena Fox"]] }, "Lena Fox"),
-		["Carrier Five LLC|Marlena Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "lena fyn"]] }, "Lena Fyn"),
+		["Carrier Five LLC|lena fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
+	t("Marlena Fyn's pairing is never Lena Fyn's to close",
+		after({ accounts: [SK, DK], pairings: [["Carrier Five LLC", "Marlena Fyn"]] }, "Lena Fyn"),
+		["Carrier Five LLC|Marlena Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	{
 		// What the pairing is for: getInvestorDriverSet() leg 3 reads every pairing
 		// under the investor's carrier, open or closed, trimmed and case aside but
 		// with internal spaces kept. Once the driver moves on to Carrier Five's
 		// truck 101, legs 1 and 1b no longer name them for Carrier Seven.
-		const db = makeDb({ investors: INVESTORS, trucks: [T101, T3], accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fox"]] });
+		const db = makeDb({ investors: INVESTORS, trucks: [T101, T3], accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fyn"]] });
 		const m = buildHelpers(db, helperOver);
-		m.assignDriverToTruck(3, "Lena Fox");
-		m.assignDriverToTruck(1, "Lena Fox");
+		m.assignDriverToTruck(3, "Lena Fyn");
+		m.assignDriverToTruck(1, "Lena Fyn");
 		t("the driver moved on from Carrier Seven's truck to Carrier Five's: Carrier Seven's driver set still names them in their own spelling, and in the variant",
 			[[...m.getInvestorDriverSet(7, null, null, null)].sort(), pairingRows(db)],
-			[["lena  fox", "lena fox"], ["Carrier Seven LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|closed", "Carrier Five LLC|Lena Fox|open"]]);
+			[["lena  fyn", "lena fyn"], ["Carrier Seven LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|closed", "Carrier Five LLC|Lena Fyn|open"]]);
 	}
 	return results;
 }
@@ -687,76 +687,76 @@ function directorySyncSection(helperOver = {}) {
 	const after = (world, rows, opts) => pairingRows(run(world, rows, opts));
 	const to = (driver, carrier = "Carrier Seven LLC") => [{ Driver: driver, "Carrier Name": carrier }];
 	t("the driver's open pairing stored with a doubled space, another carrier: that pairing closed, one open under the new carrier",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fox"]] }, to("Lena Fox")),
-		["Carrier Five LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fyn"]] }, to("Lena Fyn")),
+		["Carrier Five LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...one stored with edge spaces: closed too",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", " lena fox "]] }, to("Lena Fox")),
-		["Carrier Five LLC| lena fox |closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", " lena fyn "]] }, to("Lena Fyn")),
+		["Carrier Five LLC| lena fyn |closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...a directory-only driver (no account): the same",
-		after({ pairings: [["Carrier Five LLC", "Lena  Fox"]] }, to("Lena Fox")),
-		["Carrier Five LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ pairings: [["Carrier Five LLC", "Lena  Fyn"]] }, to("Lena Fyn")),
+		["Carrier Five LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	// A spacing variant open under this carrier is the same carrier, so it stays
 	// open; but it is not the driver's own spelling, which leg 3 needs, so that
 	// is opened beside it, as the case-only copy did.
 	t("the spacing-variant pairing already open under this carrier: left open, and the driver's own spelling opened beside it",
-		after({ accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fox"]] }, to("Lena Fox")),
-		["Carrier Seven LLC|Lena  Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fyn"]] }, to("Lena Fyn")),
+		["Carrier Seven LLC|Lena  Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...under this carrier spelled in another case: the same",
-		after({ accounts: [SK], pairings: [["CARRIER SEVEN LLC", "Lena  Fox"]] }, to("Lena Fox")),
-		["CARRIER SEVEN LLC|Lena  Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["CARRIER SEVEN LLC", "Lena  Fyn"]] }, to("Lena Fyn")),
+		["CARRIER SEVEN LLC|Lena  Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	{
-		const db = makeDb({ accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fox"]] });
+		const db = makeDb({ accounts: [SK], pairings: [["Carrier Seven LLC", "Lena  Fyn"]] });
 		const { syncCarrierDriverHistory } = buildHelpers(db, helperOver);
-		syncCarrierDriverHistory(to("Lena Fox"), "Driver", "Carrier Name");
-		syncCarrierDriverHistory(to("Lena Fox"), "Driver", "Carrier Name");
+		syncCarrierDriverHistory(to("Lena Fyn"), "Driver", "Carrier Name");
+		syncCarrierDriverHistory(to("Lena Fyn"), "Driver", "Carrier Name");
 		t("...and the next save of the row opens nothing more", pairingRows(db),
-			["Carrier Seven LLC|Lena  Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+			["Carrier Seven LLC|Lena  Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	}
 	t("a directory row spelled with a doubled space, no account holding either spelling, the other spelling open under this carrier: the row's own spelling opened beside it",
-		after({ pairings: [["Carrier Seven LLC", "Lena Fox"]] }, to("Lena  Fox")),
-		["Carrier Seven LLC|Lena Fox|open", "Carrier Seven LLC|Lena  Fox|open"]);
+		after({ pairings: [["Carrier Seven LLC", "Lena Fyn"]] }, to("Lena  Fyn")),
+		["Carrier Seven LLC|Lena Fyn|open", "Carrier Seven LLC|Lena  Fyn|open"]);
 	t("two open pairings the old lookup left (a variant under Carrier Five, the name under Carrier Seven): the variant closed, the other kept, no new row",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fox"], ["Carrier Seven LLC", "Lena Fox"]] }, to("Lena Fox")),
-		["Carrier Five LLC|Lena  Fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena  Fyn"], ["Carrier Seven LLC", "Lena Fyn"]] }, to("Lena Fyn")),
+		["Carrier Five LLC|Lena  Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	// With the guard engaged too: the spacing pass would otherwise find the
 	// second row, since normalizeDriverName() folds case as well.
-	const TWO_CASE_ASIDE = [["Carrier Five LLC", "LENA FOX"], ["Carrier Six LLC", "Lena Fox"]];
+	const TWO_CASE_ASIDE = [["Carrier Five LLC", "LENA FYN"], ["Carrier Six LLC", "Lena Fyn"]];
 	t("two case-aside open pairings under other carriers, with and without the guard engaged: both closed (the old lookup closed one), one opened",
-		[after({ accounts: [SK], pairings: TWO_CASE_ASIDE }, to("Lena Fox")), after({ accounts: [SK, SK_OTHER], pairings: TWO_CASE_ASIDE }, to("Lena Fox"))],
-		Array(2).fill(["Carrier Five LLC|LENA FOX|closed", "Carrier Six LLC|Lena Fox|closed", "Carrier Seven LLC|Lena Fox|open"]));
+		[after({ accounts: [SK], pairings: TWO_CASE_ASIDE }, to("Lena Fyn")), after({ accounts: [SK, SK_OTHER], pairings: TWO_CASE_ASIDE }, to("Lena Fyn"))],
+		Array(2).fill(["Carrier Five LLC|LENA FYN|closed", "Carrier Six LLC|Lena Fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]));
 	t("the guard: another account holds the name in another spacing: its pairing is left open, as before",
-		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "Lena   Fox"]] }, to("Lena Fox")),
-		["Carrier Five LLC|Lena   Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "Lena   Fyn"]] }, to("Lena Fyn")),
+		["Carrier Five LLC|Lena   Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...while a case-aside pairing is still closed",
-		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "lena fox"]] }, to("Lena Fox")),
-		["Carrier Five LLC|lena fox|closed", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK, SK_OTHER], pairings: [["Carrier Five LLC", "lena fyn"]] }, to("Lena Fyn")),
+		["Carrier Five LLC|lena fyn|closed", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("...and a directory row spelled the way no account is leaves the account's pairing open, as before",
-		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena Fox"]] }, to("Lena  Fox")),
-		["Carrier Five LLC|Lena Fox|open", "Carrier Seven LLC|Lena  Fox|open"]);
-	t("Marlena Fox's pairing is never Lena Fox's to close",
-		after({ accounts: [SK, DK], pairings: [["Carrier Five LLC", "Marlena Fox"]] }, to("Lena Fox")),
-		["Carrier Five LLC|Marlena Fox|open", "Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK], pairings: [["Carrier Five LLC", "Lena Fyn"]] }, to("Lena  Fyn")),
+		["Carrier Five LLC|Lena Fyn|open", "Carrier Seven LLC|Lena  Fyn|open"]);
+	t("Marlena Fyn's pairing is never Lena Fyn's to close",
+		after({ accounts: [SK, DK], pairings: [["Carrier Five LLC", "Marlena Fyn"]] }, to("Lena Fyn")),
+		["Carrier Five LLC|Marlena Fyn|open", "Carrier Seven LLC|Lena Fyn|open"]);
 	t("the new row carries both names trimmed, as before",
-		after({ accounts: [SK] }, to("  Lena Fox ", " Carrier Seven LLC  ")),
-		["Carrier Seven LLC|Lena Fox|open"]);
+		after({ accounts: [SK] }, to("  Lena Fyn ", " Carrier Seven LLC  ")),
+		["Carrier Seven LLC|Lena Fyn|open"]);
 	t("a row without a driver or a carrier, or a call without the column names: nothing written",
-		[after({}, to("")), after({}, to("Lena Fox", "")), after({}, to("Lena Fox"), { cols: ["Driver", ""] })],
+		[after({}, to("")), after({}, to("Lena Fyn", "")), after({}, to("Lena Fyn"), { cols: ["Driver", ""] })],
 		[[], [], []]);
 	// One case-aside open row, or none, over every world and input below, with
 	// and without the guard engaged: the rows end exactly as under the case-only
 	// copy, every column.
 	const WORLDS = [
 		{},
-		{ pairings: [["Carrier Five LLC", "Lena Fox"]] },
-		{ pairings: [["Carrier Five LLC", "LENA FOX"]] },
-		{ pairings: [["Carrier Seven LLC", "lena fox"]] },
-		{ pairings: [["CARRIER SEVEN LLC", "Lena Fox"]] },
-		{ pairings: [["Carrier Five LLC", "Lena Fox", EARLIER]] },
-		{ pairings: [["Carrier Five LLC", "Lena  Fox", EARLIER], ["Carrier Seven LLC", "Lena Fox"]] },
-		{ pairings: [["Carrier Five LLC", "Marlena Fox"], ["Carrier Five LLC", "Lena Fox"]] },
+		{ pairings: [["Carrier Five LLC", "Lena Fyn"]] },
+		{ pairings: [["Carrier Five LLC", "LENA FYN"]] },
+		{ pairings: [["Carrier Seven LLC", "lena fyn"]] },
+		{ pairings: [["CARRIER SEVEN LLC", "Lena Fyn"]] },
+		{ pairings: [["Carrier Five LLC", "Lena Fyn", EARLIER]] },
+		{ pairings: [["Carrier Five LLC", "Lena  Fyn", EARLIER], ["Carrier Seven LLC", "Lena Fyn"]] },
+		{ pairings: [["Carrier Five LLC", "Marlena Fyn"], ["Carrier Five LLC", "Lena Fyn"]] },
 	];
-	const INPUTS = [to("Lena Fox"), to("Lena Fox", "Carrier Five LLC"), to("LENA FOX", "carrier seven llc"), [],
-		[...to("Lena Fox"), ...to("Marlena Fox")]];
+	const INPUTS = [to("Lena Fyn"), to("Lena Fyn", "Carrier Five LLC"), to("LENA FYN", "carrier seven llc"), [],
+		[...to("Lena Fyn"), ...to("Marlena Fyn")]];
 	const sweep = (worlds, inputs) => {
 		const drift = [];
 		let compared = 0;
@@ -782,15 +782,15 @@ function directorySyncSection(helperOver = {}) {
 	// it unless it is open already. (A variant with only edge spaces is the
 	// driver's own spelling once trimmed, so it is not one of these; see above.)
 	const SAME_CARRIER_WORLDS = [
-		{ pairings: [["Carrier Seven LLC", "Lena  Fox"]] },
-		{ pairings: [["CARRIER SEVEN LLC", "lena   fox"]] },
-		{ pairings: [["Carrier Seven LLC", " Lena  Fox "]] },
-		{ pairings: [["Carrier Seven LLC", "Lena Fox", EARLIER], ["Carrier Seven LLC", "Lena  Fox"]] },
-		{ pairings: [["Carrier Seven LLC", "Lena  Fox"], ["carrier seven llc", "Lena Fox"]] },
-		{ pairings: [["Carrier Seven LLC", "Lena  Fox"], ["Carrier Five LLC", "Marlena Fox"]] },
+		{ pairings: [["Carrier Seven LLC", "Lena  Fyn"]] },
+		{ pairings: [["CARRIER SEVEN LLC", "lena   fyn"]] },
+		{ pairings: [["Carrier Seven LLC", " Lena  Fyn "]] },
+		{ pairings: [["Carrier Seven LLC", "Lena Fyn", EARLIER], ["Carrier Seven LLC", "Lena  Fyn"]] },
+		{ pairings: [["Carrier Seven LLC", "Lena  Fyn"], ["carrier seven llc", "Lena Fyn"]] },
+		{ pairings: [["Carrier Seven LLC", "Lena  Fyn"], ["Carrier Five LLC", "Marlena Fyn"]] },
 	];
-	const SAME_CARRIER_INPUTS = [to("Lena Fox"), to("LENA FOX", "carrier seven llc"), to(" lena fox ", "CARRIER SEVEN LLC"),
-		[...to("Lena Fox"), ...to("Marlena Fox")]];
+	const SAME_CARRIER_INPUTS = [to("Lena Fyn"), to("LENA FYN", "carrier seven llc"), to(" lena fyn ", "CARRIER SEVEN LLC"),
+		[...to("Lena Fyn"), ...to("Marlena Fyn")]];
 	{
 		const { compared, drift } = sweep(SAME_CARRIER_WORLDS, SAME_CARRIER_INPUTS);
 		t(`a spacing variant open only under the carrier being written: all ${compared} world and input pairs end exactly as under the case-only copy`, drift, []);

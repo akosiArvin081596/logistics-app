@@ -57,7 +57,7 @@ try { chatFiles = require("../lib/chat-files"); } catch (err) { ok(`lib/chat-fil
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
 const DRIVER_A = "Thalia Vogt";
-const DRIVER_B = "Orrin Cade";
+const DRIVER_B = "Orrin Corb";
 const INVESTOR = "inv_t";
 const F = {
 	A_JPG: "chat_1788000000001_aaaaa.jpg",     // Dispatch -> Driver A, GPS EXIF

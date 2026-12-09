@@ -30,7 +30,7 @@ const clean = [
 	{ id: 1, role: "Super Admin", username: "boss_t", driver_name: "" },
 	{ id: 2, role: "Dispatcher", username: "desk_t", driver_name: "" },
 	{ id: 10, role: "Driver", username: "drv_a", driver_name: "Thalia Vogt" },
-	{ id: 11, role: "Driver", username: "drv_b", driver_name: "Orrin Cade" },
+	{ id: 11, role: "Driver", username: "drv_b", driver_name: "Orrin Corb" },
 	{ id: 50, role: "Investor", username: "inv_t", driver_name: "" },
 	{ id: 51, role: "Investor", username: "admin_wren", driver_name: "" },
 ];
@@ -48,7 +48,7 @@ ok("§1 a driver named \"Investor\": (a) 1", withRow({ id: 12, role: "Driver", u
 		r.b1_username_is_another_accounts_driver_name === 1 && r.b_name_collisions === 1 && r.gate === "STOP");
 }
 {
-	const r = withRow({ id: 13, role: "Driver", username: "drv_d", driver_name: " orrin cade " });
+	const r = withRow({ id: 13, role: "Driver", username: "drv_d", driver_name: " orrin corb " });
 	ok("§1 two accounts sharing a driver name: (b) 1", r.b2_accounts_sharing_a_driver_name === 1 && r.gate === "STOP");
 }
 {
@@ -60,7 +60,7 @@ ok("§1 a driver named \"Investor\": (a) 1", withRow({ id: 12, role: "Driver", u
 	ok("§1 a Driver with no driver name: (c) 1, the gate still PASS", r.c_driver_accounts_without_a_driver_name === 1 && r.gate === "PASS");
 }
 {
-	const r = withRow({ id: 15, role: "Driver", username: "Wren Holt", driver_name: "wren holt" });
+	const r = withRow({ id: 15, role: "Driver", username: "Wren Hesk", driver_name: "wren hesk" });
 	ok("§1 an account whose username is its own driver name is no collision", r.b_name_collisions === 0 && r.gate === "PASS");
 }
 

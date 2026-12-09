@@ -156,7 +156,7 @@ const TRUCKS = [
 	{ id: 2, unit_number: "LogisX-#33", owner_id: OWNER, assigned_driver: "Hobart Rawley",
 	  created_at: "2026-04-15 03:10:50", in_service_date: "", retired_at: "" },
 	// #2372: the FLEET truck. owner_id 0 — never this investor's.
-	{ id: 3, unit_number: "LogisX-#2372", owner_id: 0, assigned_driver: "Jensen Morrison",
+	{ id: 3, unit_number: "LogisX-#2372", owner_id: 0, assigned_driver: "Jorvan Mallowby",
 	  created_at: "2026-04-17 14:28:15", in_service_date: "", retired_at: "" },
 	// #91: entered service 2026-08-04, three months after the row was created.
 	{ id: 11, unit_number: "Logisx-#91", owner_id: OWNER, assigned_driver: "Silas Knox",
@@ -166,26 +166,26 @@ const TRUCKS = [
 	// three real trucks the assignment always starts on or after the in-service date,
 	// so the truck half of the intersection is never load-bearing there and a mutant
 	// that drops it goes unnoticed. This is the shape that catches it.
-	{ id: 77, unit_number: "Logisx-#77", owner_id: OWNER, assigned_driver: "Marcus Webb",
+	{ id: 77, unit_number: "Logisx-#77", owner_id: OWNER, assigned_driver: "Marcus Wisk",
 	  created_at: "2026-05-30 09:00:00", in_service_date: "2026-10-01", retired_at: "" },
 ];
 const ASSIGNMENTS = [
 	{ id: 8,  truck_id: 3,  driver_name: "Silas Knox",    start_date: "2026-04-29T12:54:15.342Z", end_date: "2026-08-12T23:16:13.964Z" },
 	{ id: 11, truck_id: 2,  driver_name: "Hobart Rawley", start_date: "2026-05-13T10:47:01.338Z", end_date: "2026-05-19T14:25:33.210Z" },
 	{ id: 14, truck_id: 2,  driver_name: "Hobart Rawley", start_date: "2026-05-19T14:25:33.210Z", end_date: "" },
-	{ id: 24, truck_id: 3,  driver_name: "Jensen Morrison", start_date: "2026-08-12T23:16:13.964Z", end_date: "" },
+	{ id: 24, truck_id: 3,  driver_name: "Jorvan Mallowby", start_date: "2026-08-12T23:16:13.964Z", end_date: "" },
 	{ id: 25, truck_id: 11, driver_name: "Silas Knox",    start_date: "2026-08-12T23:17:51.574Z", end_date: "" },
-	{ id: 77, truck_id: 77, driver_name: "Marcus Webb",  start_date: "2026-06-01T12:00:00.000Z", end_date: "" },
+	{ id: 77, truck_id: 77, driver_name: "Marcus Wisk",  start_date: "2026-06-01T12:00:00.000Z", end_date: "" },
 ];
 const CARRIER_HISTORY = [
 	{ carrier_name: "Jasper Ridge Spirits", driver_name: "Hobart Rawley", started_at: "2026-05-13T10:47:01.338Z", ended_at: "" },
-	{ carrier_name: "Jasper Ridge Spirits", driver_name: "Jensen Morrison", started_at: "2026-08-04T13:05:40.435Z", ended_at: "" },
+	{ carrier_name: "Jasper Ridge Spirits", driver_name: "Jorvan Mallowby", started_at: "2026-08-04T13:05:40.435Z", ended_at: "" },
 	{ carrier_name: "Jasper Ridge Spirits", driver_name: "Silas Knox", started_at: "2026-08-12T23:17:51.574Z", ended_at: "" },
 	// SYNTHETIC. Marcus is in the carrier history from 2026-06 while his only truck
 	// does not enter service until 2026-10. Without the fleet clamp on leg C this
 	// wider carrier window SUBSUMES his correct 2026-10 truck window in dedupe, and
 	// the truck bound silently stops applying to him at all.
-	{ carrier_name: "Jasper Ridge Spirits", driver_name: "Marcus Webb", started_at: "2026-06-01T12:00:00.000Z", ended_at: "" },
+	{ carrier_name: "Jasper Ridge Spirits", driver_name: "Marcus Wisk", started_at: "2026-06-01T12:00:00.000Z", ended_at: "" },
 ];
 // Real production monthly totals, collapsed to one row per (driver, month).
 //
@@ -223,7 +223,7 @@ const EXPENSES = [
 	// other row's driver is in the set), so a mutant restoring the hand-rolled shape
 	// would be indistinguishable from the correct Super Admin path. She is invisible to
 	// §0/§5: owner_id 0 with a non-empty truck_unit is admitted by neither.
-	{ driver: "Priya Raman",   owner_id: 0, truck_unit: "LogisX-#302", date: "2026-06-15", amount: 500.00, type: "Fuel" },
+	{ driver: "Pavla Rosku",   owner_id: 0, truck_unit: "LogisX-#302", date: "2026-06-15", amount: 500.00, type: "Fuel" },
 ];
 
 function makeDb() {
@@ -270,7 +270,7 @@ const S = loadShipped(db);
 	// The live driver set as getInvestorDriverSet() built it on 2026-08-13: trucks
 	// .assigned_driver + active truck_assignments + carrier_driver_history, unioned,
 	// with no clock anywhere.
-	const oldSet = ["hobart rawley", "silas knox", "jensen morrison", "marcus webb"];
+	const oldSet = ["hobart rawley", "silas knox", "jorvan mallowby", "marcus wisk"];
 	const ph = oldSet.map(() => "?").join(",");
 	const before = {};
 	// Restricted to the rows that mirror production (the ones carrying a truck_unit),
@@ -377,16 +377,16 @@ const S = loadShipped(db);
 	ok(hobart.length > 0, "§4 Hobart Rawley has a window");
 	ok(hobart.some(x => x.from === "2026-05" && x.until === ""), `§4 Hobart's open window starts 2026-05; got ${JSON.stringify(hobart)}`);
 
-	// Jensen Morrison drives the FLEET truck (owner 0), so legs A/B give him nothing
+	// Jorvan Mallowby drives the FLEET truck (owner 0), so legs A/B give him nothing
 	// under this investor and leg C is the ONLY thing that answers — the gap that leg
 	// exists to cover. It starts 2026-08-04, and he must not reach back past it.
-	const jensen = w.get("jensen morrison") || [];
-	eq(jensen, [{ from: "2026-08", until: "" }], "§4 a driver with no truck link is covered by carrier history alone");
+	const jorvan = w.get("jorvan mallowby") || [];
+	eq(jorvan, [{ from: "2026-08", until: "" }], "§4 a driver with no truck link is covered by carrier history alone");
 
-	// Marcus Webb: assigned 2026-06, truck not in service until 2026-10. The TRUCK
+	// Marcus Wisk: assigned 2026-06, truck not in service until 2026-10. The TRUCK
 	// bound is the binding one here — a driver sitting in a truck that is not yet
 	// in service is not yet an expense.
-	const marcus = w.get("marcus webb") || [];
+	const marcus = w.get("marcus wisk") || [];
 	eq(marcus, [{ from: "2026-10", until: "" }], "§4 the truck's in-service date wins over an earlier assignment");
 
 	// Subsumed windows are dropped, because the clause count grows with assignment
@@ -719,7 +719,7 @@ let sectionMutants = 0;
 		eq(got.total, 20771.40, "§11 Total Expenses on the downloadable P&L");
 
 		// Super Admin: reportOwnerId is null, so no scope at all — every row, including
-		// Priya Raman's, who is in no investor's driver set.
+		// Pavla Rosku's, who is in no investor's driver set.
 		const sa = runBlock(block, null, S);
 		eq(sa.total, 39167.76, "§11 Super Admin (reportOwnerId null) still aggregates the whole fleet, unchanged");
 		ok(sa.total > got.total, "§11 ...and the investor sees strictly less than the Super Admin");
@@ -756,7 +756,7 @@ let sectionMutants = 0;
 		eq(Math.round((bad.total - got.total) * 100) / 100, 17896.36,
 			"§11 MUTANT: the delta is exactly Silas Knox's rows, none of which are this investor's");
 		ok(bad.total !== sa.total,
-			"§11 MUTANT is distinguishable from the Super Admin branch (Priya Raman is in no driver set)");
+			"§11 MUTANT is distinguishable from the Super Admin branch (Pavla Rosku is in no driver set)");
 	} catch (e) {
 		failures.push(`§11 the report's expenses block would not run in isolation — it still closes over handler state the shared builder does not need: ${e.message}`);
 	}
@@ -897,11 +897,11 @@ const MUTANTS = [
 		mutate: (s) => s.replace(
 			"const truckWindow = (t) => ({ from: truckChargeFromMonth(t), until: truckChargeUntilMonth(t) });",
 			"const truckWindow = (t) => ({ from: '', until: '' });"),
-		// Caught on Marcus Webb, whose assignment (2026-06) PRECEDES his truck
+		// Caught on Marcus Wisk, whose assignment (2026-06) PRECEDES his truck
 		// entering service (2026-10) — the only fixture where the truck half of the
 		// intersection is load-bearing.
 		expect: (lib) => {
-			const marcus = lib.getInvestorDriverMonthWindows(OWNER).get("marcus webb") || [];
+			const marcus = lib.getInvestorDriverMonthWindows(OWNER).get("marcus wisk") || [];
 			return !marcus.some(x => x.from === "2026-10");
 		},
 	},
@@ -913,7 +913,7 @@ const MUTANTS = [
 		// min() instead of max() takes the EARLIER start, so Marcus reaches back to
 		// his 2026-06 assignment on a truck that is not in service until October.
 		expect: (lib) => {
-			const marcus = lib.getInvestorDriverMonthWindows(OWNER).get("marcus webb") || [];
+			const marcus = lib.getInvestorDriverMonthWindows(OWNER).get("marcus wisk") || [];
 			return marcus.some(x => x.from < "2026-10");
 		},
 	},
@@ -925,7 +925,7 @@ const MUTANTS = [
 		// enter service until 2026-10. The wider carrier window then SUBSUMES the
 		// truck one in dedupe, and the truck bound stops applying to him entirely.
 		expect: (lib) => {
-			const marcus = lib.getInvestorDriverMonthWindows(OWNER).get("marcus webb") || [];
+			const marcus = lib.getInvestorDriverMonthWindows(OWNER).get("marcus wisk") || [];
 			return marcus.some(x => x.from < "2026-10");
 		},
 	},

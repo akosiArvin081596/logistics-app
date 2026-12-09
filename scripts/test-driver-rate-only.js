@@ -35,8 +35,8 @@
  * dry run are in test-driver-rate-only-guards.js.
  *
  * Made-up data only: investor 5 owns T1 ($150 a day on the truck), T2 ($300)
- * and T3 ($300). Cal Burke has no rate of his own and drives T1; Kim Lowe has
- * none and drives T3; Ana Moss has her own $350 and drives T2. The process runs
+ * and T3 ($300). Cal Bivel has no rate of his own and drives T1; Kim Lorb has
+ * none and drives T3; Ana Mabe has her own $350 and drives T2. The process runs
  * in UTC, production's zone. Pure: no server, no app.db, no network.
  *
  * Run: node scripts/test-driver-rate-only.js    # exits 1 on failure
@@ -60,9 +60,9 @@ const M = require(path.join(findRoot(__dirname), "scripts", "lib", "money-plans-
 const W = require(path.join(findRoot(__dirname), "scripts", "lib", "work-days-world.js"));
 const { loadRow, et } = M;
 
-const CAL = "Cal Burke";
-const KIM = "Kim Lowe";
-const ANA = "Ana Moss";
+const CAL = "Cal Bivel";
+const KIM = "Kim Lorb";
+const ANA = "Ana Mabe";
 const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const ON = { DRIVER_RATE_ONLY_ENABLED: "true", DRIVER_RATE_ONLY_FROM: "2026-10" };
 const W40 = "2026-10-09"; // the week Sat 10/3 - Fri 10/9
@@ -223,7 +223,7 @@ const R = M.createRunner("The owner's rule (2026-10-16): a daily rate belongs to
 	});
 
 	await R.test("D9 Flag on, FROM 2026-10: a driver hired after the switch, with no rate of his own, is paid $250 on a truck someone sets to $400 (the truck rate never reaches him). Base: $400", async ({ eq }) => {
-		const NED = "Ned Fair";
+		const NED = "Ned Fyke";
 		const w = world({
 			env: ON,
 			extraDrivers: [{ name: NED, payDaily: 0 }],
@@ -468,7 +468,7 @@ const R = M.createRunner("The owner's rule (2026-10-16): a daily rate belongs to
 	});
 
 	await R.test("C3 Control, flag on: a driver with no rate and no truck is paid the $250 default", async ({ eq }) => {
-		const ZOE = "Zoe Hart";
+		const ZOE = "Zoe Hask";
 		const w = world({
 			env: ON,
 			extraDrivers: [{ name: ZOE, payDaily: 0 }],

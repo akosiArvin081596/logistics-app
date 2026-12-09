@@ -59,7 +59,7 @@ const INPUTS = [
   'Reuben Brant', 'reuben brant', 'REUBEN BRANT',
   '  Reuben   Brant  ', 'Reuben\tBrant', 'Reuben\nBrant', 'Reuben \t \n Brant',
   `Reuben${NBSP}Brant`, `${NBSP}Reuben${EM_SPACE}${EM_SPACE}Brant${NBSP}`, `${BOM}Reuben Brant`,
-  'Mary Ann  De La Cruz', 'O\'Neil', 'José  Núñez',
+  'Mary Ann  De La Crox', 'O\'Neil', 'José  Núñox',
 ]
 
 function differences(serverRule) {

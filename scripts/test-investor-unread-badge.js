@@ -174,8 +174,8 @@ function section1() {
 	// A second investor whose only message is read.
 	addMessage(db, INVESTOR_2, "admin", "Thanks", { read: 1 });
 	// Look-alike names that are no desk.
-	addMessage(db, "Orrin Cade", "admin2", "not a desk");
-	addMessage(db, "Orrin Cade", "administrator", "not a desk either");
+	addMessage(db, "Orrin Corb", "admin2", "not a desk");
+	addMessage(db, "Orrin Corb", "administrator", "not a desk either");
 
 	{
 		const r = m.list(U.sa);
@@ -184,7 +184,7 @@ function section1() {
 		eq("§1 Super Admin: the driver's message to \"Dispatch\" counts, as before", u[`${DRIVER}|L-100`], 1);
 		eq("§1 Super Admin: the investor's three unread messages to \"admin\" count (any case; the read one and staff's reply do not)", u[`${INVESTOR}|`], 3);
 		eq("§1 Super Admin: an investor whose only message is read counts 0", u[`${INVESTOR_2}|`], 0);
-		eq("§1 Super Admin: a look-alike desk name counts 0", u["Orrin Cade|"], 0);
+		eq("§1 Super Admin: a look-alike desk name counts 0", u["Orrin Corb|"], 0);
 		const total = Object.values(u).reduce((s, n) => s + n, 0);
 		eq("§1 Super Admin: the inbox total is 4", total, 4);
 	}
@@ -194,7 +194,7 @@ function section1() {
 		const u = unreadBy(r);
 		eq("§1 Dispatcher: the driver's message to \"Dispatch\" counts, as before", u[`${DRIVER}|L-100`], 1);
 		eq("§1 Dispatcher: no investor's conversation is listed or counted", [u[`${INVESTOR}|`], u[`${INVESTOR_2}|`]], [undefined, undefined]);
-		eq("§1 Dispatcher: a look-alike desk name counts 0", u["Orrin Cade|"], 0);
+		eq("§1 Dispatcher: a look-alike desk name counts 0", u["Orrin Corb|"], 0);
 		const total = Object.values(u).reduce((s, n) => s + n, 0);
 		eq("§1 Dispatcher: the inbox total is the dispatch desk's, 1", total, 1);
 	}

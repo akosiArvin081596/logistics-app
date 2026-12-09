@@ -138,7 +138,7 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 	});
 
 	await R.test("R5 A percentage driver whose October loses its only day (9/30, paid in September) is still paid 30% of October's revenue, in the ledger and the investor view; the day count drops from 1 to 0", async ({ eq }) => {
-		const P = "Pat Quill";
+		const P = "Pat Quarn";
 		const build = (env) => W.startWorld({
 			env,
 			drivers: [{ name: P, payType: "percentage", payPct: 30 }],
@@ -156,8 +156,8 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 	});
 
 	await R.test("R6 Added days are paid days: an added 10/1 that a September load already pays leaves October; a load's 9/30 that an added September day already pays leaves October", async ({ eq }) => {
-		const A = "Ann Ames";
-		const B = "Ben Boyd";
+		const A = "Ann Asko";
+		const B = "Ben Burl";
 		const build = (env) => W.startWorld({
 			env,
 			drivers: [{ name: A }, { name: B }],
@@ -190,40 +190,40 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 		const db = new W.Database(":memory:");
 		db.exec("CREATE TABLE financials_ledger_items (id INTEGER PRIMARY KEY AUTOINCREMENT, period TEXT, owner_id INTEGER, kind TEXT, day TEXT NOT NULL DEFAULT '', driver TEXT NOT NULL DEFAULT '', load_id TEXT NOT NULL DEFAULT '')");
 		const ins = db.prepare("INSERT INTO financials_ledger_items (period, owner_id, kind, day, driver, load_id) VALUES (?, ?, ?, ?, ?, ?)");
-		ins.run("2026-09", 5, "driver_pay", "2026-09-29", "Gil Hart", "S1");
-		ins.run("2026-09", 5, "driver_pay", "2026-09-27", "kay lund", "S2");
+		ins.run("2026-09", 5, "driver_pay", "2026-09-29", "Gil Hask", "S1");
+		ins.run("2026-09", 5, "driver_pay", "2026-09-27", "kay lorv", "S2");
 		ins.run("2026-09", 5, "revenue", "2026-09-01", "", "S1");
 		ins.run("2026-08", 6, "fixed", "", "", "");
 		const frozen = dayOnce.frozenDriverDays(db);
 		eq("frozen months by owner", [frozen.hasMonth("2026-09", 5), frozen.hasMonth("2026-09", 6), frozen.hasMonth("2026-08", 6)], [true, false, true]);
-		eq("a frozen driver-day, any letter case", [frozen.holds("2026-09", 5, "gil hart", "2026-09-29"), frozen.holds("2026-09", 5, "gil hart", "2026-09-30")], [true, false]);
+		eq("a frozen driver-day, any letter case", [frozen.holds("2026-09", 5, "gil hask", "2026-09-29"), frozen.holds("2026-09", 5, "gil hask", "2026-09-30")], [true, false]);
 		eq("no table: nothing frozen", dayOnce.frozenDriverDays(new W.Database(":memory:")).hasMonth("2026-09", 5), false);
 		const closed = new Set(["2026-08", "2026-09"]);
-		const drop = (o) => ({ driver: "gil hart", day: "2026-09-30", month: "2026-10", keptMonth: "2026-09", payType: "fixed", loadId: "O1", keptLoadId: "S1", ...o });
+		const drop = (o) => ({ driver: "gil hask", day: "2026-09-30", month: "2026-10", keptMonth: "2026-09", payType: "fixed", loadId: "O1", keptLoadId: "S1", ...o });
 		const scopes = [
 			{
 				ownerId: 5,
 				dayOnceDrops: [drop({}), drop({ day: "2026-09-29" }), drop({ month: "2026-11", keptMonth: "2026-10" }), drop({ month: "2026-09", keptMonth: "2026-08" }), drop({ day: "2026-09-28", payType: "percentage" })],
 				items: [
-					{ kind: "driver_pay", month: "2026-10", day: "2026-09-27", driver: "kay lund", loadId: "O2", payType: "fixed" },
-					{ kind: "driver_pay", month: "2026-10", day: "2026-10-01", driver: "kay lund", loadId: "O2", payType: "fixed" },
-					{ kind: "revenue", month: "2026-10", day: "2026-09-27", driver: "kay lund" },
+					{ kind: "driver_pay", month: "2026-10", day: "2026-09-27", driver: "kay lorv", loadId: "O2", payType: "fixed" },
+					{ kind: "driver_pay", month: "2026-10", day: "2026-10-01", driver: "kay lorv", loadId: "O2", payType: "fixed" },
+					{ kind: "revenue", month: "2026-10", day: "2026-09-27", driver: "kay lorv" },
 				],
 			},
 			{ ownerId: 6, dayOnceDrops: [drop({})], items: [] },
 		];
 		const rows = (list) => list.map((f) => [f.kind, f.ownerId, f.driver, f.day, f.month, f.otherMonth, f.loadId, f.otherLoadId]);
 		eq("FROM 2026-10", rows(dayOnce.unsettledDays({ fromMonth: "2026-10", scopes, frozen, closed })), [
-			["dropped", 5, "gil hart", "2026-09-30", "2026-10", "2026-09", "O1", "S1"],
-			["kept", 5, "kay lund", "2026-09-27", "2026-10", "2026-09", "O2", "S2"],
+			["dropped", 5, "gil hask", "2026-09-30", "2026-10", "2026-09", "O1", "S1"],
+			["kept", 5, "kay lorv", "2026-09-27", "2026-10", "2026-09", "O2", "S2"],
 		]);
-		eq("FROM 2026-11: an October day is before FROM", rows(dayOnce.unsettledDays({ fromMonth: "2026-11", scopes, frozen, closed })), [["dropped", 5, "gil hart", "2026-09-30", "2026-10", "2026-09", "O1", "S1"]]);
+		eq("FROM 2026-11: an October day is before FROM", rows(dayOnce.unsettledDays({ fromMonth: "2026-11", scopes, frozen, closed })), [["dropped", 5, "gil hask", "2026-09-30", "2026-10", "2026-09", "O1", "S1"]]);
 		eq("no FROM, or closed months unreadable: nothing", [dayOnce.unsettledDays({ fromMonth: null, scopes, frozen, closed }).length, dayOnce.unsettledDays({ fromMonth: "2026-10", scopes, frozen, closed: null }).length], [0, 0]);
 	});
 
 	await R.test("R9 Check 7 of the daily integrity check, rule on: names each driver-day decided against September's settled record once (9/30 left out but never settled; 9/27 paid again), then counts them in one note; a ledger that fails skips only check 7; rule off: nothing runs, no table", async ({ eq, ok }) => {
-		const G = "Gil Hart";
-		const K = "Kay Lund";
+		const G = "Gil Hask";
+		const K = "Kay Lorv";
 		const w = W.startWorld({
 			env: ONCE,
 			drivers: [{ name: G }, { name: K }],
@@ -252,15 +252,15 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 		try {
 			const first = await run(w.db, {});
 			eq("first run: the two driver-days", first.report.dayOnce.days.map((f) => [f.kind, f.driver, f.day, f.month, f.otherMonth, f.loadId, f.otherLoadId]), [
-				["dropped", "gil hart", "2026-09-30", "2026-10", "2026-09", "R902", "R901"],
-				["kept", "kay lund", "2026-09-27", "2026-10", "2026-09", "R904", "R903"],
+				["dropped", "gil hask", "2026-09-30", "2026-10", "2026-09", "R902", "R901"],
+				["kept", "kay lorv", "2026-09-27", "2026-10", "2026-09", "R904", "R903"],
 			]);
-			ok("the report names them in plain words", first.report.text.includes("2026-09-30, driver gil hart (owner 5): left out of 2026-10 (load R902) because 2026-09's live figures count it (load R901), but 2026-09's settled record never paid it, so no month pays this day.")
-				&& first.report.text.includes("2026-09-27, driver kay lund (owner 5): paid in 2026-10 (load R904) although 2026-09 already settled it (load R903), so it is paid twice."), first.report.text);
+			ok("the report names them in plain words", first.report.text.includes("2026-09-30, driver gil hask (owner 5): left out of 2026-10 (load R902) because 2026-09's live figures count it (load R901), but 2026-09's settled record never paid it, so no month pays this day.")
+				&& first.report.text.includes("2026-09-27, driver kay lorv (owner 5): paid in 2026-10 (load R904) although 2026-09 already settled it (load R903), so it is paid twice."), first.report.text);
 			ok("the log line counts them", /2 ledger day-once driver-days against a closed month's settled record/.test(first.logLine), first.logLine);
 			eq("recorded once", w.db.prepare(`SELECT owner_id, driver, day, kind, month FROM ${ic.DAY_ONCE_TABLE} ORDER BY day`).all().map((r) => [r.owner_id, r.driver, r.day, r.kind, r.month]), [
-				[5, "kay lund", "2026-09-27", "kept", "2026-10"],
-				[5, "gil hart", "2026-09-30", "dropped", "2026-10"],
+				[5, "kay lorv", "2026-09-27", "kept", "2026-10"],
+				[5, "gil hask", "2026-09-30", "dropped", "2026-10"],
 			]);
 			const second = await run(w.db, {});
 			eq("second run: none named again, both counted", [second.report.dayOnce.days.length, second.report.dayOnce.reportedOpen], [0, 2]);
@@ -276,8 +276,8 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 	});
 
 	await R.test("R10 Scopes, rule on: Hal's 9/30, paid by owner 5's September load and owner 6's October load, stays in both investors' ledgers (Financials and owner 6's payout ledger agree); in the company's ledger Cara's October repeat of 9/30 goes", async ({ eq }) => {
-		const H = "Hal Moss";
-		const C = "Cara Pike";
+		const H = "Hal Mabe";
+		const C = "Cara Pask";
 		const w = W.startWorld({
 			env: ONCE,
 			drivers: [{ name: H }, { name: C, carrier: "" }],
@@ -301,7 +301,7 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 			eq("owner 6 (Financials scope): Hal's October keeps 9/30", paid(scope(6).items, H), ["2026-10 2026-09-30", "2026-10 2026-10-01"]);
 			eq("owner 6's payout ledger: the same", paid((await W.ledger(w, 6)).pay, H), ["2026-10 2026-09-30", "2026-10 2026-10-01"]);
 			eq("the company: Cara's October repeat of 9/30 goes", paid(scope(0).items, C), ["2026-09 2026-09-29", "2026-09 2026-09-30", "2026-10 2026-10-01"]);
-			eq("the company's drop names both loads", scope(0).dayOnceDrops.map((d) => [d.driver, d.day, d.month, d.keptMonth, d.loadId, d.keptLoadId]), [["cara pike", "2026-09-30", "2026-10", "2026-09", "R1004", "R1003"]]);
+			eq("the company's drop names both loads", scope(0).dayOnceDrops.map((d) => [d.driver, d.day, d.month, d.keptMonth, d.loadId, d.keptLoadId]), [["cara pask", "2026-09-30", "2026-10", "2026-09", "R1004", "R1003"]]);
 			eq("no investor scope drops a day", [scope(5).dayOnceDrops.length, scope(6).dayOnceDrops.length], [0, 0]);
 		} finally {
 			lw.db.close();
@@ -309,8 +309,8 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 	});
 
 	await R.test("R11 The dry run names nobody without --names: drivers become \"driver 1\", \"driver 2\" (one label per driver, so rows still group), investors stay owner ids; --names adds both", async ({ eq, ok }) => {
-		const G = "Gil Hart";
-		const P = "Pia Rook";
+		const G = "Gil Hask";
+		const P = "Pia Rilk";
 		const w = W.startWorld({
 			env: ONCE,
 			drivers: [{ name: G }, { name: P }],
@@ -329,11 +329,11 @@ const R = W.createRunner("Ledger day-once: lib/ledger-day-once.js and the money 
 		const drivers = (r) => [...new Set(((r.json && r.json.droppedDays) || []).map((d) => d.driver))];
 		eq("without --names: one label per driver", drivers(plain), ["driver 1", "driver 2"]);
 		eq("...the same labels on the driver-month rows", [...new Set(((plain.json && plain.json.driverMonths) || []).map((d) => d.driver))], ["driver 1", "driver 2"]);
-		ok("...and no driver's name, nor the investor's, anywhere in the output", !/gil hart|pia rook|ivy investor|acme carrier/i.test(plain.stdout), plain.stdout.slice(0, 300));
-		eq("with --names: the drivers", drivers(named), ["gil hart", "pia rook"]);
+		ok("...and no driver's name, nor the investor's, anywhere in the output", !/gil hask|pia rilk|ivy investor|acme carrier/i.test(plain.stdout), plain.stdout.slice(0, 300));
+		eq("with --names: the drivers", drivers(named), ["gil hask", "pia rilk"]);
 		ok("...and the investor (as listSettlableInvestors() names it)", ((named.json && named.json.investorMonths) || []).some((i) => /^(Ivy Investor|Acme Carrier)$/.test(i.investor || "")), JSON.stringify(named.json && named.json.investorMonths));
 		const text = W.runScript("scripts/ledger-day-once-dry-run.js", args.filter((a) => a !== "--json"));
-		ok("the text report labels drivers too", text.code === 0 && /driver 1/.test(text.stdout) && !/gil hart|pia rook/i.test(text.stdout), text.stdout.slice(0, 300));
+		ok("the text report labels drivers too", text.code === 0 && /driver 1/.test(text.stdout) && !/gil hask|pia rilk/i.test(text.stdout), text.stdout.slice(0, 300));
 	});
 
 	R.finish();

@@ -47,7 +47,7 @@ function findRoot(dir) {
 const M = require(path.join(findRoot(__dirname), "scripts", "lib", "money-plans-world.js"));
 const { loadRow } = M;
 
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 // Saturday 2026-10-31: 19:00 EDT (control) and 21:00 EDT (inside the window).
 const OCT31_1900_ET = Date.parse("2026-10-31T23:00:00Z");
 const OCT31_2100_ET = Date.parse("2026-11-01T01:00:00Z");

@@ -54,20 +54,20 @@ const code = (page, roster, receipt) => {
 	return v && v.code ? v.code : v;
 };
 
-const DRIVER = "Morgan Ellis";
+const DRIVER = "Morgan Elvan";
 const ROSTER_INPUT = {
-	people: [DRIVER, "Ellis, Morgan", "MORGAN  ELLIS", "Casey Rivera", "Jordan Lee", "Test Driver B", "Sam"],
+	people: [DRIVER, "Elvan, Morgan", "MORGAN  ELVAN", "Casey Ravelo", "Jordan Lum", "Test Driver B", "Sam"],
 	trucks: [
 		{ unit: "T-1", plate: "ABC1234", vin: "1FUJGLDR0CSBM0001" },
 		{ unit: "T-2", plate: "XYZ 7788", vin: "1FUJGLDR0CSBM0002" },
 		{ unit: "102", plate: "KLM4455", vin: "1FUJGLDR0CSBM0102" },
 	],
 	cards: [
-		{ last4: "4242", driver: "Casey Rivera" },
+		{ last4: "4242", driver: "Casey Ravelo" },
 		{ last4: "1111", driver: DRIVER },
-		{ last4: "1111", driver: "Ellis, Morgan" },
+		{ last4: "1111", driver: "Elvan, Morgan" },
 		{ last4: "7777", driver: DRIVER },
-		{ last4: "7777", driver: "Jordan Lee" },
+		{ last4: "7777", driver: "Jordan Lum" },
 	],
 };
 const roster = call("buildRoster", ROSTER_INPUT);
@@ -77,7 +77,7 @@ const CLEAN = [
 	"10/12/2026 08:14",
 	"DIESEL 50.000 GAL @ 4.000",
 	"TOTAL $200.00",
-	"CARDHOLDER MORGAN ELLIS",
+	"CARDHOLDER MORGAN ELVAN",
 	"VISA XXXXXXXXXXXX1111",
 	"UNIT T-1",
 ];
@@ -87,38 +87,38 @@ const withLine = (...more) => page([...CLEAN, ...more]);
 section("T8 another person");
 {
 	check("T8 a clean single-page receipt (his own name, card and truck) is AUTO_RELEASED", code(page(CLEAN), roster, RECEIPT), "AUTO_RELEASED");
-	check("T8 another driver's full name", code(withLine("SIGNED CASEY RIVERA"), roster, RECEIPT), "OTHER_PERSON");
-	check("T8 another driver as \"LAST, FIRST\"", code(withLine("RIVERA, CASEY"), roster, RECEIPT), "OTHER_PERSON");
-	check("T8 another driver with other spacing and case", code(withLine("casey     rivera"), roster, RECEIPT), "OTHER_PERSON");
-	check("T8 another driver run together", code(withLine("CASEYRIVERA"), roster, RECEIPT), "OTHER_PERSON");
-	check("T8 another driver as initial + surname", code(withLine("C. RIVERA"), roster, RECEIPT), "OTHER_PERSON");
-	check("T8 another driver as surname + initial", code(withLine("RIVERA C"), roster, RECEIPT), "OTHER_PERSON");
-	check("T8 another driver's first and last name apart on the page (likely)", code(withLine("CASEY", "PUMP 4", "RIVERA"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver's full name", code(withLine("SIGNED CASEY RAVELO"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver as \"LAST, FIRST\"", code(withLine("RAVELO, CASEY"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver with other spacing and case", code(withLine("casey     ravelo"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver run together", code(withLine("CASEYRAVELO"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver as initial + surname", code(withLine("C. RAVELO"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver as surname + initial", code(withLine("RAVELO C"), roster, RECEIPT), "OTHER_PERSON");
+	check("T8 another driver's first and last name apart on the page (likely)", code(withLine("CASEY", "PUMP 4", "RAVELO"), roster, RECEIPT), "OTHER_PERSON");
 	check("T8 a three-word name: full, and last name first", [code(withLine("TEST DRIVER B"), roster, RECEIPT), code(withLine("B, TEST DRIVER"), roster, RECEIPT)], ["OTHER_PERSON", "OTHER_PERSON"]);
 	check("T8 his own name as \"LAST, FIRST\", with other spacing, run together, or initial + surname never counts",
-		[code(withLine("ELLIS, MORGAN"), roster, RECEIPT), code(withLine("morgan    ellis"), roster, RECEIPT), code(withLine("MORGANELLIS"), roster, RECEIPT), code(withLine("M. ELLIS"), roster, RECEIPT)],
+		[code(withLine("ELVAN, MORGAN"), roster, RECEIPT), code(withLine("morgan    elvan"), roster, RECEIPT), code(withLine("MORGANELVAN"), roster, RECEIPT), code(withLine("M. ELVAN"), roster, RECEIPT)],
 		["AUTO_RELEASED", "AUTO_RELEASED", "AUTO_RELEASED", "AUTO_RELEASED"]);
-	check("T8 the roster holding his name in other spellings (\"Ellis, Morgan\", \"MORGAN  ELLIS\") is still him",
-		code(withLine("DRIVER: ELLIS, MORGAN"), roster, RECEIPT), "AUTO_RELEASED");
+	check("T8 the roster holding his name in other spellings (\"Elvan, Morgan\", \"MORGAN  ELVAN\") is still him",
+		code(withLine("DRIVER: ELVAN, MORGAN"), roster, RECEIPT), "AUTO_RELEASED");
 	check("T8 a one-word roster name under 4 letters never matches (\"Sam\")", code(withLine("SAM'S CLUB"), roster, RECEIPT), "AUTO_RELEASED");
-	const answer = call("pageVerdict", withLine("CASEY RIVERA"), roster, RECEIPT);
+	const answer = call("pageVerdict", withLine("CASEY RAVELO"), roster, RECEIPT);
 	check("T8 the code is a code: no name, number or excerpt in the answer",
-		[answer && answer.code, JSON.stringify(answer).match(/RIVERA|CASEY|200|PILOT/i)], ["OTHER_PERSON", null]);
+		[answer && answer.code, JSON.stringify(answer).match(/RAVELO|CASEY|200|PILOT/i)], ["OTHER_PERSON", null]);
 }
 
 section("T8 a longer roster name that holds his");
 {
-	const r2 = call("buildRoster", { people: ["Ann Lee", "Ann Lee Park", "Ann Marie Lee", "Casey Rivera"], trucks: [], cards: [] });
-	const his = { driver: "Ann Lee", truck: "", amountCents: 20000, date: "2026-10-12", vendor: "Pilot", pageCount: 1 };
+	const r2 = call("buildRoster", { people: ["Ann Lum", "Ann Lum Pord", "Ann Marie Lum", "Casey Ravelo"], trucks: [], cards: [] });
+	const his = { driver: "Ann Lum", truck: "", amountCents: 20000, date: "2026-10-12", vendor: "Pilot", pageCount: 1 };
 	const p = (line) => page(["PILOT", "10/12/2026 TOTAL $200.00", line]);
-	check("T8 another person whose name holds his (\"ANN LEE PARK\", \"PARK, ANN LEE\", \"LEE, ANN MARIE\") is still another person",
-		[code(p("CARDHOLDER ANN LEE PARK"), r2, his), code(p("CARDHOLDER PARK, ANN LEE"), r2, his), code(p("CARDHOLDER LEE, ANN MARIE"), r2, his)],
+	check("T8 another person whose name holds his (\"ANN LUM PORD\", \"PORD, ANN LUM\", \"LUM, ANN MARIE\") is still another person",
+		[code(p("CARDHOLDER ANN LUM PORD"), r2, his), code(p("CARDHOLDER PORD, ANN LUM"), r2, his), code(p("CARDHOLDER LUM, ANN MARIE"), r2, his)],
 		["OTHER_PERSON", "OTHER_PERSON", "OTHER_PERSON"]);
 	check("T8 control: another driver's name; his own name alone, and with a word of that longer name elsewhere on the page",
-		[code(p("CARDHOLDER CASEY RIVERA"), r2, his), code(p("CARDHOLDER ANN LEE"), r2, his), code(page(["PILOT", "10/12/2026 TOTAL $200.00", "CARDHOLDER ANN LEE", "PARK AVE"]), r2, his)],
+		[code(p("CARDHOLDER CASEY RAVELO"), r2, his), code(p("CARDHOLDER ANN LUM"), r2, his), code(page(["PILOT", "10/12/2026 TOTAL $200.00", "CARDHOLDER ANN LUM", "PORD AVE"]), r2, his)],
 		["OTHER_PERSON", "AUTO_RELEASED", "AUTO_RELEASED"]);
 	check("T8 his own longer name never reads as the shorter roster name inside it",
-		code(p("CARDHOLDER ANN LEE PARK"), r2, { ...his, driver: "Ann Lee Park" }), "AUTO_RELEASED");
+		code(p("CARDHOLDER ANN LUM PORD"), r2, { ...his, driver: "Ann Lum Pord" }), "AUTO_RELEASED");
 }
 
 section("T8 another truck");
@@ -166,7 +166,7 @@ section("T8 statement shape");
 	check("T8 (R3) 2 dated money lines on the same date are not",
 		code(page([...CLEAN, "10/12/2026 TOLL A $4.50", "10/12/2026 TOLL B $6.25"]), roster, RECEIPT), "AUTO_RELEASED");
 	check("T8 short dates (\"10/11\") count for the shape", code(page([...CLEAN, "10/11 TOLL A 4.50", "10/12 TOLL B 6.25"]), roster, RECEIPT), "STATEMENT");
-	const v = call("pageVerdict", page([...CLEAN, "RIVERA, CASEY"]), roster, { ...RECEIPT, pageCount: 2 });
+	const v = call("pageVerdict", page([...CLEAN, "RAVELO, CASEY"]), roster, { ...RECEIPT, pageCount: 2 });
 	check("T8 every code that applies is kept, the most severe first", [v && v.code, v && v.reasons], ["OTHER_PERSON", ["OTHER_PERSON", "STATEMENT"]]);
 }
 
@@ -179,7 +179,7 @@ section("T13 bounded on long whitespace runs");
 		`${"1/".repeat(20_000)}1`,
 		`${"$".repeat(50_000)}${"9".repeat(50_000)}.00`,
 		`${"JAN ".repeat(30_000)}`,
-		`CASEY${"\t".repeat(200_000)}RIVERA`,
+		`CASEY${"\t".repeat(200_000)}RAVELO`,
 		`${"X".repeat(100_000)}4242 CARD`,
 	]));
 	const times = [];
@@ -205,7 +205,7 @@ section("the release rule");
 	const row = (page_, extra) => ({ page: page_, file_sha256: SHA, roster_hash: H, verdict_code: "STATEMENT", reason_codes: "STATEMENT", mark: "", mark_codes: "", mark_lapsed_at: "", ...extra });
 	check("the roster has a hash, and the same people in another order give the same one",
 		[typeof H === "string" && H.length === 64, (call("buildRoster", { ...ROSTER_INPUT, people: [...ROSTER_INPUT.people].reverse() }) || {}).hash === H], [true, true]);
-	check("a new name on the roster changes the hash", (call("buildRoster", { ...ROSTER_INPUT, people: [...ROSTER_INPUT.people, "Avery Stone"] }) || {}).hash !== H, true);
+	check("a new name on the roster changes the hash", (call("buildRoster", { ...ROSTER_INPUT, people: [...ROSTER_INPUT.people, "Avery Stoyt"] }) || {}).hash !== H, true);
 	check("AUTO_RELEASED with no mark is released; STATEMENT with no mark is not",
 		call("releasedPages", [row(1, { verdict_code: "AUTO_RELEASED", reason_codes: "AUTO_RELEASED" }), row(2)], { sha256: SHA, rosterHash: H }), [1]);
 	check("a Super Admin's \"released\" mark releases a statement page; \"office\" withholds an AUTO_RELEASED one",

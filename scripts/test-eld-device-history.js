@@ -277,8 +277,8 @@ function mileageWorld() {
 	const db = freshDb();
 	const t = db.prepare("INSERT INTO trucks (id, unit_number, routemate_vehicle_id) VALUES (?, ?, ?)");
 	t.run(A, "LogisX-#356", ""); t.run(B, "LogisX-#33", X);      // as it stands after the re-point
-	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, ?, '')").run(A, "Alice Able", "2026-09-01T00:00:00.000Z");
-	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, ?, '')").run(B, "Bob Baker", "2026-09-01T00:00:00.000Z");
+	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, ?, '')").run(A, "Alice Alby", "2026-09-01T00:00:00.000Z");
+	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, ?, '')").run(B, "Bob Bixel", "2026-09-01T00:00:00.000Z");
 	if (HISTORY_DDL) {
 		const h = db.prepare("INSERT INTO eld_device_assignments (truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by) VALUES (?, ?, ?, ?, ?)");
 		h.run(A, X, new Date(T0).toISOString(), new Date(T1).toISOString(), "system:seed");
@@ -431,12 +431,12 @@ async function appDaySection() {
 	}
 
 	// The daily rollup over §3's world (re-pointed at 8 PM EDT Sep 28).
-	const before = [["2026-09-26", A, "Alice Able", 96], ["2026-09-27", A, "Alice Able", 96]];
-	const after = [["2026-09-29", B, "Bob Baker", 96], ["2026-09-30", B, "Bob Baker", 96], ["2026-10-01", B, "Bob Baker", 96]];
+	const before = [["2026-09-26", A, "Alice Alby", 96], ["2026-09-27", A, "Alice Alby", 96]];
+	const after = [["2026-09-29", B, "Bob Bixel", 96], ["2026-09-30", B, "Bob Bixel", 96], ["2026-10-01", B, "Bob Bixel", 96]];
 	t("§4 the daily rollup, flag off: Sep 28 on A, the truck that drove it (unchanged)", await rollupRows(mileageWorld()),
-		[...before, ["2026-09-28", A, "Alice Able", 96], ...after]);
+		[...before, ["2026-09-28", A, "Alice Alby", 96], ...after]);
 	t("§4 ...flag on: Sep 28's row is B's, the link in force at the end of that business day; its driver stays the one at each ping's instant",
-		await rollupRows(mileageWorld(), { ELD_APP_DAY_ENABLED: true }), [...before, ["2026-09-28", B, "Alice Able", 96], ...after]);
+		await rollupRows(mileageWorld(), { ELD_APP_DAY_ENABLED: true }), [...before, ["2026-09-28", B, "Alice Alby", 96], ...after]);
 
 	// The state miles rollup over the same world (every mile in Texas).
 	const statesOn = (sep28) => [["2026-09-26", A, "TX", 96], ["2026-09-27", A, "TX", 96], ["2026-09-28", sep28, "TX", 96],
@@ -454,7 +454,7 @@ async function appDaySection() {
 		t("§4 GET /api/analytics/mileage, flag off: A and B keep 288 miles each (unchanged)", [truckTotalIn(off, A), truckTotalIn(off, B)], [288, 288]);
 		t("§4 ...flag on: Sep 28's 96 miles are shown on B, under Alice, who drove them on A",
 			[truckTotalIn(onOverOldRows, A), truckTotalIn(onOverOldRows, B), driverUnitsIn(onOverOldRows)],
-			[192, 384, [["Alice Able", ["LogisX-#33", "LogisX-#356"], 288], ["Bob Baker", ["LogisX-#33"], 288]]]);
+			[192, 384, [["Alice Alby", ["LogisX-#33", "LogisX-#356"], 288], ["Bob Bixel", ["LogisX-#33"], 288]]]);
 		t("§4 ...while the row the rollup wrote with the flag off still holds A until a rollup re-derives Sep 28",
 			db.prepare("SELECT truck_id FROM eld_miles_daily WHERE local_day = '2026-09-28'").all().map((r) => r.truck_id), [A]);
 	}
@@ -483,14 +483,14 @@ function inZone(zone) {
 	const db = mileageWorld();
 	const daily = await rollupRows(db);
 	check("§3.1 the rollup keeps the device's days before the re-point on the truck that drove them, with its driver", daily, [
-		["2026-09-26", A, "Alice Able", 96], ["2026-09-27", A, "Alice Able", 96], ["2026-09-28", A, "Alice Able", 96],
-		["2026-09-29", B, "Bob Baker", 96], ["2026-09-30", B, "Bob Baker", 96], ["2026-10-01", B, "Bob Baker", 96],
+		["2026-09-26", A, "Alice Alby", 96], ["2026-09-27", A, "Alice Alby", 96], ["2026-09-28", A, "Alice Alby", 96],
+		["2026-09-29", B, "Bob Bixel", 96], ["2026-09-30", B, "Bob Bixel", 96], ["2026-10-01", B, "Bob Bixel", 96],
 	]);
 
 	const body = mileageRoute(db);
 	check("§3.2 GET /api/analytics/mileage: each truck keeps the miles it drove", [truckTotalIn(body, A), truckTotalIn(body, B)], [288, 288]);
 	check("§3.3 ...each driver on the truck they drove", driverUnitsIn(body),
-		[["Alice Able", ["LogisX-#356"], 288], ["Bob Baker", ["LogisX-#33"], 288]]);
+		[["Alice Alby", ["LogisX-#356"], 288], ["Bob Bixel", ["LogisX-#33"], 288]]);
 	check("§3.4 ...and none of it reads as an unlinked device", body && body.coverage.unlinkedVehicles, []);
 
 	console.log("§4 a link's bounds on the business day (ELD_APP_DAY_ENABLED)");

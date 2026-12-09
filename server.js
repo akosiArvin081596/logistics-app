@@ -170,7 +170,7 @@ const poiFuelStops = require("./lib/poi-fuel-stops");
 const rateconNormalize = require("./lib/ratecon-normalize");
 // THE load-id comparison key: trim, lowercase, drop ONE leading "#". It is the rule
 // DELETE /api/loads/:loadId stores a soft-delete under and deduplicateLoads() keys
-// on, so "#540935268" and "540935268" are one load. Anything that compares load
+// on, so "#990100150" and "990100150" are one load. Anything that compares load
 // ids to decide money — excludeDroppedLoads(), the weekly invoice — goes through
 // this one function rather than its own `.toLowerCase()`.
 const { normalizeLoadId } = require("./lib/ratecon-load");
@@ -343,7 +343,7 @@ function chatDeskKey(name) {
 	const key = typeof name === "string" ? name.trim().toLowerCase() : "";
 	return Object.prototype.hasOwnProperty.call(CHAT_DESK_NAMES, key) ? key : "";
 }
-// INVESTOR CONVERSATIONS ARE SUPER ADMIN ONLY (P1, Arvin 2026-10-22). An
+// INVESTOR CONVERSATIONS ARE SUPER ADMIN ONLY (P1, the developer 2026-10-22). An
 // investor conversation is every message with the investor desk ("admin") or
 // an Investor account's username on either side, trimmed and in any letter case
 // (how every thread reads its names); a desk's name is never an investor's,
@@ -2994,7 +2994,7 @@ db.exec(`
 	)
 `);
 // ⚠️ load_id IS STORED NORMALISED — lowercased, leading '#' stripped. The sheet
-// carries both "513987502" and "#513987502" for the same load and
+// carries both "990100020" and "#990100020" for the same load and
 // load_coordinates already bears the scar of not having picked one. normLoadKey()
 // is the single rule; use it on every read and write of this table.
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_load_eld_miles_vid ON load_eld_miles(routemate_vehicle_id)`); } catch {}
@@ -4662,7 +4662,7 @@ async function routemateSyncTelemetry() {
 		// First-match-wins is not merely "1 of 2 tracked": rows arrive in
 		// rate-con order, so the OLDEST load holds the slot until it is
 		// completed — starving every later load that driver takes. A load left
-		// sitting in Dispatched (exactly what happened to 561151778) would
+		// sitting in Dispatched (exactly what happened to 990100290) would
 		// silently block automation on the load actually being driven.
 		const activeLoadsByDriver = Object.create(null);
 		// The same rows, for a ping whose driver has no active load under today's
@@ -8156,7 +8156,7 @@ function rateConPdfTextOf(base64) {
 	return { text, size };
 }
 
-// "NEEDS CONFIRMATION" PICKUPS (Arvin, 2026-10-21; plan ~/LogisX-replica/reports/
+// "NEEDS CONFIRMATION" PICKUPS (the developer, 2026-10-21; plan ~/LogisX-replica/reports/
 // 2026-10-21-needs-confirmation-pickup-plan.md, Revision 3, decisions N1-N12): when a rate
 // con marks the pickup date "Needs Confirmation" (lib/ratecon-pickup-confirmation.js), the
 // load gets a Needs Review reason on the dashboard instead of the date being treated as
@@ -8438,7 +8438,7 @@ app.post("/api/n8n/extract-pdf-via-gemini", pdfOcrLimiter, async (req, res) => {
 			//
 			// The second pass is the part that matters here. It is the one mechanism
 			// that recovers a drop-off address the first pass missed — the exact
-			// failure behind load 550303758 — and the unattended path, which has no
+			// failure behind load 990100190 — and the unattended path, which has no
 			// dispatcher looking at a review modal, was the half that did not have it.
 			const normalizeOpts = rateConNormalizeOptions(base64);
 			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
@@ -8970,7 +8970,7 @@ function keepStoredColumnsOk(obj) {
 		&& entries.every(([, v]) => v === null || v === undefined || ((typeof v !== "object") && String(v).length <= KEEP_STORED_MAX_VALUE));
 }
 
-// PERSON EDIT HOLD (2026-10-22, Arvin's rule of 2026-10-21): a Pickup or Drop-off
+// PERSON EDIT HOLD (2026-10-22, the developer's rule of 2026-10-21): a Pickup or Drop-off
 // Appointment a person corrected on an open load is never overwritten by a later
 // rate-con email; the email raises the re-issue alert instead, with its own
 // wording. The rule is lib/person-edit-hold.js; this is its record and its wiring.
@@ -10118,7 +10118,7 @@ app.post("/api/n8n/load-distance", n8nDistanceLimiter, async (req, res) => {
 		// whole bug. `Update Job Tracking (Distance)` mapped `{{ $json.Details }}`
 		// into Job Tracking and so replaced the commodity with the route on every
 		// email-ingested load: 324 of 344 populated production rows, the original
-		// text unrecoverable. Proven on execution 2457, load 562787563.
+		// text unrecoverable. Proven on execution 2457, load 990100330.
 		//
 		// AND THE ITEM REACHES THAT NODE INTACT: `Update Job Details (Distance)`
 		// is mappingMode `autoMapInputData`, which passes the input item THROUGH
@@ -10152,7 +10152,7 @@ app.post("/api/n8n/load-distance", n8nDistanceLimiter, async (req, res) => {
 		// first row and updates it. When both land in the SAME poll the workflow
 		// runs once with two items, and appendOrUpdate cannot dedupe inside its
 		// own batch — neither item sees the row the other just appended, so BOTH
-		// append. Execution 2501 wrote load 564446669 onto rows 433 and 434, and
+		// append. Execution 2501 wrote load 990100390 onto rows 433 and 434, and
 		// the load then could not be assigned at all: the dispatch binding ladder
 		// refuses an ambiguous load id rather than guess which row is meant.
 		//
@@ -10545,7 +10545,7 @@ let sheetsClient = null;
 const sheetIdCache = new Map();
 const DRIVE_FOLDER_ID = process.env.GOOGLE_DRIVE_FOLDER_ID || "";
 // Drive folder where the n8n dispatch workflow stores every Bison rate-con,
-// named by email subject (e.g. "Subject: RE: Bison Transport Order #7007280").
+// named by email subject (e.g. "Subject: RE: Bison Transport Order #9900305").
 // The Draft Bison Invoice route matches by order number to attach the rate-con.
 //
 // No default: only the environment names it (production's .env names
@@ -21247,7 +21247,7 @@ function periodPhase(period) {
 // and the per-truck expense maps of GET /api/investor and GET /api/financials
 // (foldExpenseTotalsByDriver()). Those maps were keyed by the query's own
 // LOWER(driver), a key no lookup asks for once a stored name carries a doubled
-// or an edge space, so a receipt stored as "Pat  Lee" or " Pat Lee " was never
+// or an edge space, so a receipt stored as "Pat  Lum" or " Pat Lum " was never
 // deducted, while POST /api/invoices/generate, which matches
 // normalizeDriverName(e.driver), deducted it: the invoice and the P&L paid one
 // percentage driver two ways.
@@ -21716,13 +21716,13 @@ async function appendInvoiceAdjustmentAddendum(invoiceRow) {
 //     Status Update Date (unchanged), else its Completion Date — the app stamps
 //     both, with one value, on every completed transition, so that is the same
 //     fact and not a guess. A row with NEITHER was "included to be safe", which
-//     put it in EVERY week: 283 of the 438 completed rows are in that state (279
-//     rows of 2025 history from before status logging, four from Jan–Feb 2026),
+//     put it in EVERY week: most completed rows are in that state (nearly all of
+//     them 2025 history from before status logging, a few from Jan–Feb 2026),
 //     and none has a Completion Date either, so every weekly invoice re-listed
 //     them. A day-rate driver is paid $0 for them — their
 //     pickup→drop-off windows clip to nothing — which is why this hid behind a
 //     weekly $0 Draft (Lavinia Jamison) and a weekly WORKED-BUT-UNBILLED alarm
-//     (Kendall Davis, 25 undated rows, not on the roster). A percentage driver is
+//     (Kennard Delby, undated rows, not on the roster). A percentage driver is
 //     paid on the load's REVENUE, i.e. for every one of them, every week. Such a
 //     row is now billed in NO week and reported instead: `warnings` on the
 //     response, and `undatedInWeek` — which the batch escalates — for one whose
@@ -24377,7 +24377,7 @@ const submitDraftInvoiceStmt = db.prepare(
 //
 // It now also agrees with the handler on the two rows it used to count and the
 // handler never billed: a completed row with no completion date (it counted in
-// EVERY week — the source of the weekly "WORKED-BUT-UNBILLED (kendall davis)"
+// EVERY week — the source of the weekly "WORKED-BUT-UNBILLED (kennard delby)"
 // alarm and its three retries), and a soft-deleted "#X" row.
 //
 // A Driver cell that reads as a built-in property name is read through
@@ -25248,8 +25248,8 @@ try { db.exec("ALTER TABLE ratecon_reconcile_alerts ADD COLUMN resolution TEXT D
 // Rate-con files are named with the email SUBJECT, and reconcile reads subjects.
 // When the subject carries the BROKER's reference instead of ours, the load is
 // reported as an ingestion gap even though it is sitting in Job Tracking under a
-// different number. Live example: "Subject: Bison Transport Order #7101850" is
-// load 30080873, and reconcile duly alerted "missing loads: 7101850" for a load
+// different number. Live example: "Subject: Bison Transport Order #9900310" is
+// load 99000201, and reconcile duly alerted "missing loads: 9900310" for a load
 // that had been delivered and invoiced.
 //
 // This table is where getRateConBytes()' by-content matcher records what it
@@ -25283,7 +25283,7 @@ db.exec(`
 // answer "is the load it became actually usable?", and on 2026-08-09 six
 // email-ingested loads were found that had passed every gate with an address the
 // pipeline could not place — carrying $0.00/mi as a result. Two are named in the
-// PR; the load-bearing one is 550303758 ($740, delivered), whose Job Tracking
+// PR; the load-bearing one is 990100190 ($740, delivered), whose Job Tracking
 // `Drop-off Address` cell is EMPTY to this day while `Drop-off Info` reads
 // "SAMS CLUB 8244".
 //
@@ -25591,7 +25591,7 @@ startAlertChannelRetrySweep();
 // the mailbox and sends mail, but it ships dormant so production opts in.
 const RATECON_RECONCILE_ENABLED = /^(true|1|yes|on)$/i.test(String(process.env.RATECON_RECONCILE_ENABLED ?? "").trim());
 // ⚠️ THIS IS NOW A FLOOR, NOT A CEILING. It used to be the whole window, capped
-// at 60 days — which is how load 556354570 (16 Jun 2026) went eight weeks
+// at 60 days — which is how load 990100230 (16 Jun 2026) went eight weeks
 // undetected: it matched n8n's unread+starred trigger exactly, no execution ever
 // consumed it, and by the time this module went live the message had already
 // aged out of a 14-day lookback and could never come back into one. The window
@@ -25752,8 +25752,8 @@ async function reconcileRateCons({ alert = true, forceFloorWindow = false } = {}
 	// ⚠️ A SUBJECT NUMBER WE HAVE ALREADY PROVEN BELONGS TO A LOAD IS NOT A GAP.
 	// Exactly the archive reasoning above, one step further: the load reached the
 	// sheet, it is simply filed under the broker's reference rather than ours.
-	// Live case — "Subject: Bison Transport Order #7101850" is load 30080873, and
-	// this sweep alerted "missing loads: 7101850" for a load that had already been
+	// Live case — "Subject: Bison Transport Order #9900310" is load 99000201, and
+	// this sweep alerted "missing loads: 9900310" for a load that had already been
 	// delivered AND invoiced. Only CORROBORATED matches ever reach this table
 	// (see ratecon_load_aliases), so nothing here can suppress a genuine gap.
 	let aliasIds = [];
@@ -28339,7 +28339,7 @@ async function runGallonsRecovery({ apply = false, ids = null, limit, req } = {}
 // anyone hits it rather than one surprise at a time.
 //
 // Measured 2026-08-19 against production: 50 of 421 loads have no file-name
-// match, 3 of them Bison (6990280, 7007279, 30080873).
+// match, 3 of them Bison (9900303, 9900304, 99000201).
 //
 // ⚠️ REPORT-ONLY BY DEFAULT — `{"apply": true}` in the BODY plus
 // RATECON_INDEX_APPLY_ENABLED is what writes. The proposal is the point: a bulk
@@ -28432,7 +28432,7 @@ app.post("/api/admin/ratecon-index", requireRole("Super Admin"), refuseCrossSite
 		const linked = loadsWithRateConOnFile();
 		// ⚠️ CANCELLED AND SOFT-DELETED LOADS ARE NOT CANDIDATES. This ran over the
 		// raw sheet, so a live production run proposed linking a rate-con to load
-		// 209875716 — a CANCELLED duplicate row of 30080873 (same commodity, same
+		// 990100905 — a CANCELLED duplicate row of 99000201 (same commodity, same
 		// 2,940 piece count, no payment, no truck, no owner) that can never be
 		// invoiced. excludeDroppedLoads() is the single place that answers "is this
 		// load live?" for every revenue aggregator; bypassing it here is the rule
@@ -46366,15 +46366,15 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 //   5. THE ID IS ON EXACTLY ONE ROW, AND IT IS NOT THE CALLER'S → refuse, and
 //      name the row it IS on so the caller can refresh rather than guess.
 //
-// ⚠️ MATCH ON THE NORMALISED ID. Job Tracking stores both "513987502" and
-// "#513987502" — 93 of 412 rows on the local copy carry the '#' — so a raw
+// ⚠️ MATCH ON THE NORMALISED ID. Job Tracking stores both "990100020" and
+// "#990100020" — a fair share of rows on the local copy carry the '#' — so a raw
 // string compare would refuse a large slice of legitimate cancels. normLoadKey()
 // is the app's single normaliser (defined beside getLoadCoordsRow(), which
 // exists for this same inconsistency); a second copy here would be free to drift
 // from the one every other load lookup uses.
 //
 // ⚠️ THE REFUSAL NEVER ECHOES WHAT THE TARGET ROW ACTUALLY HOLDS. Saying "row 14
-// holds load 562787563" would turn this into a load-id oracle for the one caller
+// holds load 990100330" would turn this into a load-id oracle for the one caller
 // who can reach it without being an admin — a Driver on POST /api/driver/respond
 // — who could sweep rowIndex 2..N with their own load id and read the whole
 // sheet's ids back. Load ids are not inert: GET /api/public/track/:loadId is
@@ -46395,7 +46395,7 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 // keep byte-identical behaviour; only PUT /api/driver/status opts in.
 function resolveLoadBinding(headers, rows, rowIndex, loadId, opts) {
 	// ⚠️ TYPE FIRST, because normLoadKey() goes through String() and JS array
-	// coercion is not the identity: String(["562620213"]) === "562620213", so a
+	// coercion is not the identity: String(["990100320"]) === "990100320", so a
 	// one-element array would bind exactly as the bare id does. That is not a
 	// binding bug — it resolves to the right row — but the same value then flows
 	// on to logAudit(), insertNotification.run() and a `db.prepare(...).run()`,
@@ -46404,7 +46404,7 @@ function resolveLoadBinding(headers, rows, rowIndex, loadId, opts) {
 	// case-by-case audit of every sink, and mirrors PR #246's `typeof newStatus
 	// !== "string"` on the sibling route.
 	// ⚠️ LENGTH IS PART OF THE TYPE GATE, and it is not cosmetic. `.trim()` strips
-	// SP/TAB/NBSP/ZWNBSP/LS, so `" ".repeat(200000) + "#562620213"` normalises to
+	// SP/TAB/NBSP/ZWNBSP/LS, so `" ".repeat(200000) + "#990100320"` normalises to
 	// a real load id and BINDS — after which the routes hand the *raw* value
 	// (never the normalised one) to insertLoadResponse.run, insertNotification.run,
 	// insertDispatchNotification.run, logAudit and io.emit, none of which cap it,
@@ -48874,7 +48874,7 @@ function emitLoadEventToDispatch(event, payload, { row = null, index = currentSh
 // lib/withheld-load-key.js). A Load ID that holds broker contact reaches a
 // Dispatcher as its shown text only, so since #525 a Dispatcher could see such a
 // load but not open, edit, assign or override it. With WITHHELD_LOAD_REFS_ENABLED
-// on (off by default; on after the replica check and Arvin's yes), a Dispatcher
+// on (off by default; on after the replica check and the developer's yes), a Dispatcher
 // is also served an opaque key beside each withheld ID (`_loadKey` on a load row,
 // `loadKey` beside a `loadId`, `CurrentLoadKey`, `QueuedLoadKeys`, `load_key`),
 // and may name the load by it wherever a route takes a Load ID:
@@ -49633,7 +49633,7 @@ function excludeDroppedLoads(rows, headers, deletedIds) {
 	const loadIdCol = findCol(headers || [], /load.?id|job.?id/i);
 	const statusCol = findCol(headers || [], /^(job[\s._-]?)?status$/i) || findCol(headers || [], /status/i);
 	// normalizeLoadId() on BOTH sides. The delete route stores "#X" as "x", and
-	// the sheet spells a load both ways ("#540935268" beside "540935268"), so the
+	// the sheet spells a load both ways ("#990100150" beside "990100150"), so the
 	// old raw-lowercase compare left a soft-deleted "#X" row in revenue and pay.
 	// loadKeySet() is below; the weekly invoice uses the same pair.
 	const ids = loadKeySet(deletedIds instanceof Set ? deletedIds : getDeletedLoadIds());
@@ -49731,7 +49731,7 @@ function tripDayResolver(fromMonth = TRIP_WORK_DAYS_FROM) {
 }
 
 // THE MONTH-END LOCK OVER THE TRIP RULE'S DAYS (pay plan 2026-10-21, section 2;
-// Arvin's e). The trip work-day rule pays days outside a load's window (the
+// the developer's e). The trip work-day rule pays days outside a load's window (the
 // drive to the pickup, an unloading day after the Drop-off Appointment, a load
 // with a blank window), each settling in the load's Assigned month, or in its
 // own month when the load has none. The lock guards ask which months a load
@@ -50098,7 +50098,7 @@ function loadAssignedMonthKey(row, cols) {
 // pickup is not monotone the way widening the drop-off is:
 //
 //   1. IT SHIFTS THE WINDOW'S START, so the window can LOSE a day rather than only
-//      gain one. Measured on production 2026-08-09: load 529227269's Pickup
+//      gain one. Measured on production 2026-08-09: load 990100120's Pickup
 //      Appointment is "2025/09/23 23:59", which the strict parser cannot read, so
 //      today the fallback below starts the window at the ASSIGNED date 2025-09-22.
 //      Reading the cell moves the start to 09-23 and drops 09-22 — and a start that
@@ -51074,7 +51074,7 @@ const exportLimiter = rateLimit({
 //
 // This used to convert to America/Chicago via localDayInTz(). It no longer calls
 // that (or any zone lookup) — the export has to land on the day the P&L already
-// used. Load 558865809 was the live case: stored 7/1, displayed Jun 30, revenue
+// used. Load 990100250 was the live case: stored 7/1, displayed Jun 30, revenue
 // counted in JULY, so a June export listed a load whose money was not in June.
 // Making the accounting convert instead would have moved revenue into a closed
 // month, which the client's rule forbids ("if it is already closed and locked by
@@ -51224,8 +51224,8 @@ function sheetDayKey(val) {
 //
 // MEASURED READ-ONLY ON PRODUCTION BEFORE SHIPPING (2026-08-08): of 421 Job
 // Tracking rows, 205 take this fallback. Against the previous behaviour this
-// changes the resolved DAY of exactly two rows (#521716147 Jul 15→14, $580;
-// 523642943 Aug 4→3, $500) and the resolved MONTH of NONE. Monthly revenue,
+// changes the resolved DAY of exactly two rows (#990100090 Jul 15→14, $580;
+// 990100110 Aug 4→3, $500) and the resolved MONTH of NONE. Monthly revenue,
 // per-load assigned month, per-truck first/last load date and every driver's
 // pay-day set all come out byte-identical, so no locked period is restated —
 // which is the only reason this was safe to change at all. Both moved rows take
@@ -53112,7 +53112,7 @@ app.get("/api/messages/:driverName", requireRole("Super Admin", "Dispatcher"), (
 // ============================================================================
 // VOICE NOTES IN MESSAGES (MESSAGE_VOICE_NOTES_ENABLED, off by default)
 // ============================================================================
-// Anyone in a conversation records a voice note; the others play it. Arvin's
+// Anyone in a conversation records a voice note; the others play it. The developer's
 // V1-V13 (2026-10-21), plan 2026-10-22 Revision 2. The flag gates SENDING only:
 // notes already sent stay playable with it off.
 //
@@ -56601,7 +56601,7 @@ async function fetchDocumentBytes(doc) {
 // Resolve the rate-con bytes + display name for a load. Order of preference:
 //   1. The rate-con Drive folder (RATECON_DRIVE_FOLDER_ID) BY FILE NAME — the
 //      n8n dispatch workflow drops every emailed rate-con there, named with the
-//      raw email subject ("...Bison Transport Order #7007280"). Cheap: one
+//      raw email subject ("...Bison Transport Order #9900305"). Cheap: one
 //      list call, no downloads. Needs drive.readonly.
 //   2. A rate-con document row in the documents table — written by
 //      POST /api/loads/from-ratecon, and by step 4 below once it has resolved a
@@ -56617,11 +56617,11 @@ async function fetchDocumentBytes(doc) {
 // ⚠️ WHY STEP 4 EXISTS — step 1 rests on an assumption that is not a rule.
 // This comment used to say "We match on the order number (== loadId for
 // Bison)". Measured 2026-08-19 against the live folder (697 files) and sheet
-// (421 rows): 50 loads have NO file-name match, 3 of them Bison. Load 30080873
-// is filed as "Subject: Bison Transport Order #7101850" — Bison's order number
+// (421 rows): 50 loads have NO file-name match, 3 of them Bison. Load 99000201
+// is filed as "Subject: Bison Transport Order #9900310" — Bison's order number
 // reached the subject line, ours did not. Step 1 found nothing, extraction
 // returned all-empty, and the invoice went to Bison AP with our load id
-// standing in for Order #7101850 and no PO # at all. The document was in the
+// standing in for Order #9900310 and no PO # at all. The document was in the
 // folder the whole time and contains both numbers.
 //
 // Step 4 reads the documents instead of trusting their names, then REMEMBERS
@@ -56682,7 +56682,7 @@ async function getRateConBytes(loadId, body, loadCtx = null, opts = {}) {
 	//
 	// ⚠️ TWO KEYS, and a rank — both were live bugs, not hypotheticals.
 	//
-	// (a) Job Tracking holds BOTH "513987502" and "#513987502" (getLoadCoordsRow()
+	// (a) Job Tracking holds BOTH "990100020" and "#990100020" (getLoadCoordsRow()
 	//     below carries the same scar). This query used to pass the raw URL param
 	//     while the Drive branch above strips the "#", so the two halves of this
 	//     very function disagreed about what the load is called and a row that
@@ -56917,7 +56917,7 @@ function buildRateConLoadCtx(row, headers, loadId) {
 // A NEGATIVE cache for step 4, and it is not an optimization — it is what keeps
 // a load with no rate-con from re-downloading the whole window on every click.
 // The incident that prompted all of this shows why: the dispatcher pressed
-// Draft Invoice FOUR times in a row on load 30080873. Without this, that is
+// Draft Invoice FOUR times in a row on load 99000201. Without this, that is
 // four full scans. A positive result needs no cache — it is written to
 // `documents` and served by step 2 forever after.
 //
@@ -57112,7 +57112,7 @@ const INVOICE_TOTAL_MIN = 0.01;
 const INVOICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,39}$/;
 const INVOICE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9 ._\/#-]{0,39}$/;
 // The Order # is WIDER than the PO #, on purpose: dispatchers annotate it
-// ("7101850-$700 ADV"), so any printable character is allowed — `$ , ( ) : + &
+// ("9900310-$700 ADV"), so any printable character is allowed — `$ , ( ) : + &
 // ' @ %`, spaces, accented letters — up to 80. What it still refuses, and why:
 //   • `\p{C}` — control, format (zero-width, BIDI), private-use and unassigned
 //     characters.
@@ -57124,8 +57124,8 @@ const INVOICE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9 ._\/#-]{0,39}$/;
 //     n8n fallback ships orderNumber to a workflow template that lives outside
 //     this repo, and nothing here can prove that template escapes.
 //   • A first character that is not a letter or number — which keeps
-//     spreadsheet-formula leads (`=` `+` `-` `@`) out, and a pasted "#7101850"
-//     from printing as "Order: ##7101850".
+//     spreadsheet-formula leads (`=` `+` `-` `@`) out, and a pasted "#9900310"
+//     from printing as "Order: ##9900310".
 // Used for orderNumber ONLY. The PO # keeps INVOICE_REF_RE unchanged.
 const INVOICE_ORDER_RE = /^[\p{L}\p{N}][^\p{C}\p{Zl}\p{Zp}<>]{0,79}$/u;
 
@@ -60297,7 +60297,7 @@ const prevCleanFixStmt = db.prepare(`
 
 // load_coordinates keys are not written consistently — from-ratecon stores the
 // raw sheet value while /api/geocode/load stores it lowercased with a leading
-// '#' stripped, and the sheet contains both "513987502" and "#513987502" forms.
+// '#' stripped, and the sheet contains both "990100020" and "#990100020" forms.
 // Look both up rather than silently missing a row that exists.
 const normLoadKey = (id) => String(id || "").trim().toLowerCase().replace(/^#/, "");
 function getLoadCoordsRow(loadId) {
@@ -62516,7 +62516,7 @@ const LOAD_HAUL_ELD_ENABLED = !/^(false|0|no|off)$/i.test(process.env.LOAD_HAUL_
 //
 // ⚠️ THE LOOKBACK IS THE LOAD-BEARING HALF AND IT IS DELIBERATELY LARGE. Status
 // timestamps are BUTTON PRESSES (the whole argument is in lib/load-haul.js), and
-// the drivers on this fleet batch-tap on arrival: load 564157463's entire
+// the drivers on this fleet batch-tap on arrival: load 990100380's entire
 // lifecycle sits inside 1 minute 54 seconds, at the END of the trip. A ping
 // window anchored tightly on those taps would begin AFTER the truck had already
 // driven the load, and the replay would find nothing to measure. Seven days
@@ -62761,7 +62761,7 @@ function haulRowInClosedMonth(headers, row) {
 //     rolls, so the repositioning leg has to start no earlier than the moment
 //     the truck finished with its previous load — otherwise a week of hauling
 //     other freight is reported as this load's deadhead. Measured on load
-//     563766270's neighbour 563166022: 449 mi of "deadhead" before the clamp.
+//     990100370's neighbour 990100340: 449 mi of "deadhead" before the clamp.
 //
 //  2. THE OVERLAP CAVEAT. An odometer cannot say which of two concurrent loads
 //     a mile belongs to — routemate_telemetry has no load_id and nothing in this

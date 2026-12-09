@@ -42,7 +42,7 @@ function check(name, ok, detail = '') {
 }
 
 const row = (o) => normalizeFrozenInvoice({
-  id: 7, invoiceNumber: 'INV-AB-2026W39-01', driver: 'Amy Birch', weekStart: '2026-09-26', weekEnd: '2026-10-02',
+  id: 7, invoiceNumber: 'INV-AB-2026W39-01', driver: 'Amy Byrle', weekStart: '2026-09-26', weekEnd: '2026-10-02',
   status: 'Approved', amount: 1200, cause: 'PERIOD_FINALIZED', periods: ['2026-09'], adjustable: false,
   neverPayable: false, settled: false, ...o,
 })

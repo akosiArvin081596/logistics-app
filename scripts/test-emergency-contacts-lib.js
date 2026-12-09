@@ -114,7 +114,7 @@ const clean = (raw, max = 80) => L.cleanContactText(raw, max);
 eq("§2 trimmed and inner whitespace collapsed", clean("  Casey    Example  "), { ok: true, value: "Casey Example" });
 eq("§2 a tab or a non-breaking space is whitespace", clean("Casey\tExample Jr."), { ok: true, value: "Casey Example Jr." });
 eq("§2 apostrophes, hyphens and periods", clean("Jo O'Neil-Sample Jr."), { ok: true, value: "Jo O'Neil-Sample Jr." });
-eq("§2 accented and non-Latin letters", [clean("José Núñez").ok, clean("李小龍").ok, clean("Zöe").ok], [true, true, true]);
+eq("§2 accented and non-Latin letters", [clean("José Núñox").ok, clean("王小明").ok, clean("Zöe").ok], [true, true, true]);
 for (const [raw, why] of [
 	["Casey\u0000Example", "a NUL"],
 	["Casey\u0007Example", "a bell"],

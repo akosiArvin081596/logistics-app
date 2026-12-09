@@ -362,15 +362,15 @@ function liftArchive(folder) {
 			const ctx = { totalRate: "$1,500.00", assignedDate: "2026-09-01", pickupAddress: "Irving, TX", dropoffAddress: "Laredo, TX" };
 			for (const [label, folder] of [["unset", ""]]) {
 				const g = liftGetRateConBytes(folder);
-				const got = await g.getRateConBytes("7007280", {}, ctx, { persist: false });
+				const got = await g.getRateConBytes("9900305", {}, ctx, { persist: false });
 				check(`§3 getRateConBytes(), ${label}: no Drive call (${JSON.stringify(g.calls)})`, g.calls.length === 0);
 				check(`§3 getRateConBytes(), ${label}: answers "nothing found" as before`, got.buffer === null && got.candidates.length === 0);
 			}
 			{
 				const g = liftGetRateConBytes(FOLDER);
-				await g.getRateConBytes("7007280", {}, ctx, { persist: false });
+				await g.getRateConBytes("9900305", {}, ctx, { persist: false });
 				const qs = g.calls.filter((c) => c.op === "list").map((c) => c.q);
-				check(`§3 getRateConBytes(), set: searches the configured folder by name (${qs.join(" | ")})`, qs.some((q) => q === `'${FOLDER}' in parents and trashed = false and name contains '7007280'`));
+				check(`§3 getRateConBytes(), set: searches the configured folder by name (${qs.join(" | ")})`, qs.some((q) => q === `'${FOLDER}' in parents and trashed = false and name contains '9900305'`));
 				check("§3 getRateConBytes(), set: …and by content", qs.some((q) => q === `'${FOLDER}' in parents and trashed = false`));
 				check("§3 getRateConBytes(), set: every list names the configured folder", qs.length >= 2 && qs.every((q) => q.startsWith(`'${FOLDER}' in parents`)));
 			}

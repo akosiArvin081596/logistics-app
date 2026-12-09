@@ -83,7 +83,7 @@ function renderingSection() {
 		invoiceDate: "08/14/2026",
 		brokerName: "Bison Transport",
 		invoiceTo: brokerInvoice.resolveInvoiceTo({ brokerEmail: "ap@bisontransport.com" }),
-		orderNumber: "7101850-$700 ADV",
+		orderNumber: "9900310-$700 ADV",
 		poNumber: "4471",
 		deliveryDate: "08/12/2026",
 		total: "$3,000.00",
@@ -151,14 +151,14 @@ function renderingSection() {
 	// print the new hash on their "actual" line (all three must agree). Paste it
 	// here and say in the commit message why the invoice changed. Never update it
 	// to make a change that was not supposed to touch the invoice pass.
-	const NO_NOTE_INVOICE_SHA256 = "971f4929d0d17850f3efda3f4f33744df1afc03005e8b3d4b2d39ab162d12e36";
+	const NO_NOTE_INVOICE_SHA256 = "15c1841ce2d29c2ea8cfea7c21c383f6d46c54ac3a80c31f9b07f9fbfacddba9";
 	const GOLDEN_BANK = Object.freeze({ INVOICE_BANK_ROUTING: "000000000", INVOICE_BANK_ACCOUNT: "0000000000" });
 	const GOLDEN_FIXTURE = Object.freeze({
 		invoiceId: "08142026-1",
 		invoiceDate: "08/14/2026",
 		brokerName: "Bison Transport",
 		invoiceTo: Object.freeze({ name: "Bison Transport", email: "QPinvoicesUSA@bisontransport.com" }),
-		orderNumber: "7101850-$700 ADV",
+		orderNumber: "9900310-$700 ADV",
 		poNumber: "4471",
 		deliveryDate: "08/12/2026",
 		total: "$3,000.00",
@@ -257,19 +257,19 @@ function attachmentFilename(mime) {
 async function subjectSection() {
 	section("2. buildInvoiceSubject — plain text, and it survives the MIME round trip");
 	const S = brokerInvoice.buildInvoiceSubject;
-	eq(S({ brokerName: "Bison Transport", orderNumber: "7101850-$700 ADV" }), "Bison Transport Order #7101850-$700 ADV",
+	eq(S({ brokerName: "Bison Transport", orderNumber: "9900310-$700 ADV" }), "Bison Transport Order #9900310-$700 ADV",
 		"§2 \"<Broker> Order #<n>\" — the exact shape both routes printed inline before");
-	eq(S({ orderNumber: "7101850-$700 ADV" }), "Order #7101850-$700 ADV", "§2 no broker name → \"Order #<n>\"");
-	eq(S({ brokerName: "", orderNumber: "563367203" }), "Order #563367203", "§2 an empty broker name → \"Order #<n>\"");
+	eq(S({ orderNumber: "9900310-$700 ADV" }), "Order #9900310-$700 ADV", "§2 no broker name → \"Order #<n>\"");
+	eq(S({ brokerName: "", orderNumber: "990100350" }), "Order #990100350", "§2 an empty broker name → \"Order #<n>\"");
 	eq(S({ brokerName: "O'Neil & Sons", orderNumber: "1 & 2 <x>" }), "O'Neil & Sons Order #1 & 2 <x>",
 		"§2 NOT HTML-escaped: & stays &, ' stays ' (a header, not HTML)");
 	ok(!S({ brokerName: "A&B", orderNumber: "1&2" }).includes("&amp;"), "§2 …never &amp;");
 
 	const CASES = [
-		{ label: "the $ case", subject: S({ brokerName: "Bison Transport", orderNumber: "7101850-$700 ADV" }),
-			filename: "Bison Invoice Order #7101850-$700 ADV.pdf" },
-		{ label: "punctuation", subject: S({ brokerName: "Acme Freight", orderNumber: "7101850 (ADV): 50% + fee & 'tax' @ dock" }),
-			filename: "Acme Freight Invoice Order #7101850 (ADV) 50% + fee & 'tax' @ dock.pdf" },
+		{ label: "the $ case", subject: S({ brokerName: "Bison Transport", orderNumber: "9900310-$700 ADV" }),
+			filename: "Bison Invoice Order #9900310-$700 ADV.pdf" },
+		{ label: "punctuation", subject: S({ brokerName: "Acme Freight", orderNumber: "9900310 (ADV): 50% + fee & 'tax' @ dock" }),
+			filename: "Acme Freight Invoice Order #9900310 (ADV) 50% + fee & 'tax' @ dock.pdf" },
 		{ label: "non-ASCII (RFC 2047 / 2231)", subject: S({ brokerName: "Café Freight", orderNumber: "Café 12" }),
 			filename: "Café Freight Invoice Order #Café 12.pdf" },
 		{ label: "an 80-character Order # (folded header)", subject: S({ brokerName: "Bison Transport", orderNumber: "7".repeat(80) }),
@@ -329,7 +329,7 @@ function persistenceSection() {
 	function makeRecordDraft(db, scope) {
 		const env = {
 			db,
-			loadId: "30080873",
+			loadId: "99000201",
 			invoiceId: "08142026-3",
 			mintedInvoiceId: "08142026-2",
 			invoiceTo: { name: "Bison Transport", email: "QPinvoicesUSA@bisontransport.com" },
@@ -340,7 +340,7 @@ function persistenceSection() {
 			lineSummary: null,
 			invoiceLines: brokerInvoice.invoiceLines,
 			effBrokerName: "Bison Transport",
-			orderNumber: "7101850-$700 ADV",
+			orderNumber: "9900310-$700 ADV",
 			req: { session: { user: { username: "super_admin" } } },
 			editedFields: ["notes"],
 			ov: { values: { notes: scope.notes } },
@@ -366,23 +366,23 @@ function persistenceSection() {
 
 	const db = fresh();
 	const latestDraftNotes = latestFor(db);
-	eq(latestDraftNotes("30080873"), "", "§3 no draft yet → \"\"");
+	eq(latestDraftNotes("99000201"), "", "§3 no draft yet → \"\"");
 
 	const MULTI = "Advance $700 paid at pickup\nBalance due on POD\n\n  indented line & <b>";
 	makeRecordDraft(db, { notes: MULTI })("imap");
 	eq(persistErrors, [], "§3 the shipped recordDraft() persisted without error");
-	eq(latestDraftNotes("30080873"), MULTI, "§3 the multi-line note reads back byte for byte");
+	eq(latestDraftNotes("99000201"), MULTI, "§3 the multi-line note reads back byte for byte");
 	const row = db.prepare("SELECT * FROM load_invoice_drafts ORDER BY id DESC LIMIT 1").get();
 	eq([row.notes, row.invoice_id_minted, row.order_number, row.via, row.edited_fields],
-		[MULTI, "08142026-2", "7101850-$700 ADV", "imap", "notes"],
+		[MULTI, "08142026-2", "9900310-$700 ADV", "imap", "notes"],
 		"§3 every neighbouring column landed in its own place (argument order matches the column list)");
 
 	makeRecordDraft(db, { notes: "second approve" })("imap");
-	eq(latestDraftNotes("30080873"), "second approve", "§3 the NEWEST approved draft's note wins");
+	eq(latestDraftNotes("99000201"), "second approve", "§3 the NEWEST approved draft's note wins");
 	makeRecordDraft(db, { notes: "" })("n8n");
-	eq(latestDraftNotes("30080873"), "", "§3 a cleared note sticks — an older note is not resurrected");
+	eq(latestDraftNotes("99000201"), "", "§3 a cleared note sticks — an older note is not resurrected");
 	makeRecordDraft(db, { loadId: "999", notes: "other load" })("imap");
-	eq(latestDraftNotes("30080873"), "", "§3 another load's note never leaks across");
+	eq(latestDraftNotes("99000201"), "", "§3 another load's note never leaks across");
 	eq(latestDraftNotes("999"), "other load", "§3 …and is kept under its own load");
 	eq(latestDraftNotes("unknown-load"), "", "§3 an unknown load → \"\"");
 	eq(latestDraftNotes(null), "", "§3 a null load id → \"\"");
@@ -394,8 +394,8 @@ function persistenceSection() {
 	eq(latestFor(legacy)("L1"), "", "§3 a pre-migration draft row reads back as \"\"");
 
 	// Any failure answers "" — recalling a note must never block an invoice.
-	eq(latestFor(fresh(false))("30080873"), "", "§3 a database without the notes column → \"\" (no throw)");
-	eq(latestFor({ prepare() { throw new Error("SQLITE_BUSY"); } })("30080873"), "", "§3 a database that throws → \"\"");
+	eq(latestFor(fresh(false))("99000201"), "", "§3 a database without the notes column → \"\" (no throw)");
+	eq(latestFor({ prepare() { throw new Error("SQLITE_BUSY"); } })("99000201"), "", "§3 a database that throws → \"\"");
 }
 
 // -------------------------------------------------------------------- report

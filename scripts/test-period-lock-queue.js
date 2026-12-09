@@ -342,12 +342,12 @@ function ctxOf(report, answered) {
 			action: "adjust_invoice_blocked", entity: "invoice", entityId: "368",
 			code: "PERIOD_FINALIZED", periods: ["2026-07"], unnamedPeriods: false,
 			attempted: "adjust INV-SK-2026W30-01 (silas knox, 2026-07-25 — 2026-07-31, status Submitted, adjustment 0.00 -> -$125.50)",
-			note: "late fuel receipt, per Della", suppressed: null,
-			details: "adjust INV-SK-2026W30-01 … WITHHELD [PERIOD_FINALIZED] periods=2026-07 — nothing was written — reason: late fuel receipt, per Della",
+			note: "late fuel receipt, per Dessa", suppressed: null,
+			details: "adjust INV-SK-2026W30-01 … WITHHELD [PERIOD_FINALIZED] periods=2026-07 — nothing was written — reason: late fuel receipt, per Dessa",
 		};
 		const r = normalizePeriodRefusal(raw);
 		check("periods survive and are labelled", [r.periods, r.periodLabels], [["2026-07"], ["July 2026"]]);
-		check("the stated reason survives", r.note, "late fuel receipt, per Della");
+		check("the stated reason survives", r.note, "late fuel receipt, per Dessa");
 		check("the raw detail is kept verbatim", r.details, raw.details);
 		// ⚠️ ABSENT IS NOT ZERO. A row that never carried a suppressed tally must not
 		// render "+0 more suppressed" — a claim the server never made.
@@ -483,10 +483,10 @@ function ctxOf(report, answered) {
 		// Four different writers, four different templates, all captured verbatim
 		// from a live run against a copy of the refreshed app.db. None of them is
 		// recognised by shape — only by the marker.
-		const A = parse('adjust INV-SK-2026W30-01 (silas knox, 2026-07-25 — 2026-07-31, status Submitted, adjustment 0.00 -> -$125.50) WITHHELD [PERIOD_FINALIZED] periods=2026-07 — nothing was written — reason: late fuel receipt, per Della');
+		const A = parse('adjust INV-SK-2026W30-01 (silas knox, 2026-07-25 — 2026-07-31, status Submitted, adjustment 0.00 -> -$125.50) WITHHELD [PERIOD_FINALIZED] periods=2026-07 — nothing was written — reason: late fuel receipt, per Dessa');
 		check("periodRefusalDetail(): code", A.code, "PERIOD_FINALIZED");
 		check("periodRefusalDetail(): periods", A.periods, ["2026-07"]);
-		check("periodRefusalDetail(): reason", A.note, "late fuel receipt, per Della");
+		check("periodRefusalDetail(): reason", A.note, "late fuel receipt, per Dessa");
 		check("periodRefusalDetail(): the trailing 'WITHHELD' is stripped from the subject",
 			A.attempted.endsWith("-$125.50)"), true);
 

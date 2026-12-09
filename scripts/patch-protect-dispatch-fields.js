@@ -7,9 +7,9 @@
  * appendOrUpdate over USER_ENTERED writes blank back to the sheet,
  * wiping any driver assignment that LogisX dispatch had set in between.
  *
- * Verified via exec 2067 (RE: Bison Transport Order #6942913, May 4):
+ * Verified via exec 2067 (RE: Bison Transport Order #9900302, May 4):
  * the sheet write payload included Driver: "", which over-wrote
- * whatever driver was assigned to #6942913 at that moment.
+ * whatever driver was assigned to #9900302 at that moment.
  *
  * Driver assignments are owned by LogisX dispatch (POST /api/dispatch)
  * — n8n should not touch that column on update. We leave it in the

@@ -467,7 +467,7 @@ app.get("/api/driver/:driverName", requireRole("Super Admin", "Driver"), async (
 		if (req.session.user.role !== "Super Admin") {
 			filteredLoads = sanitizeBrokerColumns(filteredHeaders, filteredLoads);
 		}
-		// A Driver sees his OWN load's Load ID exactly as stored (Arvin's D1,
+		// A Driver sees his OWN load's Load ID exactly as stored (the developer's D1,
 		// 2026-10-21: he gives it at check-in), whatever it holds; never another
 		// driver's. Own is decided here, server-side: the session's driver name
 		// (the 403 above) against each row's own Driver cell. Only the Load ID cell
@@ -1252,8 +1252,8 @@ app.put("/api/driver/status", requireRole("Super Admin", "Dispatcher", "Driver")
 			if (driverCol !== -1) {
 				const activeRe = /^(heading to shipper|at shipper|loading|in transit|at receiver)$/i;
 				const driverNameNorm = normalizeDriverName(driverName);
-				// normLoadKey(), not a raw compare: Job Tracking stores both "513987502"
-				// and "#513987502", so a raw compare would fail to recognise the caller's
+				// normLoadKey(), not a raw compare: Job Tracking stores both "990100020"
+				// and "#990100020", so a raw compare would fail to recognise the caller's
 				// own duplicate exactly when it is spelled the other way — which is the
 				// commonest way a duplicate arises. Same normaliser the binding uses.
 				const loadIdIdx = headers.findIndex((h) => /load.?id|job.?id/i.test(h));

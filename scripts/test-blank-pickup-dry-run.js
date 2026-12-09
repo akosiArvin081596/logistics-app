@@ -12,15 +12,15 @@
  * refused (exit 2), as is a flag already on in the .env.
  *
  * Fixture (investor 5, split 50%), made-up data only:
- *   P101  Amy Birch $300/day  pickup blank, Assigned Mon 10/5, drop-off 10/7,
+ *   P101  Amy Byrle $300/day  pickup blank, Assigned Mon 10/5, drop-off 10/7,
  *                             completed 10/7: the invoice pays no day today, 10/5-10/7
  *                             with the flag; her W41 invoice (10/3-10/9) is Approved
- *   P201  Bo Wyn    $260/day  pickup 10/5, drop-off blank, completed 10/7: the ledger
+ *   P201  Bo Wem    $260/day  pickup 10/5, drop-off blank, completed 10/7: the ledger
  *                             pays 10/5 today, 10/5-10/7 with the flag (+$520 driver
  *                             pay, -$260 payable)
- *   P301  Amy Birch           September (closed): pickup blank, Assigned 9/21,
+ *   P301  Amy Byrle           September (closed): pickup blank, Assigned 9/21,
  *                             drop-off 9/23, completed 9/23
- *   P302  Bo Wyn              September (closed): pickup 9/21, drop-off blank,
+ *   P302  Bo Wem              September (closed): pickup 9/21, drop-off blank,
  *                             completed 9/23
  *
  * Shipping code lifted from server.js (scripts/lib/work-days-world.js). Pure: no
@@ -32,8 +32,8 @@ process.env.TZ = "UTC";
 const W = require("./lib/work-days-world");
 const { loadRow } = W;
 
-const AMY = "Amy Birch";
-const BO = "Bo Wyn";
+const AMY = "Amy Byrle";
+const BO = "Bo Wem";
 const NOW = Date.parse("2026-10-12T16:00:00Z");
 const SCRIPT = "scripts/blank-pickup-dry-run.js";
 

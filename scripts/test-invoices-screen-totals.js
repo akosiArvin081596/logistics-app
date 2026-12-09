@@ -191,9 +191,9 @@ function seed(db) {
 	insertInvoice(db, { invoice_number: "INV-SK-2026W38-01", driver: "SILAS KNOX", week_start: W38.start, week_end: W38.end, total_earnings: 1050, status: "Paid" });
 	insertInvoice(db, { invoice_number: "INV-SK-2026W41-01", driver: "Silas Knox", week_start: W41.start, week_end: W41.end, total_earnings: 200, adjustment: -300, status: "Draft" });
 	insertInvoice(db, { invoice_number: "INV-SK-2026W37-01", driver: "Silas Knox", week_start: W37.start, week_end: W37.end, total_earnings: 0.1, adjustment: 0.2, status: "Processing" });
-	insertInvoice(db, { invoice_number: "INV-HR-2026W40-01", driver: "Hal Rowe", week_start: W40.start, week_end: W40.end, total_earnings: 800, adjustment: 50 });
-	insertInvoice(db, { invoice_number: "INV-HR-2026W39-01", driver: "Hal Rowe", week_start: W39.start, week_end: W39.end, total_earnings: 700, adjustment: -20, status: "Rejected" });
-	insertInvoice(db, { invoice_number: "INV-HR-2026W38-01", driver: "Hal Rowe", week_start: W38.start, week_end: W38.end, total_earnings: 999, adjustment: 1, status: "Paid", deleted_at: "2026-10-01T12:00:00.000Z" });
+	insertInvoice(db, { invoice_number: "INV-HR-2026W40-01", driver: "Hal Rade", week_start: W40.start, week_end: W40.end, total_earnings: 800, adjustment: 50 });
+	insertInvoice(db, { invoice_number: "INV-HR-2026W39-01", driver: "Hal Rade", week_start: W39.start, week_end: W39.end, total_earnings: 700, adjustment: -20, status: "Rejected" });
+	insertInvoice(db, { invoice_number: "INV-HR-2026W38-01", driver: "Hal Rade", week_start: W38.start, week_end: W38.end, total_earnings: 999, adjustment: 1, status: "Paid", deleted_at: "2026-10-01T12:00:00.000Z" });
 	insertInvoice(db, { invoice_number: "INV-M-OH-2026W39-01", driver: "office help llc", week_start: W39.start, week_end: W39.end, total_earnings: 300, status: "Paid", is_manual: 1 });
 }
 // Every live invoice above at its total due (total_earnings + adjustment):

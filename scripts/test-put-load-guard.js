@@ -172,11 +172,11 @@ eq(HEADERS.length, 26, "the fixture header row is 26 columns wide");
 const IDX = Object.fromEntries(HEADERS.map((h, i) => [h.trim(), i]));
 function row(overrides) {
   const r = new Array(HEADERS.length).fill("");
-  r[IDX["Load ID"]] = "550448673";
+  r[IDX["Load ID"]] = "990100200";
   r[IDX["Assigned Date"]] = "2026-07-15";
   r[IDX["Job Status"]] = "Delivered";
   r[IDX["Payment"]] = "$1,800.00";
-  r[IDX["Driver"]] = "Amir Salcedo";
+  r[IDX["Driver"]] = "Aldo Sorvine";
   r[IDX["Truck"]] = "LogisX-#33";
   for (const [k, v] of Object.entries(overrides || {})) r[IDX[k]] = v;
   return r;

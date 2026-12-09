@@ -508,7 +508,7 @@ function usersFixture() {
 	addUser(db, 2, "sknox", "Silas Knox");
 	addUser(db, 3, "bdriver", "Bob Driver");
 	addUser(db, 4, "kevin", "", "Dispatcher", "Kevin Dispatch");
-	addUser(db, 5, "Lee Park", "L. Park");
+	addUser(db, 5, "Lee Pord", "L. Pord");
 	addUser(db, 7, "newdriver", "", "Driver", "New Driver");
 	addDirectory(db, "Silas Knox"); // row 1 — sknox's
 	addDirectory(db, "Bob Driver"); // row 2 — bdriver's
@@ -560,9 +560,9 @@ async function usersBattery(opts = {}) {
 	{
 		const db = usersFixture();
 		const { put } = mountUsersPut(db, opts);
-		const r = await put(5, { driverName: "lee park" });
+		const r = await put(5, { driverName: "lee pord" });
 		t(`renaming a driver to their own username is saved (got ${r.status} ${(r.body || {}).code || ""})`,
-			r.status === 200 && driverNameOf(db, 5) === "lee park");
+			r.status === 200 && driverNameOf(db, 5) === "lee pord");
 	}
 	{
 		// Another account ALREADY shares this account's name (a state from before
@@ -722,9 +722,9 @@ async function fixBattery(opts = {}) {
 	{
 		const db = fixFixture();
 		const { fix } = mountFix(db, opts);
-		const r = await fix({ oldName: "L. Park", newName: "lee park" });
+		const r = await fix({ oldName: "L. Pord", newName: "lee pord" });
 		t(`renaming a driver to their own username runs (got ${r.status} ${(r.body || {}).code || ""})`,
-			r.status === 200 && driverNameOf(db, 5) === "lee park");
+			r.status === 200 && driverNameOf(db, 5) === "lee pord");
 	}
 	// The same name re-spelled finds only its own rows: no merge.
 	{
@@ -738,9 +738,9 @@ async function fixBattery(opts = {}) {
 	{
 		const db = fixFixture();
 		const { fix } = mountFix(db, opts);
-		const r = await fix({ oldName: "Bob Driver", newName: "Robert Brown" });
+		const r = await fix({ oldName: "Bob Driver", newName: "Robert Brovy" });
 		t(`a free name: a plain rename (got ${r.status} isMerge=${(r.body || {}).isMerge})`,
-			r.status === 200 && (r.body || {}).isMerge === false && driverNameOf(db, 3) === "Robert Brown" && directoryNames(db)[1] === "Robert Brown");
+			r.status === 200 && (r.body || {}).isMerge === false && driverNameOf(db, 3) === "Robert Brovy" && directoryNames(db)[1] === "Robert Brovy");
 	}
 	return results;
 }
@@ -751,7 +751,7 @@ async function directoryBattery(opts = {}) {
 	const t = (name, cond) => results.push({ name, ok: !!cond });
 	const fixture = () => {
 		const db = usersFixture();
-		addUser(db, 9, "jhill", "Jonas Hill"); // an account with no directory row
+		addUser(db, 9, "jhork", "Jonas Hork"); // an account with no directory row
 		return db;
 	};
 	for (const [label, name] of [
@@ -802,14 +802,14 @@ async function directoryBattery(opts = {}) {
 	{
 		const db = fixture();
 		const { put } = mountDirectoryPut(db, opts);
-		const r = await put(3, ["Driver"], ["Jonas Hill"]);
-		t(`a name only an account holds is saved — it becomes that account's row (got ${r.status})`, r.status === 200 && directoryNames(db)[2] === "Jonas Hill");
+		const r = await put(3, ["Driver"], ["Jonas Hork"]);
+		t(`a name only an account holds is saved — it becomes that account's row (got ${r.status})`, r.status === 200 && directoryNames(db)[2] === "Jonas Hork");
 	}
 	{
 		const db = fixture();
 		const { put } = mountDirectoryPut(db, opts);
-		const r = await put(2, ["Driver"], ["  Robert Brown "]);
-		t(`a free name is saved, trimmed (got ${r.status})`, r.status === 200 && directoryNames(db)[1] === "Robert Brown");
+		const r = await put(2, ["Driver"], ["  Robert Brovy "]);
+		t(`a free name is saved, trimmed (got ${r.status})`, r.status === 200 && directoryNames(db)[1] === "Robert Brovy");
 	}
 	{
 		const db = fixture();

@@ -71,8 +71,8 @@ let loadError = null;
 try { M = require(SCRIPT); } catch (err) { M = null; loadError = err; }
 
 // ── fixtures (made up) ───────────────────────────────────────────────────────
-const NIA = "Nia Brooks";
-const NORM = "nia brooks";
+const NIA = "Nia Brenko";
+const NORM = "nia brenko";
 const WEEK_START = "2026-10-03";
 const WEEK_END = "2026-10-09";
 const GENERATED_AT = Date.parse("2026-10-10T01:00:00Z");
@@ -608,7 +608,7 @@ const NEW_DAYS = {
 			["a week start that is not a Saturday", { mutate: (x) => x.db.prepare("UPDATE invoices SET week_start = '2026-10-04' WHERE id = ?").run(x.id) }, /week/],
 			["another live weekly invoice for the driver-week", {
 				mutate: (x) => x.db.prepare(`INSERT INTO invoices (invoice_number, driver, week_start, week_end, loads_count, rate_per_load, total_earnings, status, pdf_file_name, render_data, is_manual)
-					VALUES ('INV-NB-OTHER', 'nia  brooks', ?, ?, 1, 300, 300, 'Draft', 'INV-NB-OTHER.pdf', '{}', 0)`).run(WEEK_START, WEEK_END),
+					VALUES ('INV-NB-OTHER', 'nia  brenko', ?, ?, 1, 300, 300, 'Draft', 'INV-NB-OTHER.pdf', '{}', 0)`).run(WEEK_START, WEEK_END),
 			}, /2 live weekly invoices/],
 			["a stored totalDue that is not the total", {
 				mutate: (x) => {

@@ -356,7 +356,7 @@ check("a carried reading is judged at the planning rate: after a long dropout, '
 });
 
 // === §7d one source: no number for a run the block can't count ===============
-// Arvin's design choice after the last re-check: a row whose run or fuel level the
+// The developer's design choice after the last re-check: a row whose run or fuel level the
 // block can't count shows only "check your gauge" and its reason, no gallons, no miles.
 console.log("\n§7d driver gallons: no number on a row the block can't count");
 const numberless = (l) => l.status === "check_gauge" && l.miles === null && l.usesGallons === null
@@ -708,7 +708,7 @@ const WORLDS = [
 	// Added in the last round; the flag-off digest below still covers the 20 worlds above.
 	["pre-pickup, pickup not geocoded, 70%", { pickupMapped: false, fuel: 70 }],
 	["in transit after a 4 h dropout from 100% (300 mi since)", { status: "In Transit", fuel: 0, anchor: { fuel: 100, agoMin: 240, odo: 99700 } }],
-	// Added for Arvin's option (a): before pickup with no truck position (the digests pin the 20 and 22 worlds above).
+	// Added for the developer's option (a): before pickup with no truck position (the digests pin the 20 and 22 worlds above).
 	["before pickup, no ELD device on the truck", { device: false }],
 	["before pickup, no fuel level, ELD silent 8 h", { fuel: null, fixAgoMin: 8 * 60 }],
 	["before pickup, device re-linked 5 min ago (its newest fix is from before)", { linkedAgoMin: 5 }],
@@ -914,7 +914,7 @@ async function routeSections() {
 			["no_truck", null, true, [["whole_load", "check_gauge", null, null]]]);
 		assert.strictEqual(at(on, "no truck linked / range, Driver").body.driverFuel.fuelState, "no_truck");
 	});
-	// Arvin's option (a): before pickup with no truck position the run to the pickup
+	// The developer's option (a): before pickup with no truck position the run to the pickup
 	// can't be counted, so the whole-load row has no number and the block says why.
 	for (const [w, state] of [
 		["before pickup, no ELD device on the truck", "none"],

@@ -58,8 +58,8 @@ check("no INSERT OR REPLACE into load_coordinates remains",
 	writers.filter((sql) => /INSERT\s+OR\s+REPLACE/i.test(sql)).length, 0);
 check("every writer goes through one shared statement", writers.length, 1);
 
-const LANE = ["513987502", 29.7604, -95.3698, 32.7767, -96.797, "Houston, TX", "Dallas, TX"];
-const MOVED = ["513987502", 29.7604, -95.3698, 35.4676, -97.5164, "Houston, TX", "Oklahoma City, OK"];
+const LANE = ["990100020", 29.7604, -95.3698, 32.7767, -96.797, "Houston, TX", "Dallas, TX"];
+const MOVED = ["990100020", 29.7604, -95.3698, 35.4676, -97.5164, "Houston, TX", "Oklahoma City, OK"];
 
 writers.forEach((sql, i) => {
 	const label = `writer ${i + 1}`;
