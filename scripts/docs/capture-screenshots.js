@@ -41,7 +41,7 @@ const SEEDED_PASSWORD = process.env.SEED_STAGING_PASSWORD || "";
 const DEFAULT_CREDENTIALS = {
 	super_admin: { username: "super_admin", password: "Password123!" },
 	dispatcher: { username: "dispatch1", password: SEEDED_PASSWORD },
-	driver: { username: "leonora", password: SEEDED_PASSWORD },
+	driver: { username: "lavinia", password: SEEDED_PASSWORD },
 	investor: { username: "kevin", password: SEEDED_PASSWORD },
 	public: null,
 };

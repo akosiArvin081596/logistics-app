@@ -334,8 +334,8 @@ test("D3 A two-load day's Load / BOL # wraps inside its cell: each day row's box
 	eq("the day row's Load / BOL box", grows(html, DAY_ROW_LOAD_BOL), "");
 	const cell = rule(html, ".service-table .load-cell .fill");
 	ok("the Load / BOL box fills its cell as a block", /display:\s*block/.test(cell), cell || "(no .service-table .load-cell .fill rule)");
-	const text = FIELD_MAPS.service_invoice({ days: { Tuesday: { loadBol: "30080873, 209875716", total: 300, completed: true } } }).text;
-	eq("Tuesday's value", text["Tuesday Load/BOL number"], "30080873, 209875716");
+	const text = FIELD_MAPS.service_invoice({ days: { Tuesday: { loadBol: "99000201, 990100905", total: 300, completed: true } } }).text;
+	eq("Tuesday's value", text["Tuesday Load/BOL number"], "99000201, 990100905");
 });
 
 test("D4 TOTAL DUE stays with the rows above it: on the weekly invoice no table row splits and neither TOTAL DUE nor the adjustment line may start a page; the percentage-driver and manual invoices keep their pay summary's last lines the same way. Base: no rule", ({ ok }) => {

@@ -198,7 +198,7 @@ const load = (id, driver, assigned, pickup, dropoff, pay, truck, owner) => ({
 });
 const D = "Dave Driver";
 const E = "Eve Earner";
-const F = "Fay Fox";
+const F = "Fay Fyn";
 const SHEET = [
 	load("8001", E, "4/6/2026", "4/7/2026 8:00", "4/8/2026 10:00", "$5,000.00", "T5", "5"),
 	load("8002", F, "4/10/2026", "4/11/2026 8:00", "4/12/2026 10:00", "$4,000.00", "T6", "6"),
@@ -267,7 +267,7 @@ const show = (f) => (f ? FIGS.map((k) => `${k} ${c(f[k])}`).join(", ") : "none")
 // T7 is owner 7's only truck, added at 9:15 PM EDT on Jul 31, so created_at is
 // '2026-08-01 01:15:00' (SQLite's UTC clock). Its driver's load is assigned Jul 31,
 // and his receipt from that day carries no truck.
-const G = "Gil Gray";
+const G = "Gil Gorm";
 async function eveningTruckWorld(env, { lease = false } = {}) {
 	const W = buildWorld({ env });
 	const { db, api } = W;

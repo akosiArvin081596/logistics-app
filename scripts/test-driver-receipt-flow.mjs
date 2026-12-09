@@ -145,9 +145,9 @@ const tagsOf = (html, name) =>
 {
   // Exactly what GET /api/driver/:name returns: `load_id AS loadId`.
   const payload = [
-    { id: 11, loadId: '#513987502', type: 'Fuel', amount: 412.5 },
-    { id: 12, loadId: '513987502', type: 'Toll', amount: 9 },
-    { id: 13, loadId: ' #513987502 ', type: 'Food', amount: 14 },
+    { id: 11, loadId: '#990100020', type: 'Fuel', amount: 412.5 },
+    { id: 12, loadId: '990100020', type: 'Toll', amount: 9 },
+    { id: 13, loadId: ' #990100020 ', type: 'Food', amount: 14 },
     { id: 14, loadId: '600000001', type: 'Fuel', amount: 300 },
     { id: 15, loadId: '', type: 'Other', amount: 5 },
     { id: 16, loadId: 'LD-MP4W4LP1', type: 'Fuel', amount: 200 },
@@ -155,18 +155,18 @@ const tagsOf = (html, name) =>
 
   // The filter DriverView shipped from 2026-04-03 (2ad6a86), verbatim.
   const oldFilter = (expenses, lid) => expenses.filter((e) => (e.load_id || '').toString().trim() === lid)
-  check('A: (the old filter found NOTHING on the real payload — the bug)', oldFilter(payload, '#513987502').length, 0)
+  check('A: (the old filter found NOTHING on the real payload — the bug)', oldFilter(payload, '#990100020').length, 0)
 
   const ids = (rows) => rows.map((e) => e.id)
-  check('A: a #-prefixed load finds every spelling of itself', ids(expensesForLoad(payload, '#513987502')), [11, 12, 13])
-  check('A: a bare load id finds the #-prefixed rows too', ids(expensesForLoad(payload, '513987502')), [11, 12, 13])
+  check('A: a #-prefixed load finds every spelling of itself', ids(expensesForLoad(payload, '#990100020')), [11, 12, 13])
+  check('A: a bare load id finds the #-prefixed rows too', ids(expensesForLoad(payload, '990100020')), [11, 12, 13])
   check('A: case-insensitive, as the server compares', ids(expensesForLoad(payload, 'ld-mp4w4lp1')), [16])
   check('A: other loads stay out', ids(expensesForLoad(payload, '600000001')), [14])
   check('A: a blank load id lists nothing (never the unfiled rows)', ids(expensesForLoad(payload, '')), [])
   check('A: whitespace-only is blank too', ids(expensesForLoad(payload, '   ')), [])
   check('A: an unfiled expense never matches a load', sameLoadId('', ''), false)
   check('A: a load that has none is empty, not an error', ids(expensesForLoad(payload, '777')), [])
-  check('A: a missing list is empty, not an error', expensesForLoad(undefined, '513987502'), [])
+  check('A: a missing list is empty, not an error', expensesForLoad(undefined, '990100020'), [])
 
   // The raw column name every OTHER expense route returns is read too, so this
   // survives the alias being dropped; the alias wins when both are present.
@@ -178,7 +178,7 @@ const tagsOf = (html, name) =>
   // lib/ratecon-load.js: trim, lowercase, drop ONE leading "#". If these drift,
   // a row the server accepted for a load could be hidden from that load's page.
   const { normalizeLoadId: serverKey } = require('../lib/ratecon-load.js')
-  const samples = ['#513987502', ' 513987502 ', 'LD-MP4W4LP1', '##42', '# 42', '', null, undefined, 42, '#']
+  const samples = ['#990100020', ' 990100020 ', 'LD-MP4W4LP1', '##42', '# 42', '', null, undefined, 42, '#']
   check(
     'A: loadIdKey() is byte-identical to the server key for every sample',
     samples.map((s) => loadIdKey(s)),

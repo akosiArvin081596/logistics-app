@@ -65,7 +65,7 @@ function makeDb({ withAudit = true } = {}) {
 	const u = db.prepare("INSERT INTO users (id, username, password_hash, role, email) VALUES (?, ?, ?, ?, ?)");
 	u.run(1, "super_admin", bcrypt.hashSync(OLD[1], 4), "Super Admin", "boss@example.test");
 	u.run(7, "owner_named", bcrypt.hashSync(OLD[7], 4), "Super Admin", "boss@example.test");
-	u.run(8, "arvin_named", bcrypt.hashSync(OLD[8], 4), "Super Admin", "arvin@example.test");
+	u.run(8, "devel_named", bcrypt.hashSync(OLD[8], 4), "Super Admin", "devel@example.test");
 	u.run(20, "disp.one", bcrypt.hashSync(OLD[20], 4), "Dispatcher", "disp@example.test");
 	const s = db.prepare("INSERT INTO sessions (sid, sess, expire) VALUES (?, ?, ?)");
 	const sess = (id) => JSON.stringify({ cookie: { originalMaxAge: 86400000, expires: new Date(Date.now() + 3600000).toISOString() }, user: { id } });
@@ -138,11 +138,11 @@ try {
 		ok(isOld(after.hashes, 1) && isOld(after.hashes, 8) && isOld(after.hashes, 20), "§3 ...and no other account");
 
 		const file2 = makeDb();
-		const r2 = run(["--username", "arvin_named", file2]);
+		const r2 = run(["--username", "devel_named", file2]);
 		outputs.push(r2.out);
 		const after2 = read(file2);
 		ok(r2.status === 0 && isNew(after2.hashes[8]) && isOld(after2.hashes, 1) && isOld(after2.hashes, 7),
-			`§3 --username arvin_named resets #8 only (exit ${r2.status})`);
+			`§3 --username devel_named resets #8 only (exit ${r2.status})`);
 		const r3 = run(["--id=8", file2]);
 		outputs.push(r3.out);
 		ok(r3.status === 0, "§3 --id=8 is the same as --id 8");
@@ -168,7 +168,7 @@ try {
 		["a Dispatcher (--id 20)", ["--id", "20"], {}],
 		["an unknown id", ["--id", "99"], {}],
 		["an unknown username", ["--username", "nobody_here"], {}],
-		["--id with --username", ["--id", "7", "--username", "arvin_named"], {}],
+		["--id with --username", ["--id", "7", "--username", "devel_named"], {}],
 		["a NEW_PASSWORD under 16 characters", ["--id", "7"], { password: "Short-Pass-1!" }],
 		["no NEW_PASSWORD", ["--id", "7"], { password: null }],
 	]) {

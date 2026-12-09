@@ -6,7 +6,7 @@
  * live n8n API on 2026-09-19: the node's mapping already reads
  *   "Details": "={{ $('JOB DETAILS ENTRY').item.json['Details'] }}"
  * and production data confirms the cutover — last route-shaped write was load
- * 562787563 on 8/6/2026; the 53 loads since are all commodity-shaped.
+ * 990100330 on 8/6/2026; every load since is commodity-shaped.
  *
  * It is kept for the WHY, which is not recorded anywhere else. It is also now
  * stale in two ways that would make it abort rather than mis-fire:
@@ -38,7 +38,7 @@
  * WHY. Job Tracking's `Details` column is the COMMODITY and is dispatcher-visible
  * in ActiveLoadsTab. `JOB DETAILS ENTRY` writes the commodity there correctly;
  * this node then overwrote it with the ROUTE on every email-ingested load.
- * Proven on execution 2457, load 562787563:
+ * Proven on execution 2457, load 990100330:
  *     JOB DETAILS ENTRY  ->  "Empty CHEP Pallets, 33,556.15 lbs, 540 Units,
  *                             53' Dry Van Trailer Required"
  *     this node          ->  "Tulsa, OK, 74134 - Joplin, MO, 64803"

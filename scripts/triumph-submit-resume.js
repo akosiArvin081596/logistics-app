@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Lifts the pause on Triumph submissions (lib/triumph-job.js), the lead's step on Arvin's yes,
-// after a host key that didn't match the pinned fingerprint (once Arvin has checked it), a
+// Lifts the pause on Triumph submissions (lib/triumph-job.js), the lead's step on the developer's yes,
+// after a host key that didn't match the pinned fingerprint (once the developer has checked it), a
 // refused sign-in, or a CSV that may have reached Triumph (MAYBE_SUBMITTED, once a person has
 // looked on Triumph's side). The one writer that clears it.
 //

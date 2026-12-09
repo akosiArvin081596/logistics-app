@@ -91,29 +91,29 @@ const ROUTES = [
 	for (const [label, send] of ROUTES) {
 		await R.guard(`§1 ${label}`, async () => {
 			const w = await W.startWorld();
-			ok(`§1 ${label}: Tamsin is recorded off Oct 18-22`, (await off(w, DIR.tamsin, "2026-10-18", "2026-10-22")).status === 201);
+			ok(`§1 ${label}: Thalia is recorded off Oct 18-22`, (await off(w, DIR.thalia, "2026-10-18", "2026-10-22")).status === 201);
 			const before = sheetCopy(w);
 			const writesBefore = w.sheet.log.writes.length;
-			const r = await send(w, "Tamsin Vale", false);
+			const r = await send(w, "Thalia Vogt", false);
 			eq(`§1 ${label}, load Oct 18-19: 409 DRIVER_OFF_DUTY`, code(r), [409, "DRIVER_OFF_DUTY"]);
 			eq(`§1 ${label}: the refusal names the off dates`, r.body && [r.body.offFrom, r.body.offTo, r.body.kind], ["2026-10-18", "2026-10-22", "vacation"]);
 			ok(`§1 ${label}: ...and says so in words`, r.body && /Oct 18 – Oct 22/.test(r.body.error || ""), r.body && r.body.error);
 			eq(`§1 ${label}: nothing written to the sheet`, [w.sheet.log.writes.length - writesBefore, sheetCopy(w) === before], [0, true]);
 			eq(`§1 ${label}: nothing audited as confirmed`, confirmed(w).length, 0);
-			const c = await send(w, "Tamsin Vale", true);
+			const c = await send(w, "Thalia Vogt", true);
 			eq(`§1 ${label}, with the confirmation: 200`, c.status, 200);
 			const rows = w.sheet.tabs["Job Tracking"];
 			const written = label === "POST /api/data" ? rows[rows.length - 1][COL.Driver] : driverAt(w, 4);
-			eq(`§1 ${label}: the Driver cell is written`, written, "Tamsin Vale");
+			eq(`§1 ${label}: the Driver cell is written`, written, "Thalia Vogt");
 			const a = confirmed(w);
 			eq(`§1 ${label}: one dispatch_off_duty_confirmed audit row`, a.length, 1);
 			ok(`§1 ${label}: ...naming the driver, the off dates and the load window`,
-				a[0] && /Tamsin Vale/.test(a[0].details) && /2026-10-18\.\.2026-10-22/.test(a[0].details) && /2026-10-18\.\.2026-10-19/.test(a[0].details), a[0] && a[0].details);
+				a[0] && /Thalia Vogt/.test(a[0].details) && /2026-10-18\.\.2026-10-22/.test(a[0].details) && /2026-10-18\.\.2026-10-19/.test(a[0].details), a[0] && a[0].details);
 		});
 	}
 
 	// PR 4: a driver's request counts only once approved, whatever
-	// DRIVER_TIME_OFF_REQUESTS_ENABLED says (off here). Each route, over Tamsin's
+	// DRIVER_TIME_OFF_REQUESTS_ENABLED says (off here). Each route, over Thalia's
 	// own request for Oct 18-22, written as the request routes leave it.
 	section("§1b a waiting or declined request never warns; an approved one does");
 	for (const [label, send] of ROUTES) {
@@ -122,12 +122,12 @@ const ROUTES = [
 			for (const status of ["requested", "declined", "approved"]) {
 				const w = await W.startWorld();
 				w.db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at,
-					request_status, source, decided_by, decided_at) VALUES (?, 'Tamsin Vale', 'vacation', '2026-10-18', '2026-10-22', '', 'drv_tamsin', 0, '2026-10-10T12:00:00Z', ?, 'driver', ?, ?)`)
-					.run(DIR.tamsin, status, status === "requested" ? null : "dispatch_t", status === "requested" ? null : "2026-10-11T12:00:00Z");
+					request_status, source, decided_by, decided_at) VALUES (?, 'Thalia Vogt', 'vacation', '2026-10-18', '2026-10-22', '', 'drv_thalia', 0, '2026-10-10T12:00:00Z', ?, 'driver', ?, ?)`)
+					.run(DIR.thalia, status, status === "requested" ? null : "dispatch_t", status === "requested" ? null : "2026-10-11T12:00:00Z");
 				const rowsBefore = w.sheet.tabs["Job Tracking"].length;
-				const r = await send(w, "Tamsin Vale", false);
+				const r = await send(w, "Thalia Vogt", false);
 				const rows = w.sheet.tabs["Job Tracking"];
-				const written = label === "POST /api/data" ? rows.length === rowsBefore + 1 && rows[rows.length - 1][COL.Driver] === "Tamsin Vale" : driverAt(w, 4) === "Tamsin Vale";
+				const written = label === "POST /api/data" ? rows.length === rowsBefore + 1 && rows[rows.length - 1][COL.Driver] === "Thalia Vogt" : driverAt(w, 4) === "Thalia Vogt";
 				outcomes.push([status, r.status, (r.body && r.body.code) || "", written]);
 			}
 			eq(`§1b ${label}: waiting 200 and written, declined 200 and written, approved 409 DRIVER_OFF_DUTY and not`, outcomes, [
@@ -139,23 +139,23 @@ const ROUTES = [
 	section("§2 no warning");
 	await R.guard("§2", async () => {
 		const w = await W.startWorld();
-		await off(w, DIR.tamsin, "2026-10-24", "2026-10-30");
-		await off(w, DIR.tamsin, "2026-09-30", "2026-10-04");
-		const cancelled = await off(w, DIR.soren, "2026-10-18", "2026-10-19");
+		await off(w, DIR.thalia, "2026-10-24", "2026-10-30");
+		await off(w, DIR.thalia, "2026-09-30", "2026-10-04");
+		const cancelled = await off(w, DIR.silas, "2026-10-18", "2026-10-19");
 		await w.call("POST", `/api/driver-availability/${cancelled.body.row.id}/cancel`, { body: {} });
-		eq("§2.1 Tamsin off Oct 24-30, load Oct 18-19: 200", (await ROUTES[0][1](w, "Tamsin Vale", false)).status, 200);
-		eq("§2.2 a driver with no rows (Hollis) on load 7002 (Oct 16-17): 200",
-			(await w.call("POST", "/api/dispatch/reassign", { user: USERS.disp, body: { rowIndex: 3, loadId: "7002", newDriver: "Hollis Renner", oldDriver: "Soren King" } })).status, 200);
-		eq("§2.3 Soren's cancelled Oct 18-19 row: no warning on a load Oct 18-19",
-			(await w.call("PUT", "/api/load/7003", { user: USERS.disp, body: { Driver: "Soren King" } })).status, 200);
-		eq("§2.4 a past load (7004, Oct 1-3) given to Tamsin, off Sep 30 - Oct 4: 200",
-			(await w.call("PUT", "/api/data/5", { user: USERS.disp, body: { values: rowValues(w, 5, { Driver: "Tamsin Vale" }) } })).status, 200);
+		eq("§2.1 Thalia off Oct 24-30, load Oct 18-19: 200", (await ROUTES[0][1](w, "Thalia Vogt", false)).status, 200);
+		eq("§2.2 a driver with no rows (Hobart) on load 7002 (Oct 16-17): 200",
+			(await w.call("POST", "/api/dispatch/reassign", { user: USERS.disp, body: { rowIndex: 3, loadId: "7002", newDriver: "Hobart Rawley", oldDriver: "Silas Knox" } })).status, 200);
+		eq("§2.3 Silas's cancelled Oct 18-19 row: no warning on a load Oct 18-19",
+			(await w.call("PUT", "/api/load/7003", { user: USERS.disp, body: { Driver: "Silas Knox" } })).status, 200);
+		eq("§2.4 a past load (7004, Oct 1-3) given to Thalia, off Sep 30 - Oct 4: 200",
+			(await w.call("PUT", "/api/data/5", { user: USERS.disp, body: { values: rowValues(w, 5, { Driver: "Thalia Vogt" }) } })).status, 200);
 		eq("§2.5 no confirmation was audited", confirmed(w).length, 0);
-		await off(w, DIR.hollis, "2026-10-20", "2026-10-21");
-		eq("§2.6 a row save that keeps Hollis on his own load (7001, Oct 20-22) and edits Details: 200, no warning",
+		await off(w, DIR.hobart, "2026-10-20", "2026-10-21");
+		eq("§2.6 a row save that keeps Hobart on his own load (7001, Oct 20-22) and edits Details: 200, no warning",
 			(await w.call("PUT", "/api/data/2", { user: USERS.disp, body: { values: rowValues(w, 2, { Details: "Dry van - 2 pallets" }) } })).status, 200);
-		eq("§2.7 a name variant still warns (\"  tamsin   VALE \" on a load Oct 24-25)",
-			code(await w.call("POST", "/api/data", { user: USERS.sa, body: { values: W.jtRow({ id: "7101", driver: "  tamsin   VALE ", pickup: "10/24/2026", dropoff: "10/25/2026", status: "Dispatched" }) } })),
+		eq("§2.7 a name variant still warns (\"  thalia   VOGT \" on a load Oct 24-25)",
+			code(await w.call("POST", "/api/data", { user: USERS.sa, body: { values: W.jtRow({ id: "7101", driver: "  thalia   VOGT ", pickup: "10/24/2026", dropoff: "10/25/2026", status: "Dispatched" }) } })),
 			[409, "DRIVER_OFF_DUTY"]);
 	});
 
@@ -182,30 +182,30 @@ const ROUTES = [
 			W.jtRow({ id: "7203", pickup: "TBD", dropoff: "2026-10-18" }),
 			W.jtRow({ id: "7204", pickup: "10/20/2026", dropoff: "10/17/2026" }),
 		] });
-		await off(w, DIR.soren, "2026-10-14", "2026-10-15");
-		await off(w, DIR.hollis, "2026-10-20", "2026-10-22");
-		await off(w, DIR.tamsin, "2026-10-18", "2026-10-18");
+		await off(w, DIR.silas, "2026-10-14", "2026-10-15");
+		await off(w, DIR.hobart, "2026-10-20", "2026-10-22");
+		await off(w, DIR.thalia, "2026-10-18", "2026-10-18");
 		const dispatch = (rowIndex, loadId, driver) => w.call("POST", "/api/dispatch", { user: USERS.disp, body: { rowIndex, loadId, driver } });
-		eq("§3.11 both cells \"TBD\": the window is today; Soren off through today: 409, never 500", code(await dispatch(6, "7201", "Soren King")), [409, "DRIVER_OFF_DUTY"]);
-		eq("§3.12 pickup Oct 20, drop-off \"TBD\": Hollis off Oct 20-22 warns", code(await dispatch(7, "7202", "Hollis Renner")), [409, "DRIVER_OFF_DUTY"]);
-		eq("§3.13 ...Soren, off Oct 14-15, does not", (await dispatch(7, "7202", "Soren King")).status, 200);
-		eq("§3.14 pickup \"TBD\", drop-off 2026-10-18: Tamsin off Oct 18 warns", code(await dispatch(8, "7203", "Tamsin Vale")), [409, "DRIVER_OFF_DUTY"]);
-		eq("§3.15 drop-off before the pickup: the pickup day (Oct 20); Tamsin off Oct 18 does not", (await dispatch(9, "7204", "Tamsin Vale")).status, 200);
+		eq("§3.11 both cells \"TBD\": the window is today; Silas off through today: 409, never 500", code(await dispatch(6, "7201", "Silas Knox")), [409, "DRIVER_OFF_DUTY"]);
+		eq("§3.12 pickup Oct 20, drop-off \"TBD\": Hobart off Oct 20-22 warns", code(await dispatch(7, "7202", "Hobart Rawley")), [409, "DRIVER_OFF_DUTY"]);
+		eq("§3.13 ...Silas, off Oct 14-15, does not", (await dispatch(7, "7202", "Silas Knox")).status, 200);
+		eq("§3.14 pickup \"TBD\", drop-off 2026-10-18: Thalia off Oct 18 warns", code(await dispatch(8, "7203", "Thalia Vogt")), [409, "DRIVER_OFF_DUTY"]);
+		eq("§3.15 drop-off before the pickup: the pickup day (Oct 20); Thalia off Oct 18 does not", (await dispatch(9, "7204", "Thalia Vogt")).status, 200);
 	});
 
 	section("§5 an availability read that fails never stops an assignment");
 	for (const [label, send] of ROUTES) {
 		await R.guard(`§5 ${label}`, async () => {
 			const w = await W.startWorld();
-			await off(w, DIR.tamsin, "2026-10-18", "2026-10-22");
+			await off(w, DIR.thalia, "2026-10-18", "2026-10-22");
 			// The table gone under the running server: every read of it throws.
 			w.db.exec("DROP TABLE driver_availability");
 			const logsBefore = w.logs.length;
-			const r = await send(w, "Tamsin Vale", false);
+			const r = await send(w, "Thalia Vogt", false);
 			eq(`§5 ${label}, the availability read fails: 200, the assignment goes ahead`, r.status, 200);
 			const rows = w.sheet.tabs["Job Tracking"];
 			const written = label === "POST /api/data" ? rows[rows.length - 1][COL.Driver] : driverAt(w, 4);
-			eq(`§5 ${label}: the Driver cell is written`, written, "Tamsin Vale");
+			eq(`§5 ${label}: the Driver cell is written`, written, "Thalia Vogt");
 			ok(`§5 ${label}: the failed read is logged as the availability check's`,
 				w.logs.slice(logsBefore).some((l) => /off-duty check/i.test(l) && /no such table/i.test(l)), w.logs.slice(logsBefore).join(" | "));
 		});
@@ -215,13 +215,13 @@ const ROUTES = [
 	for (const [label, send] of ROUTES) {
 		await R.guard(`§6 ${label}`, async () => {
 			const w = await W.startWorld();
-			await off(w, DIR.tamsin, "2026-10-18", "2026-10-22");
+			await off(w, DIR.thalia, "2026-10-18", "2026-10-22");
 			w.sheet.control.failWrites = true;
-			const failed = await send(w, "Tamsin Vale", true);
+			const failed = await send(w, "Thalia Vogt", true);
 			ok(`§6 ${label}, confirmed but the sheet write fails: not answered 200`, failed.status !== 200, `status ${failed.status}`);
 			eq(`§6 ${label}: ...and no dispatch_off_duty_confirmed audit row`, confirmed(w).length, 0);
 			w.sheet.control.failWrites = false;
-			const done = await send(w, "Tamsin Vale", true);
+			const done = await send(w, "Thalia Vogt", true);
 			eq(`§6 ${label}, confirmed again with the sheet writable: 200 and one audit row`, [done.status, confirmed(w).length], [200, 1]);
 		});
 	}
@@ -229,12 +229,12 @@ const ROUTES = [
 	section("§7 moving an assigned load's dates into the driver's time off");
 	await R.guard("§7 the rule", async () => {
 		const pick = (o) => (lib && lib.offDutyCheckDriver ? lib.offDutyCheckDriver({ normalize: (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " "), ...o }) : undefined);
-		const same = { driverBefore: "Soren King", driverAfter: "Soren King", pickupBefore: "2026-10-16", pickupAfter: "2026-10-16", dropoffBefore: "2026-10-17", dropoffAfter: "2026-10-17" };
+		const same = { driverBefore: "Silas Knox", driverAfter: "Silas Knox", pickupBefore: "2026-10-16", pickupAfter: "2026-10-16", dropoffBefore: "2026-10-17", dropoffAfter: "2026-10-17" };
 		eq("§7.1 nothing moved, same driver: no check", pick(same), "");
-		eq("§7.2 a new driver: checked", pick({ ...same, driverAfter: "Tamsin Vale" }), "Tamsin Vale");
-		eq("§7.3 the same driver in other spacing and case: no check", pick({ ...same, driverAfter: " soren   KING " }), "");
-		eq("§7.4 the pickup day moved: the driver is checked", pick({ ...same, pickupAfter: "2026-10-20" }), "Soren King");
-		eq("§7.5 the drop-off day moved: checked", pick({ ...same, dropoffAfter: "2026-10-21" }), "Soren King");
+		eq("§7.2 a new driver: checked", pick({ ...same, driverAfter: "Thalia Vogt" }), "Thalia Vogt");
+		eq("§7.3 the same driver in other spacing and case: no check", pick({ ...same, driverAfter: " silas   KNOX " }), "");
+		eq("§7.4 the pickup day moved: the driver is checked", pick({ ...same, pickupAfter: "2026-10-20" }), "Silas Knox");
+		eq("§7.5 the drop-off day moved: checked", pick({ ...same, dropoffAfter: "2026-10-21" }), "Silas Knox");
 		eq("§7.6 a load with no driver whose dates move: no check", pick({ ...same, driverBefore: "", driverAfter: "", pickupAfter: "2026-10-20" }), "");
 		eq("§7.7 the driver cleared: no check", pick({ ...same, driverAfter: "" }), "");
 	});
@@ -246,12 +246,12 @@ const ROUTES = [
 	]) {
 		await R.guard(`§7 ${label}`, async () => {
 			const w = await W.startWorld();
-			await off(w, DIR.soren, "2026-10-20", "2026-10-21");
-			await off(w, DIR.hollis, "2026-10-20", "2026-10-21");
+			await off(w, DIR.silas, "2026-10-20", "2026-10-21");
+			await off(w, DIR.hobart, "2026-10-20", "2026-10-21");
 			const into = { "Pickup Appointment": "10/20/2026 09:00", "Drop-off Appointment": "10/21/2026 15:00" };
 			const writesBefore = w.sheet.log.writes.length;
 			const r = await move(w, 3, "7002", into, false);
-			eq(`§7 ${label}: Soren's load (Oct 16-17) moved to Oct 20-21, inside his time off: 409 DRIVER_OFF_DUTY naming it`,
+			eq(`§7 ${label}: Silas's load (Oct 16-17) moved to Oct 20-21, inside his time off: 409 DRIVER_OFF_DUTY naming it`,
 				[r.status, r.body && r.body.code, r.body && r.body.offFrom, r.body && r.body.offTo], [409, "DRIVER_OFF_DUTY", "2026-10-20", "2026-10-21"]);
 			eq(`§7 ${label}: ...nothing written, nothing audited`, [w.sheet.log.writes.length - writesBefore, confirmed(w).length], [0, 0]);
 			const c = await move(w, 3, "7002", into, true);
@@ -259,11 +259,11 @@ const ROUTES = [
 			eq(`§7 ${label}, confirmed: 200, the dates written, one confirmation audited`,
 				[c.status, row3[COL["Pickup Appointment"]], confirmed(w).length], [200, "10/20/2026 09:00", 1]);
 			ok(`§7 ${label}: ...the audit names the move's window`, /2026-10-20\.\.2026-10-21/.test((confirmed(w)[0] || {}).details || ""));
-			eq(`§7 ${label}: Hollis's load (Oct 20-22, already inside his time off) given a new pickup time the same day: 200, no warning`,
+			eq(`§7 ${label}: Hobart's load (Oct 20-22, already inside his time off) given a new pickup time the same day: 200, no warning`,
 				(await move(w, 2, "7001", { "Pickup Appointment": "10/20/2026 10:00" }, false)).status, 200);
 			eq(`§7 ${label}: ...its pickup moved to another day still inside the time off (Oct 21): 409`,
 				(await move(w, 2, "7001", { "Pickup Appointment": "10/21/2026 10:00" }, false)).status, 409);
-			eq(`§7 ${label}: Soren's load moved out of his time off (Oct 23-24): 200`,
+			eq(`§7 ${label}: Silas's load moved out of his time off (Oct 23-24): 200`,
 				(await move(w, 3, "7002", { "Pickup Appointment": "10/23/2026 09:00", "Drop-off Appointment": "10/24/2026 15:00" }, false)).status, 200);
 			eq(`§7 ${label}: an unassigned load (7003) moved onto Oct 20-21: 200`,
 				(await move(w, 4, "7003", into, false)).status, 200);
@@ -278,7 +278,7 @@ const ROUTES = [
 		// server.js's normalizeDriverName() and normLoadKey(), as far as these cases need.
 		const norm = (s) => String(s == null ? "" : s).trim().toLowerCase().replace(/\s+/g, " ");
 		const key = (id) => String(id || "").trim().toLowerCase().replace(/^#/, "");
-		const L = (loadId, pickupKey, dropoffKey, driver = "Hollis Renner", truck = "LogisX-#91") => ({ loadId, driver, truck, pickupKey, dropoffKey });
+		const L = (loadId, pickupKey, dropoffKey, driver = "Hobart Rawley", truck = "LogisX-#91") => ({ loadId, driver, truck, pickupKey, dropoffKey });
 		// Today 2026-10-15.
 		const LOADS = [
 			L("A1", "2026-10-20", "2026-10-22"),
@@ -287,16 +287,16 @@ const ROUTES = [
 			L("B1", "2026-10-26", "2026-10-28"),
 			L("B2", "2026-10-10", "2026-10-14"),
 			L("B3", "", ""),
-			L("B4", "2026-10-21", "", "Soren King"),
+			L("B4", "2026-10-21", "", "Silas Knox"),
 			L("C1", "2026-10-21", ""),
 			L("C2", "", "2026-10-24"),
 			L("C3", "2026-10-22", "2026-10-19"),
 			L("C4", "2026-10-14", "2026-10-15"),
-			L("D1", "2026-10-19", "2026-10-19", " hollis  RENNER "),
+			L("D1", "2026-10-19", "2026-10-19", " hobart  RAWLEY "),
 			L("", "2026-10-20", "2026-10-20"),
 		];
 		const newly = (o, loads = LOADS) => (fn("loadsNewlyInTimeOff")
-			? fn("loadsNewlyInTimeOff")({ loads, driverName: "Hollis Renner", normalize: norm, todayKey: "2026-10-15", ...o }).map((l) => [l.loadId, l.from, l.to])
+			? fn("loadsNewlyInTimeOff")({ loads, driverName: "Hobart Rawley", normalize: norm, todayKey: "2026-10-15", ...o }).map((l) => [l.loadId, l.from, l.to])
 			: null);
 		eq("§8.1 a new row Oct 18-25: every live load of his overlapping it, by first day; a pickup-only or drop-off-only load is that day, a drop-off before the pickup the pickup day; his name in other spacing counts",
 			newly({ from: "2026-10-18", to: "2026-10-25" }),
@@ -315,7 +315,7 @@ const ROUTES = [
 		eq("§8.9 nothing for an unreadable today, reversed dates, no loads or no driver",
 			[newly({ from: "2026-10-18", to: "2026-10-25", todayKey: "" }), newly({ from: "2026-10-25", to: "2026-10-18" }), newly({ from: "2026-10-18", to: "2026-10-25" }, null),
 				newly({ from: "2026-10-18", to: "2026-10-25", driverName: "  " })], [[], [], [], []]);
-		const one = fn("loadsNewlyInTimeOff") ? fn("loadsNewlyInTimeOff")({ loads: [L(" 7001 ", "2026-10-20", "2026-10-22", "Hollis Renner", " LogisX-#91 ")], driverName: "Hollis Renner", normalize: norm, todayKey: "2026-10-15", from: "2026-10-20", to: "2026-10-20" }) : null;
+		const one = fn("loadsNewlyInTimeOff") ? fn("loadsNewlyInTimeOff")({ loads: [L(" 7001 ", "2026-10-20", "2026-10-22", "Hobart Rawley", " LogisX-#91 ")], driverName: "Hobart Rawley", normalize: norm, todayKey: "2026-10-15", from: "2026-10-20", to: "2026-10-20" }) : null;
 		eq("§8.10 each listed load is { loadId, shownId, from, to }, trimmed, with no Truck cell (shownId the id itself when none is given)", one,
 			[{ loadId: "7001", shownId: "7001", from: "2026-10-20", to: "2026-10-22" }]);
 
@@ -337,7 +337,7 @@ const ROUTES = [
 		]) eq(`§8.15 ${label}: not a confirmation`, parse(v), null);
 
 		const decide = (o) => (fn("timeOffLoadsDecision")
-			? fn("timeOffLoadsDecision")({ loads: LOADS, driverName: "Hollis Renner", normalize: norm, loadKey: key, todayKey: "2026-10-15", from: "2026-10-20", to: "2026-10-21", ...o })
+			? fn("timeOffLoadsDecision")({ loads: LOADS, driverName: "Hobart Rawley", normalize: norm, loadKey: key, todayKey: "2026-10-15", from: "2026-10-20", to: "2026-10-21", ...o })
 			: null);
 		const asked = [{ loadId: "A1", from: "2026-10-20", to: "2026-10-22" }, { loadId: "C1", from: "2026-10-21", to: "2026-10-21" }];
 		eq("§8.16 listed loads and no echo: ask with the list", decide({}), { ask: asked });
@@ -356,23 +356,23 @@ const ROUTES = [
 			{ ask: null, confirm: [E("A1", "2026-10-20", "2026-10-21"), E("C1", "2026-10-21", "2026-10-21")], unchecked: true });
 		eq("§8.26 ...with a malformed echo: unchecked, nothing confirmed", decide({ loads: null, confirmLoads: true }), { ask: null, confirm: [], unchecked: true });
 
-		const body = (o) => (fn("driverHasLoadsBody") ? fn("driverHasLoadsBody")({ driverName: "Hollis Renner", from: "2026-10-20", to: "2026-10-21", ...o }) : null);
+		const body = (o) => (fn("driverHasLoadsBody") ? fn("driverHasLoadsBody")({ driverName: "Hobart Rawley", from: "2026-10-20", to: "2026-10-21", ...o }) : null);
 		eq("§8.27 the 409 body for one load", body({ loads: [asked[0]] }), {
-			error: "Hollis Renner has load A1 (Oct 20 – Oct 22) overlapping these dates. Save anyway? The load stays assigned to him.",
-			code: "DRIVER_HAS_LOADS", driver: "Hollis Renner", from: "2026-10-20", to: "2026-10-21", loads: [asked[0]],
+			error: "Hobart Rawley has load A1 (Oct 20 – Oct 22) overlapping these dates. Save anyway? The load stays assigned to him.",
+			code: "DRIVER_HAS_LOADS", driver: "Hobart Rawley", from: "2026-10-20", to: "2026-10-21", loads: [asked[0]],
 		});
-		eq("§8.28 ...a one-day load", (body({ loads: [asked[1]] }) || {}).error, "Hollis Renner has load C1 (Oct 21) overlapping these dates. Save anyway? The load stays assigned to him.");
-		eq("§8.29 ...two loads", (body({ loads: asked }) || {}).error, "Hollis Renner has 2 loads overlapping these dates: A1 (Oct 20 – Oct 22), C1 (Oct 21). Save anyway? The loads stay assigned to him.");
+		eq("§8.28 ...a one-day load", (body({ loads: [asked[1]] }) || {}).error, "Hobart Rawley has load C1 (Oct 21) overlapping these dates. Save anyway? The load stays assigned to him.");
+		eq("§8.29 ...two loads", (body({ loads: asked }) || {}).error, "Hobart Rawley has 2 loads overlapping these dates: A1 (Oct 20 – Oct 22), C1 (Oct 21). Save anyway? The loads stay assigned to him.");
 		const seven = Array.from({ length: 7 }, (_, i) => ({ loadId: `M${i + 1}`, from: `2026-10-2${i}`, to: `2026-10-2${i}`, truck: "" }));
 		eq("§8.30 ...seven loads: the first five named, the rest counted", (body({ loads: seven }) || {}).error,
-			"Hollis Renner has 7 loads overlapping these dates: M1 (Oct 20), M2 (Oct 21), M3 (Oct 22), M4 (Oct 23), M5 (Oct 24) and 2 more. Save anyway? The loads stay assigned to him.");
+			"Hobart Rawley has 7 loads overlapping these dates: M1 (Oct 20), M2 (Oct 21), M3 (Oct 22), M4 (Oct 23), M5 (Oct 24) and 2 more. Save anyway? The loads stay assigned to him.");
 		eq("§8.31 ...a blank name", (body({ driverName: " ", loads: [asked[0]] }) || {}).error, "This driver has load A1 (Oct 20 – Oct 22) overlapping these dates. Save anyway? The load stays assigned to him.");
 		eq("§8.32 ...each load copied as { loadId, from, to } only (no Truck cell)",
-			(body({ loads: [{ ...asked[0], truck: "LogisX-#91", shownId: "A1", driver: "Hollis Renner", pickupKey: "2026-10-20" }] }) || {}).loads, [asked[0]]);
+			(body({ loads: [{ ...asked[0], truck: "LogisX-#91", shownId: "A1", driver: "Hobart Rawley", pickupKey: "2026-10-20" }] }) || {}).loads, [asked[0]]);
 
 		// The security review's fixes (2026-10-19).
 		const newlyIds = (loads, o = {}) => (fn("loadsNewlyInTimeOff")
-			? fn("loadsNewlyInTimeOff")({ loads, driverName: "Hollis Renner", normalize: norm, todayKey: "2026-10-15", from: "2026-10-20", to: "2026-10-21", ...o }).map((l) => l.loadId)
+			? fn("loadsNewlyInTimeOff")({ loads, driverName: "Hobart Rawley", normalize: norm, todayKey: "2026-10-15", from: "2026-10-20", to: "2026-10-21", ...o }).map((l) => l.loadId)
 			: null);
 		eq("§8.33 L1: a load whose id is over 64 characters is skipped, like one with none; 64 is listed",
 			newlyIds([L("7".repeat(65), "2026-10-20", ""), L("8".repeat(64), "2026-10-20", ""), L("A1", "2026-10-20", "")]), ["8".repeat(64), "A1"]);

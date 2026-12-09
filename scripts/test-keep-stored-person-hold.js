@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * PERSON EDIT HOLD (2026-10-22, Arvin's rule of 2026-10-21): a Pickup or Drop-off Appointment a
+ * PERSON EDIT HOLD (2026-10-22, the developer's rule of 2026-10-21): a Pickup or Drop-off Appointment a
  * person corrected on an open load is never overwritten by a later rate-con email; the email
  * raises the re-issue alert instead (like #502/#503), behind RATECON_PERSON_EDIT_HOLD_ENABLED
  * (default off), with the record (load_cell_writes) running from deploy whatever the flag.
@@ -300,7 +300,7 @@ async function section2() {
 	check("§2 (L1) the manual row later edited in the sheet: still held, \"in the sheet after a LogisX edit\"",
 		m2.body.values["Pickup Appointment"] === "10/13/2026 8:00:00" && /in the sheet after a LogisX edit/.test(m2.body.holdReason), m2.body);
 
-	// Review L1 (Arvin's yes): only the app's own writes clear a value. A Dispatcher saved
+	// Review L1 (the developer's yes): only the app's own writes clear a value. A Dispatcher saved
 	// 10/12, an email wrote 10/6 over it (the flag was off), and a person put 10/12 back in the
 	// sheet: the next email's 10/6 meets a person's date again.
 	const RESTORED = ["900000218", "Boxes", "10/12/2026 8:00:00", "10/14/2026 8:00:00", "Dispatched", "10/5/2026, 9:00:00 AM", "$900.00"];

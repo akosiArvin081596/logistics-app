@@ -151,8 +151,8 @@ ok("lifted the thumbnail and ZIP routes", !!L.thumbRoute && !!L.zipRoute);
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER_A = "Tamsin Vale";
-const DRIVER_B = "Orrin Cade";
+const DRIVER_A = "Thalia Vogt";
+const DRIVER_B = "Orrin Corb";
 const F = {
 	A_JPG: "1788000000001-a1a1a1a1a1a1.jpg",     // Driver A's photo receipt, GPS EXIF
 	B_JPG: "1788000000002-b2b2b2b2b2b2.jpg",     // Driver B's photo receipt
@@ -166,7 +166,7 @@ const U = {
 	sa: { id: 1, role: "Super Admin", username: "admin_t" },
 	disp: { id: 2, role: "Dispatcher", username: "dispatch_t" },
 	drvA: { id: 10, role: "Driver", username: "drv_a", driverName: DRIVER_A },
-	drvAspaced: { id: 10, role: "Driver", username: "drv_a", driverName: "  tamsin   VALE " },
+	drvAspaced: { id: 10, role: "Driver", username: "drv_a", driverName: "  thalia   VOGT " },
 	drvB: { id: 11, role: "Driver", username: "drv_b", driverName: DRIVER_B },
 	drvBlank: { id: 12, role: "Driver", username: "drv_blank", driverName: "" },
 	inv: { id: 50, role: "Investor", username: "inv_t" },          // owns truck T-1 (Driver A's)

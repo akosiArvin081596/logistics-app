@@ -162,14 +162,14 @@ LOCKS_READABLE = true;
 
 LOCKED = new Set(["2025-05"]);
 eq(
-	statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "514964039", "Job Status": "Completed", "Assigned Date": "Date: Wed, 14 May 2025 10:42:04 -0500" })], edits(PROD_HEADERS, "In Transit")),
+	statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "990100030", "Job Status": "Completed", "Assigned Date": "Date: Wed, 14 May 2025 10:42:04 -0500" })], edits(PROD_HEADERS, "In Transit")),
 	{ code: "PERIOD_FINALIZED", periods: ["2025-05"] },
 	"BEFORE locked: a 2025-05 row is refused, naming the month",
 );
 
 LOCKED = new Set(["2025-05"]);
 eq(
-	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "559091882", "Job Status": "Delivered", "Assigned Date": "7/3/2026, 3:45:15 PM" })], edits(PROD_HEADERS, "In Transit"))),
+	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "990100260", "Job Status": "Delivered", "Assigned Date": "7/3/2026, 3:45:15 PM" })], edits(PROD_HEADERS, "In Transit"))),
 	null,
 	"NEITHER locked: an open 2026-07 row passes — the guard is not a blanket freeze",
 );
@@ -178,7 +178,7 @@ eq(
 // the row's own month AND the current month are closed.
 LOCKED = new Set(["2026-05", "2026-08"]);
 eq(
-	statusOverrideBlocker(NO_ASSIGNED_HEADERS, [row(NO_ASSIGNED_HEADERS, { "Load ID": "553271218", "Job Status": "Delivered", "Status Update Date": "2026-05-13" })], edits(NO_ASSIGNED_HEADERS, "In Transit")),
+	statusOverrideBlocker(NO_ASSIGNED_HEADERS, [row(NO_ASSIGNED_HEADERS, { "Load ID": "990100210", "Job Status": "Delivered", "Status Update Date": "2026-05-13" })], edits(NO_ASSIGNED_HEADERS, "In Transit")),
 	{ code: "PERIOD_FINALIZED", periods: ["2026-05", "2026-08"] },
 	"BOTH locked: the refusal names both months, not just one",
 );
@@ -212,13 +212,13 @@ eq(
 );
 // Same row, same locked month, both spellings the sheet actually carries.
 eq(
-	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "513113951", "Job Status": "Canceled", "Assigned Date": "Date: Fri, 9 May 2025 16:01:08 -0500" })], edits(PROD_HEADERS, "Delivered"))),
+	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "990100010", "Job Status": "Canceled", "Assigned Date": "Date: Fri, 9 May 2025 16:01:08 -0500" })], edits(PROD_HEADERS, "Delivered"))),
 	null,
 	"'Canceled' in 2025-05 passes while only 2026-06 is locked (sanity: the refusal above is the month, not the word)",
 );
 LOCKED = new Set(["2025-05", "2026-06"]);
 eq(
-	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "513113951", "Job Status": "Canceled", "Assigned Date": "Date: Fri, 9 May 2025 16:01:08 -0500" })], edits(PROD_HEADERS, "Delivered"))),
+	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "990100010", "Job Status": "Canceled", "Assigned Date": "Date: Fri, 9 May 2025 16:01:08 -0500" })], edits(PROD_HEADERS, "Delivered"))),
 	"PERIOD_FINALIZED",
 	"…and is refused once 2025-05 is locked, on an RFC-2822 assigned date",
 );
@@ -231,7 +231,7 @@ section("3. after-locked II — the dates this route itself writes");
 // the control that shows the after-state is inert by header luck, not by design.
 LOCKED = new Set(["2026-08"]);
 eq(
-	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "559091882", "Job Status": "Delivered", "Assigned Date": "7/3/2026, 3:45:15 PM" })], edits(PROD_HEADERS, "In Transit"))),
+	code(statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "990100260", "Job Status": "Delivered", "Assigned Date": "7/3/2026, 3:45:15 PM" })], edits(PROD_HEADERS, "In Transit"))),
 	null,
 	"prod layout: stamping Status Update Date does NOT move the month (Assigned Date wins dateCol)",
 );
@@ -241,7 +241,7 @@ eq(
 // a LOCKED current month. Before-only guards cannot see this at all.
 LOCKED = new Set(["2026-08"]);
 eq(
-	statusOverrideBlocker(NO_ASSIGNED_HEADERS, [row(NO_ASSIGNED_HEADERS, { "Load ID": "560063215", "Job Status": "Delivered", "Status Update Date": "2026-07-08" })], edits(NO_ASSIGNED_HEADERS, "In Transit")),
+	statusOverrideBlocker(NO_ASSIGNED_HEADERS, [row(NO_ASSIGNED_HEADERS, { "Load ID": "990100270", "Job Status": "Delivered", "Status Update Date": "2026-07-08" })], edits(NO_ASSIGNED_HEADERS, "In Transit")),
 	{ code: "PERIOD_FINALIZED", periods: ["2026-08"] },
 	"AFTER locked only: an open-month row whose write lands in a closed current month is refused",
 );
@@ -250,7 +250,7 @@ eq(
 // after-state and not the layout.
 LOCKED = new Set(["2026-06"]);
 eq(
-	code(statusOverrideBlocker(NO_ASSIGNED_HEADERS, [row(NO_ASSIGNED_HEADERS, { "Load ID": "560063215", "Job Status": "Delivered", "Status Update Date": "2026-07-08" })], edits(NO_ASSIGNED_HEADERS, "In Transit"))),
+	code(statusOverrideBlocker(NO_ASSIGNED_HEADERS, [row(NO_ASSIGNED_HEADERS, { "Load ID": "990100270", "Job Status": "Delivered", "Status Update Date": "2026-07-08" })], edits(NO_ASSIGNED_HEADERS, "In Transit"))),
 	null,
 	"…and permitted when the current month is open",
 );
@@ -259,12 +259,12 @@ eq(
 // it. The after-state then has no readable month at all.
 LOCKED = new Set();
 eq(
-	code(statusOverrideBlocker(COMPLETION_ONLY_HEADERS, [row(COMPLETION_ONLY_HEADERS, { "Load ID": "7035474", "Job Status": "Delivered", "Completion Date": "2026-07-02" })], edits(COMPLETION_ONLY_HEADERS, "In Transit"))),
+	code(statusOverrideBlocker(COMPLETION_ONLY_HEADERS, [row(COMPLETION_ONLY_HEADERS, { "Load ID": "9900306", "Job Status": "Delivered", "Completion Date": "2026-07-02" })], edits(COMPLETION_ONLY_HEADERS, "In Transit"))),
 	"PERIOD_UNRESOLVED",
 	"clearing the cell that decides the month leaves the AFTER state unresolvable -> refuse",
 );
 eq(
-	code(statusOverrideBlocker(COMPLETION_ONLY_HEADERS, [row(COMPLETION_ONLY_HEADERS, { "Load ID": "7035474", "Job Status": "In Transit", "Completion Date": "2026-07-02" })], edits(COMPLETION_ONLY_HEADERS, "Delivered"))),
+	code(statusOverrideBlocker(COMPLETION_ONLY_HEADERS, [row(COMPLETION_ONLY_HEADERS, { "Load ID": "9900306", "Job Status": "In Transit", "Completion Date": "2026-07-02" })], edits(COMPLETION_ONLY_HEADERS, "Delivered"))),
 	null,
 	"…while a write that REPOPULATES it resolves and passes",
 );
@@ -299,7 +299,7 @@ section("5. unreadable period_locks — fail closed");
 LOCKS_READABLE = false;
 LOCKED = new Set(); // isLocked() would answer 'not locked' for everything
 eq(
-	statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "559091882", "Job Status": "Delivered", "Assigned Date": "7/3/2026, 3:45:15 PM" })], edits(PROD_HEADERS, "In Transit")),
+	statusOverrideBlocker(PROD_HEADERS, [row(PROD_HEADERS, { "Load ID": "990100260", "Job Status": "Delivered", "Assigned Date": "7/3/2026, 3:45:15 PM" })], edits(PROD_HEADERS, "In Transit")),
 	{ code: "PERIOD_LOCK_UNREADABLE", periods: [] },
 	"an unreadable lock table refuses an otherwise-open row",
 );
@@ -313,8 +313,8 @@ LOCKS_READABLE = true;
 // ==================================================== 6. duplicate load ids
 section("6. ambiguity — refuse, never guess");
 LOCKED = new Set();
-const dupOpenA = row(PROD_HEADERS, { "Load ID": "7052901", "Job Status": "Delivered", "Assigned Date": "7/12/2026, 9:00:00 AM" });
-const dupOpenB = row(PROD_HEADERS, { "Load ID": "7052901", "Job Status": "Cancelled", "Assigned Date": "7/15/2026, 9:00:00 AM" });
+const dupOpenA = row(PROD_HEADERS, { "Load ID": "9900123", "Job Status": "Delivered", "Assigned Date": "7/12/2026, 9:00:00 AM" });
+const dupOpenB = row(PROD_HEADERS, { "Load ID": "9900123", "Job Status": "Cancelled", "Assigned Date": "7/15/2026, 9:00:00 AM" });
 eq(
 	statusOverrideBlocker(PROD_HEADERS, [dupOpenA, dupOpenB], edits(PROD_HEADERS, "In Transit")),
 	{ code: "AMBIGUOUS_LOAD", periods: [] },
@@ -329,8 +329,8 @@ eq(
 LOCKED = new Set(["2025-05"]);
 eq(
 	statusOverrideBlocker(PROD_HEADERS, [
-		row(PROD_HEADERS, { "Load ID": "514964283", "Job Status": "Completed", "Assigned Date": "Date: Wed, 14 May 2025 10:42:04 -0500" }),
-		row(PROD_HEADERS, { "Load ID": "514964283", "Job Status": "Completed", "Assigned Date": "7/12/2026, 9:00:00 AM" }),
+		row(PROD_HEADERS, { "Load ID": "990100040", "Job Status": "Completed", "Assigned Date": "Date: Wed, 14 May 2025 10:42:04 -0500" }),
+		row(PROD_HEADERS, { "Load ID": "990100040", "Job Status": "Completed", "Assigned Date": "7/12/2026, 9:00:00 AM" }),
 	], edits(PROD_HEADERS, "In Transit")),
 	{ code: "PERIOD_FINALIZED", periods: ["2025-05"] },
 	"PERIOD_FINALIZED outranks AMBIGUOUS_LOAD when both could fire",

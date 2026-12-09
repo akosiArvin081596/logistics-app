@@ -55,11 +55,11 @@ function workingCopy() {
 				sheets: [
 					tab(0, "Job Tracking", 0, [
 						["Load ID", "Driver", "Status", "  Payment  "],
-						["L1", "Avery Stone", "Delivered", "$1,500.00"],
-						["L2", "Blake Rivers", "In Transit", "$900.00", "", ""],
+						["L1", "Avery Stoyt", "Delivered", "$1,500.00"],
+						["L2", "Blake Rondel", "In Transit", "$900.00", "", ""],
 						["L3", "", "Unassigned"],
 					], { "1:3": "=1500" }),
-					tab(7, "Carrier Database", 1, [["Driver Name", "Phone"], ["Avery Stone", "555-0100"]]),
+					tab(7, "Carrier Database", 1, [["Driver Name", "Phone"], ["Avery Stoyt", "555-0100"]]),
 				],
 			},
 			[ARCHIVE]: { role: "archive", properties: { title: "Archive (test)" }, sheets: [tab(3, "Job Tracking", 0, [["Load ID"], ["OLD1"]])] },
@@ -94,19 +94,19 @@ const onDisk = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 	const s = fake.createFakeSheets({ file });
 	const get = async (range, extra = {}) => (await s.spreadsheets.values.get({ spreadsheetId: MAIN, range, ...extra })).data;
 	eq("a whole tab: rows as stored, trailing empty cells trimmed", (await get("Job Tracking")).values, [
-		["Load ID", "Driver", "Status", "  Payment  "], ["L1", "Avery Stone", "Delivered", "$1,500.00"], ["L2", "Blake Rivers", "In Transit", "$900.00"], ["L3", "", "Unassigned"],
+		["Load ID", "Driver", "Status", "  Payment  "], ["L1", "Avery Stoyt", "Delivered", "$1,500.00"], ["L2", "Blake Rondel", "In Transit", "$900.00"], ["L3", "", "Unassigned"],
 	]);
 	eq("the header row (Job Tracking!1:1)", (await get("Job Tracking!1:1")).values, [["Load ID", "Driver", "Status", "  Payment  "]]);
-	eq("one column (B:B)", (await get("Job Tracking!B:B")).values, [["Driver"], ["Avery Stone"], ["Blake Rivers"]]);
-	eq("a block (A2:B3)", (await get("Job Tracking!A2:B3")).values, [["L1", "Avery Stone"], ["L2", "Blake Rivers"]]);
+	eq("one column (B:B)", (await get("Job Tracking!B:B")).values, [["Driver"], ["Avery Stoyt"], ["Blake Rondel"]]);
+	eq("a block (A2:B3)", (await get("Job Tracking!A2:B3")).values, [["L1", "Avery Stoyt"], ["L2", "Blake Rondel"]]);
 	eq("one cell (C3)", (await get("Job Tracking!C3")).values, [["In Transit"]]);
-	eq("an open-ended range (A3:B)", (await get("'Job Tracking'!A3:B")).values, [["L2", "Blake Rivers"], ["L3"]]);
+	eq("an open-ended range (A3:B)", (await get("'Job Tracking'!A3:B")).values, [["L2", "Blake Rondel"], ["L3"]]);
 	eq("past the data: no values key at all", "values" in (await get("Job Tracking!A50:B60")), false);
 	eq("FORMULA render shows the formula", (await get("Job Tracking!D2", { valueRenderOption: "FORMULA" })).values, [["=1500"]]);
 	eq("a quoted name with a quote in it parses", fake.parseA1("'It''s'!A1").sheet, "It's");
 	eq("the tab name matches case aside, as Google does", (await get("job tracking!A1")).values, [["Load ID"]]);
 	const bg = await s.spreadsheets.values.batchGet({ spreadsheetId: MAIN, ranges: ["Job Tracking!A1", "Carrier Database"] });
-	eq("batchGet answers each range in order", bg.data.valueRanges.map((v) => v.values), [[["Load ID"]], [["Driver Name", "Phone"], ["Avery Stone", "555-0100"]]]);
+	eq("batchGet answers each range in order", bg.data.valueRanges.map((v) => v.values), [[["Load ID"]], [["Driver Name", "Phone"], ["Avery Stoyt", "555-0100"]]]);
 	const meta = await s.spreadsheets.get({ spreadsheetId: MAIN, fields: "sheets.properties.title" });
 	eq("spreadsheets.get lists every tab with its sheetId", meta.data.sheets.map((t) => [t.properties.title, t.properties.sheetId]), [["Job Tracking", 0], ["Carrier Database", 7]]);
 	eq("the archive is its own spreadsheet", (await s.spreadsheets.values.get({ spreadsheetId: ARCHIVE, range: "Job Tracking" })).data.values, [["Load ID"], ["OLD1"]]);
@@ -117,11 +117,11 @@ const onDisk = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 	eq("update answers the range it wrote", [up.data.updatedRange, up.data.updatedCells], ["'Job Tracking'!C3:C3", 1]);
 	eq("...and the next read sees it", (await get("Job Tracking!C3")).values, [["Delivered"]]);
 	eq("...and it is saved in the working copy file", onDisk(file).spreadsheets[MAIN].sheets[0].values[2][2], "Delivered");
-	await s.spreadsheets.values.update({ spreadsheetId: MAIN, range: "Job Tracking!A2:C2", resource: { values: [[null, "Avery  Stone", 12]] } });
-	eq("null skips a cell; numbers are stored as their text", (await get("Job Tracking!A2:C2")).values, [["L1", "Avery  Stone", "12"]]);
-	const bu = await s.spreadsheets.values.batchUpdate({ spreadsheetId: MAIN, requestBody: { valueInputOption: "USER_ENTERED", data: [{ range: "Job Tracking!B4", values: [["Casey Moss"]] }, { range: "Job Tracking!C4", values: [["Assigned"]] }] } });
-	eq("values.batchUpdate writes every range", [bu.data.totalUpdatedCells, (await get("Job Tracking!B4:C4")).values], [2, [["Casey Moss", "Assigned"]]]);
-	const ap = await s.spreadsheets.values.append({ spreadsheetId: MAIN, range: "Job Tracking", valueInputOption: "USER_ENTERED", requestBody: { values: [["L4", "Dana Reed", "Unassigned"]] } });
+	await s.spreadsheets.values.update({ spreadsheetId: MAIN, range: "Job Tracking!A2:C2", resource: { values: [[null, "Avery  Stoyt", 12]] } });
+	eq("null skips a cell; numbers are stored as their text", (await get("Job Tracking!A2:C2")).values, [["L1", "Avery  Stoyt", "12"]]);
+	const bu = await s.spreadsheets.values.batchUpdate({ spreadsheetId: MAIN, requestBody: { valueInputOption: "USER_ENTERED", data: [{ range: "Job Tracking!B4", values: [["Casey Mabe"]] }, { range: "Job Tracking!C4", values: [["Assigned"]] }] } });
+	eq("values.batchUpdate writes every range", [bu.data.totalUpdatedCells, (await get("Job Tracking!B4:C4")).values], [2, [["Casey Mabe", "Assigned"]]]);
+	const ap = await s.spreadsheets.values.append({ spreadsheetId: MAIN, range: "Job Tracking", valueInputOption: "USER_ENTERED", requestBody: { values: [["L4", "Dana Rist", "Unassigned"]] } });
 	eq("append lands below the last row, and says where (the app reads the row from it)", ap.data.updates.updatedRange, "'Job Tracking'!A5:C5");
 	ok("...which the app's own parse reads as row 5", /![A-Z]+(\d+)/.exec(ap.data.updates.updatedRange)[1] === "5");
 	await s.spreadsheets.values.update({ spreadsheetId: MAIN, range: "Job Tracking!D5", requestBody: { values: [["=SUM(1,2)"]] } });

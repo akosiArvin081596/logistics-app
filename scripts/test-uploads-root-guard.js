@@ -152,8 +152,8 @@ ok("lifted both listing routes", !!LIFTED.loadDocsRoute && !!LIFTED.investorDocs
 // Fixtures
 // ---------------------------------------------------------------------------
 const F = {
-	A: "L100_POD_1788000000001.pdf",            // Desoren King's load
-	B: "L200_POD_1788000000002.pdf",            // Soren King's load
+	A: "L100_POD_1788000000001.pdf",            // Desilas Knox's load
+	B: "L200_POD_1788000000002.pdf",            // Silas Knox's load
 	A_DELETED: "L100_Receipt_1788000000003.pdf", // soft-deleted row
 	A_RATECON: "L100_RATECON_1788000000004.pdf", // rate con uploaded into the root
 	A_RATECON_GONE: "L100_Rate_Con_1788000000011.pdf", // a root rate con whose only row is soft-deleted
@@ -165,9 +165,9 @@ const F = {
 	CARRIER: "L400_POD_1788000000010.pdf",       // driver reached through the carrier name
 	A_RATECON_DASH: "L100_Rate-Con_1788000000013.pdf", // a root rate con whose row types it "Rate-Con"
 	NON_ASCII: `L100_POD_1788000000012${String.fromCharCode(0xE9)}.pdf`, // a root file whose name is not ASCII, no row
-	A_ON_B: "L200_Other_1788000000014.pdf",     // filed under Desoren King, on Soren King's load
-	B_ON_A: "L100_Other_1788000000015.pdf",     // filed under Soren King, on Desoren King's load
-	CROSS: "L100_BOL_1788000000016.pdf",        // ONE name: a Desoren King row on L200, a Soren King row on L100
+	A_ON_B: "L200_Other_1788000000014.pdf",     // filed under Desilas Knox, on Silas Knox's load
+	B_ON_A: "L100_Other_1788000000015.pdf",     // filed under Silas Knox, on Desilas Knox's load
+	CROSS: "L100_BOL_1788000000016.pdf",        // ONE name: a Desilas Knox row on L200, a Silas Knox row on L100
 };
 const body = (name) => `BODY:${name}`;
 
@@ -203,32 +203,32 @@ function makeDb() {
 	`);
 	const doc = db.prepare("INSERT INTO documents (load_id, driver, type, file_name, drive_url, deleted_at) VALUES (?, ?, ?, ?, ?, ?)");
 	const add = (load, driver, type, name, deleted = null) => doc.run(load, driver, type, name, `/uploads/${name}`, deleted);
-	add("L100", "Desoren King", "POD", F.A);
-	add("L200", "Soren King", "POD", F.B);
-	add("L100", "Desoren King", "Receipt", F.A_DELETED, "2026-09-01T00:00:00Z");
-	add("L100", "Desoren King", "RATECON", F.A_RATECON);
-	add("L100", "Desoren King", "Rate_Con", F.A_RATECON_GONE, "2026-09-02T00:00:00Z");
-	add("L100", "Desoren King", "Rate-Con", F.A_RATECON_DASH);
-	add("L300", "Desoren King", "POD", F.UNVERIFIED);
-	add("L100", "Desoren King", "BOL", F.SHARED);
-	add("L200", "Soren King", "BOL", F.SHARED);
-	add("L200", "SOREN KING", "Other", F.B_UPPER);
-	add("L400", "Hollis Renner", "POD", F.CARRIER);
-	add("L200", "Desoren King", "Other", F.A_ON_B);
-	add("L100", "Soren King", "Other", F.B_ON_A);
-	add("L200", "Desoren King", "BOL", F.CROSS);
-	add("L100", "Soren King", "BOL", F.CROSS);
+	add("L100", "Desilas Knox", "POD", F.A);
+	add("L200", "Silas Knox", "POD", F.B);
+	add("L100", "Desilas Knox", "Receipt", F.A_DELETED, "2026-09-01T00:00:00Z");
+	add("L100", "Desilas Knox", "RATECON", F.A_RATECON);
+	add("L100", "Desilas Knox", "Rate_Con", F.A_RATECON_GONE, "2026-09-02T00:00:00Z");
+	add("L100", "Desilas Knox", "Rate-Con", F.A_RATECON_DASH);
+	add("L300", "Desilas Knox", "POD", F.UNVERIFIED);
+	add("L100", "Desilas Knox", "BOL", F.SHARED);
+	add("L200", "Silas Knox", "BOL", F.SHARED);
+	add("L200", "SILAS KNOX", "Other", F.B_UPPER);
+	add("L400", "Hobart Rawley", "POD", F.CARRIER);
+	add("L200", "Desilas Knox", "Other", F.A_ON_B);
+	add("L100", "Silas Knox", "Other", F.B_ON_A);
+	add("L200", "Desilas Knox", "BOL", F.CROSS);
+	add("L100", "Silas Knox", "BOL", F.CROSS);
 	db.exec(`
 		INSERT INTO users (id, username, role, company_name) VALUES
 			(50, 'inv_acme', 'Investor', 'Acme Haul'), (51, 'inv_bravo', 'Investor', ''), (52, 'inv_empty', 'Investor', '');
-		INSERT INTO trucks (id, owner_id, assigned_driver) VALUES (1, 50, 'Desoren King'), (2, 51, 'Soren King');
-		INSERT INTO drivers_directory (id, driver_name, carrier_name) VALUES (1, 'Hollis Renner', 'Acme Haul');
+		INSERT INTO trucks (id, owner_id, assigned_driver) VALUES (1, 50, 'Desilas Knox'), (2, 51, 'Silas Knox');
+		INSERT INTO drivers_directory (id, driver_name, carrier_name) VALUES (1, 'Hobart Rawley', 'Acme Haul');
 	`);
 	return db;
 }
 
 // The same three answers as the real guard: true, false, or null (could not verify).
-const LOAD_OWNER = { L100: "desoren king", L200: "soren king", L400: "hollis renner" };
+const LOAD_OWNER = { L100: "desilas knox", L200: "silas knox", L400: "hobart rawley" };
 const UNVERIFIABLE = new Set(["L300"]);
 async function loadBelongsToDriver(loadId, driverName) {
 	if (!loadId || !driverName) return false;
@@ -239,8 +239,8 @@ async function loadBelongsToDriver(loadId, driverName) {
 const U = {
 	sa: { id: 1, role: "Super Admin", username: "super_admin" },
 	disp: { id: 2, role: "Dispatcher", username: "dispatch1" },
-	drvA: { id: 10, role: "Driver", username: "desoren", driverName: "Desoren King" },
-	drvB: { id: 11, role: "Driver", username: "soren", driverName: "Soren King" },
+	drvA: { id: 10, role: "Driver", username: "desilas", driverName: "Desilas Knox" },
+	drvB: { id: 11, role: "Driver", username: "silas", driverName: "Silas Knox" },
 	drvBlank: { id: 12, role: "Driver", username: "blank", driverName: "" },
 	inv1: { id: 50, role: "Investor", username: "inv_acme" },
 	inv2: { id: 51, role: "Investor", username: "inv_bravo" },

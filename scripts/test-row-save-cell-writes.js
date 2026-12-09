@@ -281,9 +281,9 @@ function storedRow(over = {}) {
 	const r = new Array(HEADERS.length).fill("");
 	Object.assign(r, {
 		[IDX["Contract ID"]]: "29284990", [IDX["Load ID"]]: "111", [IDX["Details"]]: "Frozen",
-		[IDX["Driver"]]: "Soren King", [IDX["Pickup Address"]]: "1 Main St, Houston, TX 77002",
-		[IDX["Job Status"]]: "Delivered", [IDX["Broker Contact Name"]]: "Della Garcia",
-		[IDX["Phone Number"]]: "555-0142", [IDX["Email"]]: "della.garcia@example.invalid",
+		[IDX["Driver"]]: "Silas Knox", [IDX["Pickup Address"]]: "1 Main St, Houston, TX 77002",
+		[IDX["Job Status"]]: "Delivered", [IDX["Broker Contact Name"]]: "Dessa Galvor",
+		[IDX["Phone Number"]]: "555-0142", [IDX["Email"]]: "dessa.galvor@example.invalid",
 		[IDX["Assigned Date"]]: "9/1/2026", [IDX["Location Link"]]: TEXT_EQ, [IDX["Documents"]]: DOCS_F,
 		[IDX["Payment"]]: PAYMENT_F, [IDX["Truck"]]: "33", [IDX["Owner ID"]]: "5", [IDX["output"]]: OUTPUT_F,
 	});
@@ -1302,7 +1302,7 @@ async function cancelSection(helpers, { dataSrc = DATA_PUT_SRC, loadSrc = LOAD_P
 		// actorRole is the session's role, which the arrival recorder stores with its flag on.
 		t("§5 ...with its record: the history row (account, reason and session role), the cancel_load audit row, the driver told",
 			[cancel.history, cancel.audits.map((a) => [a.action, a.entityId, / — reason: Broker called it off$/.test(a.details)]), cancel.driverNotices],
-			[[{ loadId: "111", newStatus: "Cancelled", source: "cancel", actor: "super_admin", reason: "Broker called it off", actorRole: "Super Admin" }], [["cancel_load", "111", true]], ["soren king"]]);
+			[[{ loadId: "111", newStatus: "Cancelled", source: "cancel", actor: "super_admin", reason: "Broker called it off", actorRole: "Super Admin" }], [["cancel_load", "111", true]], ["silas knox"]]);
 	}
 	// One load end to end, flag on: the row edit is refused, the cancel route
 	// cancels, a later edit of the cancelled row saves, and a row edit revives it.

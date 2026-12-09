@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The time-off ELD check's rule (lib/time-off-eld-check.js, rule version 1), run
-// pure on made-up data: driver "Hollis Renner" (another, "Soren King"), trucks
+// pure on made-up data: driver "Hobart Rawley" (another, "Silas Knox"), trucks
 // T1 (id 11, device vid-t1) and T2 (id 12, device vid-t2), a yard at 29.70,
 // -95.40 (Central time).
 //
@@ -89,9 +89,9 @@ const bracketed = (list, { before = 1 * DAY, after = 1 * DAY } = {}) => {
 };
 
 const normalize = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
-const HOLLIS = "hollis renner";
+const HOBART = "hobart rawley";
 const asg = (truckId, name, start, end = "") => ({ truck_id: truckId, driver_name: name, start_date: start, end_date: end });
-const HIS_T1 = asg(11, "Hollis Renner", "2026-01-05T15:00:00.000Z");
+const HIS_T1 = asg(11, "Hobart Rawley", "2026-01-05T15:00:00.000Z");
 function evidence(o = {}) {
 	return {
 		assignments: o.assignments || [HIS_T1],
@@ -106,7 +106,7 @@ function evidence(o = {}) {
 }
 // Verdicts for `days`, judged at nowMs (default: noon on the 20th of the first day's month).
 const judge = (days, o = {}) => T.judgeTimeOffDays({
-	days, anchorOf: o.anchorOf || (() => days[0]), driverKey: o.driverKey || HOLLIS, normalize,
+	days, anchorOf: o.anchorOf || (() => days[0]), driverKey: o.driverKey || HOBART, normalize,
 	evidence: evidence(o), nowMs: o.nowMs ?? at(`${days[0].slice(0, 7)}-20`, 12),
 });
 const sr = (map, day) => { const x = map.get(day); return x ? [x.state, x.reason] : null; };
@@ -131,17 +131,17 @@ section("§2 his holding and device intervals");
 	const open = T.effectiveIntervals(() => "x", [50], 0, Infinity);
 	eq("§2.2 an open end", open.map((x) => [x.value, x.fromMs, x.toMs]), [["x", 0, Infinity]]);
 	const ctx = (assignments, o = {}) => T.timeOffDriverContexts({
-		driverKey: HOLLIS, normalize, assignments, deviceRows: o.deviceRows || [], deviceStartMs: o.deviceStartMs ?? null,
+		driverKey: HOBART, normalize, assignments, deviceRows: o.deviceRows || [], deviceStartMs: o.deviceStartMs ?? null,
 		currentLinks: o.currentLinks || [{ id: 11, routemate_vehicle_id: "vid-t1" }], fromMs: at("2026-09-01"),
 	}).contexts.map((c) => [c.truckId, c.vid, c.fromMs, c.toMs]);
 	const noon5 = Date.parse("2026-10-05T17:00:00.000Z");
-	eq("§2.3 a handover: his interval ends where Soren's starts", ctx([asg(11, "Hollis Renner", "2026-08-01T12:00:00.000Z", "2026-10-05T17:00:00.000Z"), asg(11, "Soren King", "2026-10-05T17:00:00.000Z")]),
+	eq("§2.3 a handover: his interval ends where Silas's starts", ctx([asg(11, "Hobart Rawley", "2026-08-01T12:00:00.000Z", "2026-10-05T17:00:00.000Z"), asg(11, "Silas Knox", "2026-10-05T17:00:00.000Z")]),
 		[[11, "vid-t1", at("2026-09-01"), noon5]]);
 	const reliefFrom = Date.parse("2026-10-04T14:00:00.000Z");
 	const reliefTo = Date.parse("2026-10-10T14:00:00.000Z");
-	eq("§2.4 a relief driver's newer row covers his days off: two intervals around it", ctx([HIS_T1, asg(11, "Soren King", "2026-10-04T14:00:00.000Z", "2026-10-10T14:00:00.000Z")]),
+	eq("§2.4 a relief driver's newer row covers his days off: two intervals around it", ctx([HIS_T1, asg(11, "Silas Knox", "2026-10-04T14:00:00.000Z", "2026-10-10T14:00:00.000Z")]),
 		[[11, "vid-t1", at("2026-09-01"), reliefFrom], [11, "vid-t1", reliefTo, Infinity]]);
-	eq("§2.5 a team truck: the newer open row wins (Soren's), so he holds nothing", ctx([HIS_T1, asg(11, "Soren King", "2026-09-01T14:00:00.000Z")]),
+	eq("§2.5 a team truck: the newer open row wins (Silas's), so he holds nothing", ctx([HIS_T1, asg(11, "Silas Knox", "2026-09-01T14:00:00.000Z")]),
 		[[11, "vid-t1", at("2026-09-01"), Date.parse("2026-09-01T14:00:00.000Z")]]);
 	const relink = Date.parse("2026-10-06T15:00:00.000Z");
 	eq("§2.6 a device re-linked mid-row: one interval per device", ctx([HIS_T1], {
@@ -180,7 +180,7 @@ section("§3 the rule's rows");
 
 	// No ELD data at all: Confirmed, labelled "Confirmed (no ELD data)", each shape its own reason.
 	const noData = (map, day) => { const x = map.get(day); return x ? [x.state, x.reason, x.noEldData, T.timeOffDayLabel(x.state, x.reason)] : null; };
-	eq("§3.7 no truck held: Confirmed (no ELD data), no_truck", noData(judge(["2026-10-05"], { assignments: [asg(11, "Soren King", "2026-01-05T15:00:00.000Z")], fixes: parked }), "2026-10-05"),
+	eq("§3.7 no truck held: Confirmed (no ELD data), no_truck", noData(judge(["2026-10-05"], { assignments: [asg(11, "Silas Knox", "2026-01-05T15:00:00.000Z")], fixes: parked }), "2026-10-05"),
 		["confirmed", "no_truck", true, "Confirmed (no ELD data)"]);
 	eq("§3.8 no device linked to his truck: Confirmed (no ELD data), no_device", noData(judge(["2026-10-05"], { currentLinks: [], series: {} }), "2026-10-05"),
 		["confirmed", "no_device", true, "Confirmed (no ELD data)"]);
@@ -205,23 +205,23 @@ section("§3 the rule's rows");
 	eq("§3.9c the device moved to another truck before it reported again: Confirmed (no ELD data), no_fix_after; then no device",
 		[noData(rmv, "2026-10-05"), noData(rmv, "2026-10-07")], [["confirmed", "no_fix_after", true, "Confirmed (no ELD data)"], ["confirmed", "no_device", true, "Confirmed (no ELD data)"]]);
 	// ELD data that conflicts stays Requested: he takes over T1 while it is dark,
-	// after Soren had it, so its silence can't be put on him alone.
-	const takeover = [asg(11, "Soren King", "2026-01-05T15:00:00.000Z", "2026-10-05T15:00:00.000Z"), asg(11, "Hollis Renner", "2026-10-05T15:00:00.000Z")];
+	// after Silas had it, so its silence can't be put on him alone.
+	const takeover = [asg(11, "Silas Knox", "2026-01-05T15:00:00.000Z", "2026-10-05T15:00:00.000Z"), asg(11, "Hobart Rawley", "2026-10-05T15:00:00.000Z")];
 	const rto = judge(["2026-10-05"], { assignments: takeover, fixes: [fix(at("2026-10-04", 18)), fix(at("2026-10-06", 8))] });
 	eq("§3.9d the truck changed hands while its ELD was dark: Requested (shared_truck), not the no-data label", noData(rto, "2026-10-05"), ["no_data", "shared_truck", false, "Requested"]);
 	// Part of the day judged parked and part with no reading before: Confirmed on what was read.
 	const partly = judge(["2026-10-07"], { fixes: [...firstEver, fix(at("2026-10-08", 9), { lat: north(300000) })] });
 	eq("§3.9e a day with readings and a part with none before them: Confirmed (parked), the ordinary label", noData(partly, "2026-10-07"), ["confirmed", "parked", false, "Confirmed"]);
 
-	// A handover at noon on Oct 5: his morning parked, Soren drives the afternoon.
-	const handover = asg(11, "Hollis Renner", "2026-01-05T15:00:00.000Z", "2026-10-05T17:00:00.000Z");
+	// A handover at noon on Oct 5: his morning parked, Silas drives the afternoon.
+	const handover = asg(11, "Hobart Rawley", "2026-01-05T15:00:00.000Z", "2026-10-05T17:00:00.000Z");
 	const afternoon = pings(at("2026-10-04", 18), at("2026-10-06", 8), 10, (ms) => ({ odo: ms > at("2026-10-05", 12, 30) ? 100000 + (ms - at("2026-10-05", 12, 30)) / (10 * MIN) * 4 : 100000 }));
-	const rh = judge(["2026-10-05", "2026-10-06"], { assignments: [handover, asg(11, "Soren King", "2026-10-05T17:00:00.000Z")], fixes: afternoon });
+	const rh = judge(["2026-10-05", "2026-10-06"], { assignments: [handover, asg(11, "Silas Knox", "2026-10-05T17:00:00.000Z")], fixes: afternoon });
 	eq("§3.10 a handover day: judged on his part only (parked), and the next day he holds no truck (no ELD data)", [sr(rh, "2026-10-05"), sr(rh, "2026-10-06")], [["confirmed", "parked"], ["confirmed", "no_truck"]]);
-	const relief = judge(range("2026-10-05", "2026-10-09"), { assignments: [HIS_T1, asg(11, "Soren King", "2026-10-04T14:00:00.000Z", "2026-10-10T14:00:00.000Z")], fixes: pings(at("2026-10-04"), at("2026-10-10"), 20, (ms, i) => ({ odo: 100000 + i * 3 })) });
+	const relief = judge(range("2026-10-05", "2026-10-09"), { assignments: [HIS_T1, asg(11, "Silas Knox", "2026-10-04T14:00:00.000Z", "2026-10-10T14:00:00.000Z")], fixes: pings(at("2026-10-04"), at("2026-10-10"), 20, (ms, i) => ({ odo: 100000 + i * 3 })) });
 	eq("§3.11 a relief driver holds his truck: every day no truck held (Confirmed, no ELD data), never the relief's movement", range("2026-10-05", "2026-10-09").map((d) => sr(relief, d)), range("2026-10-05", "2026-10-09").map(() => ["confirmed", "no_truck"]));
-	eq("§3.12 a team truck where Soren's row is newer: no truck held (Confirmed, no ELD data)", sr(judge(["2026-10-05"], { assignments: [HIS_T1, asg(11, "Soren King", "2026-09-01T14:00:00.000Z")], fixes: parked }), "2026-10-05"), ["confirmed", "no_truck"]);
-	eq("§3.13 ...and where his row is newer: judged on the pings (Confirmed)", sr(judge(["2026-10-05"], { assignments: [asg(11, "Soren King", "2026-01-01T14:00:00.000Z"), asg(11, "Hollis Renner", "2026-09-01T14:00:00.000Z")], fixes: parked }), "2026-10-05"), ["confirmed", "parked"]);
+	eq("§3.12 a team truck where Silas's row is newer: no truck held (Confirmed, no ELD data)", sr(judge(["2026-10-05"], { assignments: [HIS_T1, asg(11, "Silas Knox", "2026-09-01T14:00:00.000Z")], fixes: parked }), "2026-10-05"), ["confirmed", "no_truck"]);
+	eq("§3.13 ...and where his row is newer: judged on the pings (Confirmed)", sr(judge(["2026-10-05"], { assignments: [asg(11, "Silas Knox", "2026-01-01T14:00:00.000Z"), asg(11, "Hobart Rawley", "2026-09-01T14:00:00.000Z")], fixes: parked }), "2026-10-05"), ["confirmed", "parked"]);
 
 	// A Central midnight: he drives until 11:50 PM CDT on Oct 5 (12:50 AM EDT on
 	// Oct 6), then parks. Oct 6 is his day off, on the truck's own day.
@@ -357,7 +357,7 @@ section("§7 check 1: his own app activity");
 	const rw = judge(["2026-10-05", "2026-10-06"], { fixes: west, taps: [late] });
 	eq("§7.4 a tap at 10:30 PM on the truck's clock counts on that truck-local day (Oct 5), not Oct 6", [sr(rw, "2026-10-05"), sr(rw, "2026-10-06")], [["not_confirmed", "app_activity"], ["confirmed", "parked"]]);
 	// His account, from the accounts his name matches (server.js driverAccountsNamed()).
-	const acct = (id, role) => ({ id, username: `user${id}`, role, driver_name: "Hollis Renner" });
+	const acct = (id, role) => ({ id, username: `user${id}`, role, driver_name: "Hobart Rawley" });
 	eq("§7.5 his account: the one Driver account among those his name matches, other roles ignored",
 		T.timeOffDriverAccount([acct(1, "Super Admin"), acct(10, "Driver"), acct(31, "Investor")]), { account: acct(10, "Driver") });
 	eq("§7.6 none for an ambiguous name (two Driver accounts), nor with no Driver account",
@@ -367,20 +367,20 @@ section("§7 check 1: his own app activity");
 
 section("§8 the Not-confirmed explanation");
 {
-	const conf = [{ id: 1, load_id: "7001", load_from: "2026-10-05", load_to: "2026-10-07", directory_name: "Hollis Renner" }];
+	const conf = [{ id: 1, load_id: "7001", load_from: "2026-10-05", load_to: "2026-10-07", directory_name: "Hobart Rawley" }];
 	const loads = new Map([
-		["7001", { loadId: "7001", driver: "Hollis Renner", truck: "T1", pickupKey: "2026-10-05", dropoffKey: "2026-10-07", cancelled: false }],
-		["7002", { loadId: "7002", driver: "Hollis Renner", truck: "T1", pickupKey: "2026-10-09", dropoffKey: "2026-10-10", cancelled: false }],
-		["7003", { loadId: "7003", driver: "Hollis Renner", truck: "T1", pickupKey: "", dropoffKey: "", cancelled: false }],
-		["7004", { loadId: "7004", driver: "Soren King", truck: "T2", pickupKey: "2026-10-12", dropoffKey: "2026-10-12", cancelled: false }],
+		["7001", { loadId: "7001", driver: "Hobart Rawley", truck: "T1", pickupKey: "2026-10-05", dropoffKey: "2026-10-07", cancelled: false }],
+		["7002", { loadId: "7002", driver: "Hobart Rawley", truck: "T1", pickupKey: "2026-10-09", dropoffKey: "2026-10-10", cancelled: false }],
+		["7003", { loadId: "7003", driver: "Hobart Rawley", truck: "T1", pickupKey: "", dropoffKey: "", cancelled: false }],
+		["7004", { loadId: "7004", driver: "Silas Knox", truck: "T2", pickupKey: "2026-10-12", dropoffKey: "2026-10-12", cancelled: false }],
 	]);
-	const ex = (day, o = {}) => T.timeOffExplanation({ day, driverKey: HOLLIS, normalize, loadKey: (x) => String(x || "").trim().toLowerCase(), confirmations: o.confirmations ?? conf, loads: o.loads === undefined ? loads : o.loads });
+	const ex = (day, o = {}) => T.timeOffExplanation({ day, driverKey: HOBART, normalize, loadKey: (x) => String(x || "").trim().toLowerCase(), confirmations: o.confirmations ?? conf, loads: o.loads === undefined ? loads : o.loads });
 	eq("§8.1 a standing \"Assign anyway\" covering the day: confirmed_load, with its load", ex("2026-10-06"), { explanation: "confirmed_load", loadIds: ["7001"] });
 	eq("§8.2 a live load of his covering the day: own_load", ex("2026-10-09"), { explanation: "own_load", loadIds: ["7002"] });
-	eq("§8.3 none: no_load (a load with no readable day never covers it; Soren's is not his)", [ex("2026-10-11"), ex("2026-10-12")], [{ explanation: "no_load", loadIds: [] }, { explanation: "no_load", loadIds: [] }]);
+	eq("§8.3 none: no_load (a load with no readable day never covers it; Silas's is not his)", [ex("2026-10-11"), ex("2026-10-12")], [{ explanation: "no_load", loadIds: [] }, { explanation: "no_load", loadIds: [] }]);
 	eq("§8.4 Job Tracking unreadable: a confirmation stands as recorded; otherwise unknown", [ex("2026-10-06", { loads: null }), ex("2026-10-09", { loads: null })],
 		[{ explanation: "confirmed_load", loadIds: ["7001"] }, { explanation: "", loadIds: [] }]);
-	eq("§8.5 a confirmation whose load is now another driver's no longer stands", ex("2026-10-06", { loads: new Map([["7001", { loadId: "7001", driver: "Soren King", truck: "T2", pickupKey: "2026-10-05", dropoffKey: "2026-10-07", cancelled: false }]]) }),
+	eq("§8.5 a confirmation whose load is now another driver's no longer stands", ex("2026-10-06", { loads: new Map([["7001", { loadId: "7001", driver: "Silas Knox", truck: "T2", pickupKey: "2026-10-05", dropoffKey: "2026-10-07", cancelled: false }]]) }),
 		{ explanation: "no_load", loadIds: [] });
 }
 
@@ -434,10 +434,10 @@ section("§11 the notice and audit text");
 	const lineDark = T.timeOffNoticeLine({ verdict: { day: "2026-10-20", state: "not_confirmed", reason: "moved_while_dark", firstMoveMs: at("2026-10-20", 8, 0, tz), lastMoveMs: at("2026-10-20", 9, 30, tz) }, units: ["T1"], timeZone: tz });
 	ok("§11.1b no notice line carries a clock time, whatever times the day's results hold; a moved day keeps its miles",
 		![lineApp, lineDev, lineMoved, lineUp, lineDark].some((l) => clock.test(l)) && /212\.4 mi/.test(lineMoved), [lineApp, lineMoved, lineDark].join(" | "));
-	const n = T.timeOffNoticeText({ driverName: "Hollis Renner", from: "2026-10-17", to: "2026-10-21", lines: [{ kind: "first", state: "not_confirmed", text: lineApp }, { kind: "first", state: "no_data", text: lineDev }] });
-	eq("§11.2 the notice: title with the driver and his days, the lines as the body", [n.title, n.body], ["Time off not confirmed: Hollis Renner (Oct 17 – Oct 21)", `${lineApp} ${lineDev}`]);
-	eq("§11.3 a follow-up only: \"Time off update\"", T.timeOffNoticeText({ driverName: "Hollis Renner", from: "2026-10-17", to: "2026-10-21", lines: [{ kind: "followup", state: "no_data", text: lineUp }] }).title, "Time off update: Hollis Renner (Oct 17 – Oct 21)");
-	eq("§11.4 a device change only: \"Time off can't be checked\"", T.timeOffNoticeText({ driverName: "Hollis Renner", from: "2026-10-17", to: "2026-10-21", lines: [{ kind: "first", state: "no_data", text: lineDev }] }).title, "Time off can't be checked: Hollis Renner (Oct 17 – Oct 21)");
+	const n = T.timeOffNoticeText({ driverName: "Hobart Rawley", from: "2026-10-17", to: "2026-10-21", lines: [{ kind: "first", state: "not_confirmed", text: lineApp }, { kind: "first", state: "no_data", text: lineDev }] });
+	eq("§11.2 the notice: title with the driver and his days, the lines as the body", [n.title, n.body], ["Time off not confirmed: Hobart Rawley (Oct 17 – Oct 21)", `${lineApp} ${lineDev}`]);
+	eq("§11.3 a follow-up only: \"Time off update\"", T.timeOffNoticeText({ driverName: "Hobart Rawley", from: "2026-10-17", to: "2026-10-21", lines: [{ kind: "followup", state: "no_data", text: lineUp }] }).title, "Time off update: Hobart Rawley (Oct 17 – Oct 21)");
+	eq("§11.4 a device change only: \"Time off can't be checked\"", T.timeOffNoticeText({ driverName: "Hobart Rawley", from: "2026-10-17", to: "2026-10-21", lines: [{ kind: "first", state: "no_data", text: lineDev }] }).title, "Time off can't be checked: Hobart Rawley (Oct 17 – Oct 21)");
 	const audit = T.timeOffAuditText({ from: "2026-10-17", to: "2026-10-21", days: [
 		{ day: "2026-10-17", state: "not_confirmed", reason: "app_activity", explanation: "own_load", final: false, notified: true },
 		{ day: "2026-10-18", state: "no_data", reason: "device_changed_vehicle", explanation: "", final: true, followup: true },

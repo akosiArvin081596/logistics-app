@@ -23,7 +23,7 @@
  * fills no Daily Rate label.
  *
  * Made-up data only: investor 5 owns T1 ($150 a day on the truck) and T2
- * ($300). Cal Burke has no rate of his own and drives T1; Ana Moss has her own
+ * ($300). Cal Bivel has no rate of his own and drives T1; Ana Mabe has her own
  * $350 and drives T2. Pure: no server, no app.db, no network, no browser.
  *
  * Run: node scripts/test-invoice-daily-rate-label.js    # exits 1 on failure
@@ -47,8 +47,8 @@ const FIELD_MAPS = require(path.join(ROOT, "lib", "policy-field-maps.js"));
 const TEMPLATE = fs.readFileSync(path.join(ROOT, "onboarding-templates", "policy", "service-invoice.html"), "utf8");
 const { loadRow, et } = M;
 
-const CAL = "Cal Burke";
-const ANA = "Ana Moss";
+const CAL = "Cal Bivel";
+const ANA = "Ana Mabe";
 const WEEK = ["Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const ON = { DRIVER_RATE_ONLY_ENABLED: "true", DRIVER_RATE_ONLY_FROM: "2026-10" };
 const TRIP_OCT = { TRIP_WORK_DAYS_ENABLED: "true", TRIP_WORK_DAYS_FROM: "2026-10" };

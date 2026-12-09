@@ -25,7 +25,7 @@
 // number is checked on its text and file name, not on a read's Load Number. A replica
 // holds no deny list, so that check has nothing to read.
 //
-// The made-up batch to Triumph's SFTP, on the box, by the lead, on Arvin's own yes (it sends
+// The made-up batch to Triumph's SFTP, on the box, by the lead, on the developer's own yes (it sends
 // to an outside party), --dry-run first:
 //
 //   node scripts/triumph-batch-sample.js --dry-run
@@ -40,7 +40,7 @@
 // --audit-db. Both refuse once the go-live date holds any value or the mode reads live
 // (lib/triumph-rules.js sampleShut()), in a replica, and on a Friday evening (the weekly
 // invoice batch has the renderer). A PDF that went up while the CSV's answer never came needs
-// Arvin's fresh yes before another run.
+// the developer's fresh yes before another run.
 //
 // Exit 0 written or sent; 2 refused, by an argument, a check or the batch's own rules, naming
 // the code; 3 the PDF went and the CSV's answer didn't come; 1 any other failure. Output: names,
@@ -278,7 +278,7 @@ async function runSend(args, { render, env, now, replica, createTransport, write
 		const code = (e && e.code) || "PUT_FAILED";
 		if (e && e.part === "csv") {
 			writeAudit("triumph_sample_uploaded", `${batch.pdfName} sent; ${batch.csvName} had no answer (${code}); another run needs a fresh yes`);
-			throw Object.assign(new Error(`${code}: the PDF went up and the CSV's answer didn't come. Don't run --upload again without Arvin's fresh yes.`), { exitCode: 3 });
+			throw Object.assign(new Error(`${code}: the PDF went up and the CSV's answer didn't come. Don't run --upload again without the developer's fresh yes.`), { exitCode: 3 });
 		}
 		throw new Refusal(`${code}${e && e.why ? ` (${e.why})` : ""}: nothing was sent`);
 	} finally {

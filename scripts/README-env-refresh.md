@@ -412,7 +412,7 @@ not rewrite the deliberately-fake addresses in fixtures and documentation.
   always the point; a routable address was never part of it.
 - **Phone numbers in free text** — out of stage 3h's reach on purpose. The assertion sweep has
   never scanned for them, so there is no signal that any exist, and a phone pattern loose enough
-  to be useful also matches this system's 9-digit load ids (`562620213`) and dollar amounts.
+  to be useful also matches this system's 9-digit load ids (`990100320`) and dollar amounts.
   Neutralizing a load id inside an audit line would be a worse bug than the one being fixed.
 
 ### The assertions, and why they are tiered
@@ -524,7 +524,7 @@ The rule this yields: **if a column can hold personal data in a shape that is no
 address or an SSN, it needs an explicit list entry.** Assume stage 3h will not save you.
 
 ⚠️ **The sweep matches `###-##-####` only, never a bare 9-digit run.** Load ids in this system
-are exactly nine digits (`562620213`, `563593554`), so a 9-digit rule would flag the Job
+are exactly nine digits (`990100320`, `990100360`), so a 9-digit rule would flag the Job
 Tracking mirror on every single run — which is how a checker gets muted.
 
 ### The environment half

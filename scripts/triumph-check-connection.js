@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Signs in to Triumph's SFTP drop and lists its two folders, read only: the first connection
-// (G6, on Arvin's own yes), the monthly check that access still works, and the look at the
+// (G6, on the developer's own yes), the monthly check that access still works, and the look at the
 // submissions folder after the sample (file names only). The transport's read mode
 // (lib/triumph-transfer.js): no write, rename or delete can be asked for.
 //

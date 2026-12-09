@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * scripts/test-investor-chats-super-admin-only.js — investor conversations are
- * Super Admin only (P1, Arvin 2026-10-22).
+ * Super Admin only (P1, the developer 2026-10-22).
  *
  * An investor conversation is every message with the investor desk ("admin")
  * or an Investor account's username on either side, trimmed and in any letter
@@ -72,7 +72,7 @@ const SRC = require("./lib/server-source").serverSource();
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER = "Tamsin Vale";
+const DRIVER = "Thalia Vogt";
 const INVESTOR = "inv_t";
 const INVESTOR_2 = "inv_u";
 const U = {

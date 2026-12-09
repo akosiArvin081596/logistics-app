@@ -16,5 +16,5 @@ Then tap Submit Expense. If you accidentally log the same receipt twice, the app
 --- ON-SCREEN CUES ---
 
 - tap "Active"
-- tap "566293352"
+- tap "990000777"
 - tap "Expenses"

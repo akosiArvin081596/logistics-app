@@ -492,9 +492,9 @@ section("5. Field charsets and their wire codes");
 	// ── orderNumber — WIDE, because dispatchers annotate it ─────────────────
 	// Any printable character after a letter/number start, 80 max. The first
 	// value is the one the old 40-char `[A-Za-z0-9 ._\/#-]` rule refused.
-	for (const v of ["7101850-$700 ADV", "563367203", "SHP2607-A3BJ112", "PO 4471", "A#1",
+	for (const v of ["9900310-$700 ADV", "990100350", "SHP2607-A3BJ112", "PO 4471", "A#1",
 		"1$2", "1,2", "1(2)", "1:2", "1+2", "1&2", "1'2", "1@2", "1%2",
-		"7101850 (ADV): 50% + fee & 'tax' @ dock", "Café 12", "École 5",
+		"9900310 (ADV): 50% + fee & 'tax' @ dock", "Café 12", "École 5",
 		// Refused by the PO # charset below, accepted here on purpose.
 		"a;b", "a\"b", "a|b", "a*b"]) {
 		eq(acc({ orderNumber: v }, `§5 orderNumber accepts ${JSON.stringify(v)}`).values.orderNumber, v,
@@ -509,20 +509,20 @@ section("5. Field charsets and their wire codes");
 	// A lone zero-width character is "" once sanitized — a clear in disguise.
 	rej({ orderNumber: ZWSP }, "ORDER_NUMBER_INVALID", "§5 orderNumber that is ONLY a zero-width char is rejected");
 	// Cf characters sanitizeEvidenceText does NOT strip are the regex's job (\p{C}).
-	rej({ orderNumber: "71" + WJ + "01850" }, "ORDER_NUMBER_INVALID", "§5 orderNumber with a WORD JOINER mid-string is rejected");
-	rej({ orderNumber: "71" + SHY + "01850" }, "ORDER_NUMBER_INVALID", "§5 orderNumber with a SOFT HYPHEN mid-string is rejected");
+	rej({ orderNumber: "99" + WJ + "00310" }, "ORDER_NUMBER_INVALID", "§5 orderNumber with a WORD JOINER mid-string is rejected");
+	rej({ orderNumber: "99" + SHY + "00310" }, "ORDER_NUMBER_INVALID", "§5 orderNumber with a SOFT HYPHEN mid-string is rejected");
 	// Unicode line breaks. The REGEX refuses them outright (it is also the
 	// client's rule, and the client does not sanitize first) …
-	ok(!INVOICE_ORDER_RE.test("7101850" + LS + "ADV"), "§5 INVOICE_ORDER_RE refuses a LINE SEPARATOR mid-string");
-	ok(!INVOICE_ORDER_RE.test("7101850" + PS + "ADV"), "§5 INVOICE_ORDER_RE refuses a PARAGRAPH SEPARATOR mid-string");
-	ok(!INVOICE_ORDER_RE.test("7101850\nADV"), "§5 INVOICE_ORDER_RE refuses a \\n mid-string");
-	ok(!INVOICE_ORDER_RE.test("7101850" + ZWSP + "ADV"), "§5 INVOICE_ORDER_RE refuses a zero-width space mid-string");
-	ok(!INVOICE_ORDER_RE.test("7101850" + RLO + "ADV"), "§5 INVOICE_ORDER_RE refuses a BIDI override mid-string");
+	ok(!INVOICE_ORDER_RE.test("9900310" + LS + "ADV"), "§5 INVOICE_ORDER_RE refuses a LINE SEPARATOR mid-string");
+	ok(!INVOICE_ORDER_RE.test("9900310" + PS + "ADV"), "§5 INVOICE_ORDER_RE refuses a PARAGRAPH SEPARATOR mid-string");
+	ok(!INVOICE_ORDER_RE.test("9900310\nADV"), "§5 INVOICE_ORDER_RE refuses a \\n mid-string");
+	ok(!INVOICE_ORDER_RE.test("9900310" + ZWSP + "ADV"), "§5 INVOICE_ORDER_RE refuses a zero-width space mid-string");
+	ok(!INVOICE_ORDER_RE.test("9900310" + RLO + "ADV"), "§5 INVOICE_ORDER_RE refuses a BIDI override mid-string");
 	// … and the server, which sanitizes first, turns every one of them into a
 	// plain space — so no line break can reach the subject, file name or PDF.
 	for (const [name, ch] of [["LINE SEPARATOR", LS], ["PARAGRAPH SEPARATOR", PS], ["CRLF", "\r\n"], ["BIDI override", RLO]]) {
-		const r = acc({ orderNumber: "7101850" + ch + "ADV" }, `§5 orderNumber with a ${name} is accepted after stripping`);
-		eq(r.values.orderNumber, "7101850 ADV", `§5 …the ${name} became a plain space`);
+		const r = acc({ orderNumber: "9900310" + ch + "ADV" }, `§5 orderNumber with a ${name} is accepted after stripping`);
+		eq(r.values.orderNumber, "9900310 ADV", `§5 …the ${name} became a plain space`);
 	}
 
 	// ── poNumber — UNCHANGED: the narrow 40-char charset ─────────────────────
@@ -624,8 +624,8 @@ section("5b. Notes — multi-line, sanitized per line, refused over 500");
 		// it — so the assertion below proves the new deletion, not the old strip.
 		ok(/^\p{Cf}$/u.test(ch), `§5b (control) ${hex} ${name} is \\p{Cf}`);
 		eq(ch.replace(M.EVIDENCE_TEXT_STRIP, ""), ch, `§5b (control) ${hex} ${name} is NOT in EVIDENCE_TEXT_STRIP`);
-		const stored = note("71" + ch + "01" + ch + ch + "850", `§5b a note with ${hex} accepted`);
-		eq(stored, "7101850", `§5b ${hex} ${name} is DELETED from the stored note (no space left behind)`);
+		const stored = note("99" + ch + "00" + ch + ch + "310", `§5b a note with ${hex} accepted`);
+		eq(stored, "9900310", `§5b ${hex} ${name} is DELETED from the stored note (no space left behind)`);
 	}
 	const ALL_CF = FORMAT_CHARS.map(([cp]) => String.fromCodePoint(cp)).join("");
 	eq(note(ALL_CF, "§5b a note of format characters only accepted"), "", "§5b a note made ONLY of format characters stores as ''");
@@ -674,8 +674,8 @@ section("6. safeAttachmentName — a filename built from attacker-supplied text"
 	eq(safeAttachmentName("Bison Transport"), "Bison Transport", "§6 an ordinary name is unchanged");
 	// The wider Order # reaches the file names: its annotations survive, and only
 	// the Windows-reserved separators are neutralised.
-	eq(safeAttachmentName("7101850-$700 ADV", 80), "7101850-$700 ADV", "§6 an annotated Order # keeps its $ in the file name");
-	eq(safeAttachmentName("7101850 (ADV): 50%", 80), "7101850 (ADV) 50%", "§6 …while a : becomes a space");
+	eq(safeAttachmentName("9900310-$700 ADV", 80), "9900310-$700 ADV", "§6 an annotated Order # keeps its $ in the file name");
+	eq(safeAttachmentName("9900310 (ADV): 50%", 80), "9900310 (ADV) 50%", "§6 …while a : becomes a space");
 	// CRLF: forges MIME headers in the attachment disposition.
 	eq(safeAttachmentName("Acme\r\nContent-Type: text/html"), "Acme Content-Type text html",
 		"§6 CRLF is stripped and the separators neutralised");
@@ -705,7 +705,7 @@ section("6. safeAttachmentName — a filename built from attacker-supplied text"
 	eq(safeAttachmentName("///"), "Invoice", "§6 separators-only falls back to 'Invoice'");
 	eq(safeAttachmentName("", 40, ""), "", "§6 an explicit '' fallback is honoured — the non-Bison filename needs it");
 	// The real shapes, end to end.
-	eq(`${safeAttachmentName("563367203", 40)}.pdf`, "563367203.pdf", "§6 a rate-con attachment name is unchanged");
+	eq(`${safeAttachmentName("990100350", 40)}.pdf`, "990100350.pdf", "§6 a rate-con attachment name is unchanged");
 	eq(`${safeAttachmentName("../../../etc/passwd", 40)}.pdf`, "etc passwd.pdf", "§6 …and a hostile one is inert");
 }
 

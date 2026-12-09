@@ -186,8 +186,8 @@ function scratch() {
 
 // --- fixtures (made up) ----------------------------------------------------
 const ADMIN = { id: 1, username: "super_admin", driver_name: "", role: "Super Admin" };
-const TVALE = { id: 7, username: "tvale", driver_name: "Tamsin Vale", role: "Driver" };
-const OPIKE = { id: 9, username: "opike", driver_name: "Orrin Pike", role: "Driver" };
+const TVOGT = { id: 7, username: "tvogt", driver_name: "Thalia Vogt", role: "Driver" };
+const OPIKE = { id: 9, username: "opask", driver_name: "Orrin Pask", role: "Driver" };
 const DOC_HINT = "A document filed in error can be removed from its load's Documents panel first.";
 
 function account(db, u) {
@@ -212,7 +212,7 @@ function world(opts = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "drvdel-"));
 	fs.mkdirSync(path.join(root, "uploads", "rate-cons"), { recursive: true });
 	const db = scratch();
-	const target = opts.target || TVALE;
+	const target = opts.target || TVOGT;
 	account(db, ADMIN);
 	account(db, target);
 	account(db, OPIKE);
@@ -225,8 +225,8 @@ function world(opts = {}) {
 	db.prepare("INSERT INTO load_responses (driver_name) VALUES (?)").run(t.toLowerCase());
 	db.prepare("INSERT INTO trucks (id, unit_number, assigned_driver) VALUES (1, 'MADE-UP-101', ?)").run(t);
 	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (1, ?, '2026-10-01', '')").run(t);
-	db.prepare("INSERT INTO expenses (driver, amount, date, created_at) VALUES ('Orrin Pike', 40.00, '2026-10-06', '2026-10-06 12:00:00')").run();
-	doc(db, root, { load: "L-9100", driver: "Orrin Pike", type: "POD", file: "L-9100_POD_op.jpg" });
+	db.prepare("INSERT INTO expenses (driver, amount, date, created_at) VALUES ('Orrin Pask', 40.00, '2026-10-06', '2026-10-06 12:00:00')").run();
+	doc(db, root, { load: "L-9100", driver: "Orrin Pask", type: "POD", file: "L-9100_POD_op.jpg" });
 	doc(db, root, { load: "L-9001", driver: "", type: "RATECON", file: "L-9001.pdf", url: "/uploads/rate-cons/L-9001.pdf" });
 	for (const d of opts.docs || []) doc(db, root, d);
 	for (const e of opts.expenses || []) {
@@ -320,13 +320,13 @@ const blockerOf = (r, code) => (r.body.blockers || []).find((b) => b && b.code =
 // §1 THE BUG: a live POD on a driver with no other history.
 // ---------------------------------------------------------------------------
 {
-	const w = world({ docs: [{ load: "L-9001", driver: "Tamsin Vale", type: "POD", file: "L-9001_POD_tv.jpg" }] });
+	const w = world({ docs: [{ load: "L-9001", driver: "Thalia Vogt", type: "POD", file: "L-9001_POD_tv.jpg" }] });
 	const before = snapshot(w);
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	eq("§1 the delete is refused with 409", r.status, 409);
 	eq("§1 ...code DRIVER_HAS_DOCUMENTS", r.body.code, "DRIVER_HAS_DOCUMENTS");
 	ok("§1 ...the route did not throw", r.threw === null, r.threw);
-	ok("§1 the account is still there", userThere(w, TVALE.id));
+	ok("§1 the account is still there", userThere(w, TVOGT.id));
 	eq("§1 the POD row is still there and live",
 		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE file_name = 'L-9001_POD_tv.jpg' AND deleted_at IS NULL"), 1);
 	ok("§1 the POD file is still on disk", fileThere(w, "/uploads/L-9001_POD_tv.jpg"));
@@ -338,7 +338,7 @@ const blockerOf = (r, code) => (r.body.blockers || []).find((b) => b && b.code =
 	eq("§1 no session purged, no sheet sync", [r.purged.length, r.synced.length], [0, 0]);
 	eq("§1 the message reads as the plan's L4 text",
 		r.body.error,
-		"Cannot delete Tamsin Vale: 1 load document (1 POD) is filed under this driver. Deleting the account would leave it under a name no account holds, so it stays in place. " +
+		"Cannot delete Thalia Vogt: 1 load document (1 POD) is filed under this driver. Deleting the account would leave it under a name no account holds, so it stays in place. " +
 		`${DOC_HINT} Nothing was changed.`);
 	const b = blockerOf(r, "DRIVER_HAS_DOCUMENTS");
 	eq("§1 the blocker carries counts only (table, code, rows, pods, periods, detail)",
@@ -355,13 +355,13 @@ const blockerOf = (r, code) => (r.body.blockers || []).find((b) => b && b.code =
 // ---------------------------------------------------------------------------
 for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 	const file = `L-9002_${type.replace(/\s/g, "")}_tv.pdf`;
-	const w = world({ docs: [{ load: "L-9002", driver: "Tamsin Vale", type, file }] });
-	const r = del(w, TVALE.id);
+	const w = world({ docs: [{ load: "L-9002", driver: "Thalia Vogt", type, file }] });
+	const r = del(w, TVOGT.id);
 	eq(`§2 a live ${type} alone refuses the delete (409 DRIVER_HAS_DOCUMENTS)`, [r.status, r.body.code], [409, "DRIVER_HAS_DOCUMENTS"]);
 	eq(`§2 ...and the ${type} row stays`, docRows(w.db, file), 1);
 	if (type === "BOL") {
 		ok("§2 with no POD the count leaves out \"(0 PODs)\"",
-			/^Cannot delete Tamsin Vale: 1 load document is filed under this driver\. /.test(String(r.body.error || "")), r.body.error);
+			/^Cannot delete Thalia Vogt: 1 load document is filed under this driver\. /.test(String(r.body.error || "")), r.body.error);
 	}
 	done(w);
 }
@@ -370,11 +370,11 @@ for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 // §3 Soft-deleted rows: never counted, never removed, reported as retained.
 // ---------------------------------------------------------------------------
 {
-	const w = world({ docs: [{ load: "L-9003", driver: "Tamsin Vale", type: "POD", file: "L-9003_POD_tv_old.jpg", deleted: "2026-10-03 14:00:00" }] });
+	const w = world({ docs: [{ load: "L-9003", driver: "Thalia Vogt", type: "POD", file: "L-9003_POD_tv_old.jpg", deleted: "2026-10-03 14:00:00" }] });
 	const before = w.db.prepare("SELECT * FROM documents WHERE file_name = 'L-9003_POD_tv_old.jpg'").get();
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	eq("§3 a driver with only soft-deleted documents is deleted (200)", [r.status, r.body.success], [200, true]);
-	ok("§3 ...the account is gone", !userThere(w, TVALE.id));
+	ok("§3 ...the account is gone", !userThere(w, TVOGT.id));
 	eq("§3 the soft-deleted row is still there, unchanged, under the deleted name",
 		w.db.prepare("SELECT * FROM documents WHERE file_name = 'L-9003_POD_tv_old.jpg'").get() || null, before);
 	ok("§3 ...its file is still on disk", fileThere(w, "/uploads/L-9003_POD_tv_old.jpg"));
@@ -389,19 +389,19 @@ for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 	// Live and soft-deleted together: only the live rows count; PODs counted
 	// whatever their letter case or edge spaces.
 	const w = world({ docs: [
-		{ load: "L-9010", driver: "Tamsin Vale", type: "pod", file: "L-9010_pod_tv.jpg" },
-		{ load: "L-9011", driver: "Tamsin Vale", type: " POD ", file: "L-9011_POD_tv.jpg" },
-		{ load: "L-9011", driver: "Tamsin Vale", type: "BOL", file: "L-9011_BOL_tv.pdf" },
-		{ load: "L-9012", driver: "Tamsin Vale", type: "POD", file: "L-9012_POD_tv_dup.jpg", deleted: "2026-10-04 09:00:00" },
+		{ load: "L-9010", driver: "Thalia Vogt", type: "pod", file: "L-9010_pod_tv.jpg" },
+		{ load: "L-9011", driver: "Thalia Vogt", type: " POD ", file: "L-9011_POD_tv.jpg" },
+		{ load: "L-9011", driver: "Thalia Vogt", type: "BOL", file: "L-9011_BOL_tv.pdf" },
+		{ load: "L-9012", driver: "Thalia Vogt", type: "POD", file: "L-9012_POD_tv_dup.jpg", deleted: "2026-10-04 09:00:00" },
 	] });
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	const b = blockerOf(r, "DRIVER_HAS_DOCUMENTS");
 	eq("§3 live plus soft-deleted: three live rows counted, two of them PODs", b ? [b.rows, b.pods] : null, [3, 2]);
 	eq("§3 ...the plural message",
 		r.body.error,
-		"Cannot delete Tamsin Vale: 3 load documents (2 PODs) are filed under this driver. Deleting the account would leave them under a name no account holds, so it stays in place. " +
+		"Cannot delete Thalia Vogt: 3 load documents (2 PODs) are filed under this driver. Deleting the account would leave them under a name no account holds, so it stays in place. " +
 		`${DOC_HINT} Nothing was changed.`);
-	eq("§3 ...all four rows stay", count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE LOWER(driver) = 'tamsin vale'"), 4);
+	eq("§3 ...all four rows stay", count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE LOWER(driver) = 'thalia vogt'"), 4);
 	done(w);
 }
 
@@ -410,19 +410,19 @@ for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 // the invoices blocker, unless another account holds that spelling.
 // ---------------------------------------------------------------------------
 {
-	const w = world({ docs: [{ load: "L-9004", driver: "tamsin  vale", type: "POD", file: "L-9004_POD_tv.jpg" }] });
-	const r = del(w, TVALE.id);
+	const w = world({ docs: [{ load: "L-9004", driver: "thalia  vogt", type: "POD", file: "L-9004_POD_tv.jpg" }] });
+	const r = del(w, TVOGT.id);
 	eq("§4 a live POD filed under another spacing of his name refuses the delete", [r.status, r.body.code], [409, "DRIVER_HAS_DOCUMENTS"]);
 	eq("§4 ...and the row stays", docRows(w.db, "L-9004_POD_tv.jpg"), 1);
 	done(w);
 }
 {
-	const LEGACY = { id: 8, username: "legacy_tv", driver_name: "Tamsin  Vale", role: "Driver" };
-	const w = world({ accounts: [LEGACY], docs: [{ load: "L-9005", driver: "Tamsin  Vale", type: "POD", file: "L-9005_POD_legacy.jpg" }] });
-	const r = del(w, TVALE.id);
+	const LEGACY = { id: 8, username: "legacy_tv", driver_name: "Thalia  Vogt", role: "Driver" };
+	const w = world({ accounts: [LEGACY], docs: [{ load: "L-9005", driver: "Thalia  Vogt", type: "POD", file: "L-9005_POD_legacy.jpg" }] });
+	const r = del(w, TVOGT.id);
 	eq("§4 another account holding that spelling: the row is that account's, the delete goes through", r.status, 200);
 	eq("§4 ...and that account's POD is untouched",
-		w.db.prepare("SELECT driver, deleted_at FROM documents WHERE file_name = 'L-9005_POD_legacy.jpg'").get(), { driver: "Tamsin  Vale", deleted_at: null });
+		w.db.prepare("SELECT driver, deleted_at FROM documents WHERE file_name = 'L-9005_POD_legacy.jpg'").get(), { driver: "Thalia  Vogt", deleted_at: null });
 	done(w);
 }
 
@@ -431,18 +431,18 @@ for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 // username, matched exactly, and the text says "account".
 // ---------------------------------------------------------------------------
 {
-	const DISPATCHER = { id: 7, username: "rhea quill", driver_name: "", role: "Dispatcher" };
-	const w = world({ target: DISPATCHER, docs: [{ load: "L-9006", driver: "Rhea Quill", type: "POD", file: "L-9006_POD_rq.jpg" }] });
+	const DISPATCHER = { id: 7, username: "rhea quarn", driver_name: "", role: "Dispatcher" };
+	const w = world({ target: DISPATCHER, docs: [{ load: "L-9006", driver: "Rhea Quarn", type: "POD", file: "L-9006_POD_rq.jpg" }] });
 	const r = del(w, DISPATCHER.id);
 	eq("§5 a live POD under the username refuses the delete", [r.status, r.body.code], [409, "DRIVER_HAS_DOCUMENTS"]);
 	eq("§5 ...and the row stays", docRows(w.db, "L-9006_POD_rq.jpg"), 1);
 	ok("§5 ...the message says \"this account\"",
-		/^Cannot delete rhea quill: 1 load document \(1 POD\) is filed under this account\. /.test(String(r.body.error || "")), r.body.error);
+		/^Cannot delete rhea quarn: 1 load document \(1 POD\) is filed under this account\. /.test(String(r.body.error || "")), r.body.error);
 	done(w);
 }
 {
-	const DISPATCHER = { id: 7, username: "rhea  quill", driver_name: "", role: "Dispatcher" };
-	const w = world({ target: DISPATCHER, docs: [{ load: "L-9007", driver: "Rhea Quill", type: "POD", file: "L-9007_POD_rq.jpg" }] });
+	const DISPATCHER = { id: 7, username: "rhea  quarn", driver_name: "", role: "Dispatcher" };
+	const w = world({ target: DISPATCHER, docs: [{ load: "L-9007", driver: "Rhea Quarn", type: "POD", file: "L-9007_POD_rq.jpg" }] });
 	const r = del(w, DISPATCHER.id);
 	eq("§5 a username is not a driver identity: another spacing of it is not matched (200)", r.status, 200);
 	eq("§5 ...and that row is untouched", count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE file_name = 'L-9007_POD_rq.jpg' AND deleted_at IS NULL"), 1);
@@ -453,17 +453,17 @@ for (const type of ["BOL", "Other", "Receipt", "Rate Con"]) {
 // §6 DD10: an expense row the cascade would remove, in an open month, refuses
 // the delete, so a delete never removes a receipt from any month's figures.
 // ---------------------------------------------------------------------------
-const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
+const OPEN_RCPT = { driver: "Thalia Vogt", amount: 84.10, date: "2026-10-05" };
 {
 	const w = world({ expenses: [OPEN_RCPT] });
 	const before = snapshot(w);
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	eq("§6 one open-month receipt refuses the delete (409 OPEN_MONTH_EXPENSES)", [r.status, r.body.code], [409, "OPEN_MONTH_EXPENSES"]);
 	eq("§6 ...nothing was written", snapshot(w), before);
 	eq("§6 ...audited once as delete_user_blocked", r.refusals.map((x) => [x.action, x.code]), [["delete_user_blocked", "OPEN_MONTH_EXPENSES"]]);
 	eq("§6 ...the message",
 		r.body.error,
-		"Cannot delete Tamsin Vale: 1 open-month expense (receipt) is filed under this driver. Deleting the account would delete it from an open month's records, so it stays in place. Nothing was changed.");
+		"Cannot delete Thalia Vogt: 1 open-month expense (receipt) is filed under this driver. Deleting the account would delete it from an open month's records, so it stays in place. Nothing was changed.");
 	const b = blockerOf(r, "OPEN_MONTH_EXPENSES");
 	eq("§6 ...the blocker carries counts only", b ? [Object.keys(b).sort(), b.table, b.rows, b.periods] : null,
 		[["code", "detail", "periods", "rows", "table"], "expenses", 1, []]);
@@ -472,28 +472,28 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 {
 	// Two open months, a rejected receipt among them: every row the cascade
 	// would remove counts.
-	const w = world({ expenses: [OPEN_RCPT, { driver: "tamsin vale", amount: 12.5, date: "2026-11-01", status: "Rejected" }] });
-	const r = del(w, TVALE.id);
+	const w = world({ expenses: [OPEN_RCPT, { driver: "thalia vogt", amount: 12.5, date: "2026-11-01", status: "Rejected" }] });
+	const r = del(w, TVOGT.id);
 	eq("§6 a rejected receipt counts too (2 rows)", [r.status, r.body.code, (blockerOf(r, "OPEN_MONTH_EXPENSES") || {}).rows], [409, "OPEN_MONTH_EXPENSES", 2]);
 	ok("§6 ...the plural message",
-		/^Cannot delete Tamsin Vale: 2 open-month expenses \(receipts\) are filed under this driver\. Deleting the account would delete them from an open month's records, so it stays in place\. Nothing was changed\.$/.test(String(r.body.error || "")),
+		/^Cannot delete Thalia Vogt: 2 open-month expenses \(receipts\) are filed under this driver\. Deleting the account would delete them from an open month's records, so it stays in place\. Nothing was changed\.$/.test(String(r.body.error || "")),
 		r.body.error);
-	eq("§6 ...both rows stay", count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE LOWER(driver) = 'tamsin vale'"), 2);
+	eq("§6 ...both rows stay", count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE LOWER(driver) = 'thalia vogt'"), 2);
 	done(w);
 }
 {
 	// A receipt under another spacing is not removed by the cascade (it matches
 	// the stored spelling only), so it does not refuse the delete, and it stays.
-	const w = world({ expenses: [{ driver: "tamsin  vale", amount: 9.99, date: "2026-10-07" }] });
-	const r = del(w, TVALE.id);
+	const w = world({ expenses: [{ driver: "thalia  vogt", amount: 9.99, date: "2026-10-07" }] });
+	const r = del(w, TVOGT.id);
 	eq("§6 a receipt under another spacing does not refuse the delete (200)", r.status, 200);
-	eq("§6 ...and it stays", count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE driver = 'tamsin  vale'"), 1);
+	eq("§6 ...and it stays", count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE driver = 'thalia  vogt'"), 1);
 	done(w);
 }
 {
 	// Closed and open months together: PERIOD_FINALIZED still wins.
-	const w = world({ locked: ["2026-09"], expenses: [OPEN_RCPT, { driver: "Tamsin Vale", amount: 61.25, date: "2026-09-12" }] });
-	const r = del(w, TVALE.id);
+	const w = world({ locked: ["2026-09"], expenses: [OPEN_RCPT, { driver: "Thalia Vogt", amount: 61.25, date: "2026-09-12" }] });
+	const r = del(w, TVOGT.id);
 	eq("§6 closed + open receipts: PERIOD_FINALIZED, naming the closed month", [r.status, r.body.code, r.body.periods], [409, "PERIOD_FINALIZED", ["2026-09"]]);
 	ok("§6 ...the open-month blocker is listed too", !!blockerOf(r, "OPEN_MONTH_EXPENSES"), JSON.stringify(r.body.blockers));
 	eq("§6 ...counting exactly the one open-month row (the closed-month row is not counted twice)",
@@ -502,12 +502,12 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 }
 {
 	// Documents and open-month receipts together: one combined sentence.
-	const w = world({ expenses: [OPEN_RCPT], docs: [{ load: "L-9013", driver: "Tamsin Vale", type: "POD", file: "L-9013_POD_tv.jpg" }] });
-	const r = del(w, TVALE.id);
+	const w = world({ expenses: [OPEN_RCPT], docs: [{ load: "L-9013", driver: "Thalia Vogt", type: "POD", file: "L-9013_POD_tv.jpg" }] });
+	const r = del(w, TVOGT.id);
 	eq("§6 documents + open-month receipt: DRIVER_HAS_DOCUMENTS first", [r.status, r.body.code], [409, "DRIVER_HAS_DOCUMENTS"]);
 	eq("§6 ...the combined message",
 		r.body.error,
-		"Cannot delete Tamsin Vale: 1 load document (1 POD) is filed under this driver; 1 open-month expense (receipt) is filed under this driver. " +
+		"Cannot delete Thalia Vogt: 1 load document (1 POD) is filed under this driver; 1 open-month expense (receipt) is filed under this driver. " +
 		"Deleting the account would leave its load documents under a name no account holds and delete its expenses from an open month's records, so it stays in place. " +
 		`${DOC_HINT} Nothing was changed.`);
 	done(w);
@@ -515,8 +515,8 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 {
 	// L3: Personal lines and documents refuse together. The documents sentence
 	// replaces the fallback that claims a closed month.
-	const w = world({ personalLedger: true, expenses: [{ ...OPEN_RCPT, personal: true }], docs: [{ load: "L-9014", driver: "Tamsin Vale", type: "POD", file: "L-9014_POD_tv.jpg" }] });
-	const r = del(w, TVALE.id);
+	const w = world({ personalLedger: true, expenses: [{ ...OPEN_RCPT, personal: true }], docs: [{ load: "L-9014", driver: "Thalia Vogt", type: "POD", file: "L-9014_POD_tv.jpg" }] });
+	const r = del(w, TVOGT.id);
 	eq("§6 Personal lines + documents: refused, EXPENSE_PERSONAL_LINES first as before", [r.status, r.body.code], [409, "EXPENSE_PERSONAL_LINES"]);
 	const msg = String(r.body.error || "");
 	ok("§6 ...no fallback sentence about a closed month", !/closed month|finalized/i.test(msg), msg);
@@ -531,9 +531,9 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 {
 	// An account with no documents and no receipts deletes exactly as before.
 	const w = world();
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	eq("§7 no documents, no receipts: the delete goes through (200)", [r.status, r.body.success], [200, true]);
-	ok("§7 ...the account is gone", !userThere(w, TVALE.id));
+	ok("§7 ...the account is gone", !userThere(w, TVOGT.id));
 	eq("§7 ...the cascade removes what it always removed", [
 		r.body.removed && r.body.removed.expenses,
 		r.body.removed && r.body.removed.messages,
@@ -548,11 +548,11 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 	], [1, 1]);
 	eq("§7 ...one delete_user audit row, sessions purged, sheet synced", [
 		r.audits.filter((a) => a.action === "delete_user").length, r.purged, r.synced.map((s) => s.action),
-	], [1, [TVALE.id], ["delete"]]);
+	], [1, [TVOGT.id], ["delete"]]);
 	eq("§7 ...no refusal recorded", r.refusals.length, 0);
 	eq("§7 ...another driver's POD and receipt and the rate-con archive row are untouched", [
-		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE driver = 'Orrin Pike' AND deleted_at IS NULL"),
-		count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE driver = 'Orrin Pike'"),
+		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE driver = 'Orrin Pask' AND deleted_at IS NULL"),
+		count(w.db, "SELECT COUNT(*) AS n FROM expenses WHERE driver = 'Orrin Pask'"),
 		count(w.db, "SELECT COUNT(*) AS n FROM documents WHERE driver = '' AND type = 'RATECON'"),
 	], [1, 1, 1]);
 	ok("§7 ...their files are still on disk", fileThere(w, "/uploads/L-9100_POD_op.jpg") && fileThere(w, "/uploads/rate-cons/L-9001.pdf"));
@@ -562,10 +562,10 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 	// A closed-month receipt and a live POD: PERIOD_FINALIZED still wins.
 	const w = world({
 		locked: ["2026-09"],
-		expenses: [{ driver: "Tamsin Vale", amount: 61.25, date: "2026-09-12" }],
-		docs: [{ load: "L-9008", driver: "Tamsin Vale", type: "POD", file: "L-9008_POD_tv.jpg" }],
+		expenses: [{ driver: "Thalia Vogt", amount: 61.25, date: "2026-09-12" }],
+		docs: [{ load: "L-9008", driver: "Thalia Vogt", type: "POD", file: "L-9008_POD_tv.jpg" }],
 	});
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	eq("§7 closed-month receipt + POD: refused with PERIOD_FINALIZED, as before", [r.status, r.body.code], [409, "PERIOD_FINALIZED"]);
 	eq("§7 ...naming the closed month", r.body.periods, ["2026-09"]);
 	ok("§7 ...with the closed-month remedy", /Leave the account in place — a closed month's figures are attributed to it\. Nothing was changed\./.test(String(r.body.error || "")), r.body.error);
@@ -576,11 +576,11 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 	// A paid invoice, a live POD and an open-month receipt: INVOICE_ALREADY_PAID
 	// stays the code (both new blockers are appended after the invoices blocker).
 	const w = world({
-		invoices: [{ n: "INV-MADEUP-01", driver: "tamsin vale", ws: "2026-10-03", we: "2026-10-09", paid: "2026-10-12" }],
+		invoices: [{ n: "INV-MADEUP-01", driver: "thalia vogt", ws: "2026-10-03", we: "2026-10-09", paid: "2026-10-12" }],
 		expenses: [OPEN_RCPT],
-		docs: [{ load: "L-9009", driver: "Tamsin Vale", type: "POD", file: "L-9009_POD_tv.jpg" }],
+		docs: [{ load: "L-9009", driver: "Thalia Vogt", type: "POD", file: "L-9009_POD_tv.jpg" }],
 	});
-	const r = del(w, TVALE.id);
+	const r = del(w, TVOGT.id);
 	eq("§7 paid invoice + POD + open-month receipt: refused with INVOICE_ALREADY_PAID, as before", [r.status, r.body.code], [409, "INVOICE_ALREADY_PAID"]);
 	ok("§7 ...the invoices blocker comes first", (r.body.blockers || [])[0] && r.body.blockers[0].table === "invoices", JSON.stringify(r.body.blockers));
 	eq("§7 ...then the documents and open-month receipt blockers, in that order",
@@ -616,8 +616,8 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 		if (n !== 1) { ok(`§9 mutant anchor found exactly once: ${from.slice(0, 60)}`, false, `found ${n}`); return null; }
 		return GUARD_SRC.replace(REAL, REAL.replace(from, to));
 	};
-	const run = (src, opts) => { const w = world(opts); const r = del(w, TVALE.id, src); done(w); return r; };
-	const POD = { docs: [{ load: "L-9020", driver: "Tamsin Vale", type: "POD", file: "L-9020_POD_tv.jpg" }] };
+	const run = (src, opts) => { const w = world(opts); const r = del(w, TVOGT.id, src); done(w); return r; };
+	const POD = { docs: [{ load: "L-9020", driver: "Thalia Vogt", type: "POD", file: "L-9020_POD_tv.jpg" }] };
 
 	const noDocs = guardWith("if (docs.n) blockers.push({", "if (false) blockers.push({");
 	if (noDocs) eq("§9 mutant: without the documents blocker the POD no longer holds the delete", run(noDocs, POD).status, 200);
@@ -627,17 +627,17 @@ const OPEN_RCPT = { driver: "Tamsin Vale", amount: 84.10, date: "2026-10-05" };
 
 	const narrow = guardWith("? { userId: user.id } :", "? { userId: user.id, widens: false } :");
 	if (narrow) eq("§9 mutant: without the widening a POD under another spacing no longer holds the delete",
-		run(narrow, { docs: [{ load: "L-9021", driver: "tamsin  vale", type: "POD", file: "L-9021_POD_tv.jpg" }] }).status, 200);
+		run(narrow, { docs: [{ load: "L-9021", driver: "thalia  vogt", type: "POD", file: "L-9021_POD_tv.jpg" }] }).status, 200);
 
 	const liveAndGone = guardWith("AND deleted_at IS NULL`", "`");
 	if (liveAndGone) eq("§9 mutant: counting soft-deleted rows refuses a delete §3 lets through",
-		run(liveAndGone, { docs: [{ load: "L-9022", driver: "Tamsin Vale", type: "POD", file: "L-9022_POD_old.jpg", deleted: "2026-10-03 14:00:00" }] }).status, 409);
+		run(liveAndGone, { docs: [{ load: "L-9022", driver: "Thalia Vogt", type: "POD", file: "L-9022_POD_old.jpg", deleted: "2026-10-03 14:00:00" }] }).status, 409);
 
 	const caseBound = guardWith("UPPER(TRIM(COALESCE(type, ''))) = 'POD'", "type = 'POD'");
 	if (caseBound) {
 		const r = run(caseBound, { docs: [
-			{ load: "L-9023", driver: "Tamsin Vale", type: "pod", file: "L-9023_pod.jpg" },
-			{ load: "L-9024", driver: "Tamsin Vale", type: " POD ", file: "L-9024_POD.jpg" },
+			{ load: "L-9023", driver: "Thalia Vogt", type: "pod", file: "L-9023_pod.jpg" },
+			{ load: "L-9024", driver: "Thalia Vogt", type: " POD ", file: "L-9024_POD.jpg" },
 		] });
 		eq("§9 mutant: an exact-case POD test misses \"pod\" and \" POD \"", (blockerOf(r, "DRIVER_HAS_DOCUMENTS") || {}).pods, 0);
 	}

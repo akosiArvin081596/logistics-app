@@ -7,9 +7,9 @@ const Database = require("better-sqlite3");
 const db = new Database("app.db");
 
 const kevin = db.prepare("SELECT id FROM users WHERE username = ?").get("kevin");
-const desoren = db.prepare("SELECT id FROM users WHERE username = ?").get("desoren");
-if (!kevin || !desoren) {
-	console.error("Run scripts/seed-staging.js first (need kevin + desoren users).");
+const desilas = db.prepare("SELECT id FROM users WHERE username = ?").get("desilas");
+if (!kevin || !desilas) {
+	console.error("Run scripts/seed-staging.js first (need kevin + desilas users).");
 	process.exit(1);
 }
 
@@ -23,13 +23,13 @@ const insert = db.prepare(`
 
 const trucks = [
 	["TRK-101", "Freightliner", "Cascadia", 2022, "3AKJHHDR5NSLA1234", "TX-8472-KL", "Active",
-		"Leonora Johnson", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50],
+		"Lavinia Jamison", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50],
 	["TRK-102", "Kenworth", "T680", 2023, "1XKYD49X1NJ456789", "TX-9381-MR", "Active",
-		"Kendall Davis", kevin.id, 65000, "Clean", 900, 275, 45, 550, 1800, 275, 50],
+		"Kennard Delby", kevin.id, 65000, "Clean", 900, 275, 45, 550, 1800, 275, 50],
 	["TRK-201", "Peterbilt", "579", 2021, "2NP2HJ7X5MM987654", "LA-5521-DK", "Active",
-		"Andrew Rutherford", desoren.id, 52000, "Clean", 750, 230, 40, 550, 1600, 240, 50],
+		"Anselm Ravenstock", desilas.id, 52000, "Clean", 750, 230, 40, 550, 1600, 240, 50],
 	["TRK-202", "Volvo", "VNL 760", 2024, "4V4NC9EH3RN112233", "LA-6632-DK", "Active",
-		"Milton Williams", desoren.id, 72000, "Lien", 1000, 300, 50, 550, 2000, 280, 50],
+		"Merrow Wendlock", desilas.id, 72000, "Lien", 1000, 300, 50, 550, 2000, 280, 50],
 ];
 
 let inserted = 0;

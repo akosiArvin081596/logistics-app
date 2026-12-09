@@ -80,7 +80,7 @@ const ZONES = ["America/New_York", "America/Chicago", "UTC", "Asia/Manila"];
 const EXPOSE = ["invoiceWeekPaidDays", "jobTrackingRowsOf", "selectInvoiceWeekLoads", "loadKeySet", "getDeletedLoadIds", "tripDayResolver", "invoiceExtraRuleLoads", "getWeekRange"];
 
 // ── fixtures (made up) ───────────────────────────────────────────────────────
-const NIA = "Nia Brooks";
+const NIA = "Nia Brenko";
 const REAL_END = "2026-10-23"; // Sat 10/17 - Fri 10/23
 const DST_END = "2026-11-06"; // Sat 10/31 - Fri 11/6: daylight time ends Sun 11/1
 const AFTER_REAL = Date.parse("2026-10-24T01:00:00Z");
@@ -117,14 +117,14 @@ function world(driver, rows, { env = {}, now = AFTER_REAL, ...extra } = {}) {
 
 // Days only loads assigned later in the week pay (Sat), a day a listed load pays
 // beside two not yet assigned (Sun), and a load listed from its Assigned Date.
-const IVO = "Ivo Lane";
+const IVO = "Ivo Lask";
 const scheduledRows = () => [
 	loadRow({ id: "S1", driver: IVO, pickup: "2026-10-15 8:00", dropoff: "2026-10-21 18:00", assigned: "2026-10-19", done: "2026-10-21", truck: "T7" }),
 	loadRow({ id: "S2", driver: IVO, pickup: "2026-10-18 6:00", dropoff: "2026-10-18 20:00", assigned: "2026-10-17", done: "2026-10-18", truck: "T7" }),
 	loadRow({ id: "S3", driver: IVO, pickup: "2026-10-17 8:00", dropoff: "2026-10-22 18:00", assigned: "2026-10-22", done: "2026-10-22", truck: "T7" }),
 ];
 // No Assigned Date, and one that can't be read.
-const ADA = "Ada Moro";
+const ADA = "Ada Mavo";
 function unassignedRows() {
 	const rows = [
 		loadRow({ id: "N1", driver: ADA, pickup: "2026-10-17 8:00", dropoff: "2026-10-19 18:00", assigned: "", done: "2026-10-19", truck: "T7" }),
@@ -134,13 +134,13 @@ function unassignedRows() {
 	return rows;
 }
 // The blank-pickup fallback on: B1 paid from its Assigned Date.
-const BEA = "Bea Cole";
+const BEA = "Bea Cusk";
 const blankPickupRows = () => [
 	loadRow({ id: "B1", driver: BEA, pickup: "", dropoff: "2026-10-21 18:00", assigned: "2026-10-19", done: "2026-10-21", truck: "T7" }),
 	loadRow({ id: "B2", driver: BEA, pickup: "2026-10-17 8:00", dropoff: "2026-10-19 18:00", assigned: "2026-10-18", done: "2026-10-19", truck: "T7" }),
 ];
 // The trip work-day rule on: T1 assigned after its trip began.
-const TOM = "Tom Reyes";
+const TOM = "Tom Ruvas";
 const tripRows = () => [
 	loadRow({ id: "T1", driver: TOM, pickup: "2026-10-17 8:00", dropoff: "2026-10-19 18:00", assigned: "2026-10-19", done: "2026-10-19", truck: "T7" }),
 ];
@@ -158,13 +158,13 @@ const overrideRows = () => [
 const OVERRIDES = [{ driver: NIA, day: "2026-10-21", action: "remove" }, { driver: NIA, day: "2026-10-18", action: "add" }, { driver: NIA, day: "2026-10-23", action: "add" }];
 // Delivered Tue 10/20, before its Thu 10/22 drop-off appointment: the window
 // still pays Wed and Thu, which no span covers.
-const RUE = "Rue Hale";
+const RUE = "Rue Hobb";
 const earlyDeliveryRows = () => [
 	loadRow({ id: "Q1", driver: RUE, pickup: "2026-10-19 8:00", dropoff: "2026-10-22 18:00", assigned: "2026-10-18", done: "2026-10-20", truck: "T7" }),
 ];
 // Completed Sun 10/18, before its Tue 10/20 pickup: the span runs from 10/20 to
 // 10/18 (from > to) and covers no day the window pays.
-const CAL = "Cal Voss";
+const CAL = "Cal Vesk";
 const completedBeforeWindowRows = () => [
 	loadRow({ id: "R1", driver: CAL, pickup: "2026-10-20 8:00", dropoff: "2026-10-21 18:00", assigned: "2026-10-17", done: "2026-10-18", truck: "T7" }),
 ];
@@ -244,7 +244,7 @@ async function childDates() {
 	}
 	const real = world(NIA, realRows(), { env });
 	out.real = printedOf(await W.generate(real, NIA, REAL_END));
-	const OMAR = "Omar Pike";
+	const OMAR = "Omar Pask";
 	const dst = W.startWorld({
 		env, now: Date.parse("2026-11-07T02:00:00Z"), drivers: [{ name: OMAR, payDaily: 300 }],
 		rows: [loadRow({ id: "D1", driver: OMAR, pickup: "2026-11-01 8:00", dropoff: "2026-11-03 18:00", assigned: "2026-10-30", done: "2026-11-03", truck: "T1" })],
@@ -404,7 +404,7 @@ function mountPerformance(w) {
 // The Friday batch's week from the first counted week on: made-up Nia (a day-rate driver) and Omar, an
 // owner-operator by his Driver account, each with a load delivered Tue Nov 10; the batch's clock, Fri
 // Nov 13, 9 PM Eastern.
-const OMAR = "Omar Pike";
+const OMAR = "Omar Pask";
 const BATCH_END = "2026-11-13";
 const BATCH_NOW = Date.parse("2026-11-14T02:00:00Z");
 function batchWorld() {
@@ -420,7 +420,7 @@ function batchWorld() {
 	w.db.exec(require(path.join(W.ROOT, "lib", "owner-operator.js")).OO_SCHEMA_SQL);
 	const account = w.db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name) VALUES (?, ?, 'x', 'Driver', ?)");
 	account.run(52, "nbrooks", NIA);
-	account.run(51, "opike", OMAR);
+	account.run(51, "opask", OMAR);
 	w.db.prepare("INSERT INTO owner_operators (user_id, status, created_at) VALUES (51, 'active', '2026-10-01T12:00:00Z')").run();
 	const mounted = mountPerformance(w);
 	w.reads = [];
@@ -730,7 +730,7 @@ function labelsWorld() {
 	const w = W.startWorld({ drivers: [{ name: NIA, payDaily: 300 }], routes: [["get", "/api/invoices"]], expose: ["invoicePayBasis", "invoiceLoadCount", "invoicePayBasesOf", "invoiceCountRows"] });
 	const insert = (o) => {
 		const row = {
-			driver: "nia brooks", week_start: "2026-10-17", week_end: "2026-10-23", loads_count: 7, rate_per_load: 300, total_earnings: 2100,
+			driver: "nia brenko", week_start: "2026-10-17", week_end: "2026-10-23", loads_count: 7, rate_per_load: 300, total_earnings: 2100,
 			expenses_total: 0, status: "Submitted", pdf_file_name: `${o.invoice_number}.pdf`, load_ids: "[]", expense_ids: "[]", render_data: "{}", adjustment: 0, is_manual: 0, ...o,
 		};
 		const cols = Object.keys(row);

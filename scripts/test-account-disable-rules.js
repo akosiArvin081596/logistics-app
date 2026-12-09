@@ -138,9 +138,9 @@ const STAMP = "2026-10-20T14:00:00.000Z";
 
 // ── §4 ───────────────────────────────────────────────────────────────────────
 {
-	const actor = { id: 8, username: "arvin_named", role: "Super Admin" };
+	const actor = { id: 8, username: "devel_named", role: "Super Admin" };
 	const base = {
-		flagOn: true, actor, actorLive: true, actorRow: SA(8, "arvin_named"),
+		flagOn: true, actor, actorLive: true, actorRow: SA(8, "devel_named"),
 		target: SA(7, "owner_named"), otherEnabled: 1, listed: list("valid", [7, 8]),
 	};
 	const code = (facts) => {
@@ -149,8 +149,8 @@ const STAMP = "2026-10-20T14:00:00.000Z";
 	};
 	eq(code(base), "ok", "§4 a listed Super Admin disabling another listed one");
 	eq(code({ ...base, flagOn: false }), "403 ACCOUNT_DISABLE_OFF", "§4 the switch off");
-	eq(code({ ...base, flagOn: false, target: SA(8, "arvin_named") }), "403 ACCOUNT_DISABLE_OFF", "§4 ...is answered before anything else");
-	eq(code({ ...base, target: SA(8, "arvin_named") }), "409 CANNOT_DISABLE_SELF", "§4 self, by id");
+	eq(code({ ...base, flagOn: false, target: SA(8, "devel_named") }), "403 ACCOUNT_DISABLE_OFF", "§4 ...is answered before anything else");
+	eq(code({ ...base, target: SA(8, "devel_named") }), "409 CANNOT_DISABLE_SELF", "§4 self, by id");
 	eq(code({ ...base, actor: { username: "  Owner_Named ", role: "Super Admin" } }), "409 CANNOT_DISABLE_SELF",
 		"§4 self, by username (a session without an id), case and edge spaces aside");
 	for (const role of ["Driver", "Investor"]) {
@@ -180,29 +180,29 @@ const STAMP = "2026-10-20T14:00:00.000Z";
 	eq(code({ ...base, listed: { state: "garbled" } }), "403 PROTECTED_ACCOUNT", "§4 a list in no known state is read as invalid");
 	eq(code({ ...base, listed: undefined }), "403 PROTECTED_ACCOUNT", "§4 no list at all is read as unset");
 	eq(code({ ...base, otherEnabled: 0 }), "409 LAST_SUPER_ADMIN", "§4 the last enabled Super Admin");
-	eq(code({ ...base, otherEnabled: 0, actorRow: SA(8, "arvin_named", { disabled_at: STAMP }) }), "409 LAST_SUPER_ADMIN",
+	eq(code({ ...base, otherEnabled: 0, actorRow: SA(8, "devel_named", { disabled_at: STAMP }) }), "409 LAST_SUPER_ADMIN",
 		"§4 ...also when the acting account's own row was disabled meanwhile");
 	eq(code({ ...base, otherEnabled: undefined }), "409 LAST_SUPER_ADMIN", "§4 an unknown count refuses");
 	eq(code({ ...base, otherEnabled: 0, target: SA(7, "owner_named", { disabled_at: STAMP }) }), "unchanged",
 		"§4 an already disabled Super Admin is not the last enabled one");
 	eq(code({ ...base, actorLive: false }), "401 SESSION_ENDED", "§4 the acting session no longer in the store");
 	eq(code({ ...base, actorRow: null }), "401 SESSION_ENDED", "§4 the acting account removed");
-	eq(code({ ...base, actorRow: SA(8, "arvin_named", { disabled_at: STAMP }) }), "401 SESSION_ENDED", "§4 the acting account disabled");
-	eq(code({ ...base, actorRow: { ...SA(8, "arvin_named"), role: "Dispatcher" } }), "401 SESSION_ENDED", "§4 the acting account demoted");
+	eq(code({ ...base, actorRow: SA(8, "devel_named", { disabled_at: STAMP }) }), "401 SESSION_ENDED", "§4 the acting account disabled");
+	eq(code({ ...base, actorRow: { ...SA(8, "devel_named"), role: "Dispatcher" } }), "401 SESSION_ENDED", "§4 the acting account demoted");
 	eq(code({ ...base, target: SA(7, "owner_named", { disabled_at: STAMP }) }), "unchanged", "§4 already disabled: unchanged");
 	eq(code({ ...base, target: SA(7, "owner_named", { disabled_at: STAMP }), actor: { id: 9, username: "desk_sa", role: "Super Admin" }, actorRow: SA(9, "desk_sa") }),
 		"403 PROTECTED_ACCOUNT", "§4 a refused actor gets the refusal, not \"unchanged\"");
 	eq(code({ ...base, target: SA(7, "owner_named", { disabled_at: STAMP }), actorLive: false }), "401 SESSION_ENDED",
 		"§4 ...and so does an ended session");
-	const self = lib.disableDecision({ ...base, target: SA(8, "arvin_named") });
+	const self = lib.disableDecision({ ...base, target: SA(8, "devel_named") });
 	ok(self.refusal && typeof self.refusal.error === "string" && self.refusal.error.length > 10 && typeof self.refusal.tail === "string",
 		"§4 a refusal carries a message and an audit tail");
 }
 
 // ── §5 ───────────────────────────────────────────────────────────────────────
 {
-	const actor = { id: 8, username: "arvin_named", role: "Super Admin" };
-	const base = { actor, actorLive: true, actorRow: SA(8, "arvin_named"), target: SA(7, "owner_named", { disabled_at: STAMP }), listed: list("valid", [7, 8]) };
+	const actor = { id: 8, username: "devel_named", role: "Super Admin" };
+	const base = { actor, actorLive: true, actorRow: SA(8, "devel_named"), target: SA(7, "owner_named", { disabled_at: STAMP }), listed: list("valid", [7, 8]) };
 	const code = (facts) => {
 		const d = lib.enableDecision(facts);
 		return d.refusal ? `${d.refusal.status} ${d.refusal.code}` : d.unchanged ? "unchanged" : d.ok ? "ok" : JSON.stringify(d);
@@ -218,7 +218,7 @@ const STAMP = "2026-10-20T14:00:00.000Z";
 	eq(code({ ...base, listed: list("invalid") }), "403 PROTECTED_ACCOUNT", "§5 a list set but invalid: every Super Admin");
 	eq(code({ ...base, target: { id: 20, username: "desk_one", role: "Dispatcher", disabled_at: STAMP }, listed: list("invalid") }), "ok", "§5 ...and no Dispatcher");
 	eq(code({ ...base, actorLive: false }), "401 SESSION_ENDED", "§5 the acting session ended");
-	eq(code({ ...base, actorRow: SA(8, "arvin_named", { disabled_at: STAMP }) }), "401 SESSION_ENDED", "§5 the acting account disabled");
+	eq(code({ ...base, actorRow: SA(8, "devel_named", { disabled_at: STAMP }) }), "401 SESSION_ENDED", "§5 the acting account disabled");
 	eq(code({ ...base, target: SA(7, "owner_named") }), "unchanged", "§5 already enabled: unchanged");
 	eq(code({ ...base, target: SA(1, "root_admin"), actor: { id: 9, username: "desk_sa", role: "Super Admin" }, actorRow: SA(9, "desk_sa"), listed: list("valid", [1, 7]) }),
 		"403 PROTECTED_ACCOUNT", "§5 a refused actor gets the refusal, not \"unchanged\"");
@@ -233,7 +233,7 @@ const STAMP = "2026-10-20T14:00:00.000Z";
 	db.prepare("INSERT INTO users (id, username, role, disabled_at) VALUES (20, 'desk_one', 'Dispatcher', NULL)").run();
 	eq(lib.otherEnabledSuperAdmins(db, 1), 0, "§6 #1 enabled and #7 disabled: no other enabled Super Admin for #1");
 	eq(lib.otherEnabledSuperAdmins(db, 7), 1, "§6 ...one for #7");
-	db.prepare("INSERT INTO users (id, username, role, disabled_at) VALUES (8, 'arvin_named', 'Super Admin', '')").run();
+	db.prepare("INSERT INTO users (id, username, role, disabled_at) VALUES (8, 'devel_named', 'Super Admin', '')").run();
 	eq(lib.otherEnabledSuperAdmins(db, 1), 1, "§6 a Super Admin whose disabled_at is '' counts as enabled");
 	ok(lib.OTHER_ENABLED_SUPER_ADMINS_SQL.includes(lib.ENABLED_SQL), "§6 the count uses the one fragment");
 	db.close();
@@ -314,15 +314,15 @@ const SESSION_CASES = [
 	const HTML = "<img src=x onerror=alert(1)>";
 	const n = lib.switchNotice({
 		kind: "disable", at, timeZone: "America/New_York", reason: HTML,
-		target: { id: 7, username: "owner_named", role: "Super Admin" }, actor: { id: 8, username: "arvin_named" },
+		target: { id: 7, username: "owner_named", role: "Super Admin" }, actor: { id: 8, username: "devel_named" },
 	});
 	ok(n && typeof n.subject === "string" && typeof n.heading === "string" && typeof n.bodyHtml === "string", "§8 a disable notice has a subject, a heading and a body");
 	ok(!n.bodyHtml.includes("<img") && n.bodyHtml.includes("&lt;img src=x onerror=alert(1)&gt;"), "§8 the reason is HTML-escaped in the body");
-	ok(/disabled/i.test(n.subject) && n.bodyHtml.includes("owner_named") && n.bodyHtml.includes("arvin_named") && n.bodyHtml.includes("#7"),
+	ok(/disabled/i.test(n.subject) && n.bodyHtml.includes("owner_named") && n.bodyHtml.includes("devel_named") && n.bodyHtml.includes("#7"),
 		"§8 it names the account, its id and who switched it");
 	ok(/11:04\s?AM/.test(n.bodyHtml) && /EDT/.test(n.bodyHtml), "§8 the time is the business clock's (15:04 UTC is 11:04 AM EDT)");
 	ok(!/@/.test(JSON.stringify(n)), "§8 it carries no address: the caller sends it to ADMIN_NOTIFY_EMAIL alone");
-	const e = lib.switchNotice({ kind: "enable", at, timeZone: "America/New_York", target: { id: 7, username: "owner_named", role: "Super Admin" }, actor: { id: 8, username: "arvin_named" } });
+	const e = lib.switchNotice({ kind: "enable", at, timeZone: "America/New_York", target: { id: 7, username: "owner_named", role: "Super Admin" }, actor: { id: 8, username: "devel_named" } });
 	ok(/enabled/i.test(e.subject) && !/reason/i.test(e.bodyHtml), "§8 an enable notice, with no reason line when none was given");
 	const nameHtml = lib.switchNotice({ kind: "disable", at, timeZone: "America/New_York", target: { id: 7, username: "a<b>", role: "Dispatcher" }, actor: { id: 8, username: "c&d" } });
 	ok(nameHtml.bodyHtml.includes("a&lt;b&gt;") && nameHtml.bodyHtml.includes("c&amp;d"), "§8 usernames are escaped too");

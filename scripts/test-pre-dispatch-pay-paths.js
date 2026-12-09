@@ -115,7 +115,7 @@ const load = ({ id, driver, pickup, dropoff, assigned, done, truck }) => {
 	});
 	return HEADERS.map((h) => r[h]);
 };
-const DRIVERS = { L1: "Ann Able", L2: "Bo Baker", L3: "Cy Cole", L4: "Di Dunn", L5: "Eve Ell" };
+const DRIVERS = { L1: "Ann Alby", L2: "Bo Bixel", L3: "Cy Cusk", L4: "Di Durl", L5: "Eve Exo" };
 const SHEET = [
 	HEADERS,
 	load({ id: "L1", driver: DRIVERS.L1, pickup: "9/30/2026 8:00", dropoff: "10/2/2026 10:00", assigned: "10/1/2026", done: "10/2/2026", truck: "T1" }),

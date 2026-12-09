@@ -134,17 +134,17 @@ const started = Date.now();
 {
 	const CASES = [
 		["", "empty"],
-		["Billing Information Order #: 7007280 PO #: 4400123 Move #: 9911223 Trailer #: 51237 Total Rate: $2,450.00", "a billing block"],
-		["Order\t#\t:\t7007280\nPO\n#\n4400123\r\nMove  #  :  9911223", "tabs and line breaks"],
-		["Order\u00a0#:\u00a07007280 Trailer\u00a0TR-4501", "no-break spaces"],
-		["Order\x00#:\x007007280 Total\x00Rate\x00$\x00 1,800.00", "NUL bytes"],
+		["Billing Information Order #: 9900305 PO #: 4400123 Move #: 9911223 Trailer #: 99237 Total Rate: $2,450.00", "a billing block"],
+		["Order\t#\t:\t9900305\nPO\n#\n4400123\r\nMove  #  :  9911223", "tabs and line breaks"],
+		["Order\u00a0#:\u00a09900305 Trailer\u00a0TR-4501", "no-break spaces"],
+		["Order\x00#:\x009900305 Total\x00Rate\x00$\x00 1,800.00", "NUL bytes"],
 		["Order #: 7,007,280 PO: 12 Move 123", "numbers too short or split"],
-		["Trailer are required Trailer Required Trailer: 118013", "prose after Trailer, then an id"],
+		["Trailer are required Trailer Required Trailer: 990013", "prose after Trailer, then an id"],
 		["trailers 53' or longer Trailer # SHP2607-A3BJ112", "a longer word, then an id with letters"],
 		["TotalRate:$1,234 Total  Rate $ 99.5 ", "Total Rate written together, odd cents"],
-		["Order #:\n\n\n   \t  \n 7007280", "a whitespace run between label and number"],
+		["Order #:\n\n\n   \t  \n 9900305", "a whitespace run between label and number"],
 		["Orders 1234 Ordering 5555 Order 6666", "labels inside longer words"],
-		["PO#4400123 Move#:9911223 Order#7007280", "no spaces at all"],
+		["PO#4400123 Move#:9911223 Order#9900305", "no spaces at all"],
 	];
 	for (const [input, name] of CASES) {
 		const want = JSON.stringify(referenceScanBillingBlock(input));
@@ -155,7 +155,7 @@ const started = Date.now();
 		"Order", "order", "ORDER", "PO", "po", "Move", "Trailer", "Total Rate", "TotalRate", "Total", "Rate", "Orders", "trailers", "Billing",
 		"#", ":", "$", ",", ".", "-", "'", "are", "Required", "53'",
 		" ", " ", " ", "  ", "\t", "\n", "\r\n", "\u00a0", "\f", "\v", "\0", "   \n  ", "\u2028",
-		"7007280", "4400123", "12", "123", "1234", "99", "1,234.56", "2,450.00", "1,800", "TR-4501", "SHP2607-A3BJ112", "A1", "x",
+		"9900305", "4400123", "12", "123", "1234", "99", "1,234.56", "2,450.00", "1,800", "TR-4501", "SHP2607-A3BJ112", "A1", "x",
 	];
 	const r = rng(415);
 	let mismatches = 0;
@@ -236,16 +236,16 @@ function pdfOf(contents) {
 }
 (async () => {
 	t(PDF_TEXT_MAX_BYTES === 8 * 1024 * 1024, "§3 the default budget is 8 MB");
-	const rc = pdfOf(["BT (Order #:) Tj (7007280) Tj (PO #:) Tj (4400123) Tj (Total Rate:) Tj ($2,450.00) Tj ET", "BT (Email documents to billing@zedsentinel.example.com) Tj ET"]);
+	const rc = pdfOf(["BT (Order #:) Tj (9900305) Tj (PO #:) Tj (4400123) Tj (Total Rate:) Tj ($2,450.00) Tj ET", "BT (Email documents to billing@zedsentinel.example.com) Tj ET"]);
 	t(extractPdfText(rc) === extractPdfText(rc, { maxInflatedBytes: PDF_TEXT_MAX_BYTES }) && extractPdfText(rc) === extractPdfText(rc, { maxInflatedBytes: 64 * 1024 * 1024 }), "§3 a normal rate-con reads the same with any budget");
-	const big = pdfOf(["(Order #: 7007280) Tj\n".repeat(420000)]);
+	const big = pdfOf(["(Order #: 9900305) Tj\n".repeat(420000)]);
 	const t0 = Date.now();
 	const capped = extractPdfText(big);
-	t(Date.now() - t0 < TIMING_BUDGET_MS && capped === extractPdfText(big, { maxInflatedBytes: PDF_TEXT_MAX_BYTES }) && capped.length <= PDF_TEXT_MAX_BYTES && !/7007280/.test(capped), "§3 no maxInflatedBytes: a stream past 8 MB is not inflated");
-	t(/7007280/.test(extractPdfText(big, { maxInflatedBytes: 16 * 1024 * 1024 })), "§3 a caller's own budget is kept");
+	t(Date.now() - t0 < TIMING_BUDGET_MS && capped === extractPdfText(big, { maxInflatedBytes: PDF_TEXT_MAX_BYTES }) && capped.length <= PDF_TEXT_MAX_BYTES && !/9900305/.test(capped), "§3 no maxInflatedBytes: a stream past 8 MB is not inflated");
+	t(/9900305/.test(extractPdfText(big, { maxInflatedBytes: 16 * 1024 * 1024 })), "§3 a caller's own budget is kept");
 	t(extractPdfText(big, { maxInflatedBytes: 0 }) === capped && extractPdfText(big, { maxInflatedBytes: NaN }) === capped, "§3 a budget that is not a positive number reads as the default");
 	const fields = await extractRateConFields(rc);
-	t(fields.orderNumber === "7007280" && fields.poNumber === "4400123" && fields.totalRate === formatMoney("2,450.00") && fields.documentsEmail === "billing@zedsentinel.example.com", "§3 extractRateConFields() reads a normal rate-con", JSON.stringify(fields));
+	t(fields.orderNumber === "9900305" && fields.poNumber === "4400123" && fields.totalRate === formatMoney("2,450.00") && fields.documentsEmail === "billing@zedsentinel.example.com", "§3 extractRateConFields() reads a normal rate-con", JSON.stringify(fields));
 	const t1 = Date.now();
 	const bigFields = await extractRateConFields(big);
 	t(Date.now() - t1 < TIMING_BUDGET_MS && bigFields.orderNumber === "", "§3 extractRateConFields() reads within the budget", JSON.stringify(bigFields));
@@ -255,7 +255,7 @@ function pdfOf(contents) {
 	const r = rng(3);
 	let filler = "";
 	while (filler.length < 1500) filler += String.fromCharCode(97 + Math.floor(r() * 26));
-	const body = `BT (Order #:) Tj (7007280) Tj ET\n${`${filler}\n`.repeat(24)}`;
+	const body = `BT (Order #:) Tj (9900305) Tj ET\n${`${filler}\n`.repeat(24)}`;
 	const z = zlib.deflateSync(Buffer.from(body, "latin1"));
 	const cmf = 0x08;
 	let flg = z[1] & 0xe0;
@@ -266,7 +266,7 @@ function pdfOf(contents) {
 	t(zlib.inflateSync(narrow).toString("latin1") === body && headerWindowFails, "§3 fixture: the stream reads only with zlib's default window");
 	const narrowPdf = Buffer.concat([Buffer.from("%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"), narrow, Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1")]);
 	const readBy = (opts) => scanBillingBlock(extractPdfText(narrowPdf, opts)).orderNumber;
-	t(readBy(undefined) === "7007280" && readBy({ maxInflatedBytes: 1024 * 1024 }) === "7007280" && readBy({ maxInflatedBytes: PDF_TEXT_MAX_BYTES }) === "7007280", "§3 such a stream reads the same with any budget");
+	t(readBy(undefined) === "9900305" && readBy({ maxInflatedBytes: 1024 * 1024 }) === "9900305" && readBy({ maxInflatedBytes: PDF_TEXT_MAX_BYTES }) === "9900305", "§3 such a stream reads the same with any budget");
 
 	// §4 size, one child process per scan, each with a time limit
 	for (const fname of Object.keys(SIZE_FUNCTIONS)) {

@@ -58,8 +58,8 @@ function extractConst(name) {
 }
 
 // ⚠️ normLoadKey is the app's SINGLE load-id normaliser (defined beside
-// getLoadCoordsRow(), which exists because Job Tracking stores both "513987502"
-// and "#513987502"). Asserting it is defined exactly once is what stops a second
+// getLoadCoordsRow(), which exists because Job Tracking stores both "990100020"
+// and "#990100020"). Asserting it is defined exactly once is what stops a second
 // copy appearing next to the binding and drifting from every other lookup.
 const G = {};
 new Function(
@@ -96,13 +96,13 @@ function mk(loadId, status, driver) {
 }
 // rows[0] is sheet row 2.
 const ROWS = [
-	/* row 2  */ mk("562620213", "Dispatched", "Hollis Renner"),
-	/* row 3  */ mk("#513987502", "In Transit", "Soren King"),
-	/* row 4  */ mk("2216467", "Delivered", "Roland Brown"),
-	/* row 5  */ mk("", "Completed", "Leonora Johnson"),      // one of the 8 blank-id rows
-	/* row 6  */ mk("514964283", "Completed", "Kendall Davis"), // duplicate, copy 1
-	/* row 7  */ mk("7086762", "At Receiver", "Soren King"),
-	/* row 8  */ mk("514964283", "Completed", "Kendall Davis"), // duplicate, copy 2
+	/* row 2  */ mk("990100320", "Dispatched", "Hobart Rawley"),
+	/* row 3  */ mk("#990100020", "In Transit", "Silas Knox"),
+	/* row 4  */ mk("9900211", "Delivered", "Reuben Brant"),
+	/* row 5  */ mk("", "Completed", "Lavinia Jamison"),      // one of the 8 blank-id rows
+	/* row 6  */ mk("990100040", "Completed", "Kennard Delby"), // duplicate, copy 1
+	/* row 7  */ mk("9900309", "At Receiver", "Silas Knox"),
+	/* row 8  */ mk("990100040", "Completed", "Kennard Delby"), // duplicate, copy 2
 ];
 const bind = (rowIndex, loadId, rows = ROWS, headers = H) =>
 	G.resolveLoadBinding(headers, rows, rowIndex, loadId);
@@ -112,20 +112,20 @@ const http = (r) => (r === null ? null : r.http);
 // =====================================================================
 section("1. The happy path — the row really does hold the load");
 // =====================================================================
-check("a row that carries the load id binds", bind(2, "562620213"), null);
-check("...and so does the next one", bind(4, "2216467"), null);
-check("...and one in the middle", bind(7, "7086762"), null);
+check("a row that carries the load id binds", bind(2, "990100320"), null);
+check("...and so does the next one", bind(4, "9900211"), null);
+check("...and one in the middle", bind(7, "9900309"), null);
 
 // =====================================================================
 section("2. THE DEFECT — rowIndex and loadId disagree");
 // =====================================================================
-// The 2026-08-05 shape: a stale client cancels row 2 believing it is 7086762.
-check("a stale row number is REFUSED, not written", code(bind(2, "7086762")), "ROW_LOAD_MISMATCH");
-check("...as a 409, not a silent success", http(bind(2, "7086762")), 409);
+// The 2026-08-05 shape: a stale client cancels row 2 believing it is 9900309.
+check("a stale row number is REFUSED, not written", code(bind(2, "9900309")), "ROW_LOAD_MISMATCH");
+check("...as a 409, not a silent success", http(bind(2, "9900309")), 409);
 check("...and it names where the load actually is, so the caller can refresh",
-	bind(2, "7086762").rowIndex, 7);
+	bind(2, "9900309").rowIndex, 7);
 check("the refusal message names the row that was asked for",
-	/Row 2 of Job Tracking does not hold load 7086762/.test(bind(2, "7086762").error), true);
+	/Row 2 of Job Tracking does not hold load 9900309/.test(bind(2, "9900309").error), true);
 
 // ⚠️ THE REFUSAL MUST NOT SAY WHAT THE TARGET ROW ACTUALLY HOLDS. POST
 // /api/driver/respond is Driver-reachable, so echoing it would let any driver
@@ -133,40 +133,40 @@ check("the refusal message names the row that was asked for",
 // sheet back — and GET /api/public/track/:loadId is unauthenticated and keyed on
 // nothing but a load id.
 check("the refusal never leaks the OTHER load sitting at that row",
-	/562620213/.test(bind(2, "7086762").error), false);
+	/990100320/.test(bind(2, "9900309").error), false);
 check("...nor anywhere else in the refusal body",
-	/562620213/.test(JSON.stringify(bind(2, "7086762"))), false);
+	/990100320/.test(JSON.stringify(bind(2, "9900309"))), false);
 
 // A row shift is the realistic cause: DELETE /api/data/:rowIndex uses
 // deleteDimension, which moves every row below it up by one.
 const SHIFTED = ROWS.slice(1); // row 3 became row 2, and so on
 check("after a row above is deleted, the cached index is refused",
-	code(bind(4, "2216467", SHIFTED)), "ROW_LOAD_MISMATCH");
-check("...pointing at the row the load moved to", bind(4, "2216467", SHIFTED).rowIndex, 3);
+	code(bind(4, "9900211", SHIFTED)), "ROW_LOAD_MISMATCH");
+check("...pointing at the row the load moved to", bind(4, "9900211", SHIFTED).rowIndex, 3);
 
 // Off the end of the data: the row is [], carries no load id, and is refused —
 // so a cancel can never create a brand-new row far below the sheet.
 check("a rowIndex past the end of the sheet is refused",
-	code(bind(9999, "562620213")), "ROW_LOAD_MISMATCH");
+	code(bind(9999, "990100320")), "ROW_LOAD_MISMATCH");
 check("the header row can never be the load's row either (it is not a data row)",
-	code(bind(1, "562620213")), "ROW_LOAD_MISMATCH");
+	code(bind(1, "990100320")), "ROW_LOAD_MISMATCH");
 
 // =====================================================================
 section("3. Both id forms resolve — '#123' and '123' are one load");
 // =====================================================================
-// 93 of 412 rows on the local copy carry the leading '#'. A raw string compare
+// A fair share of rows on the local copy carry the leading '#'. A raw string compare
 // would refuse that whole slice of legitimate cancels.
-check("a bare id matches a sheet cell written with '#'", bind(3, "513987502"), null);
-check("a '#' id matches a sheet cell written with '#'", bind(3, "#513987502"), null);
-check("a '#' id matches a sheet cell written bare", bind(2, "#562620213"), null);
-check("surrounding whitespace does not break the match", bind(2, "  562620213  "), null);
+check("a bare id matches a sheet cell written with '#'", bind(3, "990100020"), null);
+check("a '#' id matches a sheet cell written with '#'", bind(3, "#990100020"), null);
+check("a '#' id matches a sheet cell written bare", bind(2, "#990100320"), null);
+check("surrounding whitespace does not break the match", bind(2, "  990100320  "), null);
 // Alphanumeric broker ids are real — cleanRef() preserves shapes like
 // SHP2607-A3BJ112 — so the fold has to work in both directions.
 check("case is folded (broker ids are alphanumeric)",
 	G.resolveLoadBinding(H, [mk("SHP2607-A3BJ112", "", "")], 2, "shp2607-a3bj112"), null);
 check("...and in the other direction",
 	G.resolveLoadBinding(H, [mk("shp2607-a3bj112", "", "")], 2, "SHP2607-A3BJ112"), null);
-check("a numeric loadId (not a string) still matches", bind(2, 562620213), null);
+check("a numeric loadId (not a string) still matches", bind(2, 990100320), null);
 // The '#' is stripped only at the START — an id that merely contains one is not
 // silently equated with a different load.
 check("an internal '#' is not stripped",
@@ -180,18 +180,18 @@ section("4. A duplicated load id refuses rather than guessing");
 // copy changes nothing visible while load_status_history records the load as
 // cancelled — a coin flip on whether the cancel takes effect at all.
 check("a duplicated id refuses even when the row is one of the copies",
-	code(bind(6, "514964283")), "AMBIGUOUS_LOAD");
-check("...and from the other copy too", code(bind(8, "514964283")), "AMBIGUOUS_LOAD");
-check("...and when the row is neither", code(bind(2, "514964283")), "AMBIGUOUS_LOAD");
-check("it names every row carrying the id", bind(6, "514964283").rowIndices, [6, 8]);
-check("...as a 409", http(bind(6, "514964283")), 409);
+	code(bind(6, "990100040")), "AMBIGUOUS_LOAD");
+check("...and from the other copy too", code(bind(8, "990100040")), "AMBIGUOUS_LOAD");
+check("...and when the row is neither", code(bind(2, "990100040")), "AMBIGUOUS_LOAD");
+check("it names every row carrying the id", bind(6, "990100040").rowIndices, [6, 8]);
+check("...as a 409", http(bind(6, "990100040")), 409);
 check("the remedy is in the message, not just the code",
-	/distinct load ids/.test(bind(6, "514964283").error), true);
+	/distinct load ids/.test(bind(6, "990100040").error), true);
 // Ambiguity outranks the mismatch: with two candidates there is no single row to
 // point a caller at, so "refresh and retry row N" would be a guess.
-check("ambiguity outranks ROW_LOAD_MISMATCH", code(bind(3, "514964283")), "AMBIGUOUS_LOAD");
+check("ambiguity outranks ROW_LOAD_MISMATCH", code(bind(3, "990100040")), "AMBIGUOUS_LOAD");
 check("an ambiguous refusal offers no single retry row",
-	bind(3, "514964283").rowIndex, undefined);
+	bind(3, "990100040").rowIndex, undefined);
 // Duplicates in the '#' form are still duplicates.
 check("normalisation applies to duplicate detection too",
 	G.resolveLoadBinding(H, [mk("#77", "", ""), mk("77", "", "")], 2, "77").rowIndices, [2, 3]);
@@ -211,30 +211,30 @@ check("...as a 400 — it is a malformed request, not a conflict", http(bind(2, 
 check("a blank body id can never bind to a blank-id row",
 	code(bind(5, "")), "LOAD_ID_REQUIRED");
 check("...and a real id never matches a blank row either",
-	code(bind(5, "562620213")), "ROW_LOAD_MISMATCH");
+	code(bind(5, "990100320")), "ROW_LOAD_MISMATCH");
 
 // =====================================================================
 section("6. Fail closed when the sheet cannot be interrogated");
 // =====================================================================
 const NO_LID = H.map((h) => (h === "Load ID" ? "Reference" : h));
 check("no load-id column → refuse, never assume",
-	code(G.resolveLoadBinding(NO_LID, ROWS, 2, "562620213")), "SHEET_LOAD_ID_MISSING");
-check("...as a 409", http(G.resolveLoadBinding(NO_LID, ROWS, 2, "562620213")), 409);
+	code(G.resolveLoadBinding(NO_LID, ROWS, 2, "990100320")), "SHEET_LOAD_ID_MISSING");
+check("...as a 409", http(G.resolveLoadBinding(NO_LID, ROWS, 2, "990100320")), 409);
 check("empty headers → refuse", code(G.resolveLoadBinding([], ROWS, 2, "x")), "SHEET_LOAD_ID_MISSING");
 check("undefined headers → refuse, not a throw",
 	code(G.resolveLoadBinding(undefined, ROWS, 2, "x")), "SHEET_LOAD_ID_MISSING");
 check("an empty sheet → the load is not on it",
-	code(G.resolveLoadBinding(H, [], 2, "562620213")), "LOAD_NOT_ON_SHEET");
+	code(G.resolveLoadBinding(H, [], 2, "990100320")), "LOAD_NOT_ON_SHEET");
 check("undefined rows → refuse, not a throw",
-	code(G.resolveLoadBinding(H, undefined, 2, "562620213")), "LOAD_NOT_ON_SHEET");
+	code(G.resolveLoadBinding(H, undefined, 2, "990100320")), "LOAD_NOT_ON_SHEET");
 check("a load absent from the sheet is a 404",
 	http(G.resolveLoadBinding(H, ROWS, 2, "999999999")), 404);
 // A ragged sheet: Sheets omits trailing empty cells, so short rows are normal.
 check("a short row is not a throw and does not match",
-	code(G.resolveLoadBinding(H, [["Contract"], mk("562620213", "", "")], 2, "562620213")),
+	code(G.resolveLoadBinding(H, [["Contract"], mk("990100320", "", "")], 2, "990100320")),
 	"ROW_LOAD_MISMATCH");
 check("...and the load is still found on the row that has it",
-	G.resolveLoadBinding(H, [["Contract"], mk("562620213", "", "")], 3, "562620213"), null);
+	G.resolveLoadBinding(H, [["Contract"], mk("990100320", "", "")], 3, "990100320"), null);
 
 // =====================================================================
 section("7. Hostile input cannot escape or amplify");
@@ -255,10 +255,10 @@ check("...so the whole refusal body stays small", JSON.stringify(hugeRes).length
 // none of which bound it.
 for (const pad of [" ", "\t", " ", "﻿", " "]) {
 	check(`${JSON.stringify(pad)}-padded oversize id cannot bind`,
-		code(bind(2, pad.repeat(200000) + "#562620213")), "LOAD_ID_REQUIRED");
+		code(bind(2, pad.repeat(200000) + "#990100320")), "LOAD_ID_REQUIRED");
 }
 check("a padded id of legal length still binds (padding itself is fine)",
-	bind(2, "   #562620213   "), null);
+	bind(2, "   #990100320   "), null);
 check("128 chars is accepted", code(bind(2, "5".repeat(128))), "LOAD_NOT_ON_SHEET");
 check("129 chars is not", code(bind(2, "5".repeat(129))), "LOAD_ID_REQUIRED");
 // The echo cap still applies to ids that ARE within the length gate.
@@ -266,27 +266,27 @@ const long64 = bind(2, "9".repeat(120));
 check("a legal-but-long id is echoed at no more than 64 chars",
 	(long64.error.match(/9+/) || [""])[0].length, 64);
 // ⚠️ THE TYPE GATE IS LOAD-BEARING, and this assertion is why it exists.
-// String(["562620213"]) === "562620213" — one-element array coercion is the
+// String(["990100320"]) === "990100320" — one-element array coercion is the
 // identity — so without a type check an array binds exactly as the bare id does,
 // and that same array then reaches logAudit() and a `db.prepare(...).run()`,
 // where better-sqlite3 refuses a non-primitive and throws AFTER the sheet write.
-check("an array loadId cannot bind by coercion", code(bind(2, ["562620213"])), "LOAD_ID_REQUIRED");
+check("an array loadId cannot bind by coercion", code(bind(2, ["990100320"])), "LOAD_ID_REQUIRED");
 for (const [label, v] of [["an object", {}], ["an array", []], ["a nested array", [["x"]]],
 	["a boolean", true], ["NaN", NaN], ["Infinity", Infinity],
-	["a String object", new String("562620213")]]) {
+	["a String object", new String("990100320")]]) {
 	check(`${label} loadId is refused on type`, code(bind(2, v)), "LOAD_ID_REQUIRED");
 }
-check("...and a plain number is still accepted", bind(2, 562620213), null);
+check("...and a plain number is still accepted", bind(2, 990100320), null);
 // A regex-flavoured id is compared as a string, never compiled.
 check("a regex-shaped id matches nothing", code(bind(2, ".*")), "LOAD_NOT_ON_SHEET");
 check("a prototype key does not match a row", code(bind(2, "__proto__")), "LOAD_NOT_ON_SHEET");
 // The binding is a pure function of its arguments — no clock, no database, so
 // two identical calls answer identically.
 check("the binding is deterministic",
-	JSON.stringify(bind(2, "7086762")), JSON.stringify(bind(2, "7086762")));
+	JSON.stringify(bind(2, "9900309")), JSON.stringify(bind(2, "9900309")));
 // It must never mutate the sheet it was handed.
 const SNAPSHOT_BEFORE = JSON.stringify(ROWS);
-bind(2, "7086762"); bind(6, "514964283"); bind(2, "562620213");
+bind(2, "9900309"); bind(6, "990100040"); bind(2, "990100320");
 check("the binding never mutates the rows it is given", JSON.stringify(ROWS), SNAPSHOT_BEFORE);
 
 // =====================================================================

@@ -26,10 +26,10 @@
  * current rate and the trip rule alone reads the history.
  *
  * Made-up data only. Investor 5 owns T1 ($180 a day on the truck), T2 ($200)
- * and T3 ($210). Dale Nash drives T2: $280 a day through Thu Oct 1 and $320
- * from Fri Oct 2 (his directory rate now $320). Gus Thorn drives T1 at $175
- * (a $0 history row written before his rate was set). Rae Quinn drives T3 at
- * $260 with no history row. Lena Park drives T4 ($190) at $300, then $340. Weeks: W39 Sat 9/26 - Fri 10/2, W40 10/3 - 10/9.
+ * and T3 ($210). Dale Nyle drives T2: $280 a day through Thu Oct 1 and $320
+ * from Fri Oct 2 (his directory rate now $320). Gus Torby drives T1 at $175
+ * (a $0 history row written before his rate was set). Rae Quist drives T3 at
+ * $260 with no history row. Lena Pord drives T4 ($190) at $300, then $340. Weeks: W39 Sat 9/26 - Fri 10/2, W40 10/3 - 10/9.
  * The process runs in UTC, production's zone. Pure: no server, no app.db, no
  * network.
  *
@@ -58,10 +58,10 @@ const ic = require(path.join(ROOT, "lib", "integrity-check.js"));
 const driverRateOnly = require(path.join(ROOT, "lib", "driver-rate-only.js"));
 const { loadRow, et } = M;
 
-const DALE = "Dale Nash";
-const GUS = "Gus Thorn";
-const RAE = "Rae Quinn";
-const LENA = "Lena Park";
+const DALE = "Dale Nyle";
+const GUS = "Gus Torby";
+const RAE = "Rae Quist";
+const LENA = "Lena Pord";
 const norm = (x) => x.trim().toLowerCase().replace(/\s+/g, " ");
 const ON = { DRIVER_RATE_ONLY_ENABLED: "true", DRIVER_RATE_ONLY_FROM: "2026-10" };
 const TRIP_OCT = { TRIP_WORK_DAYS_ENABLED: "true", TRIP_WORK_DAYS_FROM: "2026-10" };
@@ -310,7 +310,7 @@ const R = M.createRunner("Dated daily rates: under the daily-rate rule each day 
 			appZone: "America/New_York", dailyRateRuleFor: () => rule,
 		});
 		ok("the email names the day and its dated rate",
-			!!r.mail && r.mail.text.includes("Invoice INV-DN-2026W39-02 (driver Dale Nash, week 2026-09-26 to 2026-10-02, Submitted): billed at $320.00 a day on 2026-10-01; the driver's rate in effect that day is $280.00."),
+			!!r.mail && r.mail.text.includes("Invoice INV-DN-2026W39-02 (driver Dale Nyle, week 2026-09-26 to 2026-10-02, Submitted): billed at $320.00 a day on 2026-10-01; the driver's rate in effect that day is $280.00."),
 			r.mail && r.mail.text);
 	});
 
@@ -334,7 +334,7 @@ const R = M.createRunner("Dated daily rates: under the daily-rate rule each day 
 			appZone: "America/New_York", dailyRateRuleFor: () => rule,
 		});
 		ok("the email says the $250 default",
-			!!r.mail && r.mail.text.includes("Invoice INV-GT-2026W40-01 (driver Gus Thorn, week 2026-10-03 to 2026-10-09, Submitted): billed at $175.00 a day on 2026-10-05; no daily rate was in effect for the driver that day, so the daily rate is the $250.00 default."),
+			!!r.mail && r.mail.text.includes("Invoice INV-GT-2026W40-01 (driver Gus Torby, week 2026-10-03 to 2026-10-09, Submitted): billed at $175.00 a day on 2026-10-05; no daily rate was in effect for the driver that day, so the daily rate is the $250.00 default."),
 			r.mail && r.mail.text);
 	});
 

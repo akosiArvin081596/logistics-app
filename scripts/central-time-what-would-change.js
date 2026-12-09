@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only report for the switch of the business clock to another zone (the
 // Central time plan, §2.6; hard rule 3): what the switch would change on a given
-// database and sheet, run before the switch-on, by Arvin's brief only.
+// database and sheet, run before the switch-on, by the developer's brief only.
 //
 //   node scripts/central-time-what-would-change.js --dry-run --db=app.db --sheet-id=<id> \
 //     --zone=America/Chicago --from=2026-11-18T02:00:00Z [--json]

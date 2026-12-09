@@ -1508,7 +1508,7 @@ section("§8 live notices and events: per role, every hidden ID swapped", async 
 });
 
 // ================================================ §9 a Driver's own Load ID (D1)
-// (2026-10-21, Revision 4 of the plan, Arvin's D1.) A Driver sees his OWN load's
+// (2026-10-21, Revision 4 of the plan, the developer's D1.) A Driver sees his OWN load's
 // Load ID exactly as stored (he gives it at check-in), never another driver's,
 // and every other cell of his rows stays as before (broker columns blank,
 // contact withheld, the Documents cell where n8n copies the Load ID included).

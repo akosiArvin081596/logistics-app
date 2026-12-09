@@ -105,8 +105,8 @@ const FINDCOL_SRC = liftFn("findCol");
 const CANCELED_RE_SRC = (SRC.match(/const CANCELED_STATUS_RE = [^\n]+;/) || [""])[0];
 if (!CANCELED_RE_SRC) { console.error("FAIL  could not locate CANCELED_STATUS_RE"); process.exit(1); }
 
-const DELETED_ID = "209875716";
-const CANCELLED_ID = "564446669";
+const DELETED_ID = "990100905";
+const CANCELLED_ID = "990100390";
 const LOADKEYSET_SRC = liftFn("loadKeySet");
 const { normalizeLoadId } = require("../lib/ratecon-load");
 function buildView(viewSrc = VIEW_SRC) {
@@ -123,10 +123,10 @@ function makeCache() {
 	return {
 		headers: [...HEADERS],
 		data: [
-			{ _rowIndex: 2, "Load ID": "564157463", Driver: "Desoren King", "Job Status": "In Transit", "Pickup Address": "4528 W Royal Ln, Irving, TX 75063" },
+			{ _rowIndex: 2, "Load ID": "990100380", Driver: "Desilas Knox", "Job Status": "In Transit", "Pickup Address": "4528 W Royal Ln, Irving, TX 75063" },
 			{ _rowIndex: 3, "Load ID": CANCELLED_ID, Driver: "", "Job Status": "Cancelled", "Pickup Address": "" },
 			{ _rowIndex: 4, "Load ID": DELETED_ID, Driver: "", "Job Status": "Unassigned", "Pickup Address": "" },
-			{ _rowIndex: 5, "Load ID": "30080873", Driver: "Soren King", "Job Status": "Delivered", "Pickup Address": "" },
+			{ _rowIndex: 5, "Load ID": "99000201", Driver: "Silas Knox", "Job Status": "Delivered", "Pickup Address": "" },
 		],
 	};
 }
@@ -147,7 +147,7 @@ console.log("\n§1  liveJobTrackingView() on a deep-frozen cache (strict mode)")
 	try { view = liveJobTrackingView(cache); } catch (e) { threw = e; }
 	ok("building the view writes nothing to the cache (a write would throw here)", threw === null);
 	ok("the view drops the cancelled and the soft-deleted load",
-		idsOf(view.data).join() === ["564157463", "30080873"].join());
+		idsOf(view.data).join() === ["990100380", "99000201"].join());
 	ok("...by the same rule as excludeDroppedLoads() (one rule, not a copy)",
 		idsOf(view.data).join() === idsOf(excludeDroppedLoads(cache.data, cache.headers)).join());
 	ok("fresh object, fresh arrays", view !== cache && view.data !== cache.data && view.headers !== cache.headers);
@@ -193,7 +193,7 @@ for (const [verb, route] of [
 		`"use strict";\nreturn (async () => { ${BINDING} return jobTracking; })();`);
 	pending.push(run(liveJobTrackingView, async () => cache).then((jt) => {
 		ok(`${route}: the extracted binding, executed, yields live copies and leaves the cache alone`,
-			idsOf(jt.data).join() === "564157463,30080873" && jt.data[0] !== cache.data[0]);
+			idsOf(jt.data).join() === "990100380,99000201" && jt.data[0] !== cache.data[0]);
 	}, (e) => ok(`${route}: the extracted binding executes (${e.message})`, false)));
 }
 
@@ -359,12 +359,12 @@ function geofenceReads(geoSrc, loadId) {
 		() => new Set([DELETED_ID]),
 		async () => { reads++; throw new Error("sheet read"); },
 		{ error() {}, warn() {}, log() {} });
-	return geo({ latitude: 32.85, longitude: -96.95, driverName: "Desoren King", loadId, speedMps: 20 })
+	return geo({ latitude: 32.85, longitude: -96.95, driverName: "Desilas Knox", loadId, speedMps: 20 })
 		.then((r) => ({ r, reads }));
 }
 pending.push(Promise.all([
 	geofenceReads(GEO_SRC, "#" + DELETED_ID),
-	geofenceReads(GEO_SRC, "564157463"),
+	geofenceReads(GEO_SRC, "990100380"),
 ]).then(([deleted, liveLoad]) => {
 	ok("tryGeofenceAdvance() never touches a soft-deleted load — returns before reading the sheet ('#' spelling too)",
 		deleted.r === null && deleted.reads === 0);

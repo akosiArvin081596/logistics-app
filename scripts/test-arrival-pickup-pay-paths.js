@@ -7,8 +7,8 @@
  *
  * The paths run lifted from server.js (scripts/lib/money-plans-world.js on
  * scripts/lib/work-days-world.js), with load_status_history rows written as the
- * arrival recorder writes them. Made-up data only: Amy Birch at $300 a day on
- * investor 5's truck T1 (no ELD unless a case gives one), Bo Wyn at 30% of
+ * arrival recorder writes them. Made-up data only: Amy Byrle at $300 a day on
+ * investor 5's truck T1 (no ELD unless a case gives one), Bo Wem at 30% of
  * revenue; week W49 runs Sat Dec 5 - Fri Dec 11, 2026; shippers in the Central
  * zone.
  *
@@ -85,8 +85,8 @@ const CAPTURE = (process.argv.find((a) => a.startsWith("--capture=")) || "").sli
 const FIXTURE = path.join(__dirname, "fixtures", "arrival-pickup-flag-off.json");
 const ZONES = ["America/New_York", "America/Chicago", "UTC", "Asia/Manila"];
 
-const AMY = "Amy Birch";
-const BO = "Bo Wyn";
+const AMY = "Amy Byrle";
+const BO = "Bo Wem";
 const FROM = "2026-11-20";
 const ON = { ARRIVAL_PICKUP_DATE_ENABLED: "true", ARRIVAL_PICKUP_DATE_FROM: FROM, ARRIVAL_PICKUP_RECORDER_ENABLED: "true" };
 const OFF = { ARRIVAL_PICKUP_RECORDER_ENABLED: "true" };
@@ -273,7 +273,7 @@ function batchOn(w, env, src = M.SRC) {
 		kept: () => w.db.prepare("SELECT key, value FROM server_state WHERE substr(key, 1, 21) = 'arrival_pickup_lines:' ORDER BY key").all(),
 	};
 }
-const AMY_DRIVER = { id: 9, role: "Driver", username: "abirch", driverName: AMY };
+const AMY_DRIVER = { id: 9, role: "Driver", username: "abyrle", driverName: AMY };
 // One batch run of W49 and its three channels, for a check.
 async function batchRun(w, env, { src = M.SRC } = {}) {
 	const b = batchOn(w, env, src);
@@ -397,13 +397,13 @@ async function cases() {
 	await test("B1 the Friday batch bills W49 and names L-2103 (3 days past its drop-off) and L-2114 (exactly 2) in its summary, its in-app notice and its email, as ACTION NEEDED; L-2101 (1 day) is not named. Off: nothing kept or named", async ({ eq, ok }) => {
 		const loads = () => [L.late(), L.afterDropoff(), L.twoDays()];
 		const on = await batchRun(world(ON, loads()), ON);
-		const seg = ` · 2 ARRIVAL lines to check (Amy Birch: ${EXT_2103}; Amy Birch: ${EXT_2114})`;
+		const seg = ` · 2 ARRIVAL lines to check (Amy Byrle: ${EXT_2103}; Amy Byrle: ${EXT_2114})`;
 		eq("on: the marker [submitted, failed]", on.marker && [on.marker.submitted, on.marker.failed], [1, 0]);
 		ok("on: the summary names both", on.summary.includes(seg), on.summary);
 		ok("on: ...and not L-2101", !/ARRIVAL[^;]*L-2101/.test(on.summary), on.summary);
 		eq("on: one in-app notice, ACTION NEEDED, its body the summary", on.notices.map((n) => [n.title, n.body]), [["Weekly invoices — ACTION NEEDED · 2026-12-05 to 2026-12-11", on.summary]]);
 		eq("on: one email, ACTION NEEDED", on.emails.map((e) => [e.to, e.subject]), [["ops@example.invalid", "Weekly Invoices — ACTION NEEDED — 2026-12-05 to 2026-12-11"]]);
-		ok("on: the email names both", on.emails.length === 1 && on.emails[0].html.includes(`Amy Birch: ${EXT_2103}<br>Amy Birch: ${EXT_2114}</p>`), on.emails[0] && on.emails[0].html.slice(-900));
+		ok("on: the email names both", on.emails.length === 1 && on.emails[0].html.includes(`Amy Byrle: ${EXT_2103}<br>Amy Byrle: ${EXT_2114}</p>`), on.emails[0] && on.emails[0].html.slice(-900));
 		const off = await batchRun(world(OFF, loads()), OFF);
 		eq("off: nothing kept", off.kept.length, 0);
 		ok("off: no ARRIVAL in the summary, the notice or the email", !/ARRIVAL|Arrival pickup/.test(JSON.stringify([off.summary, off.notices, off.emails])), off.summary);
@@ -621,15 +621,15 @@ async function batchCases() {
 	await test("B2 Amy generated and submitted her own W49 invoice before the batch (it answers INVOICE_EXISTS): the batch still names L-2103's extension, ACTION NEEDED though it submitted nothing", async ({ eq, ok }) => {
 		const t = await SCENARIOS.ownSubmitted(M.SRC);
 		eq("the batch: [submitted, skipped, failed]", t.marker && [t.marker.submitted, t.marker.skipped, t.marker.failed], [0, 1, 0]);
-		ok("the summary names it", t.summary.includes(` · 1 ARRIVAL line to check (Amy Birch: ${EXT_2103})`), t.summary);
+		ok("the summary names it", t.summary.includes(` · 1 ARRIVAL line to check (Amy Byrle: ${EXT_2103})`), t.summary);
 		eq("one in-app notice, ACTION NEEDED", t.notices.map((n) => [n.title, n.body.includes(EXT_2103)]), [["Weekly invoices — ACTION NEEDED · 2026-12-05 to 2026-12-11", true]]);
-		eq("one email naming it", t.emails.map((e) => e.html.includes(`Amy Birch: ${EXT_2103}</p>`)), [true]);
+		eq("one email naming it", t.emails.map((e) => e.html.includes(`Amy Byrle: ${EXT_2103}</p>`)), [true]);
 	});
 	await test("B3 a week the batch retries (Cy Tester, off the roster, worked it): attempt 1 bills Amy and tells no one; attempts 2-3 find her invoice there (INVOICE_EXISTS), and the final attempt's notice and email still name L-2103", async ({ eq, ok }) => {
 		const t = await SCENARIOS.retried(M.SRC);
 		eq("attempt 1: [submitted, failed, notices, emails]", [t.first.marker.submitted, t.first.marker.failed, t.first.notices, t.first.emails], [1, 1, 0, 0]);
 		eq("attempt 3: [attempts, submitted, skipped, failed]", [t.marker.attempts, t.marker.submitted, t.marker.skipped, t.marker.failed], [3, 0, 1, 1]);
-		ok("its summary names L-2103 beside the unbilled driver", t.summary.includes("WORKED-BUT-UNBILLED (cy tester)") && t.summary.includes(`(Amy Birch: ${EXT_2103})`), t.summary);
+		ok("its summary names L-2103 beside the unbilled driver", t.summary.includes("WORKED-BUT-UNBILLED (cy tester)") && t.summary.includes(`(Amy Byrle: ${EXT_2103})`), t.summary);
 		eq("one notice and one email in all, both naming L-2103", [t.notices.map((n) => n.body.includes(EXT_2103)), t.emails.map((e) => e.html.includes(EXT_2103))], [[true], [true]]);
 	});
 	await test("B4 a kept line whose invoice is no longer Amy's live one is not named: her W49 Draft deleted and L-2103 cancelled before the batch", async ({ eq, ok }) => {
@@ -690,7 +690,7 @@ function displayRoutes(w, env, src = M.SRC) {
 	};
 }
 const DISPATCHER = { id: 2, role: "Dispatcher", username: "dispatch_t" };
-const CY = "Cy Dale";
+const CY = "Cy Dobb";
 const CY_DRIVER = { id: 11, role: "Driver", username: "cdale", driverName: CY };
 const byLoadId = (rows) => Object.fromEntries(rows.map((r) => [r["Load ID"], r]));
 const fieldsOf = (rows) => Object.fromEntries(rows.filter((r) => Object.prototype.hasOwnProperty.call(r, "_pickupArrival")).map((r) => [r["Load ID"], r._pickupArrival]));
@@ -747,7 +747,7 @@ async function displayCases() {
 		const keys = [...new Set(admin.rows.flatMap((x) => Object.keys(x._pickupArrival || {})))].sort();
 		eq("the keys", keys, ["at", "atDay", "atTime", "day", "scheduled", "source"]);
 		const text = JSON.stringify([...admin.rows, ...disp.rows].map((x) => x._pickupArrival));
-		ok("no Load ID, driver name or distance in any field", !/L-21|5552014477|Amy|Birch|Cy Dale|Bo Wyn|distance|_m"/i.test(text), text);
+		ok("no Load ID, driver name or distance in any field", !/L-21|5552014477|Amy|Byrle|Cy Dobb|Bo Wem|distance|_m"/i.test(text), text);
 		eq("the Dispatcher's fields equal Super Admin's", disp.rows.map((x) => x._pickupArrival), admin.rows.map((x) => x._pickupArrival));
 		eq("the withheld row: its Load ID served blank, its arrival there", disp.rows.filter((x) => x["Load ID"] === "").map((x) => x._pickupArrival), [FIELD_2101]);
 	});

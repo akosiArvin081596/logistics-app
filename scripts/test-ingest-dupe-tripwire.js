@@ -8,7 +8,7 @@
  * one Gmail poll the workflow runs once with two items, and the Sheets
  * appendOrUpdate node cannot dedupe inside its own batch — neither item sees the
  * row the other just appended, so BOTH append. Execution 2501 on 2026-08-21 put
- * load 564446669 on rows 433 and 434, after which it could not be dispatched at
+ * load 990100390 on rows 433 and 434, after which it could not be dispatched at
  * all. 87 of 308 load ids already carried a historical duplicate and nobody
  * noticed until one landed on a live load. The cause is fixed upstream in n8n;
  * this tripwire is what would notice it coming back.
@@ -122,8 +122,8 @@ function buildTrip({ tripSrc = TRIP_SRC, rowsSrc = ROWS_SRC, values = [], readTh
 // --- fixtures: RAW values, exactly as values.get returns them ---------------
 const H = ["Load ID", "Details", "Job Status"];
 const raw = (...ids) => [H, ...ids.map((id) => [id, "x", ""])];
-const EXEC_2501 = raw("565089380", "565211673", "564446669", "564446669");     // rows 2..5
-const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          // others duplicated
+const EXEC_2501 = raw("990100400", "990100410", "990100390", "990100390");     // rows 2..5
+const WITH_HISTORY = raw("111111", "111111", "222222", "990100390");          // others duplicated
 
 (async () => {
 	// =========================================================================
@@ -132,15 +132,15 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 	const rowsOf = buildRows();
 	if (rowsOf) {
 		const [hdr, ...body] = EXEC_2501;
-		ok("the 2501 shape: load 564446669 is on sheet rows 4 and 5",
-			JSON.stringify(rowsOf(hdr, body, "564446669")) === "[4,5]");
-		ok("a load written once is on one row", JSON.stringify(rowsOf(hdr, body, "565211673")) === "[3]");
+		ok("the 2501 shape: load 990100390 is on sheet rows 4 and 5",
+			JSON.stringify(rowsOf(hdr, body, "990100390")) === "[4,5]");
+		ok("a load written once is on one row", JSON.stringify(rowsOf(hdr, body, "990100410")) === "[3]");
 		const [h2, ...b2] = WITH_HISTORY;
 		ok("other loads' historical duplicates are not attributed to the ingested load",
-			rowsOf(h2, b2, "564446669").length === 1 && rowsOf(h2, b2, "222222").length === 1);
-		ok("'#564446669' and '564446669' are one load (the sheet holds both forms)",
-			rowsOf(H, [["#564446669"], ["564446669"]], "564446669").length === 2 &&
-			rowsOf(H, [["564446669"]], "#564446669").length === 1);
+			rowsOf(h2, b2, "990100390").length === 1 && rowsOf(h2, b2, "222222").length === 1);
+		ok("'#990100390' and '990100390' are one load (the sheet holds both forms)",
+			rowsOf(H, [["#990100390"], ["990100390"]], "990100390").length === 2 &&
+			rowsOf(H, [["990100390"]], "#990100390").length === 1);
 		ok("case and whitespace do not hide a row",
 			rowsOf(H, [[" ABC123 "], ["abc123"]], "ABC123").length === 2);
 		ok("a blank load id matches nothing — not even blank rows",
@@ -156,13 +156,13 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 	// =========================================================================
 	const dup = buildTrip({ values: EXEC_2501 });
 	if (dup) {
-		const r = await dup.fn("564446669");
+		const r = await dup.fn("990100390");
 		ok("it resolves (never throws)", r === undefined);
 		ok("the 2501 shape ALERTS: one warning naming the load and its rows",
-			dup.seen.warns.length === 1 && /load "564446669" is on 2 rows of Job Tracking \(rows 4, 5\)/.test(dup.seen.warns[0]));
+			dup.seen.warns.length === 1 && /load "990100390" is on 2 rows of Job Tracking \(rows 4, 5\)/.test(dup.seen.warns[0]));
 		ok("...and one audit row, as the system n8n actor",
 			dup.seen.audits.length === 1 && dup.seen.audits[0].action === "ingest_duplicate_row" &&
-			dup.seen.audits[0].entityId === "564446669" && dup.seen.audits[0].user === "n8n");
+			dup.seen.audits[0].entityId === "990100390" && dup.seen.audits[0].user === "n8n");
 		ok("it reads the WHOLE Job Tracking tab once, fresh",
 			dup.seen.reads.length === 1 && dup.seen.reads[0].range === "Job Tracking" &&
 			dup.seen.reads[0].spreadsheetId === "sheet-under-test");
@@ -176,7 +176,7 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 	}
 	const history = buildTrip({ values: WITH_HISTORY });
 	if (history) {
-		await history.fn("564446669");
+		await history.fn("990100390");
 		ok("the ~87 historical duplicates of OTHER loads never alert an ingestion",
 			history.seen.warns.length === 0 && history.seen.audits.length === 0);
 	}
@@ -191,13 +191,13 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 	}
 	const readFails = buildTrip({ readThrows: new Error("socket hang up") });
 	if (readFails) {
-		const r = await readFails.fn("564446669");
+		const r = await readFails.fn("990100390");
 		ok("a failed Sheets read is logged, not thrown",
 			r === undefined && readFails.seen.errors.some((l) => /duplicate check failed \(ingestion unaffected\).*socket hang up/.test(l)));
 	}
 	const auditFails = buildTrip({ values: EXEC_2501, auditThrows: new Error("SQLITE_BUSY") });
 	if (auditFails) {
-		const r = await auditFails.fn("564446669");
+		const r = await auditFails.fn("990100390");
 		ok("a failed audit write is swallowed; the warning still goes out",
 			r === undefined && auditFails.seen.warns.length === 1 && auditFails.seen.errors.length === 0);
 	}
@@ -214,9 +214,9 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 	const dedupe = new Function(`"use strict";\n${DEDUP_SRC}\nreturn deduplicateLoads;`)();
 	const objRows = EXEC_2501.slice(1).map(([id]) => ({ "Load ID": id, Details: "x", "Job Status": "" }));
 	const cachedView = dedupe(objRows, H);
-	ok("WHY: deduplicateLoads() — what getJobTrackingCached() returns — keeps load 564446669 ONCE, " +
+	ok("WHY: deduplicateLoads() — what getJobTrackingCached() returns — keeps load 990100390 ONCE, " +
 		"so nothing reading the cache can ever count its second row",
-		cachedView.filter((r) => r["Load ID"] === "564446669").length === 1 &&
+		cachedView.filter((r) => r["Load ID"] === "990100390").length === 1 &&
 		dedupe(cachedView, H, true).duplicates.length === 0);
 	ok("the tripwire does NOT read getJobTrackingCached() and does not deduplicate",
 		!!TRIP_SRC && !/getJobTrackingCached|deduplicateLoads/.test(TRIP_SRC));
@@ -253,7 +253,7 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 	async function alertsOn2501(tripSrc, rowsSrc) {
 		const t = buildTrip({ tripSrc, rowsSrc, values: EXEC_2501 });
 		if (!t) return null;
-		await t.fn("564446669");
+		await t.fn("990100390");
 		return t.seen.warns.length === 1;
 	}
 	const FEED = "all.slice(1)";
@@ -270,8 +270,8 @@ const WITH_HISTORY = raw("111111", "111111", "222222", "564446669");          //
 		ok("MUTANT counting every row, not the ingested load's: a clean sheet alerts — §2 flips",
 			t.seen.warns.length === 1);
 		const rawCompare = ROWS_SRC.replace("normLoadKey((row || [])[idIdx]) === key", "String((row || [])[idIdx]) === String(loadId)");
-		ok("MUTANT comparing raw ids: '#564446669' is missed — §1 flips",
-			buildRows(rawCompare)(H, [["#564446669"], ["564446669"]], "564446669").length === 1);
+		ok("MUTANT comparing raw ids: '#990100390' is missed — §1 flips",
+			buildRows(rawCompare)(H, [["#990100390"], ["990100390"]], "990100390").length === 1);
 		const offByOne = TRIP_SRC.replace("if (onRows.length < 2) return;", "if (onRows.length < 1) return;");
 		const t2 = buildTrip({ tripSrc: offByOne, values: raw("1", "2", "3") });
 		await t2.fn("2");

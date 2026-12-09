@@ -259,7 +259,7 @@ function closesAt(windowEndMs, startsMs, foundMs) {
 	return at;
 }
 
-// Arvin's rule: at least 6 matched, 0 differences, 0 unmatched; anything else
+// The developer's rule: at least 6 matched, 0 differences, 0 unmatched; anything else
 // fails, and nothing is decided before the evidence is complete (`closesAtMs`).
 // `failure`: a reason that fails it once it is complete (step 0).
 function decide(counts, { nowMs, closesAtMs, failure = "" }) {

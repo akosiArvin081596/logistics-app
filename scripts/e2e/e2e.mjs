@@ -91,7 +91,7 @@
 //   I11 a typed edit is badged and survives a tab switch and a field's re-render ·
 //      I11b an empty message is refused on the form · I12 Reset brings back the
 //      generated text · I13 the server refuses an empty, too long or non-text body
-//   IB (local) the editor of a Bison load (E2E_BISON_LOAD, default 30080873), whose
+//   IB (local) the editor of a Bison load (E2E_BISON_LOAD, default 99000201), whose
 //      message names the Order #, Move # and PO #, its dryRun handed a synthetic
 //      Bison rate-con · I10c the untouched message keeps its PO # sentence through
 //      the render of a field it does not name · I10b it follows an Order # change ·
@@ -248,7 +248,7 @@
 //   E2E_FAKE_GMAIL_DIR  where the fake's captures are read (default:
 //               <work dir>/fake-gmail, where boot-server.sh points the server)
 //   E2E_BISON_LOAD  the Bison steps' load (IB, I10b, I10c, I11c, I13f), a delivered
-//               Bison load with a POD (default: 30080873)
+//               Bison load with a POD (default: 99000201)
 //   S3_LATENCY_MS, S3_KBPS     the CDP throttle of S3, S6 and S7 (default +2500 ms per
 //               request, 24 KB/s)
 //
@@ -4842,31 +4842,31 @@ async function eldLinkSection() {
 // ⚠️ The draft route reads a load's POD from <checkout>/uploads on disk, which a
 // worktree lacks: prep it with E2E_LINK_PODS=1 scripts/e2e/prep-worktree.sh.
 const EM_DASH = String.fromCodePoint(0x2014)
-const INV_ORDER = '7101850-$700 ADV'
+const INV_ORDER = '9900310-$700 ADV'
 const INV_ORDER_WIDE = "A (ADV): 50% + fee & 'tax' @ dock"
-const INV_ORDER_BAD = '7101850<b>'
+const INV_ORDER_BAD = '9900310<b>'
 const INV_ORDER_81 = `A${'1234567890'.repeat(8)}` // 81 characters, valid in every other way
 const INV_ORDER_HINT = `Must start with a letter or number ${EM_DASH} any characters except < and >, 80 max.`
 const INV_ORDER_EDITED = `Invoice only ${EM_DASH} Job Tracking is not changed.`
-const INV_NOTE3 = ['Advance $700 paid at pickup.', `Detention 2h ${EM_DASH} see POD.`, 'Ref <ADV-7101850> & thanks']
+const INV_NOTE3 = ['Advance $700 paid at pickup.', `Detention 2h ${EM_DASH} see POD.`, 'Ref <ADV-9900310> & thanks']
 const INV_NOTES_MAX = 500
 const INV_EMAIL_BODY_MAX = 5000
 // The Bison steps (IB, I10c, I10b, I11c, I13f) use this load: a delivered Bison load
 // with a POD on the local copy. Its message carries the Order #, the Move # and the
 // PO #, where a load that is not Bison's carries only its own load number.
-const INV_BISON_LOAD = String(process.env.E2E_BISON_LOAD || '30080873').replace(/^#/, '').trim()
+const INV_BISON_LOAD = String(process.env.E2E_BISON_LOAD || '99000201').replace(/^#/, '').trim()
 // Locally that load's rate-con is out of reach (it lives in the production Drive
 // folder boot-server.sh names away), so IB hands the editor's own dryRun this
 // synthetic one, as an upload in the request body (one of the route's own rate-con
 // sources): only the "Billing Information" block lib/broker-invoice.js's
 // deterministic scan reads, with test numbers, and no trailer, total or address.
-const INV_BISON_RC = { order: '7101852', po: '4455667', move: '8899001' }
+const INV_BISON_RC = { order: '9900312', po: '4455667', move: '8899001' }
 const bisonRateconPdf = () => makePdf(`BT /F1 11 Tf 40 760 Td 14 TL ${[
   'QA-TEST synthetic rate confirmation', 'Billing Information', `Order #: ${INV_BISON_RC.order}`, 'LEG #:',
   `PO #: ${INV_BISON_RC.po}`, `Move #: ${INV_BISON_RC.move}`,
 ].map((l) => `(${l}) Tj T*`).join(' ')} ET`, '0 0 612 792')
 // The Order #s the Bison steps type: I10b, then I11c's two changes.
-const INV_BISON_ORDERS = ['7101853', '7101854', '7101855']
+const INV_BISON_ORDERS = ['9900313', '7101854', '9900315']
 // The signature, logo and confidentiality notice every draft carries, exactly as
 // lib/broker-invoice.js wrote them before the message became editable (61406a1). They
 // must stay byte-identical, so the harness keeps its own copy to hold the fix to.
@@ -5466,7 +5466,7 @@ async function invoiceSection() {
         })
     }
 
-    // ---- I2: "7101850-$700 ADV" is accepted and reaches the subject as typed
+    // ---- I2: "9900310-$700 ADV" is accepted and reaches the subject as typed
     if (wantInv('I2')) {
       await step('I2', `ORDER #: type "${INV_ORDER}"`,
         `No error under the field; the hint "${INV_ORDER_EDITED}" shows; the re-rendered SUBJECT (the invoice-preview response and the form) ends "Order #${INV_ORDER}"`, 'i2-order-dollar', async () => {
@@ -5562,7 +5562,7 @@ async function invoiceSection() {
     if (wantInv('I4')) {
       await step('I4', 'NOTES: type a three-line note (with <…> and &)',
         `The counter reads "${note3.length} / ${INV_NOTES_MAX}"; the re-rendered invoice PDF has a "Notes" label followed by the three lines, in order, exactly as typed ` +
-        '(<ADV-7101850> and & as literal text); the email body does not carry it', 'i4-notes-on-pdf', async () => {
+        '(<ADV-9900310> and & as literal text); the email body does not carry it', 'i4-notes-on-pdf', async () => {
           needEditor(); await needNotesBox()
           await caption(page, 'Step I4 — type a three-line note into NOTES')
           const pv = await typeNotes(page, id(), note3)
@@ -5954,7 +5954,7 @@ async function invoiceSection() {
           // approve's rule, the last approved note.
           try {
             const r = await ownApi('POST', invPath(cand.id, 'invoice-preview'),
-              { invoiceId: `QA-I8-${stamp.slice(-6)}`, invoiceDate: dayApp(), total: '100.00', recipientEmail: 'qa-e2e@example.com', orderNumber: '7101850' })
+              { invoiceId: `QA-I8-${stamp.slice(-6)}`, invoiceDate: dayApp(), total: '100.00', recipientEmail: 'qa-e2e@example.com', orderNumber: '9900310' })
             const p8 = r.json?.invoicePdfBase64 ? await pdfText(r.json.invoicePdfBase64) : null
             const n8 = p8 ? notesAfterLabel(p8, want.length) : null
             const good = r.status === 200 && !!n8 && n8.label && JSON.stringify(n8.after) === JSON.stringify(want)
@@ -6012,7 +6012,7 @@ async function invoiceSection() {
     if (wantInv('I9')) {
       const lid = id() || S.list[0]?.id || 'QA-I9'
       // An Order # every build accepts, so each refusal below is the one field under test.
-      const base = { invoiceId: `QA-I9-${stamp.slice(-6)}`, invoiceDate: dayApp(), total: '100.00', recipientEmail: 'qa-e2e@example.com', orderNumber: '7101850', notes: '' }
+      const base = { invoiceId: `QA-I9-${stamp.slice(-6)}`, invoiceDate: dayApp(), total: '100.00', recipientEmail: 'qa-e2e@example.com', orderNumber: '9900310', notes: '' }
       const cases = [
         { step: 'I9', title: 'POST invoice-preview, a valid body (the control)', body: base, want: { status: 200 } },
         { step: 'I9a', title: `POST invoice-preview with notes of ${INV_NOTES_MAX + 1} characters`, body: { ...base, notes: 'n'.repeat(INV_NOTES_MAX + 1) }, want: { status: 400, code: 'INVOICE_NOTES_TOO_LONG' } },
@@ -6195,7 +6195,7 @@ async function invoiceSection() {
     // so nothing is created.
     if (wantInv('I13')) {
       const lid = id() || S.list[0]?.id || 'QA-I13'
-      const base = { invoiceId: `QA-I13-${stamp.slice(-6)}`, invoiceDate: dayApp(), total: '100.00', recipientEmail: 'qa-e2e@example.com', orderNumber: '7101850', notes: '' }
+      const base = { invoiceId: `QA-I13-${stamp.slice(-6)}`, invoiceDate: dayApp(), total: '100.00', recipientEmail: 'qa-e2e@example.com', orderNumber: '9900310', notes: '' }
       const bad = [
         { step: 'I13a', what: 'emailBody "" (empty)', value: '', code: 'INVOICE_EMAIL_BODY_EMPTY' },
         { step: 'I13b', what: 'an emailBody of blanks and line breaks only', value: ' \n\t \n ', code: 'INVOICE_EMAIL_BODY_EMPTY' },

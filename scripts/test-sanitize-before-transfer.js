@@ -220,9 +220,9 @@ const PAX = {
 // An owner-operator (section 17). None is email- or SSN-shaped, so only the
 // column lists reach them; the company truck's VIN and plate are kept.
 const OO = {
-	truckVin: "1XKYDP9X8LJ385417",
+	truckVin: "1XKYDP9X8LJ990005",
 	truckPlate: "OOPLATE77",
-	appVin: "4V4NC9EH5LN227561",
+	appVin: "4V4NC9EH5LN990003",
 	appPlate: "APPLATE55",
 	ownerName: "Taylor Ownersample",
 	business: "Sampleton Freight Co",
@@ -239,7 +239,7 @@ const OO = {
 	tollPlate: "TOLLPL8",
 	tollDetails: "Registered owner Taylor Ownersample, 44 Notice Lane, Madeupville",
 	agency: "Example Toll Authority",
-	companyVin: "1FUJGHDV0CLBP8899",
+	companyVin: "1FUJGHDV0CL990006",
 	companyPlate: "CO12345",
 	keptDetails: "Pump 4, diesel, 82.1 gal",
 };
@@ -281,7 +281,7 @@ const FREE = {
 // ---------------------------------------------------------------------------
 const ORIG = {
 	// A message body: ordinary operational content around two addresses.
-	body: `Call ${FREE.agent} about load 562620213 before 17:00, and cc ${FREE.billing} on the POD.`,
+	body: `Call ${FREE.agent} about load 990100320 before 17:00, and cc ${FREE.billing} on the POD.`,
 
 	// ⚠️ THE HIGHEST-VALUE FIXTURE IN THIS FILE. Shaped exactly like
 	// periodRefusalDetail() (server.js): `<subject> WITHHELD [CODE] periods=… — …
@@ -300,7 +300,7 @@ const ORIG = {
 	// Production has ZERO rows of this shape today (the feature shipped
 	// 2026-08-13), so this fixture is the only thing that can ever prove the
 	// scrub does not break them.
-	prose: `Blocked update of load 562620213 for ${FREE.agent} [PERIOD_FINALIZED] periods=2026-04,2026-05 — reason: broker asked to restate`,
+	prose: `Blocked update of load 990100320 for ${FREE.agent} [PERIOD_FINALIZED] periods=2026-04,2026-05 — reason: broker asked to restate`,
 
 	// The OTHER shape, from buildSheetUpdateAudit(): a JSON body with the marker
 	// appended OUTSIDE it. That placement is deliberate (it survives the
@@ -550,7 +550,7 @@ function seedDatabase(dbPath) {
 		.run(2, FAKE.mailC, FAKE.ssnB, FAKE.licence, "6 Applicant Way");
 
 	db.prepare("INSERT INTO sheet_job_tracking (id,load_id,email,phone_number) VALUES (?,?,?,?)")
-		.run(1, "562620213", FAKE.mailE, FAKE.phone);
+		.run(1, "990100320", FAKE.mailE, FAKE.phone);
 	db.prepare("INSERT INTO investor_payment_info (id,investor_id,routing_number,account_number,account_name,bank_name) VALUES (?,?,?,?,?,?)")
 		.run(1, 1, FAKE.routing, FAKE.accountA, "Example Fund LLC", "First Example Bank");
 	db.prepare("INSERT INTO driver_payment_info (id,driver,bank_routing,bank_account,bank_acct_name,bank_name,bank_address,bank_phone,check_name) VALUES (?,?,?,?,?,?,?,?,?)")
@@ -618,8 +618,8 @@ function seedDatabase(dbPath) {
 	// The third column measured in production. A table nothing else in this
 	// script knows about, which is the point: stage 3h is a sweep, not a list.
 	const dr = db.prepare("INSERT INTO load_invoice_drafts (id,load_id,recipient,subject,created_at) VALUES (?,?,?,?,?)");
-	dr.run(1, "562620213", FREE.agent, "Invoice INV-SK-2026W19-01", "2026-08-02");
-	dr.run(2, "562620214", FREE.billing, "Invoice INV-SK-2026W19-02", "2026-08-02");
+	dr.run(1, "990100320", FREE.agent, "Invoice INV-SK-2026W19-01", "2026-08-02");
+	dr.run(2, "990100321", FREE.billing, "Invoice INV-SK-2026W19-02", "2026-08-02");
 
 	// One render shadow record (section 15b): hashes, a billing address on a
 	// reserved domain and attachment names, as lib/auto-invoice-job.js stores them.
@@ -1305,7 +1305,7 @@ function extractFn(src, name) {
 				check("…it still reads BOTH months", JSON.stringify(p.periods) === '["2026-04","2026-05"]', JSON.stringify(p.periods));
 				check("…it still reads the stated reason", p.note === "broker asked to restate", JSON.stringify(p.note));
 				check("…and what was attempted no longer names a routable address",
-					/^update of load 562620213 for [0-9a-f]{10}@invalid$/.test(p.attempted), p.attempted);
+					/^update of load 990100320 for [0-9a-f]{10}@invalid$/.test(p.attempted), p.attempted);
 			}
 		} finally { try { db.close(); } catch {} }
 	}
@@ -2228,7 +2228,7 @@ function extractFn(src, name) {
 		{
 			const pdb = new Database(planted);
 			try {
-				pdb.prepare("UPDATE trucks SET vin = ? WHERE id = 2").run("1XKYDP9X8LJ385499");
+				pdb.prepare("UPDATE trucks SET vin = ? WHERE id = 2").run("1XKYDP9X8LJ990004");
 				pdb.prepare("UPDATE expenses SET receipt_details = ? WHERE id = 2").run("Registered owner Plantedname Example");
 				pdb.prepare("UPDATE owner_operator_applications SET registered_owner = ? WHERE application_id = 7").run("Plantedname Example");
 			} catch { /* no table: the checks below fail by name */ }

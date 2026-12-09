@@ -12,7 +12,7 @@
 //     and a cancelled or deleted load are skipped;
 //   • a load in a closed month is skipped, its row left as recorded (closed
 //     months show exactly as settled);
-//   • "513987502" and "#513987502" are one load;
+//   • "990100020" and "#990100020" are one load;
 //   • the flag and the re-entry guard hold.
 //
 // It also pins, from the source, the rule that makes the sweep affordable: the

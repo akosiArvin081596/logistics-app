@@ -148,8 +148,8 @@ const CASES = [
 	["(abc", "an unterminated literal"],
 	["(abc\\", "an unterminated literal ending in a backslash"],
 	["(a\\", "a backslash at the very end"],
-	["(Order #:) Tj (7007280) Tj", "two Tj strings"],
-	["[(Order # )-2(30080873)-140(1)] TJ", "a TJ array"],
+	["(Order #:) Tj (9900305) Tj", "two Tj strings"],
+	["[(Order # )-2(99000201)-140(1)] TJ", "a TJ array"],
 	["(a\\)b) Tj", "an escaped )"],
 	["(a\\(b) Tj", "an escaped ("],
 	["(a\\\\) Tj (b)", "an escaped backslash before )"],
@@ -246,8 +246,8 @@ function referenceModule() {
 		}
 	}
 	t(mismatches === 0, `§3 ${runs} built PDFs read the same as the reference`, `${mismatches} differ, first ${show(firstMismatch || "")}`);
-	const rc = pdfOf(["BT (Order #:) Tj (7007280) Tj ET", "BT [(Weight: )-20(42,000)] TJ ET"], true);
-	t(/Order #: 7007280/.test(extractPdfText(rc)) && /Weight: {2}42,000/.test(extractPdfText(rc)), "§3 a small rate-con reads its labels and numbers");
+	const rc = pdfOf(["BT (Order #:) Tj (9900305) Tj ET", "BT [(Weight: )-20(42,000)] TJ ET"], true);
+	t(/Order #: 9900305/.test(extractPdfText(rc)) && /Weight: {2}42,000/.test(extractPdfText(rc)), "§3 a small rate-con reads its labels and numbers");
 }
 
 // §4 size, in a child process with a time limit

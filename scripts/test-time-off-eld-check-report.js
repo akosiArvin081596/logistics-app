@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // scripts/time-off-eld-check-report.js, run as a child on a made-up database
 // file (every table from server.js's own DDL) as of 2026-10-15 12:00 EDT:
-// drivers Hollis Renner (T1, device vid-t1, his own Driver account), Soren King
-// (T2, no device) and Tamsin Vale (no truck); T3 (device vid-t3) with two
+// drivers Hobart Rawley (T1, device vid-t1, his own Driver account), Silas Knox
+// (T2, no device) and Thalia Vogt (no truck); T3 (device vid-t3) with two
 // engine-hours breaks, one in a closed September.
 //   §1 refusals: no --db, a missing file, --days outside 1-90, a bad --now
 //   §2 counts only: the live rows (approved only, by source; drivers' waiting
@@ -61,19 +61,19 @@ const north = (m) => YARD.lat + m / 111195;
 function seed(db) {
 	const user = db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name) VALUES (?, ?, 'x', ?, ?)");
 	user.run(1, "super_admin", "Super Admin", "");
-	user.run(10, "drv_hollis", "Driver", "Hollis Renner");
+	user.run(10, "drv_hobart", "Driver", "Hobart Rawley");
 	const dir = db.prepare("INSERT INTO drivers_directory (id, driver_name, carrier_name, status, pay_daily) VALUES (?, ?, 'Acme Carrier', 'active', 300)");
-	dir.run(1, "Hollis Renner");
-	dir.run(2, "Soren King");
-	dir.run(3, "Tamsin Vale");
+	dir.run(1, "Hobart Rawley");
+	dir.run(2, "Silas Knox");
+	dir.run(3, "Thalia Vogt");
 	const truck = db.prepare(`INSERT INTO trucks (id, unit_number, owner_id, status, in_service_date, created_at, assigned_driver, routemate_vehicle_id)
 		VALUES (?, ?, 5, 'Active', '2026-08-01', '2026-08-01 00:00:00', ?, ?)`);
-	truck.run(21, "T1", "Hollis Renner", "vid-t1");
-	truck.run(22, "T2", "Soren King", "");
+	truck.run(21, "T1", "Hobart Rawley", "vid-t1");
+	truck.run(22, "T2", "Silas Knox", "");
 	truck.run(23, "T3", "", "vid-t3");
 	const assign = db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (?, ?, '2026-08-01T12:00:00.000Z')");
-	assign.run(21, "Hollis Renner");
-	assign.run(22, "Soren King");
+	assign.run(21, "Hobart Rawley");
+	assign.run(22, "Silas Knox");
 	const tel = db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, odometer, engine_hours, location_date_ms, dropped_reason, source)
 		VALUES (?, ?, ?, ?, ?, ?, ?, '', 'routemate')`);
 	const pings = (vid, fromMs, toMs, o) => { for (let ms = fromMs; ms <= toMs; ms += 30 * MIN) tel.run(vid, o.lat ?? YARD.lat, YARD.lng, o.speed ?? 0, 100000, o.eh, ms); };
@@ -92,13 +92,13 @@ function seed(db) {
 	pings("vid-t3", at("2026-10-02", 6, 30), at("2026-10-02", 9), { eh: 900 });
 	db.prepare("INSERT INTO period_locks (period, status, finalized_at) VALUES ('2026-09', 'locked', '2026-10-08T05:00:00.000Z')").run();
 	const off = db.prepare("INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_at, cancelled_at) VALUES (?, ?, 'vacation', ?, ?, 'Family', 'super_admin', '2026-10-01T12:00:00Z', ?)");
-	off.run(1, "Hollis Renner", "2026-10-05", "2026-10-07", null);
-	off.run(1, "Hollis Renner", "2026-10-20", "2026-10-21", "2026-10-02T12:00:00Z");
+	off.run(1, "Hobart Rawley", "2026-10-05", "2026-10-07", null);
+	off.run(1, "Hobart Rawley", "2026-10-20", "2026-10-21", "2026-10-02T12:00:00Z");
 	// PR 4: his own requests. Waiting (Oct 8-9) and declined (Oct 10-11) over finished days are never judged;
 	// an approved one (Oct 22-23) is time off like a staff row.
 	try {
 		const asked = db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at,
-			request_status, source, decided_by, decided_at) VALUES (1, 'Hollis Renner', 'off_duty', ?, ?, '', 'drv_hollis', 10, '2026-10-01T12:00:00Z', ?, 'driver', ?, ?)`);
+			request_status, source, decided_by, decided_at) VALUES (1, 'Hobart Rawley', 'off_duty', ?, ?, '', 'drv_hobart', 10, '2026-10-01T12:00:00Z', ?, 'driver', ?, ?)`);
 		asked.run("2026-10-08", "2026-10-09", "requested", null, null);
 		asked.run("2026-10-10", "2026-10-11", "declined", "super_admin", "2026-10-02T12:00:00Z");
 		asked.run("2026-10-22", "2026-10-23", "approved", "super_admin", "2026-10-02T12:00:00Z");
@@ -106,10 +106,10 @@ function seed(db) {
 		ok("§0 the seed stores his requests (the request columns exist)", false, err.message);
 	}
 	// His own status update on Oct 6, 3:12 PM Eastern.
-	db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES (?, 10, 'drv_hollis', 'Driver', 'update_status', 'load', '7001', 'Status changed')")
+	db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES (?, 10, 'drv_hobart', 'Driver', 'update_status', 'load', '7001', 'Status changed')")
 		.run(new Date(at("2026-10-06", 15, 12, "America/New_York")).toISOString());
-	db.prepare("INSERT INTO excluded_driver_days (driver_name, excluded_date) VALUES ('Hollis Renner', '2026-09-03')").run();
-	db.prepare("INSERT INTO invoice_paid_days (driver_norm, day, invoice_id) VALUES ('hollis renner', '2026-09-01', 1), ('hollis renner', '2026-09-02', 1)").run();
+	db.prepare("INSERT INTO excluded_driver_days (driver_name, excluded_date) VALUES ('Hobart Rawley', '2026-09-03')").run();
+	db.prepare("INSERT INTO invoice_paid_days (driver_norm, day, invoice_id) VALUES ('hobart rawley', '2026-09-01', 1), ('hobart rawley', '2026-09-02', 1)").run();
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "time-off-eld-report-"));
@@ -120,7 +120,7 @@ seed(schema);
 fs.writeFileSync(DB_FILE, schema.serialize());
 schema.close();
 fs.writeFileSync(VALUES, JSON.stringify({ range: "'Job Tracking'!A1:Z2", majorDimension: "ROWS", values: [HEADERS,
-	jtRow({ id: "7001", driver: "Hollis Renner", pickup: "10/6/2026 08:00", dropoff: "10/6/2026 17:00", status: "Delivered", truck: "T1", owner: "5" })] }));
+	jtRow({ id: "7001", driver: "Hobart Rawley", pickup: "10/6/2026 08:00", dropoff: "10/6/2026 17:00", status: "Delivered", truck: "T1", owner: "5" })] }));
 const sha = () => crypto.createHash("sha256").update(fs.readFileSync(DB_FILE)).digest("hex");
 const filesBefore = fs.readdirSync(tmp).sort();
 const shaBefore = sha();
@@ -154,7 +154,7 @@ section("§2 counts only");
 	eq("§2.4 one driver's current truck has no ELD link", j.unlinked, { drivers: 1 });
 	eq("§2.5 the fingerprint", j.fingerprint, { invoices: 0, excluded_driver_days: 1, invoice_paid_days: 2 });
 	eq("§2.6 no shadow without --shadow, no per-row lines without --names", [j.shadow, j.perRow], [null, []]);
-	ok("§2.7 no name and no initials in the output", !/Hollis|Renner|Soren|King|Tamsin|Vale|H\.R\.|S\.K\./.test(r.stdout));
+	ok("§2.7 no name and no initials in the output", !/Hobart|Rawley|Silas|Knox|Thalia|Vogt|H\.R\.|S\.K\./.test(r.stdout));
 	const text = run([`--db=${DB_FILE}`, `--now=${NOW}`]);
 	ok("§2.8 the text report has its seven parts", [1, 2, 3, 4, 5, 6, 7].every((n) => text.stdout.includes(`\n${n}. `) || text.stdout.startsWith(`${n}. `)) && text.status === 0, text.stdout.slice(0, 400));
 	ok("§2.9 ...its part 2 counts approved rows by source and the requests it doesn't judge",
@@ -178,7 +178,7 @@ section("§3 the shadow (S2, S4, S4b)");
 	const r = run([`--db=${DB_FILE}`, `--now=${NOW}`, "--json", "--shadow", "--days=14", `--values-json=${VALUES}`]);
 	eq("§3.0 exit 0", [r.status, r.stderr.slice(0, 300)], [0, ""]);
 	const s = (r.json && r.json.shadow) || {};
-	eq("§3.1 Oct 1-14: Hollis and Soren held a truck, Tamsin none; 28 driver-days", [s.from, s.to, s.drivers, s.driversWithNoTruck, s.driverDays], ["2026-10-01", "2026-10-14", 2, 1, 28]);
+	eq("§3.1 Oct 1-14: Hobart and Silas held a truck, Thalia none; 28 driver-days", [s.from, s.to, s.drivers, s.driversWithNoTruck, s.driverDays], ["2026-10-01", "2026-10-14", 2, 1, 28]);
 	eq("§3.2 by verdict, \"Confirmed (no ELD data)\" counted apart", s.byVerdict, {
 		"confirmed:parked": 9, "not_confirmed:app_activity": 1, "confirmed:dark_parked": 2, "no_data:engine_ran_while_dark": 2, "confirmed_no_eld_data:no_device": 14,
 	});
@@ -202,7 +202,7 @@ section("§4 --names");
 	const j = r.json || {};
 	eq("§4.1 initials and units", [j.perRow && j.perRow.map((x) => x.driver), j.shadow && j.shadow.perDriver.map((x) => x.driver), j.unlinked && j.unlinked.list, j.devices && [...new Set(j.devices.list.map((e) => e.unit))].sort()],
 		[["H.R."], ["H.R.", "S.K."], [{ driver: "S.K.", unit: "T2" }], ["T1", "T3"]]);
-	ok("§4.2 never a full name", !/Hollis|Renner|Soren|King|Tamsin|Vale/.test(r.stdout));
+	ok("§4.2 never a full name", !/Hobart|Rawley|Silas|Knox|Thalia|Vogt/.test(r.stdout));
 	ok("§4.3 never a position", !/29\.7|-95\.4|latitude|longitude/.test(r.stdout));
 }
 

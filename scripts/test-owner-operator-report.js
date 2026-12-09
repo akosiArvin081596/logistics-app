@@ -49,7 +49,7 @@ const sha = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).
 
 // Values that must never reach the output.
 const PRIVATE = ["Jordan Madeup", "Casey Sampleton", "Riley Fixture", "Sky Testcase", "Morgan Percent", "Avery Fixed", "12 Madeup Lane",
-	"1M8GDM9AXKP042788", "MADEUP1", "3AKJHHDR5JSJV4321", "OOX4821", "Madeup Hauling LLC", "1FUJGLDR7CLBP8834", "PLT7781", "Quinn Madeup"];
+	"1M8GDM9AXKP990002", "MADEUP1", "3AKJHHDR5JSJV4321", "OOX4821", "Madeup Hauling LLC", "1FUJGLDR7CL990001", "PLT7781", "Quinn Madeup"];
 
 function buildDb(file, { ownerOperatorTables }) {
 	const db = new Database(file);
@@ -81,7 +81,7 @@ function buildDb(file, { ownerOperatorTables }) {
 	inv.run("INV-1003", "Avery Fixed", "Draft", 99, 0, 0, "{}", "2026-10-02T12:00:00.000Z");
 	inv.run("INV-S-0001", "Avery Fixed", "Draft", 0, 0, 0, "{}", "");
 	const truck = db.prepare("INSERT INTO trucks (unit_number, vin, license_plate) VALUES (?, ?, ?)");
-	truck.run("101", "1M8GDM9AXKP042788", "MADEUP1");
+	truck.run("101", "1M8GDM9AXKP990002", "MADEUP1");
 	truck.run("OO-9001-A", "3AKJHHDR5JSJV4321", "OOX4821");
 	db.prepare("INSERT INTO period_locks (period, status, finalized_at) VALUES (?, ?, ?)").run("2026-09", "locked", "2026-10-08T12:00:00.000Z");
 	db.prepare("INSERT INTO period_locks (period, status, finalized_at) VALUES (?, ?, ?)").run("2026-10", "reopened", "2026-11-08T12:00:00.000Z");
@@ -96,7 +96,7 @@ function buildDb(file, { ownerOperatorTables }) {
 		db.prepare("INSERT INTO expenses (driver, amount, date, filed_by_role, filed_by_user_id) VALUES (?, ?, ?, ?, ?)").run("Avery Fixed", 23.75, "2026-11-18", "Dispatcher", 7);
 		db.prepare("INSERT INTO owner_operators (user_id, business_name, created_at) VALUES (?, ?, ?)").run(91001, "Madeup Hauling LLC", "2026-11-02T15:00:00.000Z");
 		db.prepare("INSERT INTO owner_operator_applications (application_id, truck_vin, truck_plate, registered_owner, business_name, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-			.run(2, "1FUJGLDR7CLBP8834", "PLT7781", "Quinn Madeup", "Madeup Hauling LLC", "2026-11-01T15:00:00.000Z");
+			.run(2, "1FUJGLDR7CL990001", "PLT7781", "Quinn Madeup", "Madeup Hauling LLC", "2026-11-01T15:00:00.000Z");
 	}
 	db.close();
 }

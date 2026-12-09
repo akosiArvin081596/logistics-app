@@ -57,7 +57,7 @@ const { EDIT_FIELDS, formFromTruck, changedFields, bodyForFields, truckEditBody,
 // A row of GET /api/trucks, with the fields the dialog does not edit as well.
 const ROW = Object.freeze({
   id: 7, UnitNumber: 'TRK-91', Make: 'Volvo', Model: 'VNL 760', Year: 2022, VIN: '4V4NC9EH5NN123456', LicensePlate: 'ABC-1234',
-  Status: 'Active', AssignedDriver: 'Dwayne Jones', OwnerId: 5, Notes: 'Night runs', Photo: 'data:image/jpeg;base64,/9j/4AAQ',
+  Status: 'Active', AssignedDriver: 'Delmar Jusko', OwnerId: 5, Notes: 'Night runs', Photo: 'data:image/jpeg;base64,/9j/4AAQ',
   InsuranceMonthly: 1200, EldMonthly: 45, TruckPaymentMonthly: 2100, HvutAnnual: 550, IrpAnnual: 1800, AdminFeePct: 50,
   DriverPayDaily: 300, PurchasePrice: 58000, TitleStatus: 'Clean', MaintenanceFundMonthly: 800, FuelTankGallons: 189, AvgMpg: 6.5,
   InServiceDate: '2026-03-01', RetiredAt: '', CreatedAt: '2026-02-11T15:04:05Z',
@@ -81,7 +81,7 @@ eq('formFromTruck: what each input shows when the dialog opens',
   formFromTruck(ROW),
   {
     id: 7, unitNumber: 'TRK-91', make: 'Volvo', model: 'VNL 760', year: 2022, vin: '4V4NC9EH5NN123456', licensePlate: 'ABC-1234',
-    status: 'Active', assignedDriver: 'Dwayne Jones', ownerId: 5, notes: 'Night runs', photo: 'data:image/jpeg;base64,/9j/4AAQ',
+    status: 'Active', assignedDriver: 'Delmar Jusko', ownerId: 5, notes: 'Night runs', photo: 'data:image/jpeg;base64,/9j/4AAQ',
     insuranceMonthly: 1200, eldMonthly: 45, truckPaymentMonthly: 2100, hvutAnnual: 550, irpAnnual: 1800, adminFeePct: 50,
     driverPayDaily: 300, purchasePrice: 58000, titleStatus: 'Clean', maintenanceFundMonthly: 800, fuelTankGallons: 189, avgMpg: 6.5,
     inServiceDate: '2026-03-01', retiredAt: '',
@@ -114,7 +114,7 @@ const ONE_FIELD = [
   ['unit number', (f) => { f.unitNumber = 'TRK-091' }, { unitNumber: 'TRK-091' }],
   ['year', (f) => { f.year = 2023 }, { year: 2023 }],
   ['status', (f) => { f.status = 'Maintenance' }, { status: 'Maintenance' }],
-  ['assigned driver', (f) => { f.assignedDriver = 'Amir S' }, { assignedDriver: 'Amir S' }],
+  ['assigned driver', (f) => { f.assignedDriver = 'Aldo S' }, { assignedDriver: 'Aldo S' }],
   ['driver unassigned', (f) => { f.assignedDriver = '' }, { assignedDriver: '' }],
   ['owner', (f) => { f.ownerId = 9 }, { ownerId: 9 }],
   ['owner cleared', (f) => { f.ownerId = 0 }, { ownerId: 0 }],
@@ -179,7 +179,7 @@ eq('an owner id arriving as text is compared as the id', bodyAfter((f) => { f.ow
   form.notes = 'Day runs'
   // While the dialog was open, someone else reassigned the driver, moved the
   // truck to another owner, set an in-service date and raised the insurance.
-  const theirs = { ...ROW, AssignedDriver: 'Amir S', OwnerId: 9, InServiceDate: '2026-02-01', InsuranceMonthly: 1500 }
+  const theirs = { ...ROW, AssignedDriver: 'Aldo S', OwnerId: 9, InServiceDate: '2026-02-01', InsuranceMonthly: 1500 }
   eq('their driver, owner, date and insurance are not in the save, so they stay as they saved them',
     truckEditBody(baseline, form, SUPER_ADMIN), { notes: 'Day runs' })
   eq('…and the dialog can tell those moved underneath it',
@@ -460,7 +460,7 @@ const STORE_SCENARIOS = [
     s.resetList()
     track(s.loadDriverNames())
     track(s.loadInvestorUsers())
-    take('GET', '/api/drivers-directory').answer(200, { headers: ['Driver'], data: [{ Driver: 'Dwayne Jones' }] })
+    take('GET', '/api/drivers-directory').answer(200, { headers: ['Driver'], data: [{ Driver: 'Delmar Jusko' }] })
     take('GET', '/api/users/investors').answer(200, { investors: [{ id: 5, username: 'inv5' }] })
     await drain()
     c.expect('both lists loaded', s.driverNames.length === 1 && s.investorUsers.length === 1)
@@ -468,7 +468,7 @@ const STORE_SCENARIOS = [
     track(s.loadInvestorUsers())
     s.resetList()
     c.expect('resetList() empties both', s.driverNames.length === 0 && s.investorUsers.length === 0)
-    take('GET', '/api/drivers-directory').answer(200, { headers: ['Driver'], data: [{ Driver: 'Amir S' }] })
+    take('GET', '/api/drivers-directory').answer(200, { headers: ['Driver'], data: [{ Driver: 'Aldo S' }] })
     take('GET', '/api/users/investors').answer(200, { investors: [{ id: 9, username: 'inv9' }] })
     await drain()
     c.expect('answers to loads from before resetList() are ignored', s.driverNames.length === 0 && s.investorUsers.length === 0)
@@ -478,11 +478,11 @@ const STORE_SCENARIOS = [
     track(s.loadDriverNames())
     track(s.loadDriverNames())
     const older = take('GET', '/api/drivers-directory')
-    take('GET', '/api/drivers-directory').answer(200, { headers: ['Driver'], data: [{ Driver: 'Amir S' }, { Driver: 'Dwayne Jones' }] })
+    take('GET', '/api/drivers-directory').answer(200, { headers: ['Driver'], data: [{ Driver: 'Aldo S' }, { Driver: 'Delmar Jusko' }] })
     await drain()
-    older.answer(200, { headers: ['Driver'], data: [{ Driver: 'Dwayne Jones' }] })
+    older.answer(200, { headers: ['Driver'], data: [{ Driver: 'Delmar Jusko' }] })
     await drain()
-    c.expect('the newer list stays', s.driverNames.join('|') === 'Amir S|Dwayne Jones')
+    c.expect('the newer list stays', s.driverNames.join('|') === 'Aldo S|Delmar Jusko')
   }],
 ]
 

@@ -47,7 +47,7 @@ async function monthViews(world, driver) {
 
 // A Sep-assigned load paying 9/28-9/29, and an Oct-assigned load whose
 // appointments say 9/29-9/30 but whose trip ran Tue 9/29 18:00 ET to Thu 10/1.
-const X = "Gia Holt";
+const X = "Gia Hesk";
 const flagsWorld = (env) => W.startWorld({
 	env,
 	drivers: [{ name: X }],
@@ -138,9 +138,9 @@ const R = W.createRunner("B12 G: the trip work-day flags and edges");
 		eq("FROM in a closed month: exit 2", closed.code, 2);
 		const open = W.runScript("scripts/work-days-dry-run.js", args("2026-10"));
 		eq("FROM open: exit 0 with JSON", [open.code, !!open.json], [0, true]);
-		ok("without --names no driver is named", !/gia holt/i.test(open.stdout) && /driver 1/.test(open.stdout), open.stdout.slice(0, 300));
+		ok("without --names no driver is named", !/gia hesk/i.test(open.stdout) && /driver 1/.test(open.stdout), open.stdout.slice(0, 300));
 		const named = W.runScript("scripts/work-days-dry-run.js", args("2026-10", "--names"));
-		ok("with --names the driver is named", named.code === 0 && /gia holt/i.test(named.stdout), named.stdout.slice(0, 300));
+		ok("with --names the driver is named", named.code === 0 && /gia hesk/i.test(named.stdout), named.stdout.slice(0, 300));
 		eq("closed months unchanged", open.json && open.json.closedMonthsUnchanged, true);
 	});
 
@@ -157,7 +157,7 @@ const R = W.createRunner("B12 G: the trip work-day flags and edges");
 	});
 
 	await R.test("G8 No At Shipper: the trip starts at the truck's ELD fix inside the pickup geofence after the Sat dispatch (Sun), not at the first In Transit (Mon); a fix before dispatch does not count; invoice, ledger and investor view alike", async ({ eq }) => {
-		const D = "Hu Ives";
+		const D = "Hu Iske";
 		const pings = W.feed(300000).drive("2026-09-25", { miles: 50, visit: W.PICKUP }).park("2026-09-26").drive("2026-09-27", { miles: 5, visit: W.PICKUP })
 			.drive("2026-09-28", { miles: 200 }).drive("2026-09-29", { miles: 150 }).park("2026-09-30").pings;
 		const w = W.startWorld({

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * The month-end lock over the trip rule's days (pay plan 2026-10-21, section 2;
- * Arvin's e: "B12's trip-rule days get the month-lock cover before TRIP_WORK_DAYS
+ * The developer's e: "B12's trip-rule days get the month-lock cover before TRIP_WORK_DAYS
  * can go on"). Written before the fix: L1, L2, L4, L5, L9 and L10 fail on main;
  * L3, L6, L7 and L8 are controls.
  *

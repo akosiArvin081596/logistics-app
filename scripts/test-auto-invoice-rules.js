@@ -465,7 +465,7 @@ if (typeof R.messageDigest !== "function") {
 	// Which attachment is the invoice.
 	eq(R.invoiceAttachmentIndex(["Example Broker Invoice Order #123456789.pdf", "POD_1_of_2_123456789.pdf", "123456789.pdf"]), 0, "§12 invoiceAttachmentIndex: the engine's invoice name");
 	eq(R.invoiceAttachmentIndex(["123456789_POD.pdf", "Invoice Order #123456789.pdf"]), 1, "§12 ...with no broker name, wherever it is");
-	eq(R.invoiceAttachmentIndex(["Bison Invoice Order #7007280.pdf"]), 0, "§12 ...Bison's name");
+	eq(R.invoiceAttachmentIndex(["Bison Invoice Order #9900305.pdf"]), 0, "§12 ...Bison's name");
 	eq([R.invoiceAttachmentIndex(["a.pdf"]), R.invoiceAttachmentIndex(["X Invoice Order #1.pdf", "Y Invoice Order #1.pdf"]), R.invoiceAttachmentIndex([])], [-1, -1, -1],
 		"§12 ...none, or two, is -1");
 

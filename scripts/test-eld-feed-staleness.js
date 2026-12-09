@@ -706,23 +706,23 @@ section("§2b pure — driver availability pauses and resumes the alert");
 		// Whose availability counts for a truck: its driver's. The newest open
 		// assignment, else trucks.assigned_driver, matched through
 		// normalizeDriverName() on both sides.
-		const off = [{ ...row(1, "2026-10-14", "2026-10-20"), directory_name: "Hollis  Renner" }];
+		const off = [{ ...row(1, "2026-10-14", "2026-10-20"), directory_name: "Hobart  Rawley" }];
 		const byDriver = call("groupAvailabilityByDriver", off, normalizeDriverName) || new Map();
 		const forTruck = (openAssignments, assignedDriver) => call("truckAvailabilityFields", {
 			openAssignments, assignedDriver, byDriver, todayKey: "2026-10-16", normalize: normalizeDriverName, timeZone: ET,
 		}) || {};
 		eq("§2b.18 the truck's open assignment names him (other spacing and case): off",
-			forTruck([{ id: 27, driver_name: "hollis renner ", start_date: "2026-09-22T01:28:00.000Z" }], "").driverOffUntil, "2026-10-20");
+			forTruck([{ id: 27, driver_name: "hobart rawley ", start_date: "2026-09-22T01:28:00.000Z" }], "").driverOffUntil, "2026-10-20");
 		eq("§2b.19 no open assignment: trucks.assigned_driver decides",
-			forTruck([], "HOLLIS RENNER").driverOffUntil, "2026-10-20");
+			forTruck([], "HOBART RAWLEY").driverOffUntil, "2026-10-20");
 		const relief = forTruck([
-			{ id: 27, driver_name: "Hollis Renner", start_date: "2026-09-22T01:28:00.000Z" },
-			{ id: 31, driver_name: "Soren King", start_date: "2026-10-15T13:00:00.000Z" },
-		], "Hollis Renner");
-		eq("§2b.20 a relief driver on the newest open assignment: the truck's driver is not off", [relief.driverName, relief.driverOffUntil], ["Soren King", null]);
+			{ id: 27, driver_name: "Hobart Rawley", start_date: "2026-09-22T01:28:00.000Z" },
+			{ id: 31, driver_name: "Silas Knox", start_date: "2026-10-15T13:00:00.000Z" },
+		], "Hobart Rawley");
+		eq("§2b.20 a relief driver on the newest open assignment: the truck's driver is not off", [relief.driverName, relief.driverOffUntil], ["Silas Knox", null]);
 		const now = Date.parse("2026-10-16T16:00:00Z");
 		eq("§2b.21 ...so the dark feed alerts", dark(now, { ...relief, todayKey: "2026-10-16" }).alert, true);
-		const own = forTruck([{ id: 27, driver_name: "Hollis Renner", start_date: "2026-09-22T01:28:00.000Z" }], "");
+		const own = forTruck([{ id: 27, driver_name: "Hobart Rawley", start_date: "2026-09-22T01:28:00.000Z" }], "");
 		eq("§2b.22 his own truck while he is off: no alert", dark(now, { ...own, todayKey: "2026-10-16" }).alert, false);
 	}
 	{
@@ -733,18 +733,18 @@ section("§2b pure — driver availability pauses and resumes the alert");
 		// load names (the driver's own truck only when it names none), and only
 		// while the load, as Job Tracking has it now, still has that driver and
 		// is not cancelled or removed. Its days are the load's days now.
-		const off = [{ ...row(1, "2026-10-14", "2026-10-22"), directory_name: "Hollis Renner" }];
+		const off = [{ ...row(1, "2026-10-14", "2026-10-22"), directory_name: "Hobart Rawley" }];
 		const byDriver = call("groupAvailabilityByDriver", off, normalizeDriverName) || new Map();
 		const loadKey = (s) => String(s == null ? "" : s).trim().toLowerCase().replace(/^#/, "");
-		const conf = { id: 9, load_id: "7300", directory_name: "hollis  renner", load_from: "2026-10-16", load_to: "2026-10-17" };
-		const sheet = (o) => new Map([["7300", { driver: "Hollis Renner", truck: "Logisx-#91", pickupKey: "2026-10-16", dropoffKey: "2026-10-17", cancelled: false, ...o }]]);
+		const conf = { id: 9, load_id: "7300", directory_name: "hobart  rawley", load_from: "2026-10-16", load_to: "2026-10-17" };
+		const sheet = (o) => new Map([["7300", { driver: "Hobart Rawley", truck: "Logisx-#91", pickupKey: "2026-10-16", dropoffKey: "2026-10-17", cancelled: false, ...o }]]);
 		const standing = (todayKey, loads, confs = [conf]) => call("standingConfirmations", { confirmations: confs, loads, todayKey, normalize: normalizeDriverName, loadKey }) || [];
 		// The fleet's own unit-number rule, lifted from server.js (the one ELD
 		// linking uses), and the fleet's units.
 		const unitNumberToken = new Function(`${extract("unitNumberToken")}\nreturn unitNumberToken;`)();
 		const FLEET = ["LogisX-#91", "LogisX-#33", "INV-24-A"];
 		const fields = (todayKey, st, unitNumber = "LogisX-#91", knownUnits = FLEET) => call("truckAvailabilityFields", {
-			openAssignments: [{ id: 27, driver_name: "Hollis Renner", start_date: "2026-09-22T01:28:00.000Z" }], assignedDriver: "", unitNumber,
+			openAssignments: [{ id: 27, driver_name: "Hobart Rawley", start_date: "2026-09-22T01:28:00.000Z" }], assignedDriver: "", unitNumber,
 			unitToken: unitNumberToken, knownUnits,
 			byDriver, standing: st, todayKey, normalize: normalizeDriverName, timeZone: ET,
 		}) || {};
@@ -757,7 +757,7 @@ section("§2b pure — driver availability pauses and resumes the alert");
 		eq("§2b.31 a load naming another truck (#33): his own parked truck stays driver_off",
 			judge(fields("2026-10-16", standing("2026-10-16", sheet({ truck: "LogisX-#33" })))).state, "driver_off");
 		eq("§2b.32 the load reassigned to another driver since: ignored, driver_off",
-			judge(fields("2026-10-16", standing("2026-10-16", sheet({ driver: "Soren King" })))).state, "driver_off");
+			judge(fields("2026-10-16", standing("2026-10-16", sheet({ driver: "Silas Knox" })))).state, "driver_off");
 		eq("§2b.33 the load cancelled: ignored, driver_off", judge(fields("2026-10-16", standing("2026-10-16", sheet({ cancelled: true })))).state, "driver_off");
 		eq("§2b.34 the load gone from Job Tracking: ignored, driver_off", judge(fields("2026-10-16", standing("2026-10-16", new Map()))).state, "driver_off");
 		eq("§2b.35 the load's days moved to Oct 19-20 since: not today, driver_off",

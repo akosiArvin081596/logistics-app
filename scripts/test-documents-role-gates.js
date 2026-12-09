@@ -132,12 +132,12 @@ const buildUploadDocTypeFor = (src) => new Function(`${src}\nreturn uploadDocTyp
 const quiet = { log() {}, warn() {}, error() {} };
 
 // --- fixtures --------------------------------------------------------------
-// L-100 is Desoren King's load, L-200 is Soren King's.
+// L-100 is Desilas Knox's load, L-200 is Silas Knox's.
 const JT = {
 	headers: ["Load ID", "Driver", "Job Status"],
 	data: [
-		{ _rowIndex: 2, "Load ID": "L-100", Driver: "Desoren King", "Job Status": "In Transit" },
-		{ _rowIndex: 3, "Load ID": "L-200", Driver: "Soren King", "Job Status": "Delivered" },
+		{ _rowIndex: 2, "Load ID": "L-100", Driver: "Desilas Knox", "Job Status": "In Transit" },
+		{ _rowIndex: 3, "Load ID": "L-200", Driver: "Silas Knox", "Job Status": "Delivered" },
 	],
 };
 
@@ -211,10 +211,10 @@ docDb.exec(`
 		upload_bytes_before INTEGER DEFAULT NULL, upload_bytes_after INTEGER DEFAULT NULL, upload_pages_left_large INTEGER DEFAULT NULL
 	);
 	INSERT INTO documents (load_id, driver, type, file_name, drive_url) VALUES
-		('L-100', 'Desoren King', 'POD', 'L-100_POD_1.pdf', '/uploads/L-100_POD_1.pdf'),
-		('L-100', 'Desoren King', 'BOL', 'L-100_BOL_2.pdf', '/uploads/L-100_BOL_2.pdf'),
+		('L-100', 'Desilas Knox', 'POD', 'L-100_POD_1.pdf', '/uploads/L-100_POD_1.pdf'),
+		('L-100', 'Desilas Knox', 'BOL', 'L-100_BOL_2.pdf', '/uploads/L-100_BOL_2.pdf'),
 		('L-100', '', 'RATECON', 'L-100.pdf', '/uploads/rate-cons/L-100.pdf'),
-		('L-200', 'Soren King', 'POD', 'L-200_POD_3.pdf', '/uploads/L-200_POD_3.pdf');
+		('L-200', 'Silas Knox', 'POD', 'L-200_POD_3.pdf', '/uploads/L-200_POD_3.pdf');
 `);
 const docDbRecorded = {
 	prepare(sql) { counters.prepared.push(sql); return docDb.prepare(sql); },
@@ -302,8 +302,8 @@ async function call(route, { user, method = "GET", params = {}, body = {} }) {
 }
 
 const SUPER = { id: 1, role: "Super Admin", username: "super_admin", driverName: "" };
-const DK = { id: 2, role: "Driver", username: "LogisX-1001", driverName: "Desoren King" };
-const SK = { id: 3, role: "Driver", username: "LogisX-1002", driverName: "Soren King" };
+const DK = { id: 2, role: "Driver", username: "LogisX-1001", driverName: "Desilas Knox" };
+const SK = { id: 3, role: "Driver", username: "LogisX-1002", driverName: "Silas Knox" };
 const DISPATCH = { id: 4, role: "Dispatcher", username: "dispatch1", driverName: "" };
 const INVESTOR = { id: 5, role: "Investor", username: "investor1", driverName: "" };
 const NAMELESS = { id: 6, role: "Driver", username: "LogisX-1003", driverName: "" };
@@ -311,7 +311,7 @@ const NOLAN = { id: 7, role: "Driver", username: "LogisX-1004", driverName: "Nol
 // An Investor session that happens to carry a driver's name. The ownership check
 // would admit it by name, so only the mount can refuse it — which is what lets a
 // mutant of the mount show up at all.
-const INVESTOR_NAMED = { ...INVESTOR, driverName: "Desoren King" };
+const INVESTOR_NAMED = { ...INVESTOR, driverName: "Desilas Knox" };
 
 const PDF = `data:application/pdf;base64,${Buffer.from("%PDF-1.4 test document").toString("base64")}`;
 const upload = (loadId, docType, extra = {}) => ({
@@ -369,7 +369,7 @@ const brief = (r) => `status ${r.status}, body ${JSON.stringify(r.body)}, reads 
 	r = await uploadAs(null, upload("L-100", "POD"));
 	ok("no session: 401, nothing read or written", r.status === 401 && readsOf() === 0 && refusedClean(r), brief(r));
 	for (const [label, user] of [["Investor", INVESTOR], ["Investor carrying a driver's name", INVESTOR_NAMED]]) {
-		r = await uploadAs(user, upload("L-100", "POD", { driverName: "Desoren King" }));
+		r = await uploadAs(user, upload("L-100", "POD", { driverName: "Desilas Knox" }));
 		ok(`${label}: 403 Forbidden at the mount — no limiter budget, no read, no file, no row`,
 			r.status === 403 && r.body.error === "Forbidden" && counters.limiter === 0 && readsOf() === 0 && refusedClean(r),
 			brief(r));
@@ -378,7 +378,7 @@ const brief = (r) => `status ${r.status}, body ${JSON.stringify(r.body)}, reads 
 	r = await uploadAs(DK, upload("L-100", "POD"));
 	ok("Driver, own load, POD: 200, one file written and one row stored as POD",
 		r.status === 200 && r.body.success === true && r.inserted === 1 && counters.files.length === 1 &&
-		lastDoc().type === "POD" && lastDoc().driver === "Desoren King", brief(r));
+		lastDoc().type === "POD" && lastDoc().driver === "Desilas Knox", brief(r));
 	const podUploaded = () => counters.emitted.filter((e) => e.event === "pod-uploaded");
 	const toAdmins = () => podUploaded().filter((e) => e.room === "super-admin");
 	const toRest = () => podUploaded().filter((e) => e.room === "dispatch" && e.except === "super-admin");
@@ -389,7 +389,7 @@ const brief = (r) => `status ${r.status}, body ${JSON.stringify(r.body)}, reads 
 	r = await uploadAs(DK, upload("L-200", "POD"));
 	ok("Driver, another driver's load: 403, no file, no row",
 		r.status === 403 && r.body.error === "This load is not assigned to you" && refusedClean(r), brief(r));
-	r = await uploadAs(DK, upload("L-100", "POD", { driverName: "Soren King" }));
+	r = await uploadAs(DK, upload("L-100", "POD", { driverName: "Silas Knox" }));
 	ok("Driver naming another driver in the body: 403, nothing read or written",
 		r.status === 403 && readsOf() === 0 && refusedClean(r), brief(r));
 
@@ -407,11 +407,11 @@ const brief = (r) => `status ${r.status}, body ${JSON.stringify(r.body)}, reads 
 			r.status === 200 && r.inserted === 1 && lastDoc().type === stored, brief(r));
 	}
 
-	r = await uploadAs(DISPATCH, upload("L-200", "BOL", { driverName: "Soren King" }));
+	r = await uploadAs(DISPATCH, upload("L-200", "BOL", { driverName: "Silas Knox" }));
 	ok("Dispatcher, any load, BOL: 200 with no ownership read, attributed to the named driver",
 		r.status === 200 && r.inserted === 1 && counters.sheetReads === 0 &&
-		lastDoc().type === "BOL" && lastDoc().driver === "Soren King", brief(r));
-	r = await uploadAs(DISPATCH, upload("L-200", "RATECON", { driverName: "Soren King" }));
+		lastDoc().type === "BOL" && lastDoc().driver === "Silas Knox", brief(r));
+	r = await uploadAs(DISPATCH, upload("L-200", "RATECON", { driverName: "Silas Knox" }));
 	ok("Dispatcher, RATECON: 400 DOC_TYPE_NOT_ALLOWED, nothing written",
 		r.status === 400 && r.body.code === "DOC_TYPE_NOT_ALLOWED" && refusedClean(r), brief(r));
 	r = await uploadAs(SUPER, upload("L-200", "RATECON"));
@@ -434,16 +434,16 @@ const brief = (r) => `status ${r.status}, body ${JSON.stringify(r.body)}, reads 
 	flagDb.exec(`
 		CREATE TABLE messages (id INTEGER PRIMARY KEY, timestamp TEXT, "from" TEXT, "to" TEXT, message TEXT, load_id TEXT DEFAULT '', read INTEGER DEFAULT 0);
 		INSERT INTO messages (id, "from", "to", message) VALUES
-			(1, 'Desoren King', 'Dispatch', 'm1'),
-			(2, 'Dispatch', 'Desoren King', 'm2'),
-			(3, 'Dispatch', 'Soren King', 'm3'),
+			(1, 'Desilas Knox', 'Dispatch', 'm1'),
+			(2, 'Dispatch', 'Desilas Knox', 'm2'),
+			(3, 'Dispatch', 'Silas Knox', 'm3'),
 			(4, 'Dispatch', 'investor1', 'm4'),
 			(5, 'Dispatch', 'investor2', 'm5'),
-			(6, 'Soren King', 'dispatch1', 'm6');
+			(6, 'Silas Knox', 'dispatch1', 'm6');
 		CREATE TABLE notifications (id INTEGER PRIMARY KEY, driver_name TEXT NOT NULL, type TEXT, title TEXT, read INTEGER DEFAULT 0);
 		INSERT INTO notifications (id, driver_name, type, title) VALUES
-			(1, 'desoren king', 'message', 'n1'),
-			(2, 'soren king', 'message', 'n2'),
+			(1, 'desilas knox', 'message', 'n1'),
+			(2, 'silas knox', 'message', 'n2'),
 			(3, 'investor1', 'message', 'n3'),
 			(4, 'dispatch1', 'message', 'n4'),
 			(5, '', 'message', 'n5');
@@ -550,7 +550,7 @@ const brief = (r) => `status ${r.status}, body ${JSON.stringify(r.body)}, reads 
 	r = await call(driverRoute, { user: SUPER, params: { driverName: "Nolan Loadless" } });
 	ok("Super Admin, same driver: the diagnostic is still built",
 		r.status === 200 && r.body.diagnostic && r.body.diagnostic.warning === "no_loads_for_driver" &&
-		r.body.diagnostic.sampleDriverNamesInSheet.join() === "Desoren King,Soren King",
+		r.body.diagnostic.sampleDriverNamesInSheet.join() === "Desilas Knox,Silas Knox",
 		`status ${r.status}, diagnostic ${JSON.stringify(r.body && r.body.diagnostic)}`);
 
 	// =========================================================================
@@ -858,7 +858,7 @@ async function shapedUploads() {
 		() => upRoute(true, edit(UPLOAD, "{ sources: req.body.pageSources }", "{ sources: [\"scanned\"] }")));
 
 	const lowerCase = async (rt) => {
-		const r = await send(rt, SUPER, imageBody("L-200", "bol", [P.small], { driverName: "Soren King" }));
+		const r = await send(rt, SUPER, imageBody("L-200", "bol", [P.small], { driverName: "Silas Knox" }));
 		return r.status === 200 && r.row.type === "bol" && Boolean(r.file) && JSON.stringify(await pagesOf(r.file)) === "[[792,612]]" && r.row.upload_pages === 1;
 	};
 	const s5 = await run(lowerCase, upRoute(true));

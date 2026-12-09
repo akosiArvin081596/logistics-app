@@ -44,28 +44,28 @@ All figures below were taken with `better-sqlite3` opened `{ readonly: true }` a
 
 | Measurement | Value |
 |---|---|
-| Files in `uploads/rate-cons/` | **6** (all `.pdf`, all mode 0644) |
-| `documents` rows with `type='RATECON'` | **6** |
-| Files resolving to a row by `load_id` | **6 / 6** |
-| Files resolving to a row by `file_name` | **6 / 6** |
-| Rows soft-deleted (`deleted_at`) | **0** |
-| Rows carrying a `drive_file_id` | **0** (all local-only, as designed) |
-| Dispatcher accounts | **2** (`abel_salcedo`, `della_gonzalez`) |
-| Rows in `load_status_history` | **302** |
-| …of which carry a Dispatcher as `actor` | **0** |
-| Rows in `sheet_job_tracking` (local sheet mirror) | **0** — vestigial |
+| Files in `uploads/rate-cons/` | a handful (all `.pdf`, all mode 0644) |
+| `documents` rows with `type='RATECON'` | one per file |
+| Files resolving to a row by `load_id` | **all** |
+| Files resolving to a row by `file_name` | **all** |
+| Rows soft-deleted (`deleted_at`) | **none** |
+| Rows carrying a `drive_file_id` | **none** (all local-only, as designed) |
+| Dispatcher accounts | a small desk |
+| Rows in `load_status_history` | many |
+| …of which carry a Dispatcher as `actor` | **none** |
+| Rows in `sheet_job_tracking` (local sheet mirror) | **none** — vestigial |
 | Indexes on `documents` | **1**, `idx_documents_load_live(load_id, deleted_at)` — *not* unique |
 
-The six files, with their `documents` row's `uploaded_at`:
+The files (made-up load ids here), with their `documents` row's `uploaded_at`:
 
 | File | mtime | row `uploaded_at` |
 |---|---|---|
-| `2651585.pdf` | 2026-07-25 09:18:45 | 2026-07-25 09:18:45 |
-| `2370952.pdf` | 2026-07-29 20:13:43 | 2026-07-29 20:13:43 |
-| `2216467.pdf` | 2026-07-31 19:32:46 | 2026-07-31 19:32:46 |
-| `561151778.pdf` | 2026-08-05 18:16:50 | 2026-08-05 18:16:50 |
-| `562787563.pdf` | 2026-08-06 01:59:53 | 2026-08-06 01:59:53 |
-| `563593554.pdf` | 2026-08-07 15:59:29 | 2026-08-07 15:59:29 |
+| `9900213.pdf` | 2026-07-25 09:18:45 | 2026-07-25 09:18:45 |
+| `9900212.pdf` | 2026-07-29 20:13:43 | 2026-07-29 20:13:43 |
+| `9900211.pdf` | 2026-07-31 19:32:46 | 2026-07-31 19:32:46 |
+| `990100290.pdf` | 2026-08-05 18:16:50 | 2026-08-05 18:16:50 |
+| `990100330.pdf` | 2026-08-06 01:59:53 | 2026-08-06 01:59:53 |
+| `990100360.pdf` | 2026-08-07 15:59:29 | 2026-08-07 15:59:29 |
 
 ---
 
@@ -73,8 +73,8 @@ The six files, with their `documents` row's `uploaded_at`:
 
 The plan predicted that a DB-lookup guard would *"fail closed on every rate-con archived before the
 `documents` row existed, silently 404ing files that work today"*. That is the correct thing to
-worry about — it is exactly what happened to the 54 orphaned signed PDFs. **For this directory it
-does not apply: 6 of 6 files resolve, so a DB-lookup guard would 404 nothing today.**
+worry about — it is exactly what happened to the orphaned signed PDFs. **For this directory it
+does not apply: every file resolves, so a DB-lookup guard would 404 nothing today.**
 
 The reason is structural, not luck. `uploads/rate-cons/` has exactly **one writer** —
 `POST /api/loads/from-ratecon` (`server.js:28126-28137`) — and it writes the file and the
@@ -89,7 +89,7 @@ to build the guard is §4, not the orphans.
 
 Two caveats worth carrying forward:
 
-- `audit_trail` holds **7** `create_load_ratecon` actions against 6 files. Consistent with one
+- `audit_trail` holds one more `create_load_ratecon` action than there are files. Consistent with one
   re-create (the `DELETE`-then-`INSERT` replaces both) or one create where no PDF was attached —
   `from-ratecon` warns rather than fails in that case. Not an orphan either way.
 - The zero is a property of *today's* single writer. Any future backfill — e.g. mirroring the
@@ -117,25 +117,26 @@ column or, better, a new SQLite table keyed on `load_id` — the `deleted_loads`
 - **The unattended path structurally cannot populate it.** `from-ratecon` is attended, so the
   session user *is* the dispatcher and the write is free. The n8n email path has no session and no
   human — nobody has claimed the load. Every email-ingested load would carry a null dispatcher and
-  fail closed. That is the majority path: 151 of 163 Job Details rows came from n8n.
-- **There is nothing to backfill from.** Across **302** `load_status_history` rows the `actor`
-  vocabulary is `Hollis Renner` (108), `Soren King` (100), `super_admin` (77), `Roland Brown` (15),
-  `Leonora Johnson` (1), `""` (1). **Neither Dispatcher account appears once.** Dispatch actions
+  fail closed. That is the majority path: most Job Details rows came from n8n.
+- **There is nothing to backfill from.** Across the `load_status_history` rows the `actor`
+  vocabulary is the drivers' own names (`Hobart Rawley`, `Silas Knox`, `Reuben Brant`,
+  `Lavinia Jamison`), the shared `super_admin` login and a blank (`""`). **Neither Dispatcher
+  account appears once.** Dispatch actions
   are recorded under the shared `super_admin` login, which by design cannot identify a person. So
-  the column would start empty for all ~413 existing loads and could only be populated going
+  the column would start empty for every existing load and could only be populated going
   forward.
 - **It is a business process, not a column.** Someone has to claim loads, and someone has to cover
-  the claim at 2am. With **2** dispatchers on a fleet-wide desk, the model must ship with a claiming
+  the claim at 2am. With a small dispatch team on a fleet-wide desk, the model must ship with a claiming
   UI, a reassignment path, and a break-glass — and the security it buys is bounded by partitioning
-  6 files between 2 people.
+  a handful of files between a few people.
 
 **What breaks.** Nothing existing reads a dispatcher-per-load, so nothing regresses. The cost is
 entirely new surface plus the operational cost in §5.
 
 ### Model B — `owner_id` via the truck
 
-**Where it would live.** It already exists: `trucks.owner_id` is populated (`5, 0, 41, 42, 5, 0`
-across the six trucks) and `getInvestorDriverSet()` (`server.js:1287`) already fans it out to a
+**Where it would live.** It already exists: `trucks.owner_id` is populated (an investor's id, or
+`0` for a fleet-owned truck) and `getInvestorDriverSet()` (`server.js:1287`) already fans it out to a
 driver set. The chain would be rate-con file → `documents.load_id` → Job Tracking row → `Driver`
 column → `truck_assignments` / `trucks.assigned_driver` → `trucks.owner_id`.
 
@@ -151,15 +152,15 @@ column → `truck_assignments` / `trucks.assigned_driver` → `trucks.owner_id`.
    time, and for the whole pre-dispatch window, the load→truck→owner chain is null — and the
    pre-dispatch window is precisely when dispatch needs to open the rate con.
 3. **It puts a live Google Sheets read inside an authorization decision.** `sheet_job_tracking`
-   holds **0 rows**, so there is no local mirror; the `Driver` cell can only come from
+   holds **no rows**, so there is no local mirror; the `Driver` cell can only come from
    `getJobTrackingCached()`. This codebase has already made and recorded this exact call and
    rejected it — for `GET /api/invoices/:id/pdf`, `getInvestorDriverSet()` scoping was considered
    and refused because *"it needs live Carrier Database sheet rows to be complete, so an
    authorization decision resting on it fails open for the truck-linked subset and closed for the
    rest depending on whether a sheet read succeeded."* The same mechanism, for the same kind of
    decision, deserves the same answer.
-4. **`owner_id = 0` on 2 of 6 trucks.** A guard keying on it fails closed for a third of the fleet,
-   including `LogisX-#2372`, the truck of one of the two currently most active drivers.
+4. **`owner_id = 0` on some trucks.** A guard keying on it fails closed for part of the fleet,
+   including the truck of one of the currently most active drivers.
 
 ### Comparison
 
@@ -262,9 +263,9 @@ at all.
 
 **⚠️ Trap 1 — never reconstruct a `load_id` from the filename stem.** `from-ratecon` sanitizes the
 stem with `String(loadId).replace(/[^A-Za-z0-9._-]/g, "_")` while storing the **raw** `loadId` in
-`documents.load_id`. Job Tracking carries both `513987502` and `#513987502` (93 of 412 rows on the
-local copy carry the `#`), so a `#`-prefixed load id yields `file_name = "_562787563.pdf"` against
-`load_id = "#562787563"` — and a stem-derived lookup misses, i.e. fails closed on a real document.
+`documents.load_id`. Job Tracking carries both `990100020` and `#990100020` (some rows on the
+local copy carry the `#`), so a `#`-prefixed load id yields `file_name = "_990100330.pdf"` against
+`load_id = "#990100330"` — and a stem-derived lookup misses, i.e. fails closed on a real document.
 All six production files happen to be bare digits, which is exactly why this would pass review and
 break later.
 
@@ -273,7 +274,7 @@ index, `idx_documents_load_live(load_id, deleted_at)`, and it is **not unique**;
 on `file_name` or `drive_url` at all. `.get()` would return an arbitrary row among any duplicates
 and could refuse the real owner while admitting a stranger. Use `.all()` + `.some()`, the same shape
 `guardInvoicePdf` adopted after `invoices.pdf_file_name` turned out to have no unique index either.
-The table is ~120 rows; the scan is free.
+The table is small; the scan is free.
 
 **Keep the 403.** Unlike a person's W-9, a rate con's existence is already implied by the load id,
 so there is nothing to conceal by returning 404 — and `server.js:5668-5670` records that reasoning

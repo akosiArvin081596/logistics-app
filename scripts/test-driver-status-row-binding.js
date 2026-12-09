@@ -120,25 +120,25 @@ section("1. AMBIGUOUS_LOAD — the rung that had to be reshaped");
 // ⚠️ THE MEASUREMENT THAT FORCED THIS. Against the PRODUCTION sheet, read-only,
 // over the whole load_status_history window (2026-06-15..2026-08-06): of 199 real
 // manual status changes, 195 bind cleanly, 0 hit LOAD_ID_REQUIRED, 0 hit
-// LOAD_NOT_ON_SHEET, and 4 hit AMBIGUOUS_LOAD. Those 4 are Hollis Renner
-// advancing load 7052901 through Heading to Shipper -> In Transit -> At Receiver
+// LOAD_NOT_ON_SHEET, and 4 hit AMBIGUOUS_LOAD. Those 4 are Hobart Rawley
+// advancing load 9900123 through Heading to Shipper -> In Transit -> At Receiver
 // -> Delivered on 2026-07-11..14. Row 383 holds the live load; row 388 holds a
-// "#7052901" copy that was CANCELLED. A blanket rung 4 would have refused a
+// "#9900123" copy that was CANCELLED. A blanket rung 4 would have refused a
 // driver in the cab, four times, on his own load.
-const RENNER = [row("7052901", { status: "In Transit", driver: "Hollis Renner" }), row("#7052901", { status: "Cancelled" })];
+const RAWLEY = [row("9900123", { status: "In Transit", driver: "Hobart Rawley" }), row("#9900123", { status: "Cancelled" })];
 check("the live production case: caller's row is one of the copies -> ALLOWED",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901", OPT)), null);
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123", OPT)), null);
 check("...and the '#'-prefixed copy binds too (normLoadKey, both directions)",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 3, "7052901", OPT)), null);
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 3, "9900123", OPT)), null);
 check("...caller may name the id in '#' form as well",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "#7052901", OPT)), null);
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "#9900123", OPT)), null);
 // ⚠️ The relaxation is EXACTLY "the caller's row is one of the copies". A row
 // that is NOT one of them is still refused, because the server would have to
 // guess which copy — and guessing is what produced the 2026-08-05 incident.
 check("a row that is NOT one of the copies is still AMBIGUOUS_LOAD",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 4, "7052901", OPT)), "AMBIGUOUS_LOAD");
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 4, "9900123", OPT)), "AMBIGUOUS_LOAD");
 check("...and the refusal still names every candidate row",
-	G.resolveLoadBinding(PROD_HEADERS, RENNER, 4, "7052901", OPT).rowIndices, [2, 3]);
+	G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 4, "9900123", OPT).rowIndices, [2, 3]);
 
 // ⚠️ DEFAULT OFF. The four routes PR #248 wired must keep byte-identical
 // behaviour; only PUT /api/driver/status opts in. Cancel in particular must
@@ -146,38 +146,38 @@ check("...and the refusal still names every candidate row",
 // coin flip on whether it takes effect, since the dashboard reads
 // deduplicateLoads() and the last row wins).
 check("WITHOUT the opt-in, the same call still refuses (cancel/dispatch/reassign/respond)",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901")), "AMBIGUOUS_LOAD");
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123")), "AMBIGUOUS_LOAD");
 check("...an explicitly false option is the same as absent",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901", { callerRowWinsAmongDuplicates: false })), "AMBIGUOUS_LOAD");
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123", { callerRowWinsAmongDuplicates: false })), "AMBIGUOUS_LOAD");
 check("...an unrelated option does not switch it on",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901", { somethingElse: true })), "AMBIGUOUS_LOAD");
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123", { somethingElse: true })), "AMBIGUOUS_LOAD");
 
 // ============================================ 2. the relaxation is NARROW
 section("2. the relaxation touches rung 4 ONLY — every other rung is unchanged");
 
-const ONE = [row("562620213", { status: "In Transit", driver: "Amir" }), row("999999", { status: "Delivered" })];
+const ONE = [row("990100320", { status: "In Transit", driver: "Amir" }), row("999999", { status: "Delivered" })];
 // This is the defect itself: a Driver's rowIndex pointing at a different load.
 check("ROW_LOAD_MISMATCH still refuses, opt-in or not",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "562620213", OPT)), "ROW_LOAD_MISMATCH");
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "990100320", OPT)), "ROW_LOAD_MISMATCH");
 check("...and it names the row the load IS on, so the caller can refresh",
-	G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "562620213", OPT).rowIndex, 2);
+	G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "990100320", OPT).rowIndex, 2);
 // ⚠️ NO ORACLE: the body must be byte-identical for every wrong N, or a Driver
 // could sweep rowIndex 2..N with their own load id and read the sheet's ids back.
 check("...the mismatch body never leaks what the TARGET row holds",
-	JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "562620213", OPT)).includes("999999"), false);
+	JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, ONE, 3, "990100320", OPT)).includes("999999"), false);
 check("LOAD_NOT_ON_SHEET still refuses",
 	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "no-such-load", OPT)), "LOAD_NOT_ON_SHEET");
 check("LOAD_ID_REQUIRED still refuses (omitting the id would bypass the guard)",
 	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "", OPT)), "LOAD_ID_REQUIRED");
 check("...including a whitespace-padded oversize id",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, " ".repeat(200000) + "562620213", OPT)), "LOAD_ID_REQUIRED");
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, " ".repeat(200000) + "990100320", OPT)), "LOAD_ID_REQUIRED");
 check("SHEET_LOAD_ID_MISSING still fails closed on a sheet with no Load ID column",
-	code(G.resolveLoadBinding(["A", "B"], [["x", "y"]], 2, "562620213", OPT)), "SHEET_LOAD_ID_MISSING");
+	code(G.resolveLoadBinding(["A", "B"], [["x", "y"]], 2, "990100320", OPT)), "SHEET_LOAD_ID_MISSING");
 check("a correct single-row binding is allowed",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "562620213", OPT)), null);
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, 2, "990100320", OPT)), null);
 // The header row and off-the-end rows carry no load id, so they can never bind.
-check("row 1 (headers) can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 1, "562620213", OPT)), "ROW_LOAD_MISMATCH");
-check("a row past the end can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 9999, "562620213", OPT)), "ROW_LOAD_MISMATCH");
+check("row 1 (headers) can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 1, "990100320", OPT)), "ROW_LOAD_MISMATCH");
+check("a row past the end can never bind", code(G.resolveLoadBinding(PROD_HEADERS, ONE, 9999, "990100320", OPT)), "ROW_LOAD_MISMATCH");
 
 // ⚠️ The security invariant the relaxation preserves, stated as a test: a row can
 // only be accepted by CARRYING THE CALLER'S OWN LOAD ID. Reaching another load's
@@ -197,21 +197,21 @@ for (let n = 2; n <= 4; n++) {
 // immediately, not admit) and this asserts it stays that way: a string row index
 // must never bind through the duplicate branch.
 check("a string rowIndex fails CLOSED through the relaxation, never open",
-	code(G.resolveLoadBinding(PROD_HEADERS, RENNER, "2", "7052901", OPT)), "AMBIGUOUS_LOAD");
+	code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, "2", "9900123", OPT)), "AMBIGUOUS_LOAD");
 check("...and through the single-row branch too",
-	code(G.resolveLoadBinding(PROD_HEADERS, ONE, "2", "562620213", OPT)), "ROW_LOAD_MISMATCH");
+	code(G.resolveLoadBinding(PROD_HEADERS, ONE, "2", "990100320", OPT)), "ROW_LOAD_MISMATCH");
 check("resolveSheetDataRow returns a Number, which is what makes that moot",
 	/function resolveSheetDataRow\(res, value\) \{\n\tconst rowIndex = Number\(value\);/.test(SRC), true);
 
 check("determinism: repeated calls agree", (() => {
-	const a = JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, RENNER, 4, "7052901", OPT));
-	const b = JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, RENNER, 4, "7052901", OPT));
+	const a = JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 4, "9900123", OPT));
+	const b = JSON.stringify(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 4, "9900123", OPT));
 	return a === b;
 })(), true);
 check("non-mutation: the fixture is untouched", (() => {
-	const before = JSON.stringify(RENNER);
-	G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901", OPT);
-	return JSON.stringify(RENNER) === before;
+	const before = JSON.stringify(RAWLEY);
+	G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123", OPT);
+	return JSON.stringify(RAWLEY) === before;
 })(), true);
 
 // ================================================== 3. wiring in the status route
@@ -507,8 +507,8 @@ check("the relaxation reads an OWN property, not an inherited one",
 {
 	const poisoned = {};
 	Object.defineProperty(Object.prototype, "callerRowWinsAmongDuplicates", { value: true, configurable: true });
-	const viaEmpty = code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901", poisoned));
-	const viaAbsent = code(G.resolveLoadBinding(PROD_HEADERS, RENNER, 2, "7052901"));
+	const viaEmpty = code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123", poisoned));
+	const viaAbsent = code(G.resolveLoadBinding(PROD_HEADERS, RAWLEY, 2, "9900123"));
 	delete Object.prototype.callerRowWinsAmongDuplicates;
 	check("a polluted prototype cannot enable it via {}", viaEmpty, "AMBIGUOUS_LOAD");
 	check("...nor via an omitted opts", viaAbsent, "AMBIGUOUS_LOAD");

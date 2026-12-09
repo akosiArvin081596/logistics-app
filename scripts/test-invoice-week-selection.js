@@ -14,7 +14,7 @@
  *      (a rate-con arrives as two emails); ten production invoices list the same
  *      31 loads twice. For a percentage-paid driver that bills the revenue twice.
  *   C. NO COMPLETION DATE MEANT EVERY WEEK. A completed row with a blank Status
- *      Update Date was "included to be safe" — in every week. 283 of 438 completed
+ *      Update Date was "included to be safe" — in every week. Most completed
  *      rows are like that. Day-rate pay clips them to $0; percentage pay does not.
  *
  * WHAT IS EXECUTED — the shipping code, lifted out of server.js (it cannot be
@@ -455,7 +455,7 @@ const IVY = [
 	row({ "Load ID": "6001", Driver: "Ivy Inweek", "Job Status": "Delivered", "Pickup Appointment": "9/22/2026 9:00", "Drop-off Appointment": "9/22/2026 17:00", "  Payment  ": " $ 900.00 " }),
 ];
 // Ken Former — NOT on the roster, only undated 2025 history. The production shape
-// behind the weekly "WORKED-BUT-UNBILLED (kendall davis)" alarm and its retries.
+// behind the weekly "WORKED-BUT-UNBILLED (kennard delby)" alarm and its retries.
 const KEN = [
 	row({ "Load ID": "7001", Driver: "Ken Former", "Job Status": "Completed", "Pickup Appointment": "5/16/2025", "Drop-off Appointment": "5/16/2025", "  Payment  ": " $ 750.00 " }),
 ];
@@ -565,7 +565,7 @@ function oldImpl(db) {
 (async () => {
 	// ============================================================ 0. the key
 	section("0. normalizeLoadId() IS the delete route's rule");
-	for (const raw of ["#540935268", "540935268", " #ABC-12 ", "abc", "##7", "# 5", ""]) {
+	for (const raw of ["#990100150", "990100150", " #ABC-12 ", "abc", "##7", "# 5", ""]) {
 		const trimmed = raw.trim();
 		eq(normalizeLoadId(raw), trimmed.toLowerCase().replace(/^#/, ""), `normalizeLoadId(${JSON.stringify(raw)}) matches rawId.trim().toLowerCase().replace(/^#/, "")`);
 	}

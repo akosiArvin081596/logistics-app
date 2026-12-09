@@ -298,7 +298,7 @@ guarded("section 4-5 (behaviour + mutants) ran", () => {
 	// whenever the schema changes so the cache can never mask a real answer.
 	const rebuild = () => { G = buildGuard(); };
 
-	const inv = (o) => ({ id: 7, invoice_number: "INV-SK-2026W19-01", driver: "soren king",
+	const inv = (o) => ({ id: 7, invoice_number: "INV-SK-2026W19-01", driver: "silas knox",
 		week_start: "2026-05-09", week_end: "2026-05-15", status: "Draft", paid_at: "", ...o });
 	const verdict = (i) => {
 		const r = G.invoiceMonthLockBlockers(i);
@@ -569,8 +569,8 @@ async function section6() {
 		"INSERT INTO invoices (id, invoice_number, driver, week_start, week_end, status) VALUES (?, ?, ?, ?, ?, ?)");
 	// A Sat–Fri week straddling September and October 2026, so one invoice gives
 	// both the one-month and the two-month sentence.
-	addInvoice.run(39, "INV-SK-2026W39-01", "soren king", "2026-09-26", "2026-10-02", "Approved");
-	addInvoice.run(41, "INV-SK-2026W41-01", "soren king", "2026-10-10", "", "Draft");
+	addInvoice.run(39, "INV-SK-2026W39-01", "silas knox", "2026-09-26", "2026-10-02", "Approved");
+	addInvoice.run(41, "INV-SK-2026W41-01", "silas knox", "2026-10-10", "", "Draft");
 	const row = (id) => db.prepare("SELECT * FROM invoices WHERE id = ?").get(id);
 
 	const remedyConst = /\nconst INVOICE_LOCK_REMEDY =[^;]*;/.exec(SRC);

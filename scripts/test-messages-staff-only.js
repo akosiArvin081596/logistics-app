@@ -3,7 +3,7 @@
  * scripts/test-messages-staff-only.js — who a message may be addressed to, and
  * the staff desk names no account may take.
  *
- * The rule (Arvin, decision 30, 2026-10-21): drivers and investors message
+ * The rule (the developer, decision 30, 2026-10-21): drivers and investors message
  * staff only (Dispatch, admins, the owner), never each other. POST
  * /api/messages holds it the way the voice-note route (#583) does.
  *
@@ -74,15 +74,15 @@ const SRC = require("./lib/server-source").serverSource();
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER_A = "Tamsin Vale";
-const DRIVER_B = "Orrin Cade";
+const DRIVER_A = "Thalia Vogt";
+const DRIVER_B = "Orrin Corb";
 const INVESTOR = "inv_t";
 const INVESTOR_2 = "inv_u";
 // A driver name an investor's username also spells (legacy data the name
 // checks would refuse today): a staff send to it is ambiguous.
 const SHARED_NAME = "Kestrel";
 // Only on the drivers directory, with no account.
-const DIRECTORY_ONLY = "Desmond Pike";
+const DIRECTORY_ONLY = "Desmond Pask";
 const U = {
 	sa: { id: 1, role: "Super Admin", username: "boss_t", driverName: "" },
 	disp: { id: 2, role: "Dispatcher", username: "desk_t", driverName: "" },
@@ -94,8 +94,8 @@ const U = {
 	inv2: { id: 51, role: "Investor", username: INVESTOR_2, driverName: "" },
 	invShared: { id: 52, role: "Investor", username: SHARED_NAME.toLowerCase(), driverName: "" },
 	// Two Driver accounts spelled alike but for letter case (legacy data).
-	drvCaseA: { id: 14, role: "Driver", username: "drv_r1", driverName: "Rowan Ellis" },
-	drvCaseB: { id: 15, role: "Driver", username: "drv_r2", driverName: "rowan ellis" },
+	drvCaseA: { id: 14, role: "Driver", username: "drv_r1", driverName: "Rowan Elvan" },
+	drvCaseB: { id: 15, role: "Driver", username: "drv_r2", driverName: "rowan elvan" },
 };
 // A message text no audit row may carry.
 const SECRET_TEXT = "zebra-quartz-77 made-up text";
@@ -235,7 +235,7 @@ async function section1() {
 		{ from: "Dispatch", to: INVESTOR, message: "Statement attached" },
 		{ name: "stored to the investor", test: (row) => row.f === "Dispatch" && row.t.toLowerCase() === INVESTOR });
 	await expectSent("§1 the dispatch inbox: a driver named in another case (the fleet list's spelling)", m, db, U.disp,
-		{ from: "Dispatch", to: "tamsin vale", message: "Check in please" },
+		{ from: "Dispatch", to: "thalia vogt", message: "Check in please" },
 		{ name: "stored to that driver", test: (row) => row.t.toLowerCase() === DRIVER_A.toLowerCase() });
 	await expectSent("§1 a Super Admin in the driver app: his own name to \"Dispatch\"", m, db, U.sa,
 		{ from: U.sa.username, to: "Dispatch", message: "Testing the driver chat" },
@@ -266,7 +266,7 @@ async function section1() {
 	await expectRefused("§1 a look-alike desk (Cyrillic і)", m, db, U.drvA, { from: DRIVER_A, to: "Dіspatch", message: "hey" }, 403, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 a look-alike desk (zero-width space)", m, db, U.drvA, { from: DRIVER_A, to: "Dispatch​", message: "hey" }, 403, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 a look-alike desk (dotted capital İ)", m, db, U.inv, { from: INVESTOR, to: "ADMİN", message: "hey" }, 403, "MESSAGE_RECIPIENT");
-	await expectRefused("§1 Driver to another driver, in another case", m, db, U.drvA, { from: DRIVER_A, to: "ORRIN CADE", message: "hey" }, 403, "MESSAGE_RECIPIENT");
+	await expectRefused("§1 Driver to another driver, in another case", m, db, U.drvA, { from: DRIVER_A, to: "ORRIN CORB", message: "hey" }, 403, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 Driver to an investor", m, db, U.drvA, { from: DRIVER_A, to: INVESTOR, message: "hey" }, 403, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 Driver to a staff member's own name", m, db, U.drvA, { from: DRIVER_A, to: U.sa.username, message: "hey" }, 403, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 Driver to a name no one holds", m, db, U.drvA, { from: DRIVER_A, to: "Nobody Here", message: "hey" }, 403, "MESSAGE_RECIPIENT");
@@ -293,7 +293,7 @@ async function section1() {
 	await expectRefused("§1 staff to a name no account holds", m, db, U.disp, { from: "Dispatch", to: "Nobody Here", message: "hey" }, 422, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 staff to a drivers-directory name with no account", m, db, U.disp, { from: "Dispatch", to: DIRECTORY_ONLY, message: "hey" }, 422, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 staff to a name a Driver and an Investor both hold (ambiguous)", m, db, U.disp, { from: "Dispatch", to: SHARED_NAME, message: "hey" }, 422, "MESSAGE_RECIPIENT");
-	await expectRefused("§1 staff to a name two Driver accounts hold but for letter case (ambiguous)", m, db, U.disp, { from: "Dispatch", to: "Rowan Ellis", message: "hey" }, 422, "MESSAGE_RECIPIENT");
+	await expectRefused("§1 staff to a name two Driver accounts hold but for letter case (ambiguous)", m, db, U.disp, { from: "Dispatch", to: "Rowan Elvan", message: "hey" }, 422, "MESSAGE_RECIPIENT");
 	await expectRefused("§1 staff as \"Dispatch\" to the desk itself", m, db, U.disp, { from: "Dispatch", to: "Dispatch", message: "hey" }, 422, "MESSAGE_RECIPIENT");
 	await expectSent("§1 staff with no `from`", m, db, U.disp,
 		{ to: DRIVER_A, message: "Blank sender" },
@@ -460,10 +460,10 @@ async function section2() {
 	await refusedName("username \"admin\" (an Investor)", { username: "admin", password: "Made-up-pw-1", role: "Investor" }, "USERNAME_RESERVED");
 	await refusedName("username \" Admin \" (a Super Admin)", { username: " Admin ", password: "Made-up-pw-1", role: "Super Admin" }, "USERNAME_RESERVED");
 	await refusedName("username \"DISPATCH\" (a Dispatcher)", { username: "DISPATCH", password: "Made-up-pw-1", role: "Dispatcher" }, "USERNAME_RESERVED");
-	await refusedName("username \"investor\" (a Driver)", { username: "investor", password: "Made-up-pw-1", role: "Driver", driverName: "Wren Holt" }, "USERNAME_RESERVED");
+	await refusedName("username \"investor\" (a Driver)", { username: "investor", password: "Made-up-pw-1", role: "Driver", driverName: "Wren Hesk" }, "USERNAME_RESERVED");
 	await refusedName("driver name \"Admin\"", { username: "wren_h", password: "Made-up-pw-1", role: "Driver", driverName: "Admin" }, "DRIVER_NAME_TAKEN");
 	// MS11: a username another identity already answers to is refused too.
-	await refusedName("username that is a driver's name, in another case", { username: "orrin cade", password: "Made-up-pw-1", role: "Investor" }, "USERNAME_TAKEN");
+	await refusedName("username that is a driver's name, in another case", { username: "orrin corb", password: "Made-up-pw-1", role: "Investor" }, "USERNAME_TAKEN");
 	await refusedName("username that is a drivers-directory name", { username: DIRECTORY_ONLY, password: "Made-up-pw-1", role: "Dispatcher" }, "USERNAME_TAKEN");
 	// Kept as reviewed (L3): even a new Driver account's own driver name is a
 	// taken username while a directory row holds it, as the gate script counts.

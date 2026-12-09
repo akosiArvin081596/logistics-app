@@ -13,44 +13,44 @@
  * The rows are recorded, re-dated, ended early and cancelled through the shipped
  * routes (scripts/lib/availability-world.js) on a clock the test moves, so their
  * stamps and audit lines are the ones server.js writes. Made-up data only; EDT is
- * UTC-4 throughout. The seeded directory: Hollis Renner, Soren King, Tamsin Vale.
+ * UTC-4 throughout. The seeded directory: Hobart Rawley, Silas Knox, Thalia Vogt.
  *
  *   row  driver  days         recorded (UTC)             then
- *   A    Tamsin  11/10-11/11  10-15 16:00 (before since)  10-17 kind changed only: not listed
- *   B    Soren   10/24-10/25  10-15 18:00 (before since)  10-18 15:00 re-dated to 10/24-10/27: listed
- *   G    Soren   11/8-11/9    10-16 06:59:59.999          not listed (1 ms before since)
- *   F    Soren   11/5-11/6    10-16 07:00:00.000          listed (exactly since), no loads
- *   H    Soren   11/12-11/13  10-17 12:00, changed 10-18 12:00, written with no audit line:
+ *   A    Thalia  11/10-11/11  10-15 16:00 (before since)  10-17 kind changed only: not listed
+ *   B    Silas   10/24-10/25  10-15 18:00 (before since)  10-18 15:00 re-dated to 10/24-10/27: listed
+ *   G    Silas   11/8-11/9    10-16 06:59:59.999          not listed (1 ms before since)
+ *   F    Silas   11/5-11/6    10-16 07:00:00.000          listed (exactly since), no loads
+ *   H    Silas   11/12-11/13  10-17 12:00, changed 10-18 12:00, written with no audit line:
  *                             listed from its own stamps, checked as of its last change, flagged
- *   C    Hollis  10/20-10/26  10-17 14:00 (10:00 EDT)
- *   E    Hollis  11/2-11/3    10-19 15:00                 cancelled 10-19 16:00: listed, cancelled
- *   D    Tamsin  10/12-10/22  10-17 02:30 (10/16 22:30 EDT)  10-17 14:00 ended early to 10/16
+ *   C    Hobart  10/20-10/26  10-17 14:00 (10:00 EDT)
+ *   E    Hobart  11/2-11/3    10-19 15:00                 cancelled 10-19 16:00: listed, cancelled
+ *   D    Thalia  10/12-10/22  10-17 02:30 (10/16 22:30 EDT)  10-17 14:00 ended early to 10/16
  *
  *   load  driver           days         Assigned       expected
- *   8101  Hollis           10/18-10/20  10/15          C: ends on its first day, already had, confirmed
- *   8102  Hollis           10/26-10/28  10/17 11:00    C: starts on its last day; assigned an hour after the
+ *   8101  Hobart           10/18-10/20  10/15          C: ends on its first day, already had, confirmed
+ *   8102  Hobart           10/26-10/28  10/17 11:00    C: starts on its last day; assigned an hour after the
  *                                                      10:00 EDT save (before it, read as UTC): not yet
- *   8113  Hollis           10/25        10/17 09:59    C: assigned a minute before the save: already had
- *   8114  Hollis           10/25-10/26  10/17 (no time)  C: same_day
- *   8103  Hollis           10/17-10/19  10/10          not listed (ends the day before C)
- *   8104  Hollis           10/27-10/28  10/10          not listed (starts the day after C)
- *   8105  Hollis           10/22-10/23  10/18          C: not yet assigned at the save
- *   8106  Hollis           10/24        (blank)        C: assigned date unknown
- *   8107  Hollis           10/23        "soon"         C: assigned date unknown
- *   8108  Hollis           TBD / blank  10/10          skipped, no readable day (counted under C and E)
- *   8109  "  hollis   RENNER "  10/21-10/22  RFC 2822 10/16   C: his name in other spacing and case
- *   8110  Hollis           10/21        Cancelled      not listed
- *   8111  Hollis           10/22        soft-deleted   not listed
- *   8112  Hollis           11/2-11/3    10/15          E (cancelled row)
- *   8201  Soren            10/24-10/25  10/10          B: covered when recorded, as of 10/15
- *   8202  Soren            10/26-10/27  10/17          B: brought in by the re-dating, as of 10/18
- *   8203  Soren            10/27        10/19          B: not yet assigned at the re-dating
- *   8204  Soren            11/12-11/13  10/18          H: as of its last change (10/18); a bare date that day: same_day
- *   8301  Soren            10/21-10/22  10/10          not listed (no row of his covers it)
- *   8401  Tamsin           10/15-10/16  10/12          D: as of 10/16, the Eastern day it was
+ *   8113  Hobart           10/25        10/17 09:59    C: assigned a minute before the save: already had
+ *   8114  Hobart           10/25-10/26  10/17 (no time)  C: same_day
+ *   8103  Hobart           10/17-10/19  10/10          not listed (ends the day before C)
+ *   8104  Hobart           10/27-10/28  10/10          not listed (starts the day after C)
+ *   8105  Hobart           10/22-10/23  10/18          C: not yet assigned at the save
+ *   8106  Hobart           10/24        (blank)        C: assigned date unknown
+ *   8107  Hobart           10/23        "soon"         C: assigned date unknown
+ *   8108  Hobart           TBD / blank  10/10          skipped, no readable day (counted under C and E)
+ *   8109  "  hobart   RAWLEY "  10/21-10/22  RFC 2822 10/16   C: his name in other spacing and case
+ *   8110  Hobart           10/21        Cancelled      not listed
+ *   8111  Hobart           10/22        soft-deleted   not listed
+ *   8112  Hobart           11/2-11/3    10/15          E (cancelled row)
+ *   8201  Silas            10/24-10/25  10/10          B: covered when recorded, as of 10/15
+ *   8202  Silas            10/26-10/27  10/17          B: brought in by the re-dating, as of 10/18
+ *   8203  Silas            10/27        10/19          B: not yet assigned at the re-dating
+ *   8204  Silas            11/12-11/13  10/18          H: as of its last change (10/18); a bare date that day: same_day
+ *   8301  Silas            10/21-10/22  10/10          not listed (no row of his covers it)
+ *   8401  Thalia           10/15-10/16  10/12          D: as of 10/16, the Eastern day it was
  *                                                      recorded (UTC says 10/17; it ended early on 10/17)
- *   8402  Tamsin           10/13-10/15  10/10          not listed (ended before D was recorded)
- *   8403  Tamsin           10/20-10/21  10/10          not listed (the early end left it out)
+ *   8402  Thalia           10/13-10/15  10/10          not listed (ended before D was recorded)
+ *   8403  Thalia           10/20-10/21  10/10          not listed (the early end left it out)
  *
  * Drivers' requests (PR 4, a world of their own with the request routes): only
  * an approved one is listed, recorded at its approval (asked 10/15 before --since,
@@ -87,33 +87,33 @@ process.on("exit", () => {
 
 function sheetRows() {
 	const load = (o) => A.jtRow({ status: "Dispatched", truck: "LogisX-#91", owner: "5", ...o });
-	const hollis = "Hollis Renner";
-	const soren = "Soren King";
-	const tamsin = "Tamsin Vale";
+	const hobart = "Hobart Rawley";
+	const silas = "Silas Knox";
+	const thalia = "Thalia Vogt";
 	return [
 		A.HEADERS.slice(),
-		load({ id: "8101", driver: hollis, pickup: "10/18/2026 08:00", dropoff: "10/20/2026 17:00", assigned: "10/15/2026 09:12:00" }),
-		load({ id: "8102", driver: hollis, pickup: "10/26/2026 08:00", dropoff: "10/28/2026 17:00", assigned: "10/17/2026 11:00:00" }),
-		load({ id: "8113", driver: hollis, pickup: "10/25/2026 08:00", dropoff: "10/25/2026 17:00", assigned: "10/17/2026 09:59:00" }),
-		load({ id: "8114", driver: hollis, pickup: "10/25/2026 09:00", dropoff: "10/26/2026 12:00", assigned: "10/17/2026" }),
-		load({ id: "8103", driver: hollis, pickup: "10/17/2026 08:00", dropoff: "10/19/2026 17:00", assigned: "10/10/2026 08:00:00" }),
-		load({ id: "8104", driver: hollis, pickup: "10/27/2026 08:00", dropoff: "10/28/2026 17:00", assigned: "10/10/2026 08:00:00" }),
-		load({ id: "8105", driver: hollis, pickup: "10/22/2026 08:00", dropoff: "10/23/2026 17:00", assigned: "10/18/2026 07:30:00" }),
-		load({ id: "8106", driver: hollis, pickup: "10/24/2026 08:00", dropoff: "10/24/2026 17:00", assigned: "" }),
-		load({ id: "8107", driver: hollis, pickup: "10/23/2026 08:00", dropoff: "", assigned: "soon" }),
-		load({ id: "8108", driver: hollis, pickup: "TBD", dropoff: "", assigned: "10/10/2026 08:00:00" }),
-		load({ id: "8109", driver: "  hollis   RENNER ", pickup: "10/21/2026 08:00", dropoff: "10/22/2026 17:00", assigned: "Date: Fri, 16 Oct 2026 09:05:00 -0400" }),
-		load({ id: "8110", driver: hollis, pickup: "10/21/2026 08:00", dropoff: "10/21/2026 17:00", assigned: "10/10/2026 08:00:00", status: "Cancelled" }),
-		load({ id: "8111", driver: hollis, pickup: "10/22/2026 08:00", dropoff: "10/22/2026 17:00", assigned: "10/10/2026 08:00:00" }),
-		load({ id: "8112", driver: hollis, pickup: "11/2/2026 08:00", dropoff: "11/3/2026 17:00", assigned: "10/15/2026 10:00:00" }),
-		load({ id: "8201", driver: soren, pickup: "10/24/2026 08:00", dropoff: "10/25/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "LogisX-#33" }),
-		load({ id: "8202", driver: soren, pickup: "10/26/2026 08:00", dropoff: "10/27/2026 17:00", assigned: "10/17/2026 11:00:00", truck: "LogisX-#33" }),
-		load({ id: "8203", driver: soren, pickup: "10/27/2026 08:00", dropoff: "10/27/2026 17:00", assigned: "10/19/2026 11:00:00", truck: "LogisX-#33" }),
-		load({ id: "8204", driver: soren, pickup: "11/12/2026 08:00", dropoff: "11/13/2026 17:00", assigned: "2026-10-18", truck: "LogisX-#33" }),
-		load({ id: "8301", driver: soren, pickup: "10/21/2026 08:00", dropoff: "10/22/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "LogisX-#33" }),
-		load({ id: "8401", driver: tamsin, pickup: "10/15/2026 08:00", dropoff: "10/16/2026 17:00", assigned: "10/12/2026 08:00:00", truck: "" }),
-		load({ id: "8402", driver: tamsin, pickup: "10/13/2026 08:00", dropoff: "10/15/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "" }),
-		load({ id: "8403", driver: tamsin, pickup: "10/20/2026 08:00", dropoff: "10/21/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "" }),
+		load({ id: "8101", driver: hobart, pickup: "10/18/2026 08:00", dropoff: "10/20/2026 17:00", assigned: "10/15/2026 09:12:00" }),
+		load({ id: "8102", driver: hobart, pickup: "10/26/2026 08:00", dropoff: "10/28/2026 17:00", assigned: "10/17/2026 11:00:00" }),
+		load({ id: "8113", driver: hobart, pickup: "10/25/2026 08:00", dropoff: "10/25/2026 17:00", assigned: "10/17/2026 09:59:00" }),
+		load({ id: "8114", driver: hobart, pickup: "10/25/2026 09:00", dropoff: "10/26/2026 12:00", assigned: "10/17/2026" }),
+		load({ id: "8103", driver: hobart, pickup: "10/17/2026 08:00", dropoff: "10/19/2026 17:00", assigned: "10/10/2026 08:00:00" }),
+		load({ id: "8104", driver: hobart, pickup: "10/27/2026 08:00", dropoff: "10/28/2026 17:00", assigned: "10/10/2026 08:00:00" }),
+		load({ id: "8105", driver: hobart, pickup: "10/22/2026 08:00", dropoff: "10/23/2026 17:00", assigned: "10/18/2026 07:30:00" }),
+		load({ id: "8106", driver: hobart, pickup: "10/24/2026 08:00", dropoff: "10/24/2026 17:00", assigned: "" }),
+		load({ id: "8107", driver: hobart, pickup: "10/23/2026 08:00", dropoff: "", assigned: "soon" }),
+		load({ id: "8108", driver: hobart, pickup: "TBD", dropoff: "", assigned: "10/10/2026 08:00:00" }),
+		load({ id: "8109", driver: "  hobart   RAWLEY ", pickup: "10/21/2026 08:00", dropoff: "10/22/2026 17:00", assigned: "Date: Fri, 16 Oct 2026 09:05:00 -0400" }),
+		load({ id: "8110", driver: hobart, pickup: "10/21/2026 08:00", dropoff: "10/21/2026 17:00", assigned: "10/10/2026 08:00:00", status: "Cancelled" }),
+		load({ id: "8111", driver: hobart, pickup: "10/22/2026 08:00", dropoff: "10/22/2026 17:00", assigned: "10/10/2026 08:00:00" }),
+		load({ id: "8112", driver: hobart, pickup: "11/2/2026 08:00", dropoff: "11/3/2026 17:00", assigned: "10/15/2026 10:00:00" }),
+		load({ id: "8201", driver: silas, pickup: "10/24/2026 08:00", dropoff: "10/25/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "LogisX-#33" }),
+		load({ id: "8202", driver: silas, pickup: "10/26/2026 08:00", dropoff: "10/27/2026 17:00", assigned: "10/17/2026 11:00:00", truck: "LogisX-#33" }),
+		load({ id: "8203", driver: silas, pickup: "10/27/2026 08:00", dropoff: "10/27/2026 17:00", assigned: "10/19/2026 11:00:00", truck: "LogisX-#33" }),
+		load({ id: "8204", driver: silas, pickup: "11/12/2026 08:00", dropoff: "11/13/2026 17:00", assigned: "2026-10-18", truck: "LogisX-#33" }),
+		load({ id: "8301", driver: silas, pickup: "10/21/2026 08:00", dropoff: "10/22/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "LogisX-#33" }),
+		load({ id: "8401", driver: thalia, pickup: "10/15/2026 08:00", dropoff: "10/16/2026 17:00", assigned: "10/12/2026 08:00:00", truck: "" }),
+		load({ id: "8402", driver: thalia, pickup: "10/13/2026 08:00", dropoff: "10/15/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "" }),
+		load({ id: "8403", driver: thalia, pickup: "10/20/2026 08:00", dropoff: "10/21/2026 17:00", assigned: "10/10/2026 08:00:00", truck: "" }),
 	];
 }
 
@@ -137,26 +137,26 @@ async function buildWorld() {
 		expect(`cancel row ${id}`, await w.call("POST", `/api/driver-availability/${id}/cancel`, { user: SA, body: {} }), 200);
 	};
 	const id = {};
-	id.A = await create("2026-10-15T16:00:00.000Z", A.DIR.tamsin, { kind: "vacation", from: "2026-11-10", to: "2026-11-11" });
-	id.B = await create("2026-10-15T18:00:00.000Z", A.DIR.soren, { kind: "off_duty", from: "2026-10-24", to: "2026-10-25" });
-	id.G = await create("2026-10-16T06:59:59.999Z", A.DIR.soren, { kind: "vacation", from: "2026-11-08", to: "2026-11-09" });
-	id.F = await create("2026-10-16T07:00:00.000Z", A.DIR.soren, { kind: "vacation", from: "2026-11-05", to: "2026-11-06" });
-	id.D = await create("2026-10-17T02:30:00.000Z", A.DIR.tamsin, { kind: "other", from: "2026-10-12", to: "2026-10-22" });
+	id.A = await create("2026-10-15T16:00:00.000Z", A.DIR.thalia, { kind: "vacation", from: "2026-11-10", to: "2026-11-11" });
+	id.B = await create("2026-10-15T18:00:00.000Z", A.DIR.silas, { kind: "off_duty", from: "2026-10-24", to: "2026-10-25" });
+	id.G = await create("2026-10-16T06:59:59.999Z", A.DIR.silas, { kind: "vacation", from: "2026-11-08", to: "2026-11-09" });
+	id.F = await create("2026-10-16T07:00:00.000Z", A.DIR.silas, { kind: "vacation", from: "2026-11-05", to: "2026-11-06" });
+	id.D = await create("2026-10-17T02:30:00.000Z", A.DIR.thalia, { kind: "other", from: "2026-10-12", to: "2026-10-22" });
 	await edit("2026-10-17T14:00:00.000Z", id.D, { to: "2026-10-16" });
-	id.C = await create("2026-10-17T14:00:00.000Z", A.DIR.hollis, { kind: "vacation", from: "2026-10-20", to: "2026-10-26" });
+	id.C = await create("2026-10-17T14:00:00.000Z", A.DIR.hobart, { kind: "vacation", from: "2026-10-20", to: "2026-10-26" });
 	await edit("2026-10-17T15:00:00.000Z", id.A, { kind: "other" });
 	await edit("2026-10-18T15:00:00.000Z", id.B, { to: "2026-10-27" });
-	id.E = await create("2026-10-19T15:00:00.000Z", A.DIR.hollis, { kind: "off_duty", from: "2026-11-02", to: "2026-11-03" });
+	id.E = await create("2026-10-19T15:00:00.000Z", A.DIR.hobart, { kind: "off_duty", from: "2026-11-02", to: "2026-11-03" });
 	await cancel("2026-10-19T16:00:00.000Z", id.E);
 	// A row the audit log does not account for (logAudit() is best effort).
 	id.H = Number(w.db.prepare(`
 		INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at, updated_at)
-		VALUES (?, 'Soren King', 'vacation', '2026-11-12', '2026-11-13', '', 'super_admin', 1, '2026-10-17T12:00:00.000Z', '2026-10-18T12:00:00.000Z')
-	`).run(A.DIR.soren).lastInsertRowid);
+		VALUES (?, 'Silas Knox', 'vacation', '2026-11-12', '2026-11-13', '', 'super_admin', 1, '2026-10-17T12:00:00.000Z', '2026-10-18T12:00:00.000Z')
+	`).run(A.DIR.silas).lastInsertRowid);
 	w.db.prepare(`
 		INSERT INTO driver_availability_confirmations (availability_id, directory_id, load_id, load_from, load_to, via, confirmed_by, confirmed_by_user_id, confirmed_at)
 		VALUES (?, ?, '8101', '2026-10-18', '2026-10-20', 'availability_create', 'super_admin', 1, '2026-10-17T14:00:00.000Z')
-	`).run(id.C, A.DIR.hollis);
+	`).run(id.C, A.DIR.hobart);
 	w.db.prepare("INSERT INTO deleted_loads (load_id, deleted_by) VALUES ('8111', 'super_admin')").run();
 	return { w, id };
 }
@@ -222,7 +222,7 @@ const R = A.createRunner("R11b follow-up: time off recorded over loads the drive
 	R.eq("8106's blank Assigned Date", l8106.assignedDate, { cell: "", day: "" });
 
 	R.section("Loads with no readable day are skipped and counted");
-	R.eq("C and E (both Hollis's) skip 8108", [row("C").skipped.noDates, row("E").skipped.noDates], [["8108"], ["8108"]]);
+	R.eq("C and E (both Hobart's) skip 8108", [row("C").skipped.noDates, row("E").skipped.noDates], [["8108"], ["8108"]]);
 	R.eq("B skips none", row("B").skipped.noDates, []);
 
 	R.section("Confirmations (driver_availability_confirmations)");
@@ -232,7 +232,7 @@ const R = A.createRunner("R11b follow-up: time off recorded over loads the drive
 	R.section("Row details: driver, days, state, stamps in Eastern, the saves");
 	const c = row("C");
 	R.eq("C", [c.driver, c.kind, c.from, c.to, c.recordedAt, c.recordedAtText, c.lastChangedAt, c.lastChangedAtText, c.historyComplete],
-		["Hollis Renner", "vacation", "2026-10-20", "2026-10-26", "2026-10-17T14:00:00.000Z", "2026-10-17 10:00 EDT", null, null, true]);
+		["Hobart Rawley", "vacation", "2026-10-20", "2026-10-26", "2026-10-17T14:00:00.000Z", "2026-10-17 10:00 EDT", null, null, true]);
 	const b = row("B");
 	R.eq("B's saves", b.saves, [
 		{ change: "recorded", at: "2026-10-15T18:00:00.000Z", atText: "2026-10-15 14:00 EDT", day: "2026-10-15", from: "2026-10-24", to: "2026-10-25", oldFrom: null, oldTo: null },
@@ -271,7 +271,7 @@ const R = A.createRunner("R11b follow-up: time off recorded over loads the drive
 	R.section("The text report");
 	const text = run(copy, []);
 	R.ok("exits 0 and says nothing was written", text.code === 0 && /Nothing was written/.test(text.stdout), (text.stderr || text.stdout).slice(0, 300));
-	R.ok("names the driver, the groups and the Eastern stamps", ["Hollis Renner", "Already had", "Same day", "Not yet assigned", "Assigned date unknown", "10:00 EDT", "cancelled"].every((x) => text.stdout.includes(x)), text.stdout.slice(0, 400));
+	R.ok("names the driver, the groups and the Eastern stamps", ["Hobart Rawley", "Already had", "Same day", "Not yet assigned", "Assigned date unknown", "10:00 EDT", "cancelled"].every((x) => text.stdout.includes(x)), text.stdout.slice(0, 400));
 	R.ok("ends with the counts", /rows checked 6.*rows with already-had loads 4.*loads listed 14 \(already had 7, same day 2, .*loads skipped for no dates 1/s.test(text.stdout.split("\n").slice(-3).join("\n")), text.stdout.split("\n").slice(-3).join(" | "));
 
 	// PR 4: only approved time off is time off. A driver's request is recorded by
@@ -356,8 +356,8 @@ const R = A.createRunner("R11b follow-up: time off recorded over loads the drive
 		writer.pragma("wal_autocheckpoint = 0");
 		const walId = Number(writer.prepare(`
 			INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at)
-			VALUES (?, 'Tamsin Vale', 'vacation', '2026-12-01', '2026-12-02', '', 'super_admin', 1, '2026-10-21T12:00:00.000Z')
-		`).run(A.DIR.tamsin).lastInsertRowid);
+			VALUES (?, 'Thalia Vogt', 'vacation', '2026-12-01', '2026-12-02', '', 'super_admin', 1, '2026-10-21T12:00:00.000Z')
+		`).run(A.DIR.thalia).lastInsertRowid);
 		const mainBefore = W.fileHash(live.db);
 		const walRun = run(live, ["--json"]);
 		R.ok("a row only in the -wal is listed", ((walRun.json || {}).rows || []).some((r) => r.id === walId), (walRun.stderr || walRun.stdout).slice(0, 300));

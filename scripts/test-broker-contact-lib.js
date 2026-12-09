@@ -83,7 +83,7 @@ for (const s of [
 	"80000011", "BOL 5550100199", "REF/PU#: 41000017", "DEL#: 2700011", "1/10/2030 08:00", "2030-01-10",
 	"08:00-14:00", "0800-1400", "08:00 - 14:00", "Dallas, TX 75201", "75201-1234", "42,000 lb", "$1,800.00",
 	"Dock 4", "Reefer 34F", "+1500.50", "+7", "Dry van 53', 38,500 lb", "PO Box 12", "Appt@0800", "Dock 100…",
-	"Seal 1234 5678 9012", "Load 30080873 / 209875716", "2030-01-10T08:00:00.000Z", "user@localhost",
+	"Seal 1234 5678 9012", "Load 99000201 / 990100905", "2030-01-10T08:00:00.000Z", "user@localhost",
 	"Meet at gate. Com check", "arrive at 0800", "Dock 4 at Acme dot", "load at Dallas, TX", "BOL 5550100142",
 	"Contract 5550100142", "PO 5550100142", "Appt @ 0800", "Unload at door 5. Dot inspection",
 ]) check(`not contact: ${JSON.stringify(s)}`, [found(s), served(s)], [[], s]);

@@ -172,7 +172,7 @@ const offRoute = ref(false)
 
 // Deviation-triggered rerouting.
 //
-// Client ask (Desoren): "It should reroute depending on the current location
+// Client ask (Desilas): "It should reroute depending on the current location
 // that the driver is similar to if you [take] another turn on your regular GPS."
 //
 // WHAT THIS REPLACES, AND WHY THE OLD RULE WAS BACKWARDS. The previous gate was
@@ -1046,7 +1046,7 @@ const arrivalClock = computed(() => {
 // ⚠️ THE LABEL MUST NAME WHICH END OF THE HAUL, because this map's ETA is not
 // always the delivery. Pre-pickup the route is drawn truck→SHIPPER, so a bare
 // "Estimated arrival" on a Dispatched load reads as the delivery time and is
-// off by the entire length of the lane. Caught in review: load 561876790
+// off by the entire length of the lane. Caught in review: load 990100310
 // (Dispatched) rendered "1.1 mi to Pickup" beside a 7-minute ETA — correct, and
 // unmistakably not a delivery.
 //

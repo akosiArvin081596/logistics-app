@@ -151,7 +151,7 @@ const SHEET = [HEADERS, ...LOADS.map((l) => [l.id, l.status, l.email, l.contact,
 const cand = (buffer, source) => ({ buffer, source, label: source, fileName: "rc.pdf" });
 const RATECONS = {
 	"LD-TEST-0001": [cand(rateCon({ docs: BILLING }), "documents")],
-	"LD-TEST-0002": [cand(rateCon({ order: "7101852", total: "$2,400.00" }), "drive")],
+	"LD-TEST-0002": [cand(rateCon({ order: "9900312", total: "$2,400.00" }), "drive")],
 	"LD-TEST-0003": [cand(rateCon(), "documents")],
 	"LD-TEST-0004": [cand(rateCon({ docs: "billing@example-factor.test" }), "documents")],
 	"LD-TEST-0005": [cand(rateCon({ docs: "billing@ap.example-broker.test" }), "documents")],
@@ -175,7 +175,7 @@ const RATECONS = {
 	"LD-TEST-0024": [cand(plainRateCon(BILLING), "documents")],
 	// A Bison billing block with its Order # and no Total Rate: the free scan
 	// stops at the Order #, so Gemini is never asked for the total.
-	"LD-TEST-0025": [cand(rateCon({ order: "7101853", total: "" }), "drive")],
+	"LD-TEST-0025": [cand(rateCon({ order: "9900313", total: "" }), "drive")],
 	"LD-TEST-0030": [cand(rateCon({ docs: BILLING, total: "$2,150.00" }), "documents")],
 };
 // POD rows: [load_id as stored, file name]; the 0011 page and 0014's spelling are the cases.
@@ -269,7 +269,7 @@ const code = (r) => (r.ok ? "ok" : r.code || `${r.http}`);
 		eq([code(clean), clean.ok && clean.ctx.invoiceTo.email, clean.ok && clean.ctx.recipientSource, clean.ok && clean.ctx.mode],
 			["ok", BILLING, "ratecon", "auto"], "§1 a clean non-Bison load prepares, to its rate con's documents email on the broker's domain");
 		const bison = await w.auto("LD-TEST-0002");
-		eq([code(bison), bison.ok && bison.ctx.invoiceTo.email, bison.ok && bison.ctx.orderNumber], ["ok", BISON_TO, "7101852"],
+		eq([code(bison), bison.ok && bison.ctx.invoiceTo.email, bison.ok && bison.ctx.orderNumber], ["ok", BISON_TO, "9900312"],
 			"§1 a clean Bison load prepares, to the configured Bison inbox, with its rate con's Order #");
 		const CASES = [
 			["LD-TEST-0011", "POD_PAGE_UNREADABLE", "a POD page that cannot be read"],
@@ -357,7 +357,7 @@ const code = (r) => (r.ok ? "ok" : r.code || `${r.http}`);
 		const bw = world();
 		eq([code(await bw.auto("LD-TEST-0025")), bw.seen.gemini], ["RATECON_TOTAL_UNREAD", 0],
 			"§2 a Bison rate con with its Order # and no Total Rate: RATECON_TOTAL_UNREAD, Gemini never asked");
-		const bm = await world().manual("LD-TEST-0025", { orderNumber: "7101853", poNumber: "" });
+		const bm = await world().manual("LD-TEST-0025", { orderNumber: "9900313", poNumber: "" });
 		eq([code(bm), bm.ctx.totalSource, bm.ctx.total], ["ok", "sheet", "$2,400.00"], "§2 …the button bills that load's Job Tracking Payment, as before");
 		const keyless = await world({ gemini: "nokey" }).auto("LD-TEST-0002");
 		eq([code(keyless), keyless.ok && keyless.ctx.totalSource, keyless.ok && keyless.ctx.total], ["ok", "ratecon", "$2,400.00"],
@@ -567,7 +567,7 @@ const code = (r) => (r.ok ? "ok" : r.code || `${r.http}`);
 		// Total Rate (read by the free scan, no Gemini).
 		const payWorld = (id, pay, total = null, extra = {}) => {
 			const sheet = SHEET.map((r) => (r[0] === id ? r.map((c, i) => (HEADERS[i] === PAY ? pay : c)) : r));
-			const rc = id === "LD-TEST-0002" ? cand(rateCon({ order: "7101852", total }), "drive") : cand(rateCon({ docs: BILLING, total }), "documents");
+			const rc = id === "LD-TEST-0002" ? cand(rateCon({ order: "9900312", total }), "drive") : cand(rateCon({ docs: BILLING, total }), "documents");
 			return world({ ...extra, sheet, ratecons: total === null ? RATECONS : { ...RATECONS, [id]: [rc] } });
 		};
 		const capture = () => {

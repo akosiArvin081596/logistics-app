@@ -98,7 +98,7 @@ function overrideRoutes(w, env) {
 const INVOICE_ON = { INVOICE_BLANK_PICKUP_FALLBACK_ENABLED: "true", INVOICE_BLANK_PICKUP_FALLBACK_FROM: "2026-10" };
 const LEDGER_ON = { LEDGER_BLANK_DROPOFF_FALLBACK_ENABLED: "true", LEDGER_BLANK_DROPOFF_FALLBACK_FROM: "2026-10" };
 const OFF = {};
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 const NOW = Date.parse("2026-10-12T16:00:00Z");
 const OCT_WEEK = "2026-10-09"; // Sat 10/3 - Fri 10/9
 const SEP_WEEK = "2026-09-25"; // Sat 9/19 - Fri 9/25

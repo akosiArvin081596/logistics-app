@@ -3,7 +3,7 @@
 # Plan: n8n → LogisX API Webhook Integration
 
 ## Context
-Currently n8n writes load data to the **original** Google Sheet ("Dispatch Management", today's `SPREADSHEET_ID`), but the LogisX app reads from a **copy** ("Copy of Dispatch Management", today's `ARCHIVE_SPREADSHEET_ID`). This causes data drift — 8 loads exist in the original but not the copy, and the copy has 252 extra duplicate rows.
+Currently n8n writes load data to the **original** Google Sheet ("Dispatch Management", today's `SPREADSHEET_ID`), but the LogisX app reads from a **copy** ("Copy of Dispatch Management", today's `ARCHIVE_SPREADSHEET_ID`). This causes data drift — some loads exist in the original but not the copy, and the copy has many extra duplicate rows.
 
 The fix: have n8n POST extracted load data to the LogisX app's API via a new webhook endpoint. The app then writes to Google Sheets AND stores coordinates in SQLite — single source of truth, no dual-sheet problem.
 
@@ -13,12 +13,12 @@ The fix: have n8n POST extracted load data to the LogisX app's API via a new web
 |--------|--------------|-----------------|
 | Title | Copy of Dispatch Management | Dispatch Management |
 | ID | today's `ARCHIVE_SPREADSHEET_ID` | today's `SPREADSHEET_ID` |
-| Job Tracking rows | 563 | 311 |
-| Unique Load IDs | 220 | 228 |
+| Job Tracking rows | more (duplicates) | fewer |
+| Unique Load IDs | fewer | more |
 | Extra columns | Contract ID, Origin Lat/Lng, Dest Lat/Lng | — |
-| Payments Table | 295 rows | 318 rows (+23) |
+| Payments Table | fewer rows | more rows |
 | Carrier Database | Identical | Identical |
-| Loads only in Original | — | 8 loads (545832787, 544815878, 545402904, 532427871, 532077325, 520019580, 515762482, 516197359) |
+| Loads only in Original | — | some loads |
 
 ## Current Blockers
 - App uses **session-based auth only** — no API keys, no bearer tokens
@@ -49,9 +49,9 @@ Auth: x-api-key header
 Accepts the exact fields n8n extracts:
 ```json
 {
-  "loadId": "514964283",
+  "loadId": "990100040",
   "details": "Beverages, 44,430 lbs, 1,808 pallets",
-  "driver": "Kendall Davis",
+  "driver": "Kennard Delby",
   "pickupInfo": "COCO COLA SOUTHWEST BEVERAGES",
   "pickupAppointment": "5/20/2025 16:00",
   "pickupAddress": "10220 ELLA BLVD, HOUSTON, TX 77038",
@@ -59,10 +59,10 @@ Accepts the exact fields n8n extracts:
   "dropoffAppointment": "5/21/2025 09:00",
   "dropoffAddress": "3400 FOSSIL CREEK BLVD., Fort Worth, TX 76137",
   "payment": "$610.00",
-  "brokerContactName": "Della Garcia",
+  "brokerContactName": "Dessa Galvor",
   "phone": "",
-  "email": "Della.Garcia@chrobinson.com",
-  "documents": "514964283",
+  "email": "Dessa.Galvor@chrobinson.com",
+  "documents": "990100040",
   "assignedDate": "4/5/2026, 12:39:40 PM",
   "rate": "610.00"
 }

@@ -145,7 +145,7 @@ const DEFAULT_TELEMETRY_DAYS = 45;
 // ---------------------------------------------------------------------------
 
 // ###-##-#### only. NEVER a bare 9-digit run: load ids in this system are
-// exactly that shape (562620213, 563593554), so a 9-digit rule would flag the
+// exactly that shape (990100320, 990100360), so a 9-digit rule would flag the
 // Job Tracking mirror on every single run and teach everyone to ignore it.
 const SSN_SHAPE = /\b\d{3}-\d{2}-\d{4}\b/;
 const SSN_SHAPE_G = new RegExp(SSN_SHAPE.source, "g");

@@ -107,7 +107,7 @@ function main() {
 		console.log(`    two usernames equal but for case or spacing: ${counts.b3_usernames_equal_but_for_case_or_spacing}`);
 		console.log(`(c) Driver accounts without a driver name: ${counts.c_driver_accounts_without_a_driver_name}`);
 		console.log(`accounts read: ${counts.accounts}`);
-		console.log(`GATE: ${counts.gate}${counts.gate === "PASS" ? " ((a) and (b) are 0)" : " ((a) or (b) is not 0: do not merge; report to Arvin)"}`);
+		console.log(`GATE: ${counts.gate}${counts.gate === "PASS" ? " ((a) and (b) are 0)" : " ((a) or (b) is not 0: do not merge; report to the developer)"}`);
 	}
 	process.exit(counts.gate === "PASS" ? 0 : 1);
 }

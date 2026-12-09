@@ -6,7 +6,7 @@
  * withheld; the POD-trigger backtest, the pay effect (parity with the weekly
  * invoice's generate route) and the switch-on criteria.
  *
- * Drivers Avery Quill (T1, device vid-t1), Bram Tollen (T2) and Cora Vint (T3);
+ * Drivers Avery Quarn (T1, device vid-t1), Bram Tarlow (T2) and Cora Vorl (T3);
  * $300 a day each. Loads (all made up; "geo" is the geofence's row):
  *   L-2001 A  geo At Receiver Tue 10/13 13:05, POD 14:20, tap 14:23: fires;
  *             the truck leaves the drop-off at 14:40 (the receiver exit)
@@ -53,10 +53,10 @@ const W = require("./lib/work-days-world");
 const SCRIPT = "scripts/load-phases-report.js";
 const REPORT = path.join(W.ROOT, SCRIPT);
 const NOW = "2026-10-30T20:00:00Z";
-const A = "Avery Quill";
-const B = "Bram Tollen";
-const C = "Cora Vint";
-const NAME_RE = /Avery|Quill|Bram|Tollen|Cora|Vint/;
+const A = "Avery Quarn";
+const B = "Bram Tarlow";
+const C = "Cora Vorl";
+const NAME_RE = /Avery|Quarn|Bram|Tarlow|Cora|Vorl/;
 const ID_RE = /l-20\d\d|L-20\d\d/;
 const iso = (wall) => new Date(W.etMs(wall)).toISOString();
 const geoReason = (m, side = "delivery") => `auto by GPS — ${m} m from the mapped ${side} point (radius 3218.69 m)`;
