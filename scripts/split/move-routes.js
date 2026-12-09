@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Moves route registrations out of server.js into routes/<module>.js, verbatim
 // and in their original order, and (re)generates the mount block above the SPA
-// catch-all: ROUTE_CONTEXT (every top-level function, and every const above the
-// block) and one require line per module. A dev tool: a reviewer re-runs it on
-// the base and compares trees, so its output depends only on its input.
+// catch-all: ROUTE_CONTEXT (the names the modules take, each a top-level
+// function or a const above the block) and one require line per module. A dev
+// tool: a reviewer re-runs it on the base and compares trees, so its output
+// depends only on its input.
 //
 //   node scripts/split/move-routes.js maps kpi          modules from the spec
 //   node scripts/split/move-routes.js --module maps --about "…" --route "GET /api/route" …
@@ -26,6 +27,10 @@
 // if, else or loop); a move that changes the order of two routes, or of a
 // route and a middleware layer, that can match one request; and a move that
 // leaves one of the module's spec routes behind.
+//
+// A lib mount, in any shape, stands for what its lib/ file registers (unread: every request).
+// A use of the app that may run at another time (in a function, in a registration's
+// arguments, the app stored or handed on) refuses every move.
 // Exit 2: usage, or a tree it can't read.
 
 "use strict";
@@ -34,10 +39,7 @@ const fs = require("fs");
 const path = require("path");
 const rc = require("./route-context");
 
-const LIB_MOUNT_RE = /^(?:([A-Za-z_$][\w$]*)|require\("(\.\/lib\/[^"]+)"\))\.mount\(app\b/;
 const DECL_LINE_RE = /^(?:async\s+function|function|const|let|var|class)\b/;
-
-const libRel = (spec) => (spec.endsWith(".js") ? spec : `${spec}.js`).replace(/^\.\//, "");
 
 // Where each route sits in the match order: server.js routes by line, module
 // routes at their mount block (modules by name, then file order), lib-mounted
@@ -64,26 +66,26 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 	const late = new Set(decls.filter((d) => (d.kind === "const" || d.kind === "class") && d.line >= mountLine && d.name !== rc.CONTEXT).map((d) => d.name));
 
 	// Static path resolution, for the order check.
+	const libTexts = new Map();
+	const libText = (rel) => {
+		if (!libTexts.has(rel)) { const t = readLib(rel); libTexts.set(rel, typeof t === "string" ? t : null); }
+		return libTexts.get(rel);
+	};
+	const libFacts = new Map();
+	const factsOf = (rel) => {
+		if (!libFacts.has(rel)) {
+			let facts = null;
+			try { if (libText(rel) !== null) facts = rc.pathFacts(libText(rel), rc.scanSource(libText(rel))); } catch { /* unread: no facts */ }
+			libFacts.set(rel, facts);
+		}
+		return libFacts.get(rel);
+	};
 	const serverConsts = rc.stringConsts(serverSrc);
-	const libConsts = new Map();
-	const constsOf = (rel) => {
-		if (!libConsts.has(rel)) { const t = readLib(rel); libConsts.set(rel, t === null ? null : rc.stringConsts(t)); }
-		return libConsts.get(rel);
-	};
-	// The lib/ file behind `const <name> = require("./lib/…")`, found by plain
-	// text so no name is ever read as a pattern.
-	const requireOf = (name) => {
-		const head = `const ${name} = require("./lib/`;
-		const line = lines.find((l) => l.startsWith(head));
-		if (!line) return null;
-		const end = line.indexOf('")', head.length);
-		const rest = end === -1 ? "" : line.slice(head.length, end);
-		return rest && !rest.includes('"') ? libRel(`./lib/${rest}`) : null;
-	};
+	// `x.NAME`, for an x that leads to a lib/ file declaring NAME.
 	const member = (obj, prop) => {
-		const rel = requireOf(obj);
-		const c = rel && constsOf(rel);
-		return c ? c.get(prop) || null : null;
+		const rel = rc.libOf(serverSrc, scan, obj, "server.js");
+		const facts = rel && factsOf(rel);
+		return facts ? facts.consts(prop) : null;
 	};
 	const pathsOf = (argText, consts) => rc.resolvePaths(argText, { consts: (n) => consts.get(n) || null, member });
 
@@ -100,32 +102,31 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 		if (r.method === "use") entries.push({ id: `s:${r.line}`, method: layerMethod(r, paths), prefix: true, key: r.key.length > 80 ? `${r.key.slice(0, 77)}…` : r.key, paths, anchor: r.line, sub: 0, reg: r });
 		else entries.push({ id: `s:${r.line}`, method: r.method, key: r.key, paths, anchor: r.line, sub: 0, reg: r });
 	}
-	// An `app.<method>(` call that is no line-start registration (say
-	// `if (X) app.use(…)`) is an unread layer: every method, every path.
-	const spans = regs.map((r) => [r.startOff, r.closeOff]);
-	for (const t of scan.ids) {
-		if (t.name !== "app") continue;
-		const m = /^app\s*\.\s*(use|get|post|put|patch|delete|all)\s*\(/.exec(serverSrc.slice(t.at, t.at + 40));
-		if (!m || spans.some(([a, b]) => t.at >= a && t.at <= b)) continue;
-		const line = rc.lineOfOffset(scan, t.at) + 1;
-		entries.push({ id: `x:${line}:${t.at}`, method: "use", prefix: true, key: `app.${m[1]}(…) inside the statement at server.js:${line}`, paths: null, anchor: line, sub: t.at });
+	// Every other use of the app in server.js that can add a layer: where it runs
+	// in place, a layer on every request at its line (a lib mount: what its file
+	// registers); where it may run at another time, a refusal of every move.
+	const unplaced = [];
+	for (const u of rc.appUses(serverSrc, scan)) {
+		const line = rc.lineOfOffset(scan, u.at) + 1;
+		if ((block && line >= block.from && line <= block.end) || !rc.orderUse(u) || rc.knownHandOff(serverSrc, scan, u)) continue;
+		if (regs.some((r) => r.startOff === u.at)) continue;
+		const reg = regs.find((r) => u.at > r.startOff && u.at <= r.closeOff);
+		if (reg) {
+			// Inside a handler it runs at request time, after every registration.
+			if (rc.runsInPlace(serverSrc, scan, u.at, rc.bracketAt(scan, reg.open))) unplaced.push(`${rc.useLabel(u)} at server.js:${line} runs inside a registration's arguments`);
+			continue;
+		}
+		if (!rc.runsInPlace(serverSrc, scan, u.at)) { unplaced.push(`${rc.useLabel(u)} at server.js:${line} runs inside a function or class`); continue; }
+		const every = (key, i = 0) => entries.push({ id: `x:${line}:${u.at}:${i}`, method: "use", prefix: true, key, paths: null, anchor: line, sub: u.at * 10000 + i });
+		if (u.kind === "call") every(`app.${u.member || "[…]"}(…) inside the statement at server.js:${line}`);
+		else if (u.kind === "mount") {
+			const read = rc.mountRoutes(u.callee, { src: serverSrc, scan, rel: "server.js", readLib: libText });
+			read.entries.forEach((e, i) => entries.push({ id: `l:${line}:${u.at}:${i}`, ...e, anchor: line, sub: u.at * 10000 + i }));
+			read.unread.forEach((why, i) => every(`(lib mount at server.js:${line}${read.rel ? `, ${read.rel}` : ""}: ${why})`, read.entries.length + i));
+			for (const why of read.unplaced) unplaced.push(`the lib mount at server.js:${line} reaches ${why}`);
+		} else unplaced.push(`${rc.useLabel(u)} at server.js:${line}`);
 	}
-	lines.forEach((l, k) => {
-		if (!scan.lineTop[k]) return;
-		const m = LIB_MOUNT_RE.exec(l);
-		if (!m) return;
-		const rel = m[2] ? libRel(m[2]) : requireOf(m[1]);
-		const text = rel ? readLib(rel) : null;
-		if (text === null) {
-			entries.push({ id: `l:${k + 1}:0`, method: "all", key: `(lib mount at server.js:${k + 1})`, paths: null, anchor: k + 1, sub: 0 });
-			return;
-		}
-		const consts = rc.stringConsts(text);
-		let i = 0;
-		for (const x of text.matchAll(/\bapp\.(get|post|put|patch|delete|all)\(\s*([^,]+?)\s*,/g)) {
-			entries.push({ id: `l:${k + 1}:${i}`, method: x[1], key: `${x[1].toUpperCase()} ${x[2]} (${rel})`, paths: rc.resolvePaths(x[2], { consts: (n) => consts.get(n) || null }), anchor: k + 1, sub: i++ });
-		}
-	});
+	for (const why of unplaced) refusals.push(`${why}: the tool can't place it in the run order, so no route may move`);
 
 	// The modules already mounted, and their routes.
 	const mounted = block ? block.modules.map((m) => m.name) : [];
@@ -206,7 +207,7 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 	if (refusals.length) return { refusals };
 
 	// New module texts.
-	const contextAfter = new Set(rc.contextNames(decls, mountLine));
+	const contextAfter = new Set(rc.eligibleNames(decls, mountLine));
 	const outModules = {};
 	const moveMap = [];
 	for (const [name, list] of moves) {
@@ -247,20 +248,21 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 	const kept = lines.filter((_, k) => !cut.has(k + 1));
 	let newSrc = kept.join("\n");
 
-	// The mount block: regenerated in place, or put above the catch-all's comment.
+	// The mount block: regenerated in place, or put above the catch-all's
+	// comment. Its context holds what the modules, as they stand after the move, take.
+	const allModules = { ...modules, ...outModules };
+	const takes = rc.moduleTakes(finalNames.map((name) => ({ name })), allModules);
 	const keptScan = rc.scanSource(newSrc);
 	const keptBlock = rc.mountBlock(newSrc, keptScan);
 	const keptDecls = rc.topLevelDeclarations(newSrc, keptScan).decls;
 	let blockFrom;
 	if (keptBlock) {
 		blockFrom = keptBlock.from;
-		const names = rc.contextNames(keptDecls, keptBlock.from);
-		kept.splice(keptBlock.from - 1, keptBlock.end - keptBlock.from + 1, ...rc.renderMountBlock(names, finalNames));
+		kept.splice(keptBlock.from - 1, keptBlock.end - keptBlock.from + 1, ...rc.renderMountBlock(rc.contextNames(keptDecls, keptBlock.from, takes), finalNames));
 	} else {
 		const at = rc.catchAll(newSrc, keptScan).commentFrom;
 		blockFrom = at;
-		const names = rc.contextNames(keptDecls, at);
-		kept.splice(at - 1, 0, ...rc.renderMountBlock(names, finalNames), "");
+		kept.splice(at - 1, 0, ...rc.renderMountBlock(rc.contextNames(keptDecls, at, takes), finalNames), "");
 	}
 	newSrc = kept.join("\n");
 
@@ -271,7 +273,6 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 		if (outModules[t.name] || parsed.has(t.name)) entry.moved = true;
 	}
 
-	const allModules = { ...modules, ...outModules };
 	const check = rc.checkTree({ serverSrc: newSrc, modules: allModules, spec: outSpec });
 	if (check.errors.length) throw new Error(`the moved tree fails the module checks (a bug in this tool):\n  ${check.errors.join("\n  ")}`);
 
@@ -284,15 +285,22 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 	return { serverSrc: newSrc, modules: outModules, spec: outSpec, moveMap, summary };
 }
 
-// The mount block alone, from the current server.js and its mount lines.
-function regenerateContext(serverSrc) {
+// The mount block alone, from the current server.js, its mount lines and the
+// parameters of the modules they mount ({ name: text }).
+function regenerateContext(serverSrc, modules = {}) {
 	const scan = rc.scanSource(serverSrc);
 	const block = rc.mountBlock(serverSrc, scan);
 	if (!block) return { serverSrc, changed: false, note: "no mount block yet: nothing to regenerate" };
 	if (block.error) throw new Error(`server.js: ${block.error}`);
+	for (const m of block.modules) {
+		if (typeof modules[m.name] !== "string") throw new Error(`server.js mounts routes/${m.name}.js, which does not exist`);
+		const mod = rc.parseModule(modules[m.name]);
+		if (mod.error) throw new Error(`routes/${m.name}.js: ${mod.error}`);
+	}
 	const { decls } = rc.topLevelDeclarations(serverSrc, scan);
+	const names = rc.contextNames(decls, block.from, rc.moduleTakes(block.modules, modules));
 	const lines = serverSrc.split("\n");
-	lines.splice(block.from - 1, block.end - block.from + 1, ...rc.renderMountBlock(rc.contextNames(decls, block.from), block.modules.map((m) => m.name)));
+	lines.splice(block.from - 1, block.end - block.from + 1, ...rc.renderMountBlock(names, block.modules.map((m) => m.name)));
 	const out = lines.join("\n");
 	return { serverSrc: out, changed: out !== serverSrc };
 }
@@ -332,7 +340,7 @@ function main(argv) {
 
 	if (args.context) {
 		if (args.names.length || args.module || args.routes.length) throw new Error("--context takes no module");
-		const r = regenerateContext(tree.serverSrc);
+		const r = regenerateContext(tree.serverSrc, tree.modules);
 		if (r.note) console.log(r.note);
 		else console.log(r.changed ? "mount block regenerated" : "mount block already current");
 		if (r.changed && !args.dryRun) fs.writeFileSync(path.join(root, "server.js"), r.serverSrc);
