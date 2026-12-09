@@ -44,6 +44,11 @@
  *      3-hour fix-age window
  *  §15 the R24 email is the same with or without the page's build
  *  §16 a link made before this change still opens the page
+ *  §17 the second switch "Show trucks without a load" (lib/fleet-track-idle.js):
+ *      off, no idleTrucks key; on, the exact keys in both states of the names
+ *      switch, hours as clocks only; the deny-list check covers them; each
+ *      switch saved alone, audited in its own words; a build begun before the
+ *      switch went on shows no list it didn't look for
  *
  * Made-up data only (loads 100000001..., trucks 104...). Temp SQLite in memory;
  * no network beyond the loopback listener (fetch and https are refused and
@@ -76,6 +81,8 @@ const optional = (name) => (fs.existsSync(path.join(ROOT, "lib", `${name}.js`)) 
 const HOSLIB = optional("fleet-track-hos");
 const DETAIL = optional("fleet-track-detail");
 const POLY = optional("polyline");
+const IDLE = optional("fleet-track-idle");
+const OO = require(path.join(ROOT, "lib", "owner-operator.js"));
 const eldPosition = require(path.join(ROOT, "lib", "eld-position.js"));
 const CLIENT_POLYLINE = path.join(ROOT, "client", "src", "lib", "polyline.js");
 
@@ -134,7 +141,7 @@ const PHONE = "(555) 555-0199";
 const MONEY = "$1,234.56";
 const NOTE = "Made-up note: gate code 4455, ask for the night guard";
 const CONTACT = "Made-up Agent Contactperson (555) 555-0123";
-const NAME_PARTS_RE = /canary|testdriver|madeup|otherdriver|zebulon|quixote|quincy|loadingdriver|ophelia|assigneddriver|percival|dispatcheddriver|rosalind|latedriver|bartholomew|hiddendriver|ulysses|notruckdriver|contactperson/gi;
+const NAME_PARTS_RE = /canary|testdriver|madeup|otherdriver|zebulon|quixote|quincy|loadingdriver|ophelia|assigneddriver|percival|dispatcheddriver|rosalind|latedriver|bartholomew|hiddendriver|ulysses|notruckdriver|contactperson|ignatius|idledriver|winifred|parkeddriver|cornelius|yarddriver/gi;
 // A made-up deny list that matches nothing here; and one that a unit or a Load ID carries.
 const DENY_NONE = "99911122233";
 const DENY_HIT = "70001112";
@@ -158,9 +165,16 @@ const SPEEDS = Object.freeze({ 3: 0, 5: null });
 // Truck 2's ELD vehicle, under a label that is not its unit number (the HOS vehicle link).
 const LINKED_DEVICE = "RM-LINK-2";
 const LINKED_LABEL = "LABEL-TWO";
+// Trucks with a driver and no load (seeded with `idleFleet`): driver, unit, fix age in minutes, RouteMate's place.
+const IDLE_FLEET = Object.freeze({
+	21: ["Ignatius Idledriver", "1021", 30, "Parkville, MO", 39.2, -94.68],
+	22: ["Winifred Parkeddriver", "1022", 5 * 60, "3mi E of Restford, KS", 38.9, -97.6],
+	23: ["Cornelius Yarddriver", "1023", 80 * 60, "Oldtown, NE", 41.1, -98.2],
+});
 const deviceOf = (id) => `RM-MADEUP-${id}`;
 const truckOfName = (name) => {
-	const id = Object.keys(FLEET).find((k) => FLEET[k][0].toLowerCase() === String(name).trim().toLowerCase());
+	const all = { ...FLEET, ...IDLE_FLEET };
+	const id = Object.keys(all).find((k) => all[k][0].toLowerCase() === String(name).trim().toLowerCase());
 	return id ? Number(id) : null;
 };
 
@@ -225,10 +239,11 @@ const createSql = (name) => {
 };
 const altersOf = (name) => [...SRC.matchAll(new RegExp(`db\\.exec\\((["\`])(ALTER TABLE ${name} ADD COLUMN [^"\`]+)\\1\\)`, "g"))].map((m) => m[2]);
 const TABLES = ["app_settings", "server_state", "audit_trail", "dispatch_notifications", "deleted_loads", "load_coordinates", "routemate_telemetry", "trucks", "eld_device_assignments",
-	"drivers_directory", "truck_assignments", "routemate_vehicles"];
+	"drivers_directory", "truck_assignments", "routemate_vehicles", "users", "driver_availability"];
 const PROVIDED = ["db", "console", "process", "require"];
 const LIFT = closure(SRC, {
-	roots: ["requireRole", "refuseCrossOrigin", "logAudit", "eldDeviceLinkedSinceMs", "resolveGeofencePoints", "liveJobTrackingView"],
+	roots: ["requireRole", "refuseCrossOrigin", "logAudit", "eldDeviceLinkedSinceMs", "resolveGeofencePoints", "liveJobTrackingView", "excludeDroppedLoads",
+		"normalizeDriverName", "driverAvailabilityByName"],
 	provided: PROVIDED,
 	denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA", "getRoute", "etaDigest", "chr", "customerTrackLinks"],
 });
@@ -242,6 +257,8 @@ function makeDb() {
 			try { db.exec(a); } catch { /* a column a later CREATE already has */ }
 		}
 	}
+	// The owner-operator tables lib/fleet-track-idle.js reads.
+	db.exec(OO.OO_SCHEMA_SQL);
 	return db;
 }
 function quietLog() {
@@ -286,6 +303,21 @@ function seed(db, { units = {}, fixes = {}, ages = {} } = {}) {
 	db.prepare("INSERT INTO deleted_loads (load_id, deleted_by) VALUES (?, 'made_up_admin')").run(DELETED);
 }
 
+// The trucks without a load: each with its driver's open assignment, directory row, device link and one fix.
+function seedIdle(db, places = {}) {
+	for (const [id, [name, unit, ageMin, fleetPlace, lat, lng]] of Object.entries(IDLE_FLEET)) {
+		const place = places[id] || fleetPlace;
+		db.prepare("INSERT INTO trucks (id, unit_number, routemate_vehicle_id) VALUES (?, ?, ?)").run(Number(id), unit, deviceOf(id));
+		db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, '2026-11-01', '')").run(Number(id), name);
+		db.prepare("INSERT INTO eld_device_assignments (truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by) VALUES (?, ?, ?, '', 'made_up_admin')")
+			.run(Number(id), deviceOf(id), "2026-11-01T00:00:00.000Z");
+		db.prepare("INSERT INTO drivers_directory (driver_name, phone) VALUES (?, ?)").run(name, PHONE);
+		const stampMs = NOW - ageMin * MIN;
+		db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source, geocoded_location, fetched_at)
+			VALUES (?, ?, ?, 0, ?, '', 'routemate', ?, ?)`).run(deviceOf(id), lat, lng, stampMs, place, sqliteStamp(stampMs + 30 * 1000));
+	}
+}
+
 // ------------------------------------------------------------------ a world
 const openServers = [];
 // Made-up ELD clocks (ms left on each), each reaching its driver another way.
@@ -328,12 +360,25 @@ function makeHos(w, { configured = true, mode = "ok", waitMs = 200, clocks = CLO
 	});
 }
 
-function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), units = {}, fixes = {}, ages = {}, enabled = true, routesPerDay, page = true, hos = {} } = {}) {
-	const w = { clock: NOW, sheetReads: 0, sheetGate: null, routeCalls: [], mails: 0, notices: 0, hosCalls: 0, notified: [], hosAsks: [] };
+// lib/fleet-track-idle.js as server.js wires it, counting the builds that asked for it.
+function makeIdle(w) {
+	const src = IDLE.create({
+		db: w.db,
+		excludeDropped: w.H.excludeDroppedLoads,
+		timeOff: null,
+		normalizeName: w.H.normalizeDriverName,
+		log: w.log,
+	});
+	return { rows: (ctx) => { w.idleCalls++; return src.rows(ctx); } };
+}
+
+function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), units = {}, fixes = {}, ages = {}, enabled = true, routesPerDay, page = true, hos = {}, idleFleet = false, idlePlaces = {} } = {}) {
+	const w = { clock: NOW, sheetReads: 0, sheetGate: null, routeCalls: [], mails: 0, notices: 0, hosCalls: 0, notified: [], hosAsks: [], idleCalls: 0 };
 	w.log = quietLog();
 	w.db = makeDb();
 	w.H = liftInto(w.db, w.log);
 	seed(w.db, { units, fixes, ages });
+	if (idleFleet) seedIdle(w.db, idlePlaces);
 	w.cache = deepFreeze({ headers: HEADERS.slice(), data: sheet.map((r) => ({ ...r })) });
 	w.job = Job.create({
 		db: w.db,
@@ -349,7 +394,7 @@ function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), uni
 		},
 		liveJobTrackingView: w.H.liveJobTrackingView,
 		truckResolver: () => ({ forDriverAt: (name, ms) => (Number.isFinite(ms) && truckOfName(name) ? { truck_id: truckOfName(name), unit: "ignored" } : null) }),
-		deviceResolver: () => ({ vehicleForTruckAt: (id) => (FLEET[id] ? deviceOf(id) : "") }),
+		deviceResolver: () => ({ vehicleForTruckAt: (id) => (FLEET[id] || IDLE_FLEET[id] ? deviceOf(id) : "") }),
 		linkedSinceMs: w.H.eldDeviceLinkedSinceMs,
 		stopPointsFor: w.H.resolveGeofencePoints,
 		route: async (from, to, opts) => {
@@ -367,6 +412,7 @@ function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), uni
 		const deps = {
 			db: w.db, enabled, digest: w.job, logAudit: w.H.logAudit, now: () => w.clock, log: w.log,
 			...(hos && HOSLIB ? { hos: makeHos(w, hos) } : {}),
+			...(IDLE ? { idle: makeIdle(w) } : {}),
 			notifyChange: (domain) => w.notified.push(domain),
 			...(routesPerDay === undefined ? {} : { routesPerDay }),
 		};
@@ -655,13 +701,15 @@ const BLOCK = SRC.split(BLOCK_START).length === 2 && SRC.split(BLOCK_END).length
 	? SRC.slice(SRC.indexOf(BLOCK_START), SRC.indexOf(BLOCK_END) + BLOCK_END.length) : null;
 
 // server.js's block run as written: the digest job is this runner's, every other name server.js's own.
-async function blockWorld({ env = {}, routemateOn = false } = {}) {
-	const w = world({ page: false });
+async function blockWorld({ env = {}, routemateOn = false, availabilityOn = false, idleFleet = false } = {}) {
+	const w = world({ page: false, idleFleet });
 	w.seen = {};
 	const real = serverRequire("./lib/customer-track-links");
 	const spied = { ...real, create: (deps) => { w.seen.deps = deps; return real.create(deps); } };
+	const realIdle = IDLE ? serverRequire("./lib/fleet-track-idle") : null;
+	const spiedIdle = realIdle && { ...realIdle, create: (deps) => { w.seen.idleDeps = deps; return realIdle.create(deps); } };
 	const scope = {
-		require: (p) => (p === "./lib/customer-track-links" ? spied : serverRequire(p)),
+		require: (p) => (p === "./lib/customer-track-links" ? spied : p === "./lib/fleet-track-idle" && spiedIdle ? spiedIdle : serverRequire(p)),
 		db: w.db,
 		process: { env: { ...env } },
 		console: w.log,
@@ -680,6 +728,11 @@ async function blockWorld({ env = {}, routemateOn = false } = {}) {
 				return { rows: CLOCKS.slice(paging.page * paging.elements, (paging.page + 1) * paging.elements), total: CLOCKS.length };
 			},
 		},
+		// The names the trucks-without-a-load source is wired from: server.js's own, lifted.
+		excludeDroppedLoads: w.H.excludeDroppedLoads,
+		DRIVER_AVAILABILITY_ENABLED: availabilityOn,
+		driverAvailabilityByName: w.H.driverAvailabilityByName,
+		normalizeDriverName: w.H.normalizeDriverName,
 	};
 	w.scope = scope;
 	await serve(w, (app) => {
@@ -738,10 +791,18 @@ async function switchChecks() {
 	// Unset, as production starts: on, and still nothing answers until a Super Admin makes a link.
 	const dflt = await blockWorld();
 	const deps = dflt.seen.deps || {};
-	eq(Object.keys(deps).sort(), ["db", "digest", "enabled", "hos", "log", "logAudit", "notifyChange"], "§7 create() gets exactly its listed dependencies");
+	eq(Object.keys(deps).sort(), ["db", "digest", "enabled", "hos", "idle", "log", "logAudit", "notifyChange"], "§7 create() gets exactly its listed dependencies");
 	ok(deps.digest === dflt.job && deps.logAudit === dflt.H.logAudit && deps.db === dflt.db && deps.enabled === true && deps.notifyChange === dflt.scope.notifyChange,
 		"§7 ...the ETA digest job, server.js's logAudit, notifyChange and database; unset is on");
 	ok(deps.hos && typeof deps.hos.snapshot === "function" && deps.hos.configured === false, "§7 ...and the hours source, not set up while RouteMate is off");
+	const idleDeps = dflt.seen.idleDeps || {};
+	ok(deps.idle && typeof deps.idle.rows === "function", "§7 ...and the trucks-without-a-load source (lib/fleet-track-idle.js create())");
+	eq(Object.keys(idleDeps).sort(), ["db", "excludeDropped", "log", "normalizeName", "timeOff"], "§7 ...which gets exactly its listed dependencies");
+	ok(idleDeps.db === dflt.db && idleDeps.normalizeName === dflt.scope.normalizeDriverName && idleDeps.log === dflt.scope.console && idleDeps.timeOff === null,
+		"§7 ...server.js's database, normalizeDriverName() and console; no time off while the availability flag is off");
+	ok(idleDeps.excludeDropped === dflt.scope.excludeDroppedLoads, "§7 ...and server.js's excludeDroppedLoads(), the one rule for cancelled and soft-deleted loads");
+	const avail = await blockWorld({ availabilityOn: true });
+	ok(avail.seen.idleDeps && avail.seen.idleDeps.timeOff === avail.scope.driverAvailabilityByName, "§7 the availability flag on: time off is server.js's driverAvailabilityByName()");
 	eq(dflt.registered.map(([verb, p]) => `${verb} ${p}`).sort(), [`get ${ADMIN}`, `get ${PAGE}`, `get ${PUBLIC}`, `post ${ADMIN}`, `post ${ADMIN}/:id/revoke`, `put ${SETTINGS_PATH}`].sort(),
 		"§7 ...its six routes, mounted whatever the switch, so off they answer for themselves");
 	const rm = await blockWorld({ routemateOn: true });
@@ -897,7 +958,7 @@ async function settingsChecks() {
 		"§11 ...no driver's name, no hours text, and the ELD's hours never asked for");
 	eq(neverServed(off.text), [], "§11 ...nothing on the never-served list");
 	const list = await call(w, "GET", ADMIN, { user: SA });
-	eq(list.json && list.json.settings, { showDriverAndHours: false, updatedAt: null, updatedBy: null }, "§11 the admin page: off, never set");
+	eq(list.json && list.json.settings, { showDriverAndHours: false, showIdleTrucks: false, updatedAt: null, updatedBy: null }, "§11 the admin page: both switches off, never set");
 
 	const refused = [];
 	for (const u of [DISP, DRIVER, INVESTOR, null]) refused.push((await switchTo(w, true, u)).status);
@@ -910,7 +971,7 @@ async function settingsChecks() {
 		const r = await call(w, "PUT", SETTINGS_PATH, { user: SA, body });
 		bad.push([r.status, r.json && r.json.code]);
 	}
-	eq([...new Set(bad.map((b) => b.join(" ")))], ["400 INVALID_SETTINGS"], "§11 ...a body that isn't exactly { showDriverAndHours: true|false }: 400");
+	eq([...new Set(bad.map((b) => b.join(" ")))], ["400 INVALID_SETTINGS"], "§11 ...an empty body, a non-boolean value or a key that isn't a switch: 400");
 	eq([CTL.readSettings?.(w.db).showDriverAndHours, audits(w).filter((a) => a.action === "customer_track_link_settings").length, w.notified.length], [false, 0, 0],
 		"§11 ...none of them changed it, wrote an audit row or told a screen");
 
@@ -1163,6 +1224,178 @@ async function legacyChecks() {
 	eq([r.status, ((r.json && r.json.rows) || []).length], [200, LISTED.length], "§16 its token, in the same header, still opens the page");
 }
 
+// ------------------------------------------------------------------ §17
+const IDLE_SWITCH_WORDS = "Show trucks without a load";
+const idleTo = (w, on, user = SA) => call(w, "PUT", SETTINGS_PATH, { user, body: { showIdleTrucks: on } });
+const settingAudits = (w) => audits(w).filter((a) => a.action === "customer_track_link_settings").map((a) => a.details);
+const IDLE_KEYS_OFF = ["unit", "location", "lastSeenHours", "status"];
+const IDLE_KEYS_ON = ["driver", "location", "lastSeenHours", "status", "hos"];
+// A made-up ELD clock for the first idle truck's driver, by name, with a duty status the page must not serve.
+const IDLE_CLOCK = Object.freeze({ driver_name: "IGNATIUS IDLEDRIVER", vehicle_id: "", duty_status: "D", drive_ms: 6 * HR, shift_ms: 9 * HR, cycle_ms: 50 * HR });
+const idleOf = (r) => (r && r.json ? r.json.idleTrucks : undefined);
+
+async function idleChecks() {
+	section("§17 the switch \"Show trucks without a load\"");
+	if (!ok(IDLE !== null, "§17 lib/fleet-track-idle.js exists")) return;
+	ok(CTL.DEP_NAMES.includes("idle"), "§17 the page takes it as a dependency");
+	eq([CTL.SWITCHES, CTL.IDLE_KEYS, CTL.IDLE_ON_KEYS], [[["showDriverAndHours", "Show driver names and hours of service"], ["showIdleTrucks", IDLE_SWITCH_WORDS]], IDLE_KEYS_OFF, IDLE_KEYS_ON],
+		"§17 the two switches with their audit words; an idle row's keys with names off and on");
+
+	const w = await serve(world({ idleFleet: true, hos: { clocks: [...CLOCKS, IDLE_CLOCK] } }));
+	const token = tokenOf(await createLink(w));
+	const off = await call(w, "GET", PUBLIC, { token });
+	eq([off.status, "idleTrucks" in (off.json || {}), w.idleCalls], [200, false, 0], "§17 off (the default): no idleTrucks key, and no truck without a load looked for");
+	ok(!/1021|1022|1023|parkville|restford|oldtown|no load/i.test(off.text), "§17 ...no idle truck's unit, town or status anywhere in the answer");
+
+	const refused = [];
+	for (const u of [DISP, DRIVER, INVESTOR, null]) refused.push((await idleTo(w, true, u)).status);
+	const cross = await call(w, "PUT", SETTINGS_PATH, { user: SA, body: { showIdleTrucks: true }, headers: { "sec-fetch-site": "cross-site" } });
+	eq([...refused, cross.status], [403, 403, 403, 401, 403], "§17 PUT the second switch: a Dispatcher, Driver or Investor 403, signed out 401, cross-site 403");
+	const bad = [];
+	for (const body of [{ showIdleTrucks: "true" }, { showIdleTrucks: 1 }, { showIdleTrucks: null }, { showIdleTrucks: true, extra: true }, { showIdleTrucks: true, showdriverandhours: true }]) {
+		const r = await call(w, "PUT", SETTINGS_PATH, { user: SA, body });
+		bad.push([r.status, r.json && r.json.code, r.json && r.json.field]);
+	}
+	eq(bad, [[400, "INVALID_SETTINGS", "showIdleTrucks"], [400, "INVALID_SETTINGS", "showIdleTrucks"], [400, "INVALID_SETTINGS", "showIdleTrucks"], [400, "INVALID_SETTINGS", "extra"],
+		[400, "INVALID_SETTINGS", "showdriverandhours"]], "§17 ...each value true or false, each key one of the two switches (by its exact name): 400 naming the field");
+	const empty = await call(w, "PUT", SETTINGS_PATH, { user: SA, body: {} });
+	eq([empty.status, empty.json && empty.json.error, empty.json && empty.json.field], [400, "Send showDriverAndHours or showIdleTrucks as true or false.", null], "§17 ...an empty body: 400");
+	eq([CTL.readSettings(w.db).showIdleTrucks, settingAudits(w).length, w.notified.length], [false, 0, 0], "§17 ...none of them changed it, wrote an audit row or told a screen");
+
+	const on = await idleTo(w, true);
+	eq(on.json?.settings && [on.status, on.json.changed, on.json.settings.showIdleTrucks, on.json.settings.showDriverAndHours, on.json.settings.updatedBy],
+		[200, true, true, false, SA.username], "§17 a Super Admin turns it on: 200, the names switch left off");
+	eq([settingAudits(w), w.notified], [[`${IDLE_SWITCH_WORDS}: off -> on`], ["customer-track-links"]], "§17 ...audited in its own words, open screens told");
+	w.clock = NOW + 10 * 1000;
+	const idleOn = await call(w, "GET", PUBLIC, { token });
+	eq(Object.keys(idleOn.json || {}), ["updatedAt", "refreshSeconds", "note", "columns", "rows", "idleTrucks"], "§17 on, at once (the built page is dropped): the answer gains idleTrucks, nothing else");
+	eq(idleOf(idleOn), {
+		available: true,
+		rows: [
+			{ unit: "1022", location: "Restford, KS", lastSeenHours: 5, status: "No load" },
+			{ unit: "1021", location: "Parkville, MO", lastSeenHours: 0, status: "No load" },
+			{ unit: "1023", location: "Location not available", lastSeenHours: null, status: "No load" },
+		],
+	}, "§17 ...names off: each truck's unit, city and state, whole hours since (a place over 72 hours old not shown); by state; no truck that has a load");
+	eq((idleOf(idleOn)?.rows || []).filter((r) => JSON.stringify(Object.keys(r)) !== JSON.stringify(IDLE_KEYS_OFF)).length, 0, "§17 ...every idle row: exactly unit, location, lastSeenHours, status");
+	eq([(idleOn.text.match(NAME_PARTS_RE) || []).length, keysDeep(idleOn.json).filter((k) => /driver|hos|duty/i.test(k)), neverServed(idleOn.text)], [0, [], []],
+		"§17 ...no driver's name, no driver or hours field, nothing on the never-served list");
+	ok(!/39\.2|-94\.68|38\.9|-97\.6|RM-MADEUP-2[123]|3mi E/i.test(idleOn.text), "§17 ...no point, device or RouteMate distance for an idle truck");
+	eq(idleOn.json.rows, off.json.rows, "§17 ...the load rows exactly as with the switch off");
+
+	const names = await switchTo(w, true);
+	eq(names.json && [names.json.settings.showDriverAndHours, names.json.settings.showIdleTrucks], [true, true], "§17 the names switch turned on alone keeps this one on");
+	w.clock = NOW + 20 * 1000;
+	const both = await call(w, "GET", PUBLIC, { token });
+	const NA = { available: false, text: "Hours not available" };
+	eq(idleOf(both), {
+		available: true,
+		rows: [
+			{ driver: "Winifred Parkeddriver", location: "Restford, KS", lastSeenHours: 5, status: "No load", hos: NA },
+			{ driver: "Ignatius Idledriver", location: "Parkville, MO", lastSeenHours: 0, status: "No load",
+				hos: { available: true, text: "Drive 6h 0m · Shift 9h 0m · Cycle 50h 0m", needsBreak: false, needsReset: false, drive: "6h 0m", shift: "9h 0m", cycle: "50h 0m" } },
+			{ driver: "Cornelius Yarddriver", location: "Location not available", lastSeenHours: null, status: "No load", hos: NA },
+		],
+	}, "§17 names on: each truck's driver in place of its unit, and the hours as clocks only (no duty status, no driving flag)");
+	eq((idleOf(both)?.rows || []).filter((r) => JSON.stringify(Object.keys(r)) !== JSON.stringify(IDLE_KEYS_ON)).length, 0, "§17 ...every idle row: exactly driver, location, lastSeenHours, status, hos");
+	const idleKeys = keysDeep(idleOf(both));
+	eq([idleKeys.includes("unit"), idleKeys.includes("dutyStatus"), idleKeys.includes("driving"), /1021|1022|1023/.test(JSON.stringify(idleOf(both)))], [false, false, false, false],
+		"§17 ...no unit, duty status or driving flag in the idle rows");
+	eq([neverServed(both.text), /hiddendriver|hiddenville|eld stranger/i.test(both.text)], [[], false],
+		"§17 ...still nothing on the never-served list; another broker's truck neither named nor placed");
+
+	const namesOff = await switchTo(w, false);
+	w.clock = NOW + 25 * 1000;
+	const namesGone = await call(w, "GET", PUBLIC, { token });
+	eq([namesOff.json && namesOff.json.settings.showIdleTrucks, (idleOf(namesGone)?.rows || []).map((r) => Object.keys(r).join(",")), (namesGone.text.match(NAME_PARTS_RE) || []).length],
+		[true, [IDLE_KEYS_OFF.join(","), IDLE_KEYS_OFF.join(","), IDLE_KEYS_OFF.join(",")], 0], "§17 names turned off: the idle rows show units again, no name anywhere");
+
+	const same = await call(w, "PUT", SETTINGS_PATH, { user: SA, body: { showDriverAndHours: false, showIdleTrucks: true } });
+	const auditsBefore = settingAudits(w).length;
+	eq([same.status, same.json && same.json.changed, settingAudits(w).length, w.notified.length], [200, false, 3, 3], "§17 both switches sent as they are: no change, no audit row, no screen told");
+	const flip = await call(w, "PUT", SETTINGS_PATH, { user: SA, body: { showDriverAndHours: true, showIdleTrucks: false } });
+	eq([flip.json && flip.json.changed, settingAudits(w).slice(auditsBefore)], [true, ["Show driver names and hours of service: off -> on", `${IDLE_SWITCH_WORDS}: on -> off`]],
+		"§17 both changed in one body: one audit line per switch, each in its own words");
+	w.clock = NOW + 30 * 1000;
+	const idleOff = await call(w, "GET", PUBLIC, { token });
+	eq([idleOff.status, "idleTrucks" in (idleOff.json || {}), /restford|parkville/i.test(idleOff.text)], [200, false, false], "§17 turned off: the next answer has no idleTrucks key");
+
+	// Turned off where the route can't see it (the stored row changed): the answer still follows the switch at once.
+	const direct = await serve(world({ idleFleet: true }));
+	const dt = tokenOf(await createLink(direct));
+	await idleTo(direct, true);
+	const withIdle = await call(direct, "GET", PUBLIC, { token: dt });
+	CTL.writeSettings(direct.db, { showDriverAndHours: false, showIdleTrucks: false }, "made_up_admin", NOW);
+	direct.clock = NOW + 5 * 1000;
+	const reads = direct.sheetReads;
+	const cachedOff = await call(direct, "GET", PUBLIC, { token: dt });
+	eq([(idleOf(withIdle)?.rows || []).length, "idleTrucks" in (cachedOff.json || {}), direct.sheetReads - reads], [3, false, 0],
+		"§17 the stored switch off: the next answer, from the same build, has no idleTrucks key (read at the answer)");
+
+	// A build begun with the switch off and finished after it went on: no list it didn't look for.
+	const race = await serve(world({ idleFleet: true }));
+	const rt = tokenOf(await createLink(race));
+	let release;
+	race.sheetGate = new Promise((resolve) => { release = resolve; });
+	const pending = call(race, "GET", PUBLIC, { token: rt });
+	ok(await waitFor(() => race.sheetReads === 1), "§17 (check) the build has started");
+	const raceOn = await idleTo(race, true);
+	release();
+	race.sheetGate = null;
+	const early = await pending;
+	eq([raceOn.status, early.status, "idleTrucks" in (early.json || {}), race.idleCalls], [200, 200, false, 0],
+		"§17 a build begun before the switch went on: answered without idleTrucks (never an empty list it didn't look for)");
+	race.clock = NOW + 5 * 1000;
+	const late = await call(race, "GET", PUBLIC, { token: rt });
+	eq([(idleOf(late)?.rows || []).length, race.idleCalls], [3, 1], "§17 ...the next request builds with it: the list");
+
+	// The page's own deny-list check covers the idle rows.
+	const deny = await serve(world({ idleFleet: true, idlePlaces: { 21: "Carriercodexville, MO" } }));
+	const nt = tokenOf(await createLink(deny));
+	const denyOff = await call(deny, "GET", PUBLIC, { token: nt });
+	await idleTo(deny, true);
+	deny.clock = NOW + 5 * 1000;
+	const denyOn = await call(deny, "GET", PUBLIC, { token: nt });
+	eq([denyOff.status, denyOn.status, denyOn.text], [200, 503, UNAVAILABLE_TEXT], "§17 the connection's own code in an idle truck's town: off 200 (not in the answer), on 503");
+	ok(!deny.log.lines.join("\n").toLowerCase().includes(EXACT), "§17 ...the value in no log line");
+
+	// The list unreadable: the load rows still served, the list marked unavailable.
+	const broken = await serve(world({ idleFleet: true }));
+	const bt = tokenOf(await createLink(broken));
+	await idleTo(broken, true);
+	const realPrepare = broken.db.prepare.bind(broken.db);
+	broken.db.prepare = (sql) => {
+		if (/FROM owner_operators WHERE status/.test(sql)) throw new Error("SQLITE_IOERR: made-up disk fault");
+		return realPrepare(sql);
+	};
+	const ba = await call(broken, "GET", PUBLIC, { token: bt });
+	broken.db.prepare = realPrepare;
+	eq([ba.status, (ba.json && ba.json.rows || []).length, idleOf(ba)], [200, LISTED.length, { available: false, rows: [] }],
+		"§17 the trucks without a load unreadable: the load rows served, idleTrucks { available: false, rows: [] }");
+
+	// idleRow() alone: two drivers, and an hours answer carrying more than the clocks.
+	if (ok(typeof CTL.idleRow === "function", "§17 the page module exports idleRow()")) {
+		const full = { available: true, text: "Drive 1h 0m · Shift 2h 0m · Cycle 3h 0m", needsBreak: false, needsReset: false, drive: "1h 0m", shift: "2h 0m", cycle: "3h 0m", dutyStatus: "Driving", driving: true };
+		const two = CTL.idleRow({ unit: "1099", location: "Springfield, IL", lastSeenHours: 2, status: "No load", drivers: ["Abner Madeup", "Zelda Madeup"] }, { names: true, hours: () => full });
+		const one = CTL.idleRow({ unit: "1099", location: "Springfield, IL", lastSeenHours: 2, status: "No load", drivers: ["Abner Madeup"] }, { names: true, hours: () => full });
+		eq([two.driver, two.hos, Object.keys(one.hos)], ["Abner Madeup / Zelda Madeup", NA, ["available", "text", "needsBreak", "needsReset", "drive", "shift", "cycle"]],
+			"§17 two drivers: both names, hours not available (never one driver's clocks for the other); one driver: the clocks only");
+		eq(CTL.idleRow({ unit: "1099", location: "Location not available", lastSeenHours: 4, status: "No load", drivers: [] }, { names: true }),
+			{ driver: "Driver to follow", location: "Location not available", lastSeenHours: null, status: "No load", hos: NA }, "§17 no place: no age; no name: \"Driver to follow\"");
+	}
+
+	// The Super Admin screen: the second switch asks before it turns on and saves its own key alone.
+	let screen = "";
+	try { screen = fs.readFileSync(path.join(ROOT, "client", "src", "views", "CustomerTrackLinksView.vue"), "utf8"); } catch { screen = ""; }
+	eq([
+		/:checked="settings\.showIdleTrucks"[\s\S]{0,80}@change="onSwitch\('showIdleTrucks', \$event\)"/.test(screen),
+		/showIdleTrucks: \{\s*ask: 'idleOn',/.test(screen) && /idleOn: \{\s*title: 'Show trucks without a load\?'/.test(screen),
+		/if \(want\) ask\(SWITCHES\[key\]\.ask\)\s*else saveSwitch\(key, false\)/.test(screen),
+		/api\.put\(SETTINGS, \{ \[key\]: on \}\)/.test(screen),
+		/showIdleTrucks: Boolean\(s && s\.showIdleTrucks === true\)/.test(screen),
+	], [true, true, true, true, true], "§17 the screen: a second switch that asks before turning on (its own confirmation), turns off at once, and sends its own key alone");
+}
+
 async function main() {
 	if (!CTL) {
 		ok(false, "lib/customer-track-links.js exists (the customer tracking link module)");
@@ -1185,6 +1418,7 @@ async function main() {
 	await gapChecks();
 	await emailChecks();
 	await legacyChecks();
+	await idleChecks();
 	eq([outbound.fetch, outbound.https], [0, 0], "no request left the loopback listener");
 }
 

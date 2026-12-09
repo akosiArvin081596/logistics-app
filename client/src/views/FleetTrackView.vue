@@ -104,6 +104,38 @@
             </tbody>
           </table>
         </div>
+
+        <!-- Trucks without a load: only while the server sends them. City and state only, so none is on the map. -->
+        <div v-if="idle" class="fleet-card fleet-list-card fleet-idle-card">
+          <div class="fleet-card-title">{{ IDLE_TITLE }}<template v-if="idle.available"> ({{ idle.rows.length }})</template></div>
+          <p v-if="!idle.available" class="fleet-empty" role="status">{{ IDLE_UNAVAILABLE }}</p>
+          <p v-else-if="!idle.rows.length" class="fleet-empty">{{ IDLE_EMPTY }}</p>
+          <table v-else class="fleet-table" role="table">
+            <thead>
+              <tr role="row">
+                <th v-for="col in idleCols" :key="col.key" scope="col" role="columnheader">{{ col.label }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in idle.rows" :key="row.key" role="row">
+                <td
+                  v-for="col in idleCols"
+                  :key="col.key"
+                  role="cell"
+                  :data-label="col.label"
+                  :class="{ 'is-pending': idleCellPending(row, col.key) }"
+                >
+                  <span class="fleet-cell-value">
+                    <template v-if="col.key === 'hos'">
+                      <span :class="hosClass(row.hos)">{{ cellText(row.hos && row.hos.text) }}</span>
+                    </template>
+                    <template v-else>{{ idleCellText(row, col.key) }}</template>
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </main>
 
@@ -214,7 +246,10 @@ import { useGoogleMaps, createDotPin } from '../composables/useGoogleMaps'
 import { fixAgeMs } from '../lib/fixAge'
 import { formatAgeMs } from '../lib/duration'
 import { decodePolyline } from '../lib/polyline'
-import { PENDING_TEXT, isPending, driverName, markerLabel as labelFor, stopLine } from '../lib/fleetTrackText'
+import {
+  PENDING_TEXT, isPending, driverName, markerLabel as labelFor, stopLine,
+  IDLE_TITLE, IDLE_EMPTY, IDLE_UNAVAILABLE, idleColumns, lastSeenText,
+} from '../lib/fleetTrackText'
 
 const ENDPOINT = '/api/public/fleet-track'
 const TOKEN_HEADER = 'X-Fleet-Track-Token'
@@ -229,6 +264,8 @@ const LOAD_RE = /^\d{9}$/
 const KNOWN_COLUMNS = new Set(['load', 'unit', 'driver', 'location', 'status', 'miles', 'eta', 'hos', 'notes'])
 const ROUTE_LEGS = new Set(['to_receiver', 'to_shipper', 'loaded'])
 const NARROW_MQ = '(max-width: 760px)'
+// The server lists at most 200 trucks without a load.
+const IDLE_MAX = 200
 
 // The token lives only in the fragment (never sent to a server by the browser)
 // and in this closure: not reactive state, not storage, not a URL or a log.
@@ -351,6 +388,29 @@ function shapeRow(r, i, cols, keyCount) {
   }
 }
 
+// An idle row's hours: the clocks only, as the server sends them for these rows.
+function shapeIdleHos(h) {
+  const s = shapeHos(h)
+  if (!s || !s.available) return s
+  return { available: true, text: s.text, needsBreak: s.needsBreak, needsReset: s.needsReset, drive: s.drive, shift: s.shift, cycle: s.cycle }
+}
+
+// The trucks without a load, or null when the answer has none (their switch is off).
+// Only the listed fields are kept; an idle row carries no point, so it never reaches the map.
+function shapeIdle(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  if (raw.available !== true || !Array.isArray(raw.rows)) return { available: false, rows: [] }
+  const rows = raw.rows.filter((r) => r && typeof r === 'object').slice(0, IDLE_MAX).map((r, i) => ({
+    key: `idle:${i}`,
+    unit: str(r.unit, 40) || '',
+    driver: str(r.driver, 200) || '',
+    location: str(r.location, 80) || '',
+    lastSeenHours: Number.isInteger(r.lastSeenHours) && r.lastSeenHours >= 0 ? r.lastSeenHours : null,
+    hos: Object.prototype.hasOwnProperty.call(r, 'hos') ? shapeIdleHos(r.hos) : null,
+  }))
+  return { available: true, rows }
+}
+
 function shapePayload(body) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.rows)) return null
   const columns = shapeColumns(body.columns)
@@ -366,6 +426,7 @@ function shapePayload(body) {
   return {
     columns,
     rows,
+    idle: shapeIdle(body.idleTrucks),
     note: typeof body.note === 'string' ? body.note : '',
     updatedAt: typeof body.updatedAt === 'string' ? body.updatedAt : null,
     refreshSeconds: Number.isFinite(secs) ? Math.min(MAX_REFRESH_SECONDS, Math.max(MIN_REFRESH_SECONDS, secs)) : DEFAULT_REFRESH_SECONDS,
@@ -377,6 +438,8 @@ const rows = computed(() => (data.value ? data.value.rows : []))
 const note = computed(() => (data.value ? data.value.note : ''))
 // The server sends a Driver column only while its switch is on.
 const namesOn = computed(() => columns.value.some((c) => c.key === 'driver'))
+const idle = computed(() => (data.value ? data.value.idle : null))
+const idleCols = computed(() => idleColumns(namesOn.value))
 const staleKey = computed(() => {
   const keys = columns.value.map((c) => c.key)
   return keys.includes('location') ? 'location' : keys[0]
@@ -499,6 +562,16 @@ function statusText(row) {
 function cellPending(row, key) {
   if (key === 'status') return !stopLine(row) && isPending(row.cells.status)
   return isPending(row.cells[key])
+}
+
+function idleCellText(row, key) {
+  if (key === 'lastSeen') return lastSeenText(row.lastSeenHours) || '—'
+  return cellText(row[key])
+}
+function idleCellPending(row, key) {
+  if (key === 'hos') return false
+  if (key === 'lastSeen') return !lastSeenText(row.lastSeenHours)
+  return isPending(row[key])
 }
 
 const STATUS_CHIPS = {

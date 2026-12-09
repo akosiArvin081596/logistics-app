@@ -1,10 +1,13 @@
 // The customer all-trucks tracking page's words (FleetTrackView.vue): each
-// truck's map label and the one plain line saying where it is in its trip.
+// truck's map label, the one plain line saying where it is in its trip, and the
+// second table's words for trucks without a load.
 // Pure, so scripts/test-fleet-track-text.mjs can pin the wording.
 
 export const PENDING_TEXT = 'Update to follow'
+// The server's own words for an idle truck with no place to show (lib/fleet-track-idle.js).
+export const LOCATION_NOT_AVAILABLE = 'Location not available'
 // Texts the server sends in place of a value: shown, but greyed like a pending cell.
-export const PLACEHOLDER_TEXTS = new Set([PENDING_TEXT, 'Driver to follow', 'Hours not available', 'Pickup ETA to follow'])
+export const PLACEHOLDER_TEXTS = new Set([PENDING_TEXT, 'Driver to follow', 'Hours not available', 'Pickup ETA to follow', LOCATION_NOT_AVAILABLE])
 export const MARKER_LABEL_MAX = 40
 
 export function isPending(v) {
@@ -84,4 +87,24 @@ export function stopLine(row) {
   const parts = [place, appt ? `appt ${appt}` : ''].filter(Boolean)
   const text = parts.length ? `${words}: ${parts.join(' · ')}` : words
   return multi ? `${text} (multi-stop)` : text
+}
+
+// -- Trucks without a load: the second table. The server sends it only while its
+// switch is on; it holds city and state, never a point, so no truck goes on the map.
+export const IDLE_TITLE = 'Trucks without a load'
+export const IDLE_EMPTY = 'No trucks without a load right now.'
+export const IDLE_UNAVAILABLE = "The list of trucks without a load isn't available right now."
+
+// Names off: Unit, Location, Last seen. Names on: Driver, Location, Last seen, Hours of service.
+export function idleColumns(namesOn) {
+  return namesOn
+    ? [{ key: 'driver', label: 'Driver' }, { key: 'location', label: 'Location' }, { key: 'lastSeen', label: 'Last seen' }, { key: 'hos', label: 'Hours of service' }]
+    : [{ key: 'unit', label: 'Unit' }, { key: 'location', label: 'Location' }, { key: 'lastSeen', label: 'Last seen' }]
+}
+
+// The place's age as served, in whole hours: "under 1 h ago", "3 h ago"; nothing
+// when no place is shown.
+export function lastSeenText(hours) {
+  if (!Number.isInteger(hours) || hours < 0) return ''
+  return hours < 1 ? 'under 1 h ago' : `${hours} h ago`
 }

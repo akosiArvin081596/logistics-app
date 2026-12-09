@@ -74885,6 +74885,15 @@ const customerTrackLinks = require("./lib/customer-track-links").create({
 		listHosClocks: (paging) => routemate.listHosClocks(routemateCreds(), paging),
 		log: console,
 	}),
+	// Trucks without a load, built only while the page's second switch is on: judged from every row of
+	// the digest's own Job Tracking read, this filter dropping cancelled and soft-deleted ones; a day off counts only while R11 is on.
+	idle: require("./lib/fleet-track-idle").create({
+		db,
+		excludeDropped: excludeDroppedLoads,
+		timeOff: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
+		normalizeName: normalizeDriverName,
+		log: console,
+	}),
 	logAudit,
 	notifyChange,
 	log: console,
