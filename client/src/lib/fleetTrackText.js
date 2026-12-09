@@ -38,31 +38,50 @@ export function clipLabel(s) {
 export function markerLabel(row, namesOn) {
   const load = row && row.load ? `Load ${row.load}` : ''
   const name = driverName(row, namesOn)
-  if (name) return clipLabel(load ? `${name} · ${load}` : name)
+  if (name && load) {
+    // The load number is half the identifier, so a long name is clipped, never the number.
+    const tail = ` · ${load}`
+    const room = MARKER_LABEL_MAX - tail.length
+    if (room < 2) return clipLabel(`${name}${tail}`)
+    return `${name.length > room ? `${name.slice(0, room - 1)}…` : name}${tail}`
+  }
+  if (name) return clipLabel(name)
   const who = load || 'Truck'
   const place = placeText(row)
   return clipLabel(place ? `${who} · ${place}` : who)
 }
 
 // Each status class: the words before the colon (and, where they differ, the words
-// when no place follows), the stop's place, its appointment.
+// when no place follows), the stop's place, its appointment. A load not yet started
+// may be queued behind another, so its words claim no movement.
 const STOP_LINES = Object.freeze({
-  not_started: ['Heading to pickup', 'Heading to pickup', 'origin', 'pickupAppointment'],
+  not_started: ['Pickup', 'Pickup', 'origin', 'pickupAppointment'],
   pre_pickup: ['Heading to pickup', 'Heading to pickup', 'origin', 'pickupAppointment'],
   at_pickup: ['At pickup', 'At pickup', 'origin', null],
   in_transit: ['Dropping off at', 'Dropping off', 'destination', 'deliveryAppointment'],
 })
 
+// The digest's fixed note on a multi-stop load (lib/eta-digest.js); the runner pins both sides.
+export const MULTI_STOP_NOTE = 'Multi-stop: ETA to final stop'
+
+export function isMultiStop(row) {
+  const notes = row && typeof row.notes === 'string' ? row.notes : ''
+  return notes.split(';').some((n) => n.trim() === MULTI_STOP_NOTE)
+}
+
 // "Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST". A missing part is
-// left out; with no place, "Dropping off at" loses its "at". An unknown class: ''.
+// left out; with no place, "Dropping off at" loses its "at". A multi-stop load's
+// delivery appointment may be an earlier stop's, so its line names none. Unknown class: ''.
 export function stopLine(row) {
   const r = row && typeof row === 'object' ? row : {}
   const cls = typeof r.statusClass === 'string' ? r.statusClass : ''
   if (!Object.prototype.hasOwnProperty.call(STOP_LINES, cls)) return ''
   const [lead, leadWithoutPlace, placeKey, apptKey] = STOP_LINES[cls]
+  const multi = cls === 'in_transit' && isMultiStop(r)
   const place = shown(r[placeKey])
-  const appt = apptKey ? shown(r[apptKey]) : ''
+  const appt = apptKey && !multi ? shown(r[apptKey]) : ''
   const words = place ? lead : leadWithoutPlace
   const parts = [place, appt ? `appt ${appt}` : ''].filter(Boolean)
-  return parts.length ? `${words}: ${parts.join(' · ')}` : words
+  const text = parts.length ? `${words}: ${parts.join(' · ')}` : words
+  return multi ? `${text} (multi-stop)` : text
 }

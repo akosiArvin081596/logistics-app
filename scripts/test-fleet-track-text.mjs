@@ -73,13 +73,15 @@ const max = L.MARKER_LABEL_MAX
 eq('§2 the cap is 40', max, 40)
 const longName = 'Maximiliana Sampleton-Exampleworth'
 const clipped = label(truck({ driver: longName }), true)
-eq('§2 a long name and its load: clipped to 40 with "…"', [clipped, clipped && clipped.length],
-  [`${`${longName} · Load ${LOAD}`.slice(0, 39)}…`, 40])
+const tail = ` · Load ${LOAD}`
+eq('§2 a long name and its load: the name is clipped with "…", the load number stays whole, 40 in all', [clipped, clipped && clipped.length],
+  [`${longName.slice(0, 40 - tail.length - 1)}…${tail}`, 40])
 const exact = 'Abcdefghijklmnop Qrstuv'
 const exactLabel = `${exact} · Load ${LOAD}`
 eq('§2 (check) a label of exactly 40 characters', exactLabel.length, 40)
 eq('§2 exactly 40: not clipped', label(truck({ driver: exact }), true), exactLabel)
-eq('§2 one over: clipped', label(truck({ driver: `${exact}w` }), true), `${`${exact}w · Load ${LOAD}`.slice(0, 39)}…`)
+eq('§2 one over: the name loses a letter, not the load', label(truck({ driver: `${exact}w` }), true), `${`${exact}w`.slice(0, 40 - tail.length - 1)}…${tail}`)
+eq('§2 a long name keeps the whole load number', [label(truck({ driver: longName }), true).endsWith(tail)], [true])
 const longPlace = 'Lower Sampleton-on-the-Example Bayou, LA'
 const offClipped = label(truck({ location: longPlace }), false)
 eq('§2 names off, a long place: clipped to 40 with "…"', [offClipped, offClipped && offClipped.length],
@@ -99,12 +101,12 @@ const line = (statusClass, over = {}) => {
   row.cells.status = statusOf(statusClass)
   return call('stopLine', { ...row, ...full, statusClass, ...over })
 }
-eq('§3 not_started: heading to pickup, its place and appointment', line('not_started'), 'Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
-eq('§3 pre_pickup: the same', line('pre_pickup'), 'Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
+eq('§3 not_started (may be queued behind another load): neutral words, no movement claimed', line('not_started'), 'Pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
+eq('§3 pre_pickup: heading to pickup, its place and appointment', line('pre_pickup'), 'Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
 eq('§3 at_pickup: at pickup and its place, no appointment', line('at_pickup'), 'At pickup: Sampleton, OH')
 eq('§3 in_transit: dropping off, the drop-off place and appointment', line('in_transit'), 'Dropping off at: Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
 eq('§3 no pickup place: the appointment alone', line('pre_pickup', { origin: null }), 'Heading to pickup: appt Dec 4, 2:00 PM EST')
-eq('§3 no pickup appointment: the place alone', line('not_started', { pickupAppointment: null }), 'Heading to pickup: Sampleton, OH')
+eq('§3 no pickup appointment: the place alone', line('not_started', { pickupAppointment: null }), 'Pickup: Sampleton, OH')
 eq('§3 neither: the words before the colon', line('pre_pickup', { origin: null, pickupAppointment: '' }), 'Heading to pickup')
 eq('§3 at pickup, no place', line('at_pickup', { origin: null }), 'At pickup')
 eq('§3 in transit, no drop-off appointment', line('in_transit', { deliveryAppointment: null }), 'Dropping off at: Exampleville, TX')
@@ -113,6 +115,17 @@ eq('§3 in transit, neither', line('in_transit', { destination: null, deliveryAp
 eq('§3 a placeholder is never written into the line', line('in_transit', { destination: 'Update to follow', deliveryAppointment: '  ' }), 'Dropping off')
 eq('§3 "Not available" never appears', [line('pre_pickup', { origin: null, pickupAppointment: null }), line('in_transit', { destination: null })].some((s) => /not available/i.test(String(s))), false)
 eq('§3 the line is the same with names on or off (no name in it)', /Sam Sample/.test(String(line('in_transit'))), false)
+const MULTI = 'Behind appointment; Multi-stop: ETA to final stop'
+eq('§3 multi-stop in transit: the final destination, no appointment (it may be an earlier stop\'s)', line('in_transit', { notes: MULTI }), 'Dropping off at: Exampleville, TX (multi-stop)')
+eq('§3 multi-stop in transit, no destination', line('in_transit', { notes: MULTI, destination: null }), 'Dropping off (multi-stop)')
+eq('§3 single-stop in transit (other notes only): unchanged, with its appointment', line('in_transit', { notes: 'Behind appointment' }), 'Dropping off at: Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
+eq('§3 multi-stop before pickup: the pickup line is unchanged', line('pre_pickup', { notes: MULTI }), 'Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
+eq('§3 a note that only mentions multi-stop is not the digest\'s note', line('in_transit', { notes: 'Multi-stop maybe' }), 'Dropping off at: Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
+{
+  let digest = ''
+  try { digest = fs.readFileSync(path.join(ROOT, 'lib', 'eta-digest.js'), 'utf8') } catch { digest = '' }
+  eq('§3 the multi-stop note is the digest\'s own fixed text (lib/eta-digest.js)', typeof L.MULTI_STOP_NOTE === 'string' && digest.includes(`notes.push(${JSON.stringify(L.MULTI_STOP_NOTE)})`), true)
+}
 eq('§3 an unknown, empty or inherited class: no line',
   [line('delivered'), line(''), line(undefined), line('constructor'), line('__proto__'), call('stopLine', null)],
   ['', '', '', '', '', ''])
