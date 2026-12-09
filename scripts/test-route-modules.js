@@ -13,13 +13,14 @@
 //      first move there is nothing to check.
 //   §2 the scanner: spans by the paren rule, regex and template literals,
 //      comment blocks, the names a piece uses, top-level declarations, each
-//      use of the app
+//      use of the app and whether it runs where it is written
 //   §3 the checker on made-up trees: a moved tree passes; the context holds
 //      exactly the names the modules take; each broken rule fails with its
 //      own message
 //   §4 the move tool on made-up trees: same input, same tree; refusals; the
 //      order of routes that can match one request, lib mounts of every shape
-//      included; appending to a module; regenerating the block
+//      included; a use of the app that may run at another time refuses every
+//      move; appending to a module; regenerating the block
 //   §5 the canary: every module the spec has not moved passes a dry run on
 //      the tree, or is on STILL_REFUSED with its reason, so a PR that adds a
 //      mount the tool can't read fails here
@@ -197,10 +198,29 @@ section("2 the scanner");
 		"",
 	].join("\n");
 	eq(rc.appUses(usesSrc, rc.scanSource(usesSrc)).map((u) => [u.kind, u.member || (u.callee === undefined ? "" : JSON.stringify(u.callee))]), [
-		["declaration", ""], ["call", "set"], ["call", "get"], ["property", ""],
+		["declaration", ""], ["call", "set"], ["call", "get"], ["property", "locals"],
 		["mount", '{"require":"./lib/fx-a"}'], ["mount", '{"name":"fxB"}'], ["mount", '{"name":"fxC"}'],
 		["handed", ""], ["definition", ""], ["definition", ""], ["mount", "null"],
 	], "each use of the app reads as a call, a property, a declaration, a mount (on a require, a name or neither), a file's own mount() or the app handed on");
+	const placeSrc = [
+		"app.use(fxA);",
+		"if (fxOn) { app.use(fxB); }",
+		"function fxF() { app.use(fxC); }",
+		"const fxG = () => app.use(fxD);",
+		"const fxH = (p = app.use(fxE)) => p;",
+		"fxCall(1, () => 2, app);",
+		"const fxO = { k: app };",
+		"class FxK { m() { app.use(fxF); } }",
+		"try { app.use(fxG); } finally { fxDone(); }",
+		"for (const x of fxXs) { app.use(x); }",
+		"fxWrap(function () { app.use(fxI); });",
+		"const fxT = `${app.use(fxJ)}`;",
+		"",
+	].join("\n");
+	const placeScan = rc.scanSource(placeSrc);
+	eq(rc.appUses(placeSrc, placeScan).map((u) => rc.runsInPlace(placeSrc, placeScan, u.at)),
+		[true, true, false, false, false, true, true, false, true, true, false, true],
+		"a use runs where it is written in a statement, an if, try or loop block, a call, an object literal or a template; not in a function, an arrow, a parameter default or a class");
 }
 
 // ---------------------------------------------------------------- §3 checker
@@ -368,6 +388,10 @@ section("4 the move tool on made-up trees");
 		"lib/fx-inner.js": 'function mount(app) {\n\tapp.post("/fx/:other", (req, res) => res.end());\n}\nmodule.exports = { mount };\n',
 		"lib/fx-renamed.js": 'function mount(router) {\n\trouter.get("/elsewhere/x", (req, res) => res.end());\n}\nmodule.exports = { mount };\n',
 		"lib/fx-twice.js": 'const P = "/elsewhere/a";\nfunction mount(app) {\n\tconst P = "/fx/:b";\n\tapp.get(P, (req, res) => res.end());\n}\nmodule.exports = { mount, P };\n',
+		"lib/fx-gate.js": 'function handlerFor(app) {\n\tapp.use("/fx", (req, res, next) => next());\n\treturn (req, res) => res.end();\n}\nfunction mount(app) {}\nmodule.exports = { mount, handlerFor };\n',
+		"lib/fx-deferred.js": 'function mount(app) {\n\tsetImmediate(() => app.use("/elsewhere", (req, res, next) => next()));\n}\nmodule.exports = { mount };\n',
+		"lib/fx-keeps.js": "let kept = null;\nfunction mount(app) {\n\tkept = app;\n}\nmodule.exports = { mount, later: () => kept };\n",
+		"lib/fx-handler-use.js": 'function mount(app) {\n\tapp.get("/elsewhere/h", (req, res) => res.json({ n: app.get("fx setting"), fx: fxUse(app) }));\n}\nmodule.exports = { mount };\n',
 	};
 	const libs = { readLib: (rel) => (Object.prototype.hasOwnProperty.call(LIBS, rel) ? LIBS[rel] : null) };
 	const shape = (...ls) => SERVER.replace("function fxHelper()", `${ls.join("\n")}\n\nfunction fxHelper()`);
@@ -388,9 +412,34 @@ section("4 the move tool on made-up trees");
 	ok(/lib\/fx-renamed\.js has no mount\(app, …\)/.test(refused(move(shape('require("./lib/fx-renamed").mount(app);'), [target("fx-one")], libs))), "a lib whose mount() names the app otherwise is taken to match every request");
 	ok(readAs("GET P (lib/fx-twice.js)").test(refused(move(shape('require("./lib/fx-twice").mount(app);'), [target("fx-one")], libs))), "a path name the lib declares twice is not guessed: it matches every path");
 	ok(/its object can't be traced to a lib\/ file/.test(refused(move(shape("const fxMade = fxMake();", "fxMade.mount(app);"), [target("fx-one")], libs))), "a mount on an object the tool can't trace matches every request");
-	ok(/the app handed on at server\.js:\d+ can match the same request/.test(refused(move(shape("fxRegister(app);"), [target("fx-one")], libs))), "the app handed to anything else matches every request");
 	ok(every.test(refused(move(shape('app.route("/elsewhere/r").get((req, res) => res.end());'), [target("fx-one")], libs))), "app.route() and other registering app methods match every request");
 	ok(!move(shape('app.set("fx setting", FX_LIMIT);', "app.disable(\"fx\");"), [target("fx-one")], libs).refusals, "a settings call (app.set, app.disable) is not in the way");
+
+	// A use of the app that may run at another time refuses every move: the tool
+	// can't tell where among the routes it lands.
+	const around = (above, below = []) => SERVER.replace("// GET /fx/alpha", `${above.join("\n")}\n\n// GET /fx/alpha`)
+		.replace("function fxHelper()", `${below.length ? `${below.join("\n")}\n\n` : ""}function fxHelper()`);
+	const nowhere = (what) => new RegExp(`${what.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{n\\}", "\\d+")}: the tool can't place it in the run order, so no route may move`);
+	const unplacedBy = (src, what, label) => ok(nowhere(what).test(refused(move(src, [target("fx-one")], libs))), label, refused(move(src, [target("fx-one")], libs)));
+	unplacedBy(around(["function fxInstall() {", '\tapp.use("/fx", fxGate);', "}"], ["fxInstall();"]), "app.use(…) at server.js:12 runs inside a function or class",
+		"P1: app.use() in a function written above the route and called below it refuses every move");
+	unplacedBy(around(["function fxMountAll() {", '\trequire("./lib/fx-layer").mount(app);', "}"], ["fxMountAll();"]), "a lib mount at server.js:12 runs inside a function or class",
+		"P1b: a lib mount in a function written above the route refuses every move");
+	unplacedBy(around(["const fxApp = app;"], ['fxApp.use("/fx", fxGate);']), "the app, stored or handed on, at server.js:11",
+		"P2: the app stored under another name refuses every move");
+	unplacedBy(shape('app.get("/elsewhere", require("./lib/fx-gate").handlerFor(app), fxGate);'), "the app, stored or handed on, at server.js:{n} runs inside a registration's arguments",
+		"P3: the app handed on in a registration's own arguments refuses every move");
+	unplacedBy(shape("fxRegister(app);"), "the app, stored or handed on, at server.js:{n}", "the app handed to anything else refuses every move");
+	unplacedBy(around(["const fxStack = app._router;"]), "app._router at server.js:11", "a read of the app's router refuses every move");
+	unplacedBy(shape('require("./lib/fx-deferred").mount(app);'), "reaches app.use(…) at lib/fx-deferred.js:2 runs inside a function or class",
+		"a lib whose mount() registers inside a callback refuses every move");
+	unplacedBy(around(['require("./lib/fx-keeps").mount(app);']), "reaches the app, stored or handed on, at lib/fx-keeps.js:3",
+		"a lib that keeps the app refuses every move");
+	unplacedBy(shape("module.exports = { app };", "fxAfter();"), "the app, stored or handed on, at server.js:{n}", "a module.exports that is not the file's last statement refuses every move");
+	const handOffs = SERVER.replace("const app = express();", 'const app = express();\nconst http = require("http");\nconst server = http.createServer(app);') + "module.exports = { app, server };\n";
+	ok(!move(handOffs, [target("fx-one")], libs).refusals, "http.createServer(app) and the closing module.exports are known hand-offs, not in the way", refused(move(handOffs, [target("fx-one")], libs)));
+	const inHandlers = shape('app.get("/elsewhere/h", (req, res) => { fxRegister(app); res.end(); });', 'require("./lib/fx-handler-use").mount(app);');
+	ok(!move(inHandlers, [target("fx-one")], libs).refusals, "a use inside a route's own handler (server.js or lib) runs at request time, so it is not in the way", refused(move(inHandlers, [target("fx-one")], libs)));
 
 	const layer = (line) => SERVER.replace("function fxHelper()", `${line}\n\nfunction fxHelper()`);
 	const runsFirst = /can match the same request; this move would change which runs first/;

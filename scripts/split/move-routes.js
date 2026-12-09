@@ -28,11 +28,9 @@
 // route and a middleware layer, that can match one request; and a move that
 // leaves one of the module's spec routes behind.
 //
-// A lib mount (`<x>.mount(app, …)` in any shape: on a require, on a name bound
-// to one or to a factory built from one, inside an if) stands for the routes
-// and app.use layers its lib/ file registers, following that file's own mounts
-// inside lib/. What it can't read (an untraced object, a path it can't
-// resolve, the app handed anywhere else) is taken to match every request.
+// A lib mount, in any shape, stands for what its lib/ file registers (unread: every request).
+// A use of the app that may run at another time (in a function, in a registration's
+// arguments, the app stored or handed on) refuses every move.
 // Exit 2: usage, or a tree it can't read.
 
 "use strict";
@@ -104,25 +102,31 @@ function planMove({ serverSrc, modules = {}, spec = {}, targets, readLib = () =>
 		if (r.method === "use") entries.push({ id: `s:${r.line}`, method: layerMethod(r, paths), prefix: true, key: r.key.length > 80 ? `${r.key.slice(0, 77)}…` : r.key, paths, anchor: r.line, sub: 0, reg: r });
 		else entries.push({ id: `s:${r.line}`, method: r.method, key: r.key, paths, anchor: r.line, sub: 0, reg: r });
 	}
-	// Every other use of the app in server.js, outside the registrations and
-	// the mount block. A lib mount, in any shape or nesting, stands for the
-	// routes and layers its lib/ file registers (see rc.libRoutes); anything
-	// unread (an `app.<method>(` inside another statement, an untraced mount,
-	// the app handed elsewhere) is a layer on every method and path.
-	const spans = regs.map((r) => [r.startOff, r.closeOff]);
+	// Every other use of the app in server.js that can add a layer: where it runs
+	// in place, a layer on every request at its line (a lib mount: what its file
+	// registers); where it may run at another time, a refusal of every move.
+	const unplaced = [];
 	for (const u of rc.appUses(serverSrc, scan)) {
-		if (spans.some(([a, b]) => u.at >= a && u.at <= b)) continue;
 		const line = rc.lineOfOffset(scan, u.at) + 1;
-		if (block && line >= block.from && line <= block.end) continue;
+		if ((block && line >= block.from && line <= block.end) || !rc.orderUse(u) || rc.knownHandOff(serverSrc, scan, u)) continue;
+		if (regs.some((r) => r.startOff === u.at)) continue;
+		const reg = regs.find((r) => u.at > r.startOff && u.at <= r.closeOff);
+		if (reg) {
+			// Inside a handler it runs at request time, after every registration.
+			if (rc.runsInPlace(serverSrc, scan, u.at, rc.bracketAt(scan, reg.open))) unplaced.push(`${rc.useLabel(u)} at server.js:${line} runs inside a registration's arguments`);
+			continue;
+		}
+		if (!rc.runsInPlace(serverSrc, scan, u.at)) { unplaced.push(`${rc.useLabel(u)} at server.js:${line} runs inside a function or class`); continue; }
 		const every = (key, i = 0) => entries.push({ id: `x:${line}:${u.at}:${i}`, method: "use", prefix: true, key, paths: null, anchor: line, sub: u.at * 10000 + i });
-		if (u.kind === "call" && !rc.SETTING_CALLS.has(u.member)) every(`app.${u.member || "[…]"}(…) inside the statement at server.js:${line}`);
-		else if (u.kind === "handed" || u.kind === "definition") every(`the app handed on at server.js:${line}`);
+		if (u.kind === "call") every(`app.${u.member || "[…]"}(…) inside the statement at server.js:${line}`);
 		else if (u.kind === "mount") {
 			const read = rc.mountRoutes(u.callee, { src: serverSrc, scan, rel: "server.js", readLib: libText });
 			read.entries.forEach((e, i) => entries.push({ id: `l:${line}:${u.at}:${i}`, ...e, anchor: line, sub: u.at * 10000 + i }));
 			read.unread.forEach((why, i) => every(`(lib mount at server.js:${line}${read.rel ? `, ${read.rel}` : ""}: ${why})`, read.entries.length + i));
-		}
+			for (const why of read.unplaced) unplaced.push(`the lib mount at server.js:${line} reaches ${why}`);
+		} else unplaced.push(`${rc.useLabel(u)} at server.js:${line}`);
 	}
+	for (const why of unplaced) refusals.push(`${why}: the tool can't place it in the run order, so no route may move`);
 
 	// The modules already mounted, and their routes.
 	const mounted = block ? block.modules.map((m) => m.name) : [];

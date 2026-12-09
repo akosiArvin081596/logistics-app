@@ -91,7 +91,8 @@ const STATEMENT_AFTER = new Set(["", ";", "}"]);
 // 0 (a top-level statement can start there) and the code token before it. For
 // every bracket opened at depth 0: where it closes and where its first depth-1
 // comma is. Every name used in code ({ name, at }; property names after "."
-// are not uses). Every comment's [start, end) offsets.
+// are not uses). Every comment's [start, end) offsets. Every bracket, `${`
+// included ({ ch, at, close, parent }, in order), and the depth-0 "=>", "," and ";".
 function scanSource(src) {
 	const lineStart = [0];
 	const lineTop = [true];
@@ -99,7 +100,15 @@ function scanSource(src) {
 	const opens = new Map();
 	const ids = [];
 	const comments = [];
+	const brackets = [];
+	const arrows = [];
+	const breaks = [];
 	const stack = [];
+	const open = (ch, at) => {
+		const b = { ch, at, close: -1, parent: stack.length ? stack[stack.length - 1] : null };
+		stack.push(b);
+		brackets.push(b);
+	};
 	let mode = CODE;
 	let quote = "";
 	let inClass = false;
@@ -131,7 +140,7 @@ function scanSource(src) {
 			if (ch === "\\") { i++; if (src[i] === "\n") newline(i); continue; }
 			if (ch === "\n") { newline(i); continue; }
 			if (ch === "`") { mode = CODE; prev = "lit"; continue; }
-			if (ch === "$" && src[i + 1] === "{") { stack.push({ ch: "${", at: i }); mode = CODE; prev = "("; i++; }
+			if (ch === "$" && src[i + 1] === "{") { open("${", i); mode = CODE; prev = "("; i++; }
 			continue;
 		}
 		if (mode === REGEX) {
@@ -159,13 +168,14 @@ function scanSource(src) {
 		if (ch === "`") { mode = TEMPLATE; continue; }
 		if (ch === "(" || ch === "[" || ch === "{") {
 			if (stack.length === 0) opens.set(i, { close: -1, firstComma: -1 });
-			stack.push({ ch, at: i });
+			open(ch, i);
 			prev = ch;
 			continue;
 		}
 		if (ch === ")" || ch === "]" || ch === "}") {
 			const top = stack.pop();
 			if (!top) fail(`an unmatched "${ch}"`);
+			top.close = i;
 			if (top.ch === "${") {
 				if (ch !== "}") fail(`a template expression closed by "${ch}"`);
 				mode = TEMPLATE;
@@ -181,7 +191,15 @@ function scanSource(src) {
 				const o = opens.get(stack[0].at);
 				if (o.firstComma === -1) o.firstComma = i;
 			}
+			if (stack.length === 0) breaks.push(i);
 			prev = ",";
+			continue;
+		}
+		if (ch === ";" && stack.length === 0) { breaks.push(i); prev = ";"; continue; }
+		if (ch === "=" && src[i + 1] === ">") {
+			if (stack.length === 0) arrows.push(i);
+			prev = ">";
+			i++;
 			continue;
 		}
 		if (/[A-Za-z_$]/.test(ch)) {
@@ -208,7 +226,7 @@ function scanSource(src) {
 	}
 	if (mode !== CODE && mode !== LINE_COMMENT) fail("the text ends inside a string, template, regex or comment");
 	if (stack.length) fail(`"${stack[stack.length - 1].ch}" never closes`);
-	return { lineStart, lineTop, prevAtLine, opens, ids, comments };
+	return { lineStart, lineTop, prevAtLine, opens, ids, comments, brackets, arrows, breaks };
 }
 
 // The text from `from` to `to` with every comment in it blanked (line breaks
@@ -388,7 +406,7 @@ function registrations(src, scan = scanSource(src), { headRe = HEAD_RE } = {}) {
 		const key = `${method.toUpperCase()} ${pathKey(argText)}`;
 		const after = scan.prevAtLine[k];
 		const inner = src.slice(open + 1, o.close);
-		out.push({ method, key, argText, inner, from: from + 1, line: k + 1, end: endK + 1, startOff, closeOff: o.close, after, standalone: STATEMENT_AFTER.has(after) });
+		out.push({ method, key, argText, inner, from: from + 1, line: k + 1, end: endK + 1, startOff, open, closeOff: o.close, after, standalone: STATEMENT_AFTER.has(after) });
 	}
 	return out;
 }
@@ -398,14 +416,9 @@ function registrations(src, scan = scanSource(src), { headRe = HEAD_RE } = {}) {
 // (route, param, head, …) adds or changes what a request reaches.
 const SETTING_CALLS = new Set(["set", "enable", "disable", "enabled", "disabled", "engine", "listen", "render", "path"]);
 
-// Every use of the name `app` in code, by kind:
-//   call        app.<member>(  (member null for app[…](…))
-//   property    app.<member> read, no call
-//   declaration const/let/var app
-//   mount       <object>.mount(app, …), callee { require } or { name }, or null
-//               when the object is neither a require nor a plain name
-//   definition  mount(app, …) without an object: the file's own mount()
-//   handed      anything else: the app passed or stored where this reader can't follow
+// Every use of the name `app` in code, { at, kind }: call (member, null for app[…], and open),
+// property, declaration, mount (callee { require } or { name }, or null), definition (a bare
+// `mount(app`: the file's own mount()) or handed (passed or stored anywhere else).
 function appUses(src, scan) {
 	const out = [];
 	for (const t of scan.ids) {
@@ -415,7 +428,7 @@ function appUses(src, scan) {
 		const before = codeSlice(src, scan, at - 200, at);
 		const m = /^\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(\()?/.exec(after);
 		if (m) {
-			out.push(m[2] ? { at, kind: "call", member: m[1], open: at + 3 + m[0].length - 1 } : { at, kind: "property" });
+			out.push(m[2] ? { at, kind: "call", member: m[1], open: at + 3 + m[0].length - 1 } : { at, kind: "property", member: m[1] });
 			continue;
 		}
 		if (/^\s*(?:\?\.\s*)?\[/.test(after)) { out.push({ at, kind: "call", member: null }); continue; }
@@ -448,6 +461,133 @@ function firstArgument(text, open) {
 		else if (ch === "," && !depth) return text.slice(open + 1, i).trim();
 	}
 	return null;
+}
+
+// --------------------------------------------------------------- run order
+// A use of the app counts where it is written only if nothing defers it: no
+// function or class body around it, and no arrow's expression body.
+const CONTROL_HEAD = /(?:^|[^\w$.])(?:if|for|while|switch|catch|with|await)$/;
+const BLOCK_WORD = /(?:^|[^\w$.])(?:else|try|finally|do)$/;
+const EXPRESSION_WORD = /(?:^|[^\w$.])(?:return|case|in|of|new|typeof|void|delete|throw|yield|await|instanceof)$/;
+
+function bracketIndex(scan, off) {
+	const b = scan.brackets;
+	let lo = 0;
+	let hi = b.length;
+	while (lo < hi) { const mid = (lo + hi) >> 1; if (b[mid].at < off) lo = mid + 1; else hi = mid; }
+	return lo;
+}
+
+// The brackets around offset `q`, outermost first.
+function bracketsAround(scan, q) {
+	const k = bracketIndex(scan, q);
+	let e = k ? scan.brackets[k - 1] : null;
+	while (e && e.close < q) e = e.parent;
+	const out = [];
+	for (; e; e = e.parent) out.unshift(e);
+	return out;
+}
+
+function bracketAt(scan, off) {
+	const b = scan.brackets[bracketIndex(scan, off)];
+	return b && b.at === off ? b : null;
+}
+
+function bracketClosingAt(scan, off) {
+	for (let k = bracketIndex(scan, off) - 1; k >= 0; k--) {
+		const b = scan.brackets[k];
+		if (b.close === off) return b;
+		if (b.close > off) return null;
+	}
+	return null;
+}
+
+const codeBefore = (src, scan, at) => codeSlice(src, scan, at - 200, at).replace(/\s+$/, "");
+const codeAfter = (src, scan, at) => codeSlice(src, scan, at + 1, at + 200).replace(/^\s+/, "");
+
+// Whether code directly inside bracket `b` runs where it is written: anything but
+// a function's parameters or body (after a non-control ")" or "=>") or a class body.
+function runsWhereWritten(src, scan, b) {
+	if (b.ch === "${" || b.ch === "[") return true;
+	if (b.ch === "(") {
+		const next = codeAfter(src, scan, b.close);
+		return !next.startsWith("=>") && !(next.startsWith("{") && !CONTROL_HEAD.test(codeBefore(src, scan, b.at)));
+	}
+	const before = codeBefore(src, scan, b.at);
+	if (before.endsWith("=>")) return false;
+	if (before.endsWith(")")) {
+		const head = bracketClosingAt(scan, Math.max(0, b.at - 200) + before.length - 1);
+		return Boolean(head) && CONTROL_HEAD.test(codeBefore(src, scan, head.at));
+	}
+	return !/[\w$]$/.test(before) || BLOCK_WORD.test(before) || EXPRESSION_WORD.test(before);
+}
+
+function statementStart(scan, off) {
+	for (let k = lineOfOffset(scan, off); k > 0; k--) if (scan.lineTop[k] && STATEMENT_AFTER.has(scan.prevAtLine[k])) return scan.lineStart[k];
+	return 0;
+}
+
+// Whether the code at `q` runs where it is written, counted inward from `from`
+// (a bracket, or the top-level statement when null).
+function runsInPlace(src, scan, q, from = null) {
+	const chain = bracketsAround(scan, q);
+	const start = from ? chain.indexOf(from) : -1;
+	if (from && start === -1) return false;
+	const inner = chain.slice(start + 1);
+	if (!inner.every((b) => runsWhereWritten(src, scan, b))) return false;
+	const edges = [from, ...inner];
+	for (let k = 0; k < edges.length; k++) {
+		const a = edges[k] ? edges[k].at + edges[k].ch.length : statementStart(scan, inner.length ? inner[0].at : q);
+		const z = k + 1 < edges.length ? edges[k + 1].at : q;
+		// A level that ends at a template's ${ is closed with a backtick, so it scans.
+		const close = k + 1 < edges.length && edges[k + 1].ch === "${" ? "`" : "";
+		let level;
+		try { level = scanSource(src.slice(a, z) + close); } catch { return false; }
+		const lastBreak = level.breaks.length ? level.breaks[level.breaks.length - 1] : -1;
+		if (level.arrows.some((x) => x > lastBreak)) return false;
+	}
+	return true;
+}
+
+// The body of the function whose parameters hold the definition use at `at`.
+function mountBody(src, scan, at) {
+	const params = bracketsAround(scan, at).pop();
+	if (!params || params.ch !== "(") return null;
+	const m = /^\s*(?:=>\s*)?\{/.exec(codeSlice(src, scan, params.close + 1, params.close + 200));
+	return m ? bracketAt(scan, params.close + m[0].length) : null;
+}
+
+// The uses that can add or reorder a layer: a registering call, a mount, the app
+// handed on, a file's own mount(app) and a read of the app's router.
+const ROUTER_PROPS = new Set(["_router", "router"]);
+const orderUse = (u) => (u.kind === "call" && !SETTING_CALLS.has(u.member)) || u.kind === "mount" || u.kind === "handed" ||
+	u.kind === "definition" || (u.kind === "property" && ROUTER_PROPS.has(u.member));
+
+function useLabel(u) {
+	if (u.kind === "call") return `app.${u.member || "[…]"}(…)`;
+	if (u.kind === "property") return `app.${u.member}`;
+	if (u.kind === "mount") return "a lib mount";
+	return u.kind === "definition" ? "a mount(app) of its own" : "the app, stored or handed on,";
+}
+
+// The app handed where order can't matter: to http.createServer(), which only
+// serves it, and in the file's closing module.exports, read after every registration.
+function knownHandOff(src, scan, u) {
+	if (u.kind !== "handed") return false;
+	if (/(?:^|[^\w$.])https?\.createServer\(\s*$/.test(codeBefore(src, scan, u.at)) && /^\s*\)/.test(codeSlice(src, scan, u.at + 3, u.at + 50))) return true;
+	const around = bracketsAround(scan, u.at);
+	if (around.length !== 1 || around[0].ch !== "{" || !/(?:^|\n)module\.exports\s*=$/.test(codeBefore(src, scan, around[0].at))) return false;
+	return /^;?$/.test(codeSlice(src, scan, around[0].close + 1, src.length).replace(/\s+/g, ""));
+}
+
+// Where a use in a lib/ file runs: "in place" (in its mount(), as the mount call
+// runs), "handler" (inside a registration's handler, at request time) or why not.
+function libPlace(src, scan, at, bodies, regParens) {
+	const reg = regParens.filter((b) => b.at < at && at < b.close).sort((a, b) => a.at - b.at)[0];
+	if (reg) return runsInPlace(src, scan, at, reg) ? "runs inside a registration's arguments" : "handler";
+	const body = bodies.filter((b) => b.at < at && at < b.close).sort((a, b) => b.at - a.at)[0];
+	if (!body) return "runs outside its mount()";
+	return runsInPlace(src, scan, at, body) ? "in place" : "runs inside a function or class";
 }
 
 // Each name a file declares with const, let, var, function or class (in code,
@@ -489,11 +629,9 @@ function libOf(src, scan, name, fromRel, depth = 0) {
 	return via && via[1] !== name ? libOf(src, scan, via[1], fromRel, depth + 1) : null;
 }
 
-// The path values a lib/ file spells out, as resolvePaths() lookups:
-// `const NAME = "…"` (or a template of such names), `const NAME =
-// Object.freeze({ key: "…", … })` and a helper `const NAME = (p) => \`…${p}…\``.
-// A name declared twice in the file is not read: which one a registration sees
-// would be a guess.
+// A lib/ file's path values as resolvePaths() lookups: string or template consts,
+// Object.freeze({ key: "…" }) tables and `(p) => \`…${p}…\`` helpers. A name declared
+// twice is not read: which one a registration sees would be a guess.
 function pathFacts(text, scan) {
 	const decls = declarationsIn(scan, text);
 	const code = new Set(scan.ids.map((t) => t.at));
@@ -546,12 +684,11 @@ function pathFacts(text, scan) {
 	};
 }
 
-// What a lib/ file mounted on the app registers, for the order check: its
-// routes and app.use layers (method, paths or null, prefix, key) and the mounts
-// it makes in turn inside lib/, followed. `unread` says what it can't read;
-// the caller takes each as matching every request. `seen` guards a cycle.
+// What a lib/ file's mount() registers, its own mounts inside lib/ followed: entries
+// (method, paths or null, prefix, key), `unread` (each taken to match every request
+// at the mount) and `unplaced` (each refuses every move). `seen` guards a cycle.
 function libRoutes(rel, readLib, seen = new Set()) {
-	const out = { entries: [], unread: [] };
+	const out = { entries: [], unread: [], unplaced: [] };
 	if (seen.has(rel)) return out;
 	seen.add(rel);
 	const text = readLib(rel);
@@ -565,21 +702,28 @@ function libRoutes(rel, readLib, seen = new Set()) {
 	}
 	const facts = pathFacts(text, scan);
 	const uses = appUses(text, scan);
+	const defs = uses.filter((u) => u.kind === "definition");
 	// Its routes are read only where its mount() names the app `app`.
-	if (!uses.some((u) => u.kind === "definition")) out.unread.push(`${rel} has no mount(app, …)`);
+	if (!defs.length) out.unread.push(`${rel} has no mount(app, …)`);
+	const bodies = defs.map((u) => mountBody(text, scan, u.at)).filter(Boolean);
+	const regParens = uses.filter((u) => u.kind === "call" && (METHODS.includes(u.member) || u.member === "use")).map((u) => bracketAt(scan, u.open)).filter(Boolean);
 	for (const u of uses) {
+		if (!orderUse(u) || u.kind === "definition") continue;
 		const where = `${rel}:${lineOfOffset(scan, u.at) + 1}`;
-		if (u.kind === "call" && (METHODS.includes(u.member) || u.member === "use")) {
+		const place = libPlace(text, scan, u.at, bodies, regParens);
+		if (place === "handler") continue;
+		if (place !== "in place") out.unplaced.push(`${useLabel(u)} at ${where} ${place}`);
+		else if (u.kind === "call" && (METHODS.includes(u.member) || u.member === "use")) {
 			const arg = firstArgument(codeSlice(text, scan, u.open, u.open + 2000), 0);
 			const paths = arg === null ? null : resolvePaths(arg, facts);
 			out.entries.push({ method: u.member, prefix: u.member === "use", paths, key: `${u.member.toUpperCase()} ${arg === null ? "(unread)" : arg.replace(/\s+/g, " ")} (${rel})` });
-		} else if (u.kind === "call" && !SETTING_CALLS.has(u.member)) out.unread.push(`app.${u.member || "[…]"}(…) at ${where}`);
-		else if (u.kind === "handed") out.unread.push(`the app handed on at ${where}`);
+		} else if (u.kind === "call") out.unread.push(`app.${u.member || "[…]"}(…) at ${where}`);
 		else if (u.kind === "mount") {
 			const inner = mountRoutes(u.callee, { src: text, scan, rel, readLib, seen });
 			out.entries.push(...inner.entries);
 			out.unread.push(...inner.unread.map((r) => (inner.rel ? r : `${r} (${where})`)));
-		}
+			out.unplaced.push(...inner.unplaced);
+		} else out.unplaced.push(`${useLabel(u)} at ${where}`);
 	}
 	return out;
 }
@@ -587,7 +731,7 @@ function libRoutes(rel, readLib, seen = new Set()) {
 // The routes behind one `<callee>.mount(app` in the file `rel` (its text and scan).
 function mountRoutes(callee, { src, scan, rel, readLib, seen = new Set() }) {
 	const target = !callee ? null : callee.require !== undefined ? requireTarget(rel, callee.require) : libOf(src, scan, callee.name, rel);
-	if (!target) return { rel: null, entries: [], unread: ["its object can't be traced to a lib/ file"] };
+	if (!target) return { rel: null, entries: [], unread: ["its object can't be traced to a lib/ file"], unplaced: [] };
 	return { rel: target, ...libRoutes(target, readLib, seen) };
 }
 
@@ -942,6 +1086,12 @@ module.exports = {
 	SETTING_CALLS,
 	appUses,
 	firstArgument,
+	bracketsAround,
+	bracketAt,
+	runsInPlace,
+	orderUse,
+	useLabel,
+	knownHandOff,
 	requireTarget,
 	libOf,
 	pathFacts,
