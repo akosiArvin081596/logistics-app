@@ -16,6 +16,9 @@
 //      the server's own placeholder
 //   §6 the view's second table: shown only when the answer has idleTrucks,
 //      known fields only, no point kept, never on the map, no click panel
+//   §7 the Super Admin screen (CustomerTrackLinksView.vue): the day-off
+//      sentence names its condition, and a note shows while the server's
+//      dayOffRuleActive is false
 //
 // Made-up names, places and loads only. No DOM, no server. Files under test come
 // from LOGISX_ROOT (default: this checkout).
@@ -186,6 +189,19 @@ const idleHosFn = view.match(/function shapeIdleHos\([^)]*\)\s*\{[\s\S]*?\n\}/)
 eq('§6 ...its hours the clocks only (no duty status, no driving flag)', !!idleHosFn && !/dutyStatus|driving/.test(idleHosFn[0]), true)
 const markersFn = view.match(/function renderMarkers\(\)\s*\{[\s\S]*?\n\}/)
 eq('§6 the map draws the load rows only', !!markersFn && /rows\.value\.forEach/.test(markersFn[0]) && !/idle/.test(markersFn[0]), true)
+
+section('§7 the Super Admin screen: the day-off sentence holds only while driver availability is on')
+let admin = ''
+try { admin = fs.readFileSync(path.join(ROOT, 'client', 'src', 'views', 'CustomerTrackLinksView.vue'), 'utf8') } catch { admin = '' }
+const flat = admin.replace(/\s+/g, ' ')
+eq('§7 client/src/views/CustomerTrackLinksView.vue reads', admin.length > 0, true)
+eq('§7 the help text names the condition beside the day-off rule',
+  flat.includes("A truck in the shop, out of service, retired, an owner-operator's, or whose driver is off today (while driver availability is on) is not listed."), true)
+eq('§7 ...and never states the rule without it', /whose driver is off today is not listed/.test(flat), false)
+eq('§7 the state: a note shown while the server reports the rule not in force',
+  flat.includes("<p v-if=\"!settings.dayOffRuleActive\" class=\"ctl-switch-meta\"> Driver availability is off on the server, so days off aren't read: a truck whose driver is off today can be listed. </p>"), true)
+eq('§7 ...read from the settings answer as a boolean, default off',
+  [/dayOffRuleActive: Boolean\(s && s\.dayOffRuleActive === true\)/.test(admin), /const settings = ref\(\{[^}]*dayOffRuleActive: false[^}]*\}\)/.test(admin)], [true, true])
 
 console.log(`\ntest-fleet-track-text: ${pass} passed, ${failures.length} failed`)
 if (failures.length) process.exit(1)
