@@ -5,7 +5,9 @@
 [routes]
 GET /api/admin/audit-trail · requireRole("Super Admin")=anon@12b84c4b0134 · inline@b16a8d9621f5
 POST /api/admin/backfill-road-distances · requireRole("Super Admin")=anon@12b84c4b0134 · inline@b785924d31dc
-GET /api/admin/cancelled-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@c06dbbf63ddc
+GET /api/admin/cancelled-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@c17aa0c27a56
+GET /api/admin/cancelled-loads/settings · anon@12b84c4b0134 · cancelledLoadsSwitchRead@6ce879a31a4d · (lib mount)
+PUT /api/admin/cancelled-loads/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · cancelledLoadsSwitchWrite@e8a0ca82172f · (lib mount)
 GET /api/admin/chr-eta-digest/preview · anon@12b84c4b0134 · limiter · etaDigestPreview@60e5c616e3c0 · (lib mount)
 GET /api/admin/customer-track-links · anon@12b84c4b0134 · customerTrackLinksList@93e76d0c96ac · (lib mount)
 POST /api/admin/customer-track-links · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkFlagGate@e0d797d3dcc1 · customerTrackLinkCreate@85d5702afccf · (lib mount)

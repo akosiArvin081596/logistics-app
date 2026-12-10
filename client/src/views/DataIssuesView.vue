@@ -789,6 +789,15 @@
         </template>
       </section>
 
+      <!-- ================= Cancelled loads list: its switch ================= -->
+      <section v-if="!focus" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-blue">&#128683;</div>
+          Cancelled loads list
+        </div>
+        <CancelledLoadsSwitchPanel />
+      </section>
+
       <!-- ================= Needs a decision ================= -->
       <section v-if="!focus" class="section decisions">
         <div class="section-title">
@@ -933,6 +942,7 @@ import { useApi } from '../composables/useApi'
 import { useToast } from '../composables/useToast'
 import ConfirmModal from '../components/shared/ConfirmModal.vue'
 import RateConStallWatchdogPanel from '../components/shared/RateConStallWatchdogPanel.vue'
+import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitchPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,
   emptyQueueState, queueAnswered, queueErrorText,
