@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // GET /api/admin/cancelled-loads, the Super Admin "Cancelled loads" list, run as
 // server.js registers it (lifted through scripts/lib/server-source.js and
-// server-lift.js) over a made-up sheet and a read-only SQLite.
+// server-lift.js) over a made-up sheet and a read-only SQLite, and its in-app
+// switch (lib/cancelled-loads-switch.js) as server.js wires it.
 //
 //   §1  the role gate: 401 without a session; Dispatcher, Driver, Investor 403,
-//       flag on and off; neither the sheet nor SQLite is read
-//   §2  the flag off: a Super Admin gets 404 FEATURE_OFF before any read
+//       switch on and off; neither the sheet, SQLite nor the switch is read
+//   §2  the switch off: no row (the default), a stored off, a value that doesn't
+//       read, an unreadable table, and CANCELLED_LOADS_PAGE_ENABLED="true" alone:
+//       a Super Admin gets 404 FEATURE_OFF before any sheet read or record query;
+//       the switch is asked on each request and the setting is no longer read
 //   §3  which loads: cancelled in the deduplicated view only (the money filter's
 //       parity), the bottom copy, "also deleted"
 //   §4  which record, through the route's own reads
@@ -13,10 +17,19 @@
 //   §6  the shared login
 //   §7  Load IDs: every one through shownLoadId(req, ...); as stored for a Super Admin
 //   §8  the rate con: #570's gate object and its sentences, no file reference
-//   §9  view only: one GET; no write to SQLite, the sheet, the cache or the audit log
+//   §9  view only: server.js registers one GET; the route writes nothing to
+//       SQLite, the sheet, the cache or the audit log
 //   §10 failures: 503 SHEET_UNREADABLE or RECORDS_UNREADABLE, never a page of
 //       blanks; 500 for anything else
 //   §11 parameterized SQL only, and a mutant that re-admits Dispatcher is caught
+//   §12 the switch as server.js wires it (its <cancelled-loads-switch-wiring>
+//       block, with server.js's requireRole, refuseCrossOrigin and logAudit, over
+//       HTTP): reading and setting it are Super Admin only; the PUT needs
+//       X-Requested-With and same origin and takes exactly { enabled: boolean };
+//       a change is stored with who made it, audited once and announced, and the
+//       list follows at once; a value that doesn't read, or no table, is off
+//   §13 the Data issues panel: the client's path, event and words match the
+//       server's, and the page renders it in its own section
 //
 // Made-up data only. A base run: SERVER_ROOT=<a checkout> reads its server.js and lib/.
 //   node scripts/test-cancelled-loads-route.js      # exits 1 on any failure
@@ -25,25 +38,41 @@
 // Before lib/app-time.js is first read: the business zone the route's days are in.
 process.env.APP_TIMEZONE = "America/New_York";
 
+const fs = require("fs");
 const path = require("path");
+const { createRequire } = require("module");
+const { pathToFileURL } = require("url");
 const { serverSource } = require("./lib/server-source");
 const { closure } = require("./lib/server-lift");
 
 const HERE = path.join(__dirname, "..");
 const ROOT = process.env.SERVER_ROOT ? path.resolve(process.env.SERVER_ROOT) : HERE;
 const Database = require(path.join(HERE, "node_modules", "better-sqlite3"));
+const express = require(path.join(HERE, "node_modules", "express"));
 const { viewerGate, MESSAGES } = require(path.join(ROOT, "lib", "ratecon-pdf-route.js"));
 const { fromSetting } = require(path.join(ROOT, "lib", "listed-accounts.js"));
+const serverRequire = createRequire(path.join(ROOT, "server.js"));
+
+// Loaded here rather than at the top of a section, so a checkout without it
+// still runs every other section and fails only where the switch is needed.
+let SW = null;
+let SW_ERROR = "";
+try {
+	SW = require(path.join(ROOT, "lib", "cancelled-loads-switch.js"));
+} catch (err) {
+	SW_ERROR = String(err && err.message).split("\n")[0];
+}
 
 let pass = 0;
 const failures = [];
 function eq(actual, expected, label) {
 	const a = JSON.stringify(actual);
 	const e = JSON.stringify(expected);
-	if (a === e) { pass++; return; }
+	if (a === e) { pass++; return true; }
 	failures.push(`${label}\n      expected ${e}\n      actual   ${a}`);
+	return false;
 }
-function ok(cond, label) { eq(Boolean(cond), true, label); }
+function ok(cond, label) { return eq(Boolean(cond), true, label); }
 // A section that throws (the route missing, a lift that fails) fails as a whole.
 async function section(title, fn) {
 	console.log(`\n${title}`);
@@ -56,6 +85,8 @@ async function section(title, fn) {
 
 const SRC = serverSource();
 const ROUTE_PATH = "/api/admin/cancelled-loads";
+const SETTINGS_PATH = "/api/admin/cancelled-loads/settings";
+const SETTINGS_KEY = "cancelledLoads.page";
 const HEAD = `app.get("${ROUTE_PATH}", requireRole("Super Admin"), async (req, res) => {`;
 const OFF = { error: "The cancelled loads list is switched off on this server.", code: "FEATURE_OFF" };
 // Nothing that writes, sends or reaches Google may come along with the route.
@@ -65,6 +96,15 @@ const libRequire = (m) => {
 	if (!/^\.\/lib\/[\w.-]+$/.test(m)) throw new Error(`lifted code required ${m}, which this runner does not load`);
 	return require(path.join(ROOT, m));
 };
+const quiet = { warn() {}, error() {} };
+const QUIET_CONSOLE = { log() {}, info() {}, warn() {}, error() {} };
+
+// A table as server.js creates it.
+function createSql(name) {
+	const a = SRC.indexOf(`CREATE TABLE IF NOT EXISTS ${name} (`);
+	if (a < 0) throw new Error(`server.js creates no ${name} table`);
+	return SRC.slice(a, SRC.indexOf("`", a));
+}
 
 // parseSheet(), deduplicateLoads(), excludeDroppedLoads() and CANCELED_STATUS_RE as the server runs them.
 function liftHelpers() {
@@ -111,14 +151,17 @@ const PARSED = H.parseSheet({ values: [HEADERS, ...ROWS] });
 const JT = deepFreeze({ headers: PARSED.headers, data: H.deduplicateLoads(PARSED.data, PARSED.headers) });
 
 // ── the read-only SQLite ──────────────────────────────────────────────────────
-const REAL = new Database(":memory:");
-REAL.exec(`
+// The record tables the route reads besides the audit log.
+const RECORD_TABLES_SQL = `
 	CREATE TABLE load_status_history (id INTEGER PRIMARY KEY AUTOINCREMENT, load_id TEXT NOT NULL, old_status TEXT DEFAULT '', new_status TEXT NOT NULL,
 		source TEXT NOT NULL DEFAULT 'manual', actor TEXT DEFAULT '', changed_at DATETIME DEFAULT CURRENT_TIMESTAMP, reason TEXT DEFAULT '');
-	CREATE TABLE audit_trail (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, user_id INTEGER NOT NULL, username TEXT NOT NULL,
-		role TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT DEFAULT '', details TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
 	CREATE TABLE deleted_loads (id INTEGER PRIMARY KEY AUTOINCREMENT, load_id TEXT NOT NULL, row_index INTEGER DEFAULT 0, deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP, deleted_by TEXT DEFAULT '');
 	CREATE TABLE load_coordinates (load_id TEXT PRIMARY KEY, pickup_address TEXT DEFAULT '', dropoff_address TEXT DEFAULT '');
+`;
+const REAL = new Database(":memory:");
+REAL.exec(`${RECORD_TABLES_SQL}
+	CREATE TABLE audit_trail (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, user_id INTEGER NOT NULL, username TEXT NOT NULL,
+		role TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT DEFAULT '', details TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
 `);
 {
 	const h = REAL.prepare("INSERT INTO load_status_history (load_id, new_status, source, actor, changed_at, reason) VALUES (?, ?, ?, ?, ?, ?)");
@@ -172,23 +215,50 @@ const getJobTrackingCached = async () => {
 	if (sheetFail) throw new Error("made-up sheet outage");
 	return JT;
 };
-const quiet = { warn() {}, error() {} };
 let gateNow = null;
 const setGate = (raw) => { gateNow = viewerGate(fromSetting("RATECON_PDF_VIEWER_IDS", raw, quiet)); };
 setGate(undefined);
 // The route is handed one gate object for good; which list it reads changes per case.
 const GATE = { refusal: (user) => gateNow.refusal(user) };
 
-function buildWorld({ env = { CANCELLED_LOADS_PAGE_ENABLED: "true" }, src = SRC, head = HEAD, shower = null } = {}) {
+// The switch the route asks, over a settings table of its own: `stored` is the
+// value column as written, NO_ROW none, NO_TABLE no app_settings at all. Every
+// statement it prepares is counted.
+const NO_ROW = Symbol("no row");
+const NO_TABLE = Symbol("no table");
+const ON_VALUE = JSON.stringify({ enabled: true });
+function makeSwitch(stored) {
+	const sdb = new Database(":memory:");
+	if (stored !== NO_TABLE) sdb.exec(createSql("app_settings"));
+	if (typeof stored === "string") {
+		sdb.prepare("INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)").run(SETTINGS_KEY, stored, "2026-12-01T15:00:00.000Z", "made-up-admin");
+	}
+	const reads = [];
+	const counted = { prepare(sql) { reads.push(String(sql)); return sdb.prepare(sql); } };
+	const sw = SW ? SW.create({ db: counted, logAudit: () => {}, notifyChange: () => {}, log: quiet }) : { isOn: () => false };
+	return { sw, reads };
+}
+
+// The lifted route depends only on the source, its head and what is provided, so
+// each shape is lifted once however many worlds use it.
+const lifts = new Map();
+function liftList(src, head, provided) {
+	const key = `${src === SRC ? "server.js" : "a mutant"}|${head}|${provided.join(",")}`;
+	if (!lifts.has(key)) lifts.set(key, closure(src, { routes: [head], provided, denied: DENIED }));
+	return lifts.get(key);
+}
+
+function buildWorld({ stored = ON_VALUE, env = {}, src = SRC, head = HEAD, shower = null } = {}) {
 	const extra = shower ? { shownLoadId: shower.shownLoadId, routeShownLoadIdIndex: shower.routeShownLoadIdIndex } : {};
-	const provided = ["app", "db", "process", "require", "getJobTrackingCached", "rateconViewGate", ...Object.keys(extra)];
-	const lifted = closure(src, { routes: [head], provided, denied: DENIED });
+	const provided = ["app", "db", "process", "require", "getJobTrackingCached", "rateconViewGate", "cancelledLoadsSwitch", ...Object.keys(extra)];
+	const lifted = liftList(src, head, provided);
 	const registered = [];
 	const app = {};
 	for (const m of ["get", "post", "put", "patch", "delete", "use", "all"]) app[m] = (p, ...h) => { registered.push({ method: m.toUpperCase(), path: p, handlers: h }); };
-	const scope = { app, db: DB, process: { env: { ...env } }, require: libRequire, getJobTrackingCached, rateconViewGate: GATE, ...extra };
+	const { sw, reads } = makeSwitch(stored);
+	const scope = { app, db: DB, process: { env: { ...env } }, require: libRequire, getJobTrackingCached, rateconViewGate: GATE, cancelledLoadsSwitch: sw, ...extra };
 	new Function(...Object.keys(scope), `"use strict";\n${lifted.text}`)(...Object.values(scope));
-	return { registered, text: lifted.text };
+	return { registered, text: lifted.text, switchReads: reads };
 }
 
 const SA = { id: 7, username: "made-up-admin", role: "Super Admin" };
@@ -226,6 +296,76 @@ const ROUTE_TEXT = (() => {
 	return at === -1 ? "" : SRC.slice(at + 1, SRC.indexOf("\n});\n", at + 1) + 4);
 })();
 
+// ── the switch as server.js wires it, over HTTP ───────────────────────────────
+const BLOCK_START = "// <cancelled-loads-switch-wiring>";
+const BLOCK_END = "// </cancelled-loads-switch-wiring>";
+
+// server.js's own requireRole, refuseCrossOrigin and logAudit, writing to `db`.
+function liftGuards(db) {
+	const PROVIDED = ["db", "console", "process", "require"];
+	const lift = closure(SRC, { roots: ["requireRole", "refuseCrossOrigin", "logAudit"], provided: PROVIDED, denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA"] });
+	return new Function(...PROVIDED, `${lift.text}\nreturn { ${lift.names.join(", ")} };`)(db, QUIET_CONSOLE, { env: {} }, serverRequire);
+}
+
+// One app: a session stand-in, server.js's wiring block run as written, and the
+// list route as server.js registers it, asking the switch that block made.
+async function switchWorld() {
+	const db = new Database(":memory:");
+	db.exec(createSql("app_settings"));
+	db.exec(createSql("audit_trail"));
+	db.exec(RECORD_TABLES_SQL);
+	const G = liftGuards(db);
+	const notified = [];
+	const app = express();
+	app.use(express.json());
+	app.use((req, res, next) => {
+		const u = req.headers["x-test-user"];
+		req.session = u ? { user: JSON.parse(u) } : {};
+		next();
+	});
+	const routes = [];
+	const spy = {};
+	for (const verb of ["get", "put", "post", "delete", "patch", "use", "all"]) spy[verb] = (p, ...h) => { routes.push(`${verb.toUpperCase()} ${p}`); return app[verb](p, ...h); };
+	const block = SRC.slice(SRC.indexOf(BLOCK_START), SRC.indexOf(BLOCK_END) + BLOCK_END.length);
+	const blockScope = {
+		require: serverRequire,
+		db,
+		logAudit: G.logAudit,
+		notifyChange: (d) => notified.push(d),
+		requireRole: G.requireRole,
+		refuseCrossOrigin: G.refuseCrossOrigin,
+		app: spy,
+	};
+	const made = new Function(...Object.keys(blockScope), `${block}\nreturn { cancelledLoadsSwitch };`)(...Object.values(blockScope));
+	const lifted = liftList(SRC, HEAD, ["app", "db", "process", "require", "getJobTrackingCached", "rateconViewGate", "cancelledLoadsSwitch"]);
+	const listScope = {
+		app: spy,
+		db,
+		// The retired setting, set to on: the list must not follow it.
+		process: { env: { CANCELLED_LOADS_PAGE_ENABLED: "true" } },
+		require: libRequire,
+		getJobTrackingCached,
+		rateconViewGate: GATE,
+		cancelledLoadsSwitch: made.cancelledLoadsSwitch,
+	};
+	new Function(...Object.keys(listScope), `"use strict";\n${lifted.text}`)(...Object.values(listScope));
+	const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+	return { db, notified, routes, server, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+async function httpCall(w, method, url, { user = null, headers = {}, body, raw } = {}) {
+	const h = { ...headers };
+	if (user) h["x-test-user"] = JSON.stringify(user);
+	if (body !== undefined) h["content-type"] = "application/json";
+	if (method !== "GET" && !Object.keys(h).some((k) => k.toLowerCase() === "x-requested-with")) h["X-Requested-With"] = "XMLHttpRequest";
+	const sent = raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body);
+	const resp = await fetch(`${w.base}${url}`, { method, headers: h, body: sent });
+	const text = await resp.text();
+	let json = null;
+	try { json = JSON.parse(text); } catch { json = null; }
+	return { status: resp.status, json };
+}
+
 let ON = null;
 let OFF_WORLD = null;
 let main = null;
@@ -233,26 +373,41 @@ let main = null;
 (async () => {
 	await section("§1  the role gate", async () => {
 		ON = buildWorld();
-		OFF_WORLD = buildWorld({ env: {} });
-		for (const [label, world] of [["flag on", ON], ["flag off", OFF_WORLD]]) {
-			const before = { sheet: sheetCalls, sql: prepared.length };
+		OFF_WORLD = buildWorld({ stored: NO_ROW });
+		for (const [label, world] of [["switch on", ON], ["switch off", OFF_WORLD]]) {
+			const before = { sheet: sheetCalls, sql: prepared.length, asked: world.switchReads.length };
 			const anon = await call(world, null);
 			eq([anon.status, anon.body && anon.body.error], [401, "Not authenticated"], `§1 ${label}: no session is 401`);
 			for (const user of [DISPATCHER, DRIVER, INVESTOR]) {
 				const r = await call(world, user);
 				eq([r.status, r.body && r.body.error], [403, "Forbidden"], `§1 ${label}: a ${user.role} is 403`);
 			}
-			eq([sheetCalls, prepared.length], [before.sheet, before.sql], `§1 ${label}: neither the sheet nor SQLite is read for a refused caller`);
+			eq([sheetCalls, prepared.length, world.switchReads.length], [before.sheet, before.sql, before.asked],
+				`§1 ${label}: neither the sheet, SQLite nor the switch is read for a refused caller`);
 		}
-		ok(ON.registered.length === 1 && OFF_WORLD.registered.length === 1, "§1 the route registers whatever the flag");
+		ok(ON.registered.length === 1 && OFF_WORLD.registered.length === 1, "§1 the route registers whether the switch is on or off");
 	});
 
-	await section("§2  the flag off", async () => {
-		const before = { sheet: sheetCalls, sql: prepared.length };
-		const r = await call(OFF_WORLD, SA);
-		eq([r.status, r.body], [404, OFF], "§2 a Super Admin gets 404 FEATURE_OFF");
-		eq([sheetCalls, prepared.length], [before.sheet, before.sql], "§2 ...before any sheet read or SQL");
-		eq((await call(buildWorld({ env: { CANCELLED_LOADS_PAGE_ENABLED: "1" } }), SA)).status, 404, "§2 on only for exactly \"true\" (\"1\" is off)");
+	await section("§2  the switch off", async () => {
+		ok(SW !== null, `§2 lib/cancelled-loads-switch.js loads${SW_ERROR ? ` (it threw: ${SW_ERROR})` : ""}`);
+		const offCase = async (world, label) => {
+			const before = { sheet: sheetCalls, sql: prepared.length, asked: world.switchReads.length };
+			const r = await call(world, SA);
+			eq([r.status, r.body], [404, OFF], `§2 ${label}: a Super Admin gets 404 FEATURE_OFF`);
+			eq([sheetCalls - before.sheet, prepared.length - before.sql], [0, 0], `§2 ${label}: ...before any sheet read or record query`);
+			return world.switchReads.length - before.asked;
+		};
+		eq(await offCase(OFF_WORLD, "no row (the default)"), 1, "§2 ...the switch is asked on the request itself, once");
+		await offCase(buildWorld({ stored: NO_ROW, env: { CANCELLED_LOADS_PAGE_ENABLED: "true" } }), "no row and CANCELLED_LOADS_PAGE_ENABLED=\"true\"");
+		await offCase(buildWorld({ stored: JSON.stringify({ enabled: false }) }), "stored off");
+		for (const [label, value] of [["text that isn't JSON", "{not json"], ["enabled as text", "{\"enabled\":\"true\"}"], ["enabled as 1", "{\"enabled\":1}"],
+			["a bare true", "true"], ["a list", "[true]"], ["null", "null"], ["empty", ""]]) {
+			await offCase(buildWorld({ stored: value }), `a stored value that doesn't read as on (${label})`);
+		}
+		await offCase(buildWorld({ stored: NO_TABLE }), "app_settings can't be read");
+		const envOff = await call(buildWorld({ env: { CANCELLED_LOADS_PAGE_ENABLED: "false" } }), SA);
+		eq(envOff.status, 200, "§2 the switch on and CANCELLED_LOADS_PAGE_ENABLED=\"false\": the list answers (the setting is not an emergency off)");
+		ok(!/CANCELLED_LOADS_PAGE_ENABLED/.test(SRC), "§2 server.js no longer names CANCELLED_LOADS_PAGE_ENABLED");
 	});
 
 	await section("§3  which loads", async () => {
@@ -350,7 +505,7 @@ let main = null;
 
 	await section("§9  view only", async () => {
 		const lines = SRC.split("\n").filter((l) => /^app\.[a-z]+\(/.test(l) && l.includes("cancelled-loads"));
-		eq(lines.map((l) => l.slice(0, l.indexOf(","))), [`app.get("${ROUTE_PATH}"`], "§9 server.js registers one route that names cancelled loads, a GET");
+		eq(lines.map((l) => l.slice(0, l.indexOf(","))), [`app.get("${ROUTE_PATH}"`], "§9 server.js registers one route that names cancelled loads, a GET (the switch's routes are its lib's, §12)");
 		ok(prepared.length > 0 && prepared.every((s) => /^\s*SELECT\b/i.test(s)), "§9 every statement the route ran is a SELECT, on a handle that refuses writes");
 		ok(Object.isFrozen(JT) && Object.isFrozen(JT.data[0]), "§9 the cached sheet the route read was frozen, and it answered 200: nothing was written to it");
 		ok(DENIED.every((n) => !new RegExp(`\\b${n}\\(`).test(ROUTE_TEXT)), "§9 no audit row, notice, status record, sheet write or cache reset");
@@ -385,6 +540,112 @@ let main = null;
 		ok(r.status !== 403, `§11 a mutant that re-admits Dispatcher answers ${r.status}, so §1's 403 check catches it`);
 	});
 
+	await section("§12 the switch, as server.js wires it", async () => {
+		const once = SRC.split(BLOCK_START).length === 2 && SRC.split(BLOCK_END).length === 2 && SRC.indexOf(BLOCK_END) > SRC.indexOf(BLOCK_START);
+		if (!ok(once, "§12 server.js has one <cancelled-loads-switch-wiring> block")) return;
+		const headAt = SRC.indexOf(`\n${HEAD}`);
+		ok(SRC.indexOf(BLOCK_END) < headAt && headAt < SRC.indexOf('\napp.get("*", '), "§12 ...above the list it switches, and above the SPA catch-all");
+		eq([SW && SW.SETTINGS_KEY, SW && SW.SETTINGS_PATH, SW && SW.NOTIFY_DOMAIN], [SETTINGS_KEY, SETTINGS_PATH, "dashboard"],
+			"§12 the switch's app_settings key, its path, and the event open screens (the Active Loads link) follow");
+		const w = await switchWorld();
+		try {
+			eq(w.routes, [`GET ${SETTINGS_PATH}`, `PUT ${SETTINGS_PATH}`, `GET ${ROUTE_PATH}`], "§12 the block mounts GET and PUT settings; the list is server.js's own GET");
+			const row = () => w.db.prepare("SELECT value, updated_at, updated_by FROM app_settings WHERE key = ?").get(SETTINGS_KEY) || null;
+			const audits = () => w.db.prepare("SELECT username, role, action, entity, entity_id, details FROM audit_trail ORDER BY id").all();
+
+			const reads = [];
+			for (const u of [SA, DISPATCHER, DRIVER, INVESTOR, null]) reads.push((await httpCall(w, "GET", SETTINGS_PATH, { user: u })).status);
+			eq(reads, [200, 403, 403, 403, 401], "§12 GET settings: a Super Admin 200; Dispatcher, Driver and Investor 403; signed out 401");
+			eq((await httpCall(w, "GET", SETTINGS_PATH, { user: SA })).json, { enabled: false, updatedAt: null, updatedBy: null }, "§12 ...off and never changed, until a Super Admin turns it on");
+			const listBefore = await httpCall(w, "GET", ROUTE_PATH, { user: SA });
+			eq([listBefore.status, listBefore.json], [404, OFF], "§12 no row, with CANCELLED_LOADS_PAGE_ENABLED=\"true\" in the environment: the list answers 404 FEATURE_OFF");
+
+			const refused = [];
+			for (const u of [DISPATCHER, DRIVER, INVESTOR, null]) refused.push((await httpCall(w, "PUT", SETTINGS_PATH, { user: u, body: { enabled: true } })).status);
+			eq(refused, [403, 403, 403, 401], "§12 PUT settings: Dispatcher, Driver and Investor 403; signed out 401");
+			const noXrw = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body: { enabled: true }, headers: { "X-Requested-With": "" } });
+			const cross = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body: { enabled: true }, headers: { "sec-fetch-site": "cross-site" } });
+			const sibling = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body: { enabled: true }, headers: { "sec-fetch-site": "same-site" } });
+			eq([noXrw.status, noXrw.json && noXrw.json.code, cross.status, cross.json && cross.json.code, sibling.status, sibling.json && sibling.json.code],
+				[403, "CSRF_HEADER_REQUIRED", 403, "CROSS_SITE_REFUSED", 403, "CROSS_SITE_REFUSED"],
+				"§12 ...a Super Admin without X-Requested-With, from another site, or from a sibling site: 403");
+			const bad = [];
+			for (const body of [{}, { enabled: "true" }, { enabled: 1 }, { enabled: null }, { enabled: true, extra: true }, { on: true }, [true]]) {
+				const r = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body });
+				bad.push([r.status, r.json && r.json.code]);
+			}
+			const text = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, headers: { "content-type": "text/plain" }, raw: "enabled=true" });
+			bad.push([text.status, text.json && text.json.code]);
+			eq(bad, Array(8).fill([400, "INVALID_SETTINGS"]), "§12 ...anything but exactly { enabled: true | false } as JSON: 400 INVALID_SETTINGS");
+			eq([row(), audits().length, w.notified.length], [null, 0, 0], "§12 ...and no refusal stored the switch, wrote an audit row or told open screens");
+
+			const on = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body: { enabled: true } });
+			eq([on.status, on.json && on.json.enabled, on.json && on.json.updatedBy, on.json && on.json.changed], [200, true, "made-up-admin", true],
+				"§12 a Super Admin turns it on: 200, naming the account");
+			ok(on.json && typeof on.json.updatedAt === "string" && /Z$/.test(on.json.updatedAt) && Number.isFinite(Date.parse(on.json.updatedAt)), "§12 ...and when, as an ISO time");
+			const stored = row();
+			eq(stored && [JSON.parse(stored.value), stored.updated_by, stored.updated_at], [{ enabled: true }, "made-up-admin", on.json && on.json.updatedAt],
+				"§12 ...stored in app_settings with updated_by and updated_at");
+			eq(audits(), [{ username: "made-up-admin", role: "Super Admin", action: "cancelled_loads_page_settings", entity: "app_settings", entity_id: SETTINGS_KEY, details: "Cancelled loads list: off -> on" }],
+				"§12 ...one audit row, written by server.js's logAudit");
+			eq(w.notified, ["dashboard"], "§12 ...and open screens are told once (dashboard:changed)");
+			const listOn = await httpCall(w, "GET", ROUTE_PATH, { user: SA });
+			eq([listOn.status, listOn.json && listOn.json.count], [200, 17], "§12 then the list answers at once, with no restart");
+			eq((await httpCall(w, "GET", ROUTE_PATH, { user: DISPATCHER })).status, 403, "§12 ...and still only for Super Admins");
+			const readBack = (await httpCall(w, "GET", SETTINGS_PATH, { user: SA })).json;
+			eq(readBack, { enabled: true, updatedAt: stored && stored.updated_at, updatedBy: "made-up-admin" }, "§12 GET settings: on, when and who");
+
+			const again = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body: { enabled: true } });
+			eq([again.status, again.json && again.json.changed, audits().length, w.notified.length], [200, false, 1, 1], "§12 the same value again: 200, nothing written, no audit row, no notice");
+			const off = await httpCall(w, "PUT", SETTINGS_PATH, { user: SA_LISTED, body: { enabled: false } });
+			eq([off.status, off.json && off.json.enabled, off.json && off.json.updatedBy, off.json && off.json.changed], [200, false, "made-up-owner", true], "§12 another Super Admin turns it off");
+			eq(audits().map((a) => [a.username, a.details]), [["made-up-admin", "Cancelled loads list: off -> on"], ["made-up-owner", "Cancelled loads list: on -> off"]],
+				"§12 ...one audit row per change, each naming its account");
+			eq(w.notified, ["dashboard", "dashboard"], "§12 ...and open screens are told again");
+			const listOff = await httpCall(w, "GET", ROUTE_PATH, { user: SA });
+			eq([listOff.status, listOff.json], [404, OFF], "§12 off again: the list answers 404 FEATURE_OFF");
+
+			w.db.prepare("UPDATE app_settings SET value = ? WHERE key = ?").run("{not json", SETTINGS_KEY);
+			const garbled = await httpCall(w, "GET", SETTINGS_PATH, { user: SA });
+			eq([garbled.status, garbled.json && garbled.json.enabled, (await httpCall(w, "GET", ROUTE_PATH, { user: SA })).status], [200, false, 404],
+				"§12 a stored value that doesn't parse reads as off, on the panel and for the list");
+			w.db.exec("ALTER TABLE app_settings RENAME TO app_settings_gone");
+			const unreadable = await quietly(() => httpCall(w, "GET", SETTINGS_PATH, { user: SA }));
+			const putUnreadable = await quietly(() => httpCall(w, "PUT", SETTINGS_PATH, { user: SA, body: { enabled: true } }));
+			const listUnreadable = await httpCall(w, "GET", ROUTE_PATH, { user: SA });
+			eq([unreadable.status, unreadable.json && unreadable.json.code, putUnreadable.status, putUnreadable.json && putUnreadable.json.code, listUnreadable.status, audits().length, w.notified.length],
+				[500, "SETTINGS_READ_FAILED", 500, "SETTINGS_READ_FAILED", 404, 2, 2],
+				"§12 app_settings unreadable: GET and PUT settings answer 500 and change nothing, and the list stays off");
+		} finally {
+			w.server.closeAllConnections();
+			await new Promise((resolve) => w.server.close(() => resolve()));
+		}
+	});
+
+	await section("§13 the Data issues panel", async () => {
+		const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+		const C = await import(pathToFileURL(path.join(ROOT, "client/src/lib/cancelledLoadsSwitch.js")).href);
+		eq([C.SETTINGS_URL, C.CHANGED_EVENT], [SETTINGS_PATH, `${SW ? SW.NOTIFY_DOMAIN : "(no switch)"}:changed`], "§13 the panel asks the server's own path and hears the event the switch sends");
+		eq([C.TITLE, C.BLURB, C.NEVER_CHANGED], ["Cancelled loads list", "Shows Super Admins every cancelled load with when, who and why. View only.", "Never changed (off)"], "§13 its words");
+		eq(C.readSettings({ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", changed: true, extra: "made-up" }),
+			{ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin" }, "§13 the panel keeps only the switch, when and who");
+		eq([C.readSettings(null), C.readSettings({ enabled: "true" }).enabled], [{ enabled: false, updatedAt: null, updatedBy: null }, false], "§13 ...and anything but enabled: true reads as off");
+		eq([C.lastChangedText({ enabled: false, updatedAt: null, updatedBy: null }), C.lastChangedText(null)], ["Never changed (off)", "Never changed (off)"], "§13 never changed: \"Never changed (off)\"");
+		eq(C.lastChangedText({ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin" }, { label: (v) => `<${v}>`, when: (v) => `[${v}]` }),
+			"Last changed by <made-up-admin> on [2026-12-01T15:00:00.000Z]", "§13 changed: \"Last changed by <account> on <date and time>\", in the page's own formats");
+		const panel = read("client/src/components/shared/CancelledLoadsSwitchPanel.vue");
+		ok(/api\.get\(SETTINGS_URL\)/.test(panel) && /api\.put\(SETTINGS_URL, \{ enabled: want \}\)/.test(panel),
+			"§13 the panel reads with GET and sends exactly { enabled } with PUT, through useApi (which sends X-Requested-With)");
+		ok(/useSocketRefresh\(CHANGED_EVENT, load\)/.test(panel), "§13 ...reads again when the server announces a change");
+		ok(/label: actorLabel/.test(panel) && /fmtAppInstant\(/.test(panel), "§13 ...names the account as the shared-login rule does, and the time in the app zone");
+		ok((panel.match(/err && err\.message/g) || []).length === 2, "§13 ...and a failed read or save shows the server's own words");
+		const view = read("client/src/views/DataIssuesView.vue");
+		ok(view.includes("import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitchPanel.vue'") && view.split("<CancelledLoadsSwitchPanel />").length === 2,
+			"§13 Data issues imports the panel and renders it once");
+		ok(/<section v-if="!focus" class="section">\s*<div class="section-title">\s*<div class="section-icon[^"]*">[^<]*<\/div>\s*Cancelled loads list\s*<\/div>\s*<CancelledLoadsSwitchPanel \/>/.test(view),
+			"§13 ...in a section of its own, titled \"Cancelled loads list\"");
+	});
+
 	console.log(`\n${"=".repeat(64)}`);
 	if (failures.length) {
 		console.log(`FAILURES (${failures.length}):`);
@@ -393,4 +654,5 @@ let main = null;
 		process.exit(1);
 	}
 	console.log(`✓ ${pass} assertions passed`);
+	process.exit(0);
 })();
