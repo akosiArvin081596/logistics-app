@@ -49,10 +49,11 @@ function eq(actual, expected, label) {
 }
 
 const HEAD = 'app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), rateConLimiter, async (req, res) => {';
+// sendEmail is a stand-in: the route mails the office when Google writes its row in the wrong place.
 const PROVIDED = ["app", "db", "fs", "path", "require", "console", "process", "requireRole", "rateConLimiter", "io", "notifyChange",
 	"insertDispatchNotification", "logAudit", "upsertLoadCoordsStmt", "getSheets", "getDrive", "geocodeAddress", "jtCacheInvalidate",
-	"SPREADSHEET_ID", "GOOGLE_MAPS_API_KEY", "RATECON_DRIVE_FOLDER_ID", "DATA_DIR", "fetch", "getDeletedLoadIds", "driverInstructions"];
-const LIFTED = closure(SRC, { routes: [HEAD], provided: PROVIDED, denied: ["server", "auth", "google", "sheetsClient", "sendEmail", "transporter"] });
+	"SPREADSHEET_ID", "GOOGLE_MAPS_API_KEY", "RATECON_DRIVE_FOLDER_ID", "DATA_DIR", "fetch", "getDeletedLoadIds", "driverInstructions", "sendEmail"];
+const LIFTED = closure(SRC, { routes: [HEAD], provided: PROVIDED, denied: ["server", "auth", "google", "sheetsClient", "transporter"] });
 
 const JT_HEADERS = ["Load ID", "Details", "Driver", "Pickup Address", "Drop-off Address", "Job Status", "  Payment  ", "Assigned Date"];
 const PAY_HEADERS = [" Job ID", "Contract ID", "Payment Amount"];
@@ -66,11 +67,18 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "logisx-ratecon-audit-"));
 // (create answers no id), "throws". localFails: writing the PDF under uploads/ throws.
 async function run({ loadId, drive = "none", localFails = false, pdf = PDF }) {
 	const tabs = { "Job Tracking": [JT_HEADERS], "Payments Table": [PAY_HEADERS], "Job Details": [JD_HEADERS] };
+	// The tab a range names: the create's append quotes it and anchors it on A:B.
+	const tabOf = (range) => {
+		const s = String(range);
+		const t = s.lastIndexOf("!") < 0 ? s : s.slice(0, s.lastIndexOf("!"));
+		return /^'.*'$/.test(t) ? t.slice(1, -1).replace(/''/g, "'") : t;
+	};
 	const sheets = { spreadsheets: { values: {
-		get: async ({ range }) => ({ data: { values: tabs[range] || [] } }),
+		get: async ({ range }) => ({ data: { values: tabs[tabOf(range)] || [] } }),
 		append: async ({ range, requestBody }) => {
-			tabs[range].push(requestBody.values[0]);
-			return { data: { updates: { updatedRange: `'${range}'!A${tabs[range].length}:H${tabs[range].length}` } } };
+			const tab = tabOf(range);
+			tabs[tab].push(requestBody.values[0]);
+			return { data: { updates: { updatedRange: `'${tab}'!A${tabs[tab].length}:H${tabs[tab].length}` } } };
 		},
 		update: async () => ({ data: {} }),
 		batchUpdate: async () => ({ data: {} }),
@@ -101,6 +109,7 @@ async function run({ loadId, drive = "none", localFails = false, pdf = PDF }) {
 		getSheets: async () => sheets, getDrive, geocodeAddress: async () => null, jtCacheInvalidate() {},
 		SPREADSHEET_ID: "sheet-under-test-b5", GOOGLE_MAPS_API_KEY: "", RATECON_DRIVE_FOLDER_ID: drive === "none" ? "" : FOLDER,
 		DATA_DIR: dataDir, fetch: async () => { throw new Error("test: no network"); }, getDeletedLoadIds: () => new Set(),
+		sendEmail: async () => false,
 	};
 	new Function(...PROVIDED, `"use strict";\n${LIFTED.text}`)(...PROVIDED.map((n) => deps[n]));
 	const out = { status: 200, body: null };
