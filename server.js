@@ -47227,12 +47227,16 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 // GET /api/admin/cancelled-loads: the loads whose status is cancelled, for the
 // Super Admin "Cancelled loads" page, with when, who and why from the app's own
 // records (lib/cancelled-loads-view.js). A list only; it writes nothing.
-// Off, it answers 404 FEATURE_OFF after the role gate and before any read.
-const CANCELLED_LOADS_PAGE_ENABLED = process.env.CANCELLED_LOADS_PAGE_ENABLED === "true";
+// Off, it answers 404 FEATURE_OFF after the role gate and before any sheet or
+// record read. The switch is a Super Admin's, on Data issues, asked per request.
+// <cancelled-loads-switch-wiring>
+const cancelledLoadsSwitch = require("./lib/cancelled-loads-switch").create({ db, logAudit, notifyChange });
+cancelledLoadsSwitch.mount(app, { requireRole, refuseCrossOrigin });
+// </cancelled-loads-switch-wiring>
 const cancelledLoadsView = require("./lib/cancelled-loads-view");
 app.get("/api/admin/cancelled-loads", requireRole("Super Admin"), async (req, res) => {
 	try {
-		if (!CANCELLED_LOADS_PAGE_ENABLED) {
+		if (!cancelledLoadsSwitch.isOn()) {
 			return res.status(404).json({ error: "The cancelled loads list is switched off on this server.", code: "FEATURE_OFF" });
 		}
 		let jobTracking;
