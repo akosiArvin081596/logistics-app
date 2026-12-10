@@ -153,7 +153,7 @@ GET /api/drivers-directory/:id/documents · requireRole("Super Admin", "Dispatch
 GET /api/drivers-directory/:id/emergency-contacts · emergencyContactsFlagGate@528fdc8376d6 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@b14128480511
 PUT /api/drivers-directory/:id/emergency-contacts · emergencyContactsFlagGate@528fdc8376d6 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · emergencyContactsWriteLimiter=limiter · inline@f58eed4c2843
 POST /api/drivers-directory/:id/profile-picture · requireAuth@2f5c61384511 · inline@b6b0cff59df2
-GET /api/eld/linxup/health · requireRole("Super Admin")=anon@12b84c4b0134 · inline@8ea0ac5be492
+GET /api/eld/linxup/health · requireRole("Super Admin")=anon@12b84c4b0134 · inline@821b7c91b11b
 POST /api/eld/linxup/webhook · inline@82555ec16ec3
 POST /api/expenses · requireAuth@2f5c61384511 · driverWriteLimiter=limiter · inline@1e5e03158550
 POST /api/expenses/:id/extract-details · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · expenseOcrLimiter=limiter · inline@937a224600bf

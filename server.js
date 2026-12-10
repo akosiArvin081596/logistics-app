@@ -120,6 +120,7 @@ const { renderHtmlToPdf } = require("./lib/pdf-browser");
 const { getStateFromCoords } = require("./lib/ifta-states");
 const routemate = require("./lib/routemate-client");
 const linxupPush = require("./lib/linxup-push");
+const linxupStored = require("./lib/linxup-stored");
 const eldFeedHealth = require("./lib/eld-feed-health");
 const eldPosition = require("./lib/eld-position");
 const eldLinkForward = require("./lib/eld-link-forward");
@@ -3192,14 +3193,9 @@ if (startsJob("ELD telemetry trim (at boot, then weekly)")) {
 // ═══════════════════════════════════════════════════════════════════════════
 // ELD FEED SILENCE — detection, ledger and alerting
 //
-// Nothing in this app noticed when an ELD feed stopped. Measured on production
-// 2026-09-19, three separate shapes of silence were live at once, none of which
-// had ever produced a signal:
-//
-//   LogisX-#2372  x78f4qtVukzwiF6ur7D04A   last fix 2026-08-11  (39 days)
-//   LogisX-#302   18000505841 (Linxup)     last fix 2026-07-27  (54 days)
-//   (orphan)      18000507597 (Linxup)     linked to NO truck, degraded to
-//                                          exactly 1 ping/day from 2026-09-06
+// Nothing else in this app notices when an ELD feed stops. Silence comes in three
+// shapes, none of which raises a signal by itself: a linked device that goes dark,
+// a device writing under no truck, and one that degrades to a ping a day.
 //
 // ⚠️ THIS IS A MONEY DEFECT, NOT A DASHBOARD GAP. getEldTravelDaysByVehicle()
 // is coverage-aware: a load window with NO pings falls back to the FULL
@@ -3210,7 +3206,7 @@ if (startsJob("ELD telemetry trim (at boot, then weekly)")) {
 //
 // WHY THE IN-MEMORY COUNTERS COULD NOT HAVE CAUGHT THIS. linxupHealth /
 // routemateHealth reset on every process restart, and the documented deploy flow
-// pm2-restarts this process on every merge to main. A 54-day silence spans
+// pm2-restarts this process on every merge to main. A silence of weeks spans
 // dozens of restarts, so the in-memory view is permanently "we just started,
 // nothing to report". Everything below is derived from the DATABASE for that
 // reason, including the `feeds` array the two health endpoints serve.
@@ -3745,23 +3741,9 @@ function eldFeedVerdicts(nowMs) {
 		unlinkedLookbackHours: ELD_UNLINKED_LOOKBACK_HOURS,
 		todayKey: appTodayKey(),
 	});
-	// Carry provenance through so the health endpoints can say which provider
-	// last wrote for this id.
-	//
-	// ⚠️ THE COLUMN IS routemate_telemetry.source — there is NO `source` on
-	// routemate_vehicles, whatever CLAUDE.md's Linxup paragraph implies (verified
-	// against production 2026-09-19; the PR #351 ALTER landed on the telemetry
-	// table, server.js:2275). Querying it on the mirror throws `no such column`.
-	//
-	// ⚠️ '' IS THE COMMON CASE, NOT AN EDGE CASE, so never read it as "unknown
-	// provider, probably nothing". Production is 1,032,272 rows at '' (everything
-	// written before the column shipped) against 3,266 at 'routemate', and
-	// **zero** at 'linxup' — the webhook has not written since the column landed.
-	// So a silent Linxup feed necessarily reports source '', which is exactly the
-	// feed this whole sweep exists to surface. Provenance is reported, never
-	// branched on. (Historical Linxup rows remain identifiable by fingerprint —
-	// engine_hours = 0 AND geocoded_location = '' — if anyone needs to partition
-	// them; devices 18000505841 and 18000507597.)
+	// Carry provenance (routemate_telemetry.source; routemate_vehicles has none) so
+	// the health endpoints can say which provider last wrote for this id. It is
+	// reported, never branched on: '' marks rows written before the column existed.
 	const bySource = new Map();
 	for (const r of [...snap.trucks, ...snap.orphans]) bySource.set(r.vehicleId, r.source || "");
 	for (const f of judged.feeds) f.source = bySource.get(f.vehicleId) || "";
@@ -4287,7 +4269,7 @@ const routemateUpsertVehicleMinimalStmt = db.prepare(`
 
 // IDs that Routemate's per-vehicle endpoint has rejected with a 400 or 404, i.e.
 // "this is not one of our vehicles". routemate_vehicles is a SHARED mirror: Linxup
-// device IDs (numeric, e.g. 18000505841) reach the same table through the
+// device IDs (numeric) reach the same table through the
 // vehicle-sync fallback, which seeds every id in routemate_telemetry, and
 // Routemate answers those with 400 "The given id must not be null". Without this set every sync would re-probe every foreign ID forever.
 // Process-lifetime only, deliberately: a restart re-checks, which is the cheap
@@ -51882,25 +51864,16 @@ app.post("/api/eld/linxup/webhook", async (req, res) => {
 	});
 });
 
-// GET /api/eld/linxup/health — Super Admin. Never echoes the token.
-//
-// ⚠️ lastReceived / lastWritten / messageCounts / unlinkedPositions ARE IN-MEMORY
-// AND RESET ON EVERY RESTART, and that is not a footnote — it is the mechanism by
-// which device 18000505841 went 54 days without writing a row while this endpoint
-// kept reporting a plausible-looking blank slate. `feeds` is DB-derived precisely
-// so a restart cannot launder a silence, and it is what you should read here.
-//
-// ⚠️ IT DELIBERATELY LISTS THE WHOLE FLEET, NOT A LINXUP-ONLY SLICE. Filtering on
-// routemate_telemetry.source would hide exactly the feeds this is for: a silent
-// device writes no rows, so its provenance is whatever its LAST row said — and in
-// production that column is '' on 1,032,272 rows and 'linxup' on ZERO, because
-// the webhook has not written since the column shipped. A source filter would
-// therefore return an empty list while two Linxup devices were dark. Provenance
-// is reported per feed instead, so neither endpoint lies by omission.
+// GET /api/eld/linxup/health — Super Admin; never echoes the token. The counters
+// are in memory and zero at every restart, so `feeds` and `storedPositions` come
+// from the database; `feeds` lists every device, as a silent one writes no row to filter on.
 app.get("/api/eld/linxup/health", requireRole("Super Admin"), (req, res) => {
 	let feedHealth = null;
 	try { feedHealth = eldFeedHealthReport(Date.now()); }
 	catch (e) { console.error("[eld-feed] health report failed:", e.message); }
+	let storedPositions = null;
+	try { storedPositions = linxupStored.linxupStoredPositions(db, Date.now()); }
+	catch (e) { console.error("[linxup] stored positions unreadable:", e.message); }
 	res.json({
 		provider: "linxup",
 		enabled: LINXUP_ENABLED,
@@ -51912,6 +51885,7 @@ app.get("/api/eld/linxup/health", requireRole("Super Admin"), (req, res) => {
 		messageCounts: linxupHealth.counts,
 		unlinkedPositions: linxupHealth.unlinked,
 		speedUnitCheck: linxupHealth.speedUnit,
+		storedPositions,
 		feeds: feedHealth ? feedHealth.feeds : [],
 		feedSummary: feedHealth ? feedHealth.summary : null,
 		feedThresholds: feedHealth ? feedHealth.thresholds : null,
