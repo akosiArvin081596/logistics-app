@@ -74875,6 +74875,18 @@ if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.st
 // A link answers only once a Super Admin creates it; CUSTOMER_TRACK_LINK_ENABLED is the emergency
 // off-switch. Hours of service come from dispatch's RouteMate clocks, read only while the page's
 // in-app switch is on. Above app.get("*"); scripts/test-customer-track-link.js lifts this block.
+// Trucks without a load, built only while the page's second switch is on: judged from every row of
+// the digest's own Job Tracking read, this filter dropping cancelled and soft-deleted ones, a row's
+// Truck cell matched as the haul code matches it; a day off counts only while R11 is on.
+const fleetTrackIdle = require("./lib/fleet-track-idle").create({
+	db,
+	excludeDropped: excludeDroppedLoads,
+	timeOff: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
+	normalizeName: normalizeDriverName,
+	truckColRe: HAUL_TRUCK_COL_RE,
+	truckByUnit: (unit) => haulTruckByUnitStmt.get(unit),
+	log: console,
+});
 const customerTrackLinks = require("./lib/customer-track-links").create({
 	db,
 	enabled: !/^(false|0|no|off)$/i.test(String(process.env.CUSTOMER_TRACK_LINK_ENABLED ?? "").trim()),
@@ -74885,15 +74897,7 @@ const customerTrackLinks = require("./lib/customer-track-links").create({
 		listHosClocks: (paging) => routemate.listHosClocks(routemateCreds(), paging),
 		log: console,
 	}),
-	// Trucks without a load, built only while the page's second switch is on: judged from every row of
-	// the digest's own Job Tracking read, this filter dropping cancelled and soft-deleted ones; a day off counts only while R11 is on.
-	idle: require("./lib/fleet-track-idle").create({
-		db,
-		excludeDropped: excludeDroppedLoads,
-		timeOff: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
-		normalizeName: normalizeDriverName,
-		log: console,
-	}),
+	idle: fleetTrackIdle,
 	logAudit,
 	notifyChange,
 	log: console,
@@ -74906,6 +74910,40 @@ customerTrackLinks.mount(app, {
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
 });
 // </customer-track-links-wiring>
+
+// <ratecon-stall-watchdog-wiring>
+// THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner
+// and one email per stall while a Super Admin's in-app switch is on. It reads the reconcile job's label
+// with the same login; RATECON_STALL_WATCHDOG_ENABLED=false is the emergency off. Above app.get("*").
+const rateconStallWatchdog = require("./lib/ratecon-stall-watchdog").create({
+	db,
+	envOff: /^(false|0|no|off)$/i.test(String(process.env.RATECON_STALL_WATCHDOG_ENABLED ?? "").trim()),
+	// No password in a replica, so no mailbox is read there (an empty password is no login).
+	credentials: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }),
+	mailbox: RATECON_RECONCILE_MAILBOX,
+	scanFilenames: RATECON_RECONCILE_SCAN_FILENAMES,
+	selfAddress: () => process.env.GMAIL_USER,
+	// Every row of the live tab, cancelled and deleted loads too (that mail did become a load), then the
+	// aliases and the archive, as reconcileRateCons() matches.
+	loadIdSources: {
+		jobTracking: async () => {
+			const jt = await getJobTrackingCached();
+			const col = (jt.headers || []).find((h) => /load.?id|job.?id/i.test(h));
+			if (!col) throw new Error("Load ID column not found in Job Tracking");
+			return (jt.data || []).map((r) => r[col]);
+		},
+		aliases: () => db.prepare("SELECT alias FROM ratecon_load_aliases").all().map((r) => r.alias),
+		archive: () => getArchiveLoadIdsCached(),
+	},
+	alertMailbox: () => alertChannels.mailbox(process.env),
+	sendEmail,
+	notifyChange,
+	logAudit,
+	log: console,
+});
+rateconStallWatchdog.mount(app, { requireRole, refuseCrossOrigin });
+if (startsJob("rate-con stall watchdog")) rateconStallWatchdog.start({ setInterval, setTimeout });
+// </ratecon-stall-watchdog-wiring>
 
 // ============================================================
 // KPI BOT — nightly KPI snapshots, the admin KPI API and the weekly digest

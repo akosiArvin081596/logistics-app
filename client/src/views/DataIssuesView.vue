@@ -283,6 +283,8 @@
           <span class="section-sub">{{ Q.ratecon.blurb }}</span>
         </div>
 
+        <RateConStallWatchdogPanel />
+
         <!-- ⚠️ ON DEMAND, DELIBERATELY. This endpoint opens IMAP against the
              production mailbox and sweeps the last N days of mail on every call.
              Auto-running it on mount would sweep the live mailbox on every visit
@@ -930,6 +932,7 @@ import { monthLabel } from '../lib/monthLabel'
 import { useApi } from '../composables/useApi'
 import { useToast } from '../composables/useToast'
 import ConfirmModal from '../components/shared/ConfirmModal.vue'
+import RateConStallWatchdogPanel from '../components/shared/RateConStallWatchdogPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,
   emptyQueueState, queueAnswered, queueErrorText,
