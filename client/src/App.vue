@@ -19,6 +19,7 @@
          sidebar. Renders nothing unless the maintenance flag is on and the
          viewer is in the configured audience. -->
     <MaintenanceBanner />
+    <RateConStallBanner />
     <router-view />
   </main>
   <AppToast />
@@ -38,6 +39,7 @@ import { useMaintenanceStore } from './stores/maintenance'
 import AppSidebar from './components/layout/AppSidebar.vue'
 import AppToast from './components/layout/AppToast.vue'
 import MaintenanceBanner from './components/shared/MaintenanceBanner.vue'
+import RateConStallBanner from './components/shared/RateConStallBanner.vue'
 import MaintenanceModal from './components/shared/MaintenanceModal.vue'
 import OffDutyConfirmHost from './components/shared/OffDutyConfirmHost.vue'
 

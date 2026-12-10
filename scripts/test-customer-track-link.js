@@ -48,7 +48,8 @@
  *      off, no idleTrucks key; on, the exact keys in both states of the names
  *      switch, hours as clocks only; the deny-list check covers them; each
  *      switch saved alone, audited in its own words; a build begun before the
- *      switch went on shows no list it didn't look for
+ *      switch went on shows no list it didn't look for; the settings answer's
+ *      read-only dayOffRuleActive follows the availability flag
  *
  * Made-up data only (loads 100000001..., trucks 104...). Temp SQLite in memory;
  * no network beyond the loopback listener (fetch and https are refused and
@@ -243,7 +244,7 @@ const TABLES = ["app_settings", "server_state", "audit_trail", "dispatch_notific
 const PROVIDED = ["db", "console", "process", "require"];
 const LIFT = closure(SRC, {
 	roots: ["requireRole", "refuseCrossOrigin", "logAudit", "eldDeviceLinkedSinceMs", "resolveGeofencePoints", "liveJobTrackingView", "excludeDroppedLoads",
-		"normalizeDriverName", "driverAvailabilityByName"],
+		"normalizeDriverName", "driverAvailabilityByName", "HAUL_TRUCK_COL_RE", "haulTruckByUnitStmt"],
 	provided: PROVIDED,
 	denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA", "getRoute", "etaDigest", "chr", "customerTrackLinks"],
 });
@@ -360,16 +361,21 @@ function makeHos(w, { configured = true, mode = "ok", waitMs = 200, clocks = CLO
 	});
 }
 
-// lib/fleet-track-idle.js as server.js wires it, counting the builds that asked for it.
+// lib/fleet-track-idle.js as server.js wires it, counting the builds that asked for it. Only the
+// dependencies the module lists, so an older module still runs and its gaps show as failures.
 function makeIdle(w) {
-	const src = IDLE.create({
+	const deps = {
 		db: w.db,
 		excludeDropped: w.H.excludeDroppedLoads,
 		timeOff: null,
 		normalizeName: w.H.normalizeDriverName,
+		truckColRe: w.H.HAUL_TRUCK_COL_RE,
+		truckByUnit: (unit) => w.H.haulTruckByUnitStmt.get(unit),
 		log: w.log,
-	});
-	return { rows: (ctx) => { w.idleCalls++; return src.rows(ctx); } };
+	};
+	const known = Array.isArray(IDLE.DEP_NAMES) ? IDLE.DEP_NAMES : Object.keys(deps);
+	const src = IDLE.create(Object.fromEntries(Object.entries(deps).filter(([k]) => known.includes(k))));
+	return { rows: (ctx) => { w.idleCalls++; return src.rows(ctx); }, readsTimeOff: src.readsTimeOff };
 }
 
 function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), units = {}, fixes = {}, ages = {}, enabled = true, routesPerDay, page = true, hos = {}, idleFleet = false, idlePlaces = {} } = {}) {
@@ -707,7 +713,7 @@ async function blockWorld({ env = {}, routemateOn = false, availabilityOn = fals
 	const real = serverRequire("./lib/customer-track-links");
 	const spied = { ...real, create: (deps) => { w.seen.deps = deps; return real.create(deps); } };
 	const realIdle = IDLE ? serverRequire("./lib/fleet-track-idle") : null;
-	const spiedIdle = realIdle && { ...realIdle, create: (deps) => { w.seen.idleDeps = deps; return realIdle.create(deps); } };
+	const spiedIdle = realIdle && { ...realIdle, create: (deps) => { w.seen.idleDeps = deps; w.seen.idleMade = realIdle.create(deps); return w.seen.idleMade; } };
 	const scope = {
 		require: (p) => (p === "./lib/customer-track-links" ? spied : p === "./lib/fleet-track-idle" && spiedIdle ? spiedIdle : serverRequire(p)),
 		db: w.db,
@@ -733,6 +739,8 @@ async function blockWorld({ env = {}, routemateOn = false, availabilityOn = fals
 		DRIVER_AVAILABILITY_ENABLED: availabilityOn,
 		driverAvailabilityByName: w.H.driverAvailabilityByName,
 		normalizeDriverName: w.H.normalizeDriverName,
+		HAUL_TRUCK_COL_RE: w.H.HAUL_TRUCK_COL_RE,
+		haulTruckByUnitStmt: w.H.haulTruckByUnitStmt,
 	};
 	w.scope = scope;
 	await serve(w, (app) => {
@@ -797,10 +805,17 @@ async function switchChecks() {
 	ok(deps.hos && typeof deps.hos.snapshot === "function" && deps.hos.configured === false, "§7 ...and the hours source, not set up while RouteMate is off");
 	const idleDeps = dflt.seen.idleDeps || {};
 	ok(deps.idle && typeof deps.idle.rows === "function", "§7 ...and the trucks-without-a-load source (lib/fleet-track-idle.js create())");
-	eq(Object.keys(idleDeps).sort(), ["db", "excludeDropped", "log", "normalizeName", "timeOff"], "§7 ...which gets exactly its listed dependencies");
+	eq(Object.keys(idleDeps).sort(), ["db", "excludeDropped", "log", "normalizeName", "timeOff", "truckByUnit", "truckColRe"], "§7 ...which gets exactly its listed dependencies");
 	ok(idleDeps.db === dflt.db && idleDeps.normalizeName === dflt.scope.normalizeDriverName && idleDeps.log === dflt.scope.console && idleDeps.timeOff === null,
 		"§7 ...server.js's database, normalizeDriverName() and console; no time off while the availability flag is off");
 	ok(idleDeps.excludeDropped === dflt.scope.excludeDroppedLoads, "§7 ...and server.js's excludeDroppedLoads(), the one rule for cancelled and soft-deleted loads");
+	const byUnit = typeof idleDeps.truckByUnit === "function" ? idleDeps.truckByUnit("  104 ") : null;
+	eq([idleDeps.truckColRe === dflt.scope.HAUL_TRUCK_COL_RE, byUnit && byUnit.id, idleDeps.truckByUnit && idleDeps.truckByUnit("Z-NONE")],
+		[true, 1, undefined], "§7 ...and the haul code's Truck-cell rule: HAUL_TRUCK_COL_RE and haulTruckByUnitStmt's unit match (case and edge spaces aside)");
+	const code7 = BLOCK.split("\n").filter((l) => !/^\s*\/\//.test(l));
+	eq([code7.filter((l) => l === 'const fleetTrackIdle = require("./lib/fleet-track-idle").create({').length, code7.filter((l) => /fleet-track-idle/.test(l)).length,
+		code7.filter((l) => l.trim() === "idle: fleetTrackIdle,").length, deps.idle === dflt.seen.idleMade],
+		[1, 1, 1, true], "§7 ...built in its own top-level statement and handed to the page as idle: fleetTrackIdle");
 	const avail = await blockWorld({ availabilityOn: true });
 	ok(avail.seen.idleDeps && avail.seen.idleDeps.timeOff === avail.scope.driverAvailabilityByName, "§7 the availability flag on: time off is server.js's driverAvailabilityByName()");
 	eq(dflt.registered.map(([verb, p]) => `${verb} ${p}`).sort(), [`get ${ADMIN}`, `get ${PAGE}`, `get ${PUBLIC}`, `post ${ADMIN}`, `post ${ADMIN}/:id/revoke`, `put ${SETTINGS_PATH}`].sort(),
@@ -958,7 +973,8 @@ async function settingsChecks() {
 		"§11 ...no driver's name, no hours text, and the ELD's hours never asked for");
 	eq(neverServed(off.text), [], "§11 ...nothing on the never-served list");
 	const list = await call(w, "GET", ADMIN, { user: SA });
-	eq(list.json && list.json.settings, { showDriverAndHours: false, showIdleTrucks: false, updatedAt: null, updatedBy: null }, "§11 the admin page: both switches off, never set");
+	eq(list.json && list.json.settings, { showDriverAndHours: false, showIdleTrucks: false, dayOffRuleActive: false, updatedAt: null, updatedBy: null },
+		"§11 the admin page: both switches off, never set (the day-off rule not in force: the idle source reads no time off)");
 
 	const refused = [];
 	for (const u of [DISP, DRIVER, INVESTOR, null]) refused.push((await switchTo(w, true, u)).status);
@@ -1383,6 +1399,23 @@ async function idleChecks() {
 		eq(CTL.idleRow({ unit: "1099", location: "Location not available", lastSeenHours: 4, status: "No load", drivers: [] }, { names: true }),
 			{ driver: "Driver to follow", location: "Location not available", lastSeenHours: null, status: "No load", hos: NA }, "§17 no place: no age; no name: \"Driver to follow\"");
 	}
+
+	// The day-off rule's state on the settings answer, read-only: in force only while the idle source reads time off.
+	const ruleOf = (r) => (r && r.json && r.json.settings ? r.json.settings.dayOffRuleActive : undefined);
+	const ruleOff = await blockWorld();
+	const ruleOn = await blockWorld({ availabilityOn: true });
+	const offList = await call(ruleOff, "GET", ADMIN, { user: SA });
+	const onList = await call(ruleOn, "GET", ADMIN, { user: SA });
+	const onPut = await idleTo(ruleOn, true);
+	eq([ruleOf(offList), ruleOf(onList), ruleOf(onPut), ruleOn.seen.idleMade && ruleOn.seen.idleMade.readsTimeOff], [false, true, true, true],
+		"§17 dayOffRuleActive: false while the availability flag is off, true while it is on, on the list and on a switch's save alike");
+	const ruleWrite = await call(ruleOn, "PUT", SETTINGS_PATH, { user: SA, body: { dayOffRuleActive: false } });
+	eq([ruleWrite.status, ruleWrite.json && ruleWrite.json.code, ruleWrite.json && ruleWrite.json.field, ruleOf(await call(ruleOn, "GET", ADMIN, { user: SA }))],
+		[400, "INVALID_SETTINGS", "dayOffRuleActive", true], "§17 ...read-only: a body naming it is refused 400, and it is unchanged");
+	const noIdle = world({ page: false });
+	noIdle.page = CTL.create({ db: noIdle.db, enabled: true, digest: noIdle.job, logAudit: noIdle.H.logAudit, now: () => noIdle.clock, log: noIdle.log });
+	await serve(noIdle);
+	eq(ruleOf(await call(noIdle, "GET", ADMIN, { user: SA })), false, "§17 ...false with no trucks-without-a-load source at all");
 
 	// The Super Admin screen: the second switch asks before it turns on and saves its own key alone.
 	let screen = "";

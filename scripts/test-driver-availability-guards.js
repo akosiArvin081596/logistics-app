@@ -259,7 +259,8 @@ const ALLOW_HEADS = [
 	...ELD_ALLOW_HEADS,
 	...CHR_DRAFT_ALLOW_HEADS,
 	// The all-trucks page leaves out a truck whose drivers are all off today; display only, no money path reads it.
-	'const customerTrackLinks = require("./lib/customer-track-links").create({',
+	// Only the idle source's own statement: the rest of the page's wiring stays under §3.1.
+	'const fleetTrackIdle = require("./lib/fleet-track-idle").create({',
 	'app.get("/api/drivers-directory/:id/availability",',
 	'app.post("/api/drivers-directory/:id/availability",',
 	'app.put("/api/driver-availability/:id",',
