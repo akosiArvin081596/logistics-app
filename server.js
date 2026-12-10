@@ -74911,6 +74911,40 @@ customerTrackLinks.mount(app, {
 });
 // </customer-track-links-wiring>
 
+// <ratecon-stall-watchdog-wiring>
+// THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner
+// and one email per stall while a Super Admin's in-app switch is on. It reads the reconcile job's label
+// with the same login; RATECON_STALL_WATCHDOG_ENABLED=false is the emergency off. Above app.get("*").
+const rateconStallWatchdog = require("./lib/ratecon-stall-watchdog").create({
+	db,
+	envOff: /^(false|0|no|off)$/i.test(String(process.env.RATECON_STALL_WATCHDOG_ENABLED ?? "").trim()),
+	// No password in a replica, so no mailbox is read there (an empty password is no login).
+	credentials: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }),
+	mailbox: RATECON_RECONCILE_MAILBOX,
+	scanFilenames: RATECON_RECONCILE_SCAN_FILENAMES,
+	selfAddress: () => process.env.GMAIL_USER,
+	// Every row of the live tab, cancelled and deleted loads too (that mail did become a load), then the
+	// aliases and the archive, as reconcileRateCons() matches.
+	loadIdSources: {
+		jobTracking: async () => {
+			const jt = await getJobTrackingCached();
+			const col = (jt.headers || []).find((h) => /load.?id|job.?id/i.test(h));
+			if (!col) throw new Error("Load ID column not found in Job Tracking");
+			return (jt.data || []).map((r) => r[col]);
+		},
+		aliases: () => db.prepare("SELECT alias FROM ratecon_load_aliases").all().map((r) => r.alias),
+		archive: () => getArchiveLoadIdsCached(),
+	},
+	alertMailbox: () => alertChannels.mailbox(process.env),
+	sendEmail,
+	notifyChange,
+	logAudit,
+	log: console,
+});
+rateconStallWatchdog.mount(app, { requireRole, refuseCrossOrigin });
+if (startsJob("rate-con stall watchdog")) rateconStallWatchdog.start({ setInterval, setTimeout });
+// </ratecon-stall-watchdog-wiring>
+
 // ============================================================
 // KPI BOT — nightly KPI snapshots, the admin KPI API and the weekly digest
 // ============================================================

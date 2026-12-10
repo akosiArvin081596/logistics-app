@@ -53,6 +53,8 @@ GET /api/admin/period-lock-issues · requireRole("Super Admin")=anon@12b84c4b013
 POST /api/admin/ratecon-index · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · rateconIndexLimiter=limiter · inline@b8e2ac71b634
 GET /api/admin/ratecon-reconcile · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · rateconReconcileLimiter=limiter · inline@5bbd5008e653
 POST /api/admin/ratecon-reconcile/run · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · rateconReconcileLimiter=limiter · inline@886484d835b0
+GET /api/admin/ratecon-stall-watchdog · anon@12b84c4b0134 · rateconStallWatchdogStatus@006f1a357849 · (lib mount)
+PUT /api/admin/ratecon-stall-watchdog/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · rateconStallWatchdogSettings@3cd3cc262ab6 · (lib mount)
 GET /api/admin/receipt-auto-approve · anon@12b84c4b0134 · anon@d9d42eb8ab85 · (lib mount)
 POST /api/admin/remove-rows · requireRole("Super Admin")=anon@12b84c4b0134 · inline@a71e03edca9b
 ALL /api/admin/routemate/sync-now · inline@0eb4422cf678
@@ -320,6 +322,7 @@ USE /api/public/investor-rfi · ...investorRfi.createBodyParsers()=[anon@da16d61
 POST /api/public/investor-w9-check · investorTaxFormCheckLimiter=limiter · inline@91296f0c7392 | after: USE /api/public/investor-w9-check
 USE /api/public/investor-w9-check · express.json({ limit: "16kb" })=jsonParser · inline@7d96d1f26713
 GET /api/public/track/:loadId · trackPublicLimiter=limiter · inline@143366a6461b
+GET /api/ratecon-stall · anon@12b84c4b0134 · rateconStallBanner@ac8a4145235e · (lib mount)
 GET /api/route · requireRole("Super Admin", "Dispatcher", "Driver")=anon@12b84c4b0134 · routeLimiter=limiter · inline@33deea2f78c7
 GET /api/routemate/fault-codes · requireRole("Super Admin", "Dispatcher", "Investor")=anon@12b84c4b0134 · inline@8c24c9ecfa58
 POST /api/routemate/fault-codes/:id/ack · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@a6f0e1bddf4b
