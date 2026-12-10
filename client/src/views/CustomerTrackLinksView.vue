@@ -66,8 +66,11 @@
         <p class="ctl-switch-help">
           On, the page also lists the company's trucks that have a driver and no load, each with its city and state and how
           many hours ago it was there (a place up to 72 hours old). Never a map point or a street. A truck in the shop, out of
-          service, retired, an owner-operator's, or whose driver is off today is not listed. With driver names on, each row
-          names its driver instead of the unit.
+          service, retired, an owner-operator's, or whose driver is off today (while driver availability is on) is not listed.
+          With driver names on, each row names its driver instead of the unit.
+        </p>
+        <p v-if="!settings.dayOffRuleActive" class="ctl-switch-meta">
+          Driver availability is off on the server, so days off aren't read: a truck whose driver is off today can be listed.
         </p>
         <p v-if="settings.updatedAt" class="ctl-switch-meta">
           Last changed {{ fmtAppInstant(settings.updatedAt) }}{{ settings.updatedBy ? ` by ${settings.updatedBy}` : '' }}.
@@ -183,7 +186,7 @@ const customer = ref({ key: 'chr', name: 'C.H. Robinson' })
 const denyListLoaded = ref(true)
 const links = ref([])
 const active = ref(null)
-const settings = ref({ showDriverAndHours: false, showIdleTrucks: false, updatedAt: null, updatedBy: null })
+const settings = ref({ showDriverAndHours: false, showIdleTrucks: false, dayOffRuleActive: false, updatedAt: null, updatedBy: null })
 const heldSince = ref(null)
 const busy = ref(false)
 const pending = ref('')
@@ -266,6 +269,8 @@ function readSettings(s) {
   return {
     showDriverAndHours: Boolean(s && s.showDriverAndHours === true),
     showIdleTrucks: Boolean(s && s.showIdleTrucks === true),
+    // Read-only, from the server: whether the list leaves out a truck whose driver is off today.
+    dayOffRuleActive: Boolean(s && s.dayOffRuleActive === true),
     updatedAt: s && typeof s.updatedAt === 'string' ? s.updatedAt : null,
     updatedBy: s && typeof s.updatedBy === 'string' ? s.updatedBy : null,
   }

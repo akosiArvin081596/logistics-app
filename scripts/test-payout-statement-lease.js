@@ -101,27 +101,28 @@ const BASE = {
 	statementNo: "202606-7",
 	generatedAt: new Date("2026-08-14T17:00:00Z"),
 };
-// The real June row's frozen composition (scripts/test-payout-carry-freeze.js §4).
+// A made-up June row's frozen composition, shared with
+// scripts/test-payout-carry-freeze.js §4. The appendix rows below foot to it.
 const FROZEN = {
-	revenue: 35161.76, driverPay: 9000, fixedCosts: 6149.16, tripExpenses: 2431.72,
-	maintFundCost: 0, complianceCost: 0, netProfit: 17580.88, splitPct: 50, monthShare: 8790,
+	revenue: 31252.64, driverPay: 8600, fixedCosts: 5675.28, tripExpenses: 2104.48,
+	maintFundCost: 0, complianceCost: 0, netProfit: 14872.88, splitPct: 50, monthShare: 7436,
 };
 const DETAIL = {
 	revenueLoads: [
-		{ loadId: "563166022", date: "2026-06-03", driver: "Driver One", truck: "91", pickup: "Laredo, TX", dropoff: "Irving, TX", amount: 20161.76 },
-		{ loadId: "550303758", date: "2026-06-17", driver: "Driver One", truck: "91", pickup: "Houston, TX", dropoff: "", amount: 15000 },
+		{ loadId: "990100630", date: "2026-06-03", driver: "Driver One", truck: "91", pickup: "Laredo, TX", dropoff: "Irving, TX", amount: 18252.64 },
+		{ loadId: "990100620", date: "2026-06-17", driver: "Driver One", truck: "91", pickup: "Houston, TX", dropoff: "", amount: 13000 },
 	],
 	driverPayRows: [
 		{ driver: "Driver One", payType: "daily", activeDays: 20, dailyRate: 250, pay: 5000 },
-		{ driver: "Driver Two", payType: "percentage", payPercentage: 25, pay: 4000 },
+		{ driver: "Driver Two", payType: "percentage", payPercentage: 25, pay: 3600 },
 		{ driver: "Driver Three", payType: "daily", activeDays: 1, dailyRate: 0, pay: 0 },
 	],
 	fixedCostItems: [
-		{ truck: "91", insurance: 1800, eld: 45, truckPayment: 3800, irp: 300.16, hvut: 204, total: 6149.16 },
+		{ truck: "91", insurance: 1650, eld: 40, truckPayment: 3500, irp: 275.28, hvut: 210, total: 5675.28 },
 	],
 	tripExpenseItems: [
-		{ date: "2026-06-05", type: "Fuel", description: "Diesel", driver: "Driver One", city: "Laredo", state: "TX", truck: "91", amount: 1931.72 },
-		{ date: "2026-06-20", type: "", description: "", amount: 500 },
+		{ date: "2026-06-05", type: "Fuel", description: "Diesel", driver: "Driver One", city: "Laredo", state: "TX", truck: "91", amount: 1684.48 },
+		{ date: "2026-06-20", type: "", description: "", amount: 420 },
 	],
 };
 const PAID = { status: "paid", paidAt: "2026-07-31T15:00:00.000Z", paidBy: "super_admin", dueDate: "2026-07-31" };
@@ -130,26 +131,26 @@ const FINAL = { status: "owed", finalizedAt: "2026-07-08T12:00:00.000Z", dueDate
 const SPLIT_ROWS = {
 	"paid, nothing carried, no adjustment": {
 		...BASE, ...PAID, breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0,
-		adjustment: 0, amount: 8790, effectiveAmount: 8790, detail: DETAIL,
+		adjustment: 0, amount: 7436, effectiveAmount: 7436, detail: DETAIL,
 	},
 	"paid, an earlier loss applied": {
-		...BASE, ...PAID, breakdown: FROZEN, lossCarriedIn: 87, lossDeferred: 0,
-		adjustment: 0, amount: 8703, effectiveAmount: 8703, detail: DETAIL,
+		...BASE, ...PAID, breakdown: FROZEN, lossCarriedIn: 64, lossDeferred: 0,
+		adjustment: 0, amount: 7372, effectiveAmount: 7372, detail: DETAIL,
 	},
 	"final, a losing month carried forward": {
 		...BASE, ...FINAL, period: "2025-07", periodLabel: "July 2025",
-		breakdown: { ...FROZEN, netProfit: -1940, monthShare: -970 }, lossCarriedIn: 0, lossDeferred: 970,
+		breakdown: { ...FROZEN, netProfit: -1630, monthShare: -815 }, lossCarriedIn: 0, lossDeferred: 815,
 		adjustment: 0, amount: 0, effectiveAmount: 0, detail: DETAIL,
 	},
 	"paid, corrected after payment, text to escape": {
 		...BASE, ...PAID, investorName: "O'Brien & Sons <LLC>", investorCompany: "",
 		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0,
 		adjustment: -661, adjustmentNote: "Duplicate fuel receipt \"#44\" & toll", adjustedAfterPaid: true, adjustedAt: "2026-08-10",
-		amount: 8790, effectiveAmount: 8129, detail: DETAIL,
+		amount: 7436, effectiveAmount: 6775, detail: DETAIL,
 	},
 	"paid, the composition drifted from the settled amount": {
-		...BASE, ...PAID, breakdown: FROZEN, lossCarriedIn: 1563, lossDeferred: 0,
-		adjustment: 0, amount: 8703, effectiveAmount: 8703, detail: DETAIL,
+		...BASE, ...PAID, breakdown: FROZEN, lossCarriedIn: 1218, lossDeferred: 0,
+		adjustment: 0, amount: 7372, effectiveAmount: 7372, detail: DETAIL,
 	},
 	"paid, no breakdown (aged out)": {
 		...BASE, ...PAID, period: "2024-01", periodLabel: "January 2024",
@@ -158,13 +159,13 @@ const SPLIT_ROWS = {
 	},
 	"final, maintenance and compliance, 55% split, a positive adjustment": {
 		...BASE, ...FINAL,
-		breakdown: { ...FROZEN, maintFundCost: 250, complianceCost: 120.12, netProfit: 17210.76, splitPct: 55, monthShare: 9466 },
+		breakdown: { ...FROZEN, maintFundCost: 250, complianceCost: 120.12, netProfit: 14502.76, splitPct: 55, monthShare: 7977 },
 		lossCarriedIn: 0, lossDeferred: 0, adjustment: 150, adjustmentNote: "Toll refund",
-		amount: 9466, effectiveAmount: 9616, detail: DETAIL,
+		amount: 7977, effectiveAmount: 8127, detail: DETAIL,
 	},
 	"paid, nothing itemized against the headline": {
 		...BASE, ...PAID, paidBy: "", breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0,
-		adjustment: 0, amount: 8790, effectiveAmount: 8790, detail: {},
+		adjustment: 0, amount: 7436, effectiveAmount: 7436, detail: {},
 	},
 };
 
@@ -178,22 +179,22 @@ const SPLIT_ROWS = {
 // printing exactly this. Change a pin only for a split wording or layout
 // change the client has signed off, never to make a lease change pass.
 const ORIGIN_MAIN_SHA256 = {
-	"paid, nothing carried, no adjustment": "e3b50d628857686778f6798980b2ec04fe78805c5c9dd8de337bbd0b2a6121f6",
-	"paid, an earlier loss applied": "0579aa845c3419eeafd789c510e427c809e7c92768df88368f9b3985e7bbbbbf",
-	"final, a losing month carried forward": "4964b3bba7a97896319988ecba1e1e643a80aef3dfc5443e4380b503fc192658",
-	"paid, corrected after payment, text to escape": "f39c09ea6e0c2140ea1ea69aee474c321dabc3c10e3ddd9738a6815d2d55d2b9",
-	"paid, the composition drifted from the settled amount": "b4705f34d1bf9af1c7e40ce3ccf5baa4e349b6d637fa581fd98adca145f7a7e2",
+	"paid, nothing carried, no adjustment": "b38a32b2325a8b8186eae1821c2a36885d9dc25062d44513787d7ce1a746e51e",
+	"paid, an earlier loss applied": "d43476ed5bced2e6b5a5b632e158e6d93823de2274fa2b09d39561eb26e6bb53",
+	"final, a losing month carried forward": "928dd9203480add61cac996fa88d6efe50781c85c2d9abda6ca54898727cb1fc",
+	"paid, corrected after payment, text to escape": "0cd4033aa9dec5cfe4b77048d160a1080a3e96eaa91a7c6d99f7d42c81ad1c57",
+	"paid, the composition drifted from the settled amount": "81df6c9c200bc7b7b423056d7c00dacedff571f41669fdfc9c9cfa68174f89a9",
 	"paid, no breakdown (aged out)": "cebb9f3913a7c65d40b9470602d89dfcd4de4ae98a7ce876e0df5d98d1474758",
-	"final, maintenance and compliance, 55% split, a positive adjustment": "08377bdc606c2a8fe820f45da808159a181f425bdd62bcc80e3429002b9d8788",
-	"paid, nothing itemized against the headline": "d78471ccf16704421dfab1e15cddf50e49a96582afcb03dc059c85e981db4c22",
+	"final, maintenance and compliance, 55% split, a positive adjustment": "24d7667e3b2284c91364906440911350c06c9654d820091252d3c77f7f5910bb",
+	"paid, nothing itemized against the headline": "9fb2d8258aaae715d409017737ae5d43b7e17313aaa3477f3b78031ec80adc6c",
 };
 // What a split statement prints now: 61406a1's page for every row but the month
 // that ran at a loss, which no longer prints the change note ("…now computes to
-// −$970.00…") beside its settled $0.00, because nothing had changed (2026-09-30).
+// −$815.00…") beside its settled $0.00, because nothing had changed (2026-09-30).
 // §7 proves that note is the whole difference from 61406a1's page.
 const SPLIT_PIN = {
 	...ORIGIN_MAIN_SHA256,
-	"final, a losing month carried forward": "0ee882fec0a18cb82c421272030f4ddae57cc320c8fdf1443587a9112adc0cb9",
+	"final, a losing month carried forward": "df00e4c71388abc29620067247e15c3717e3ac022a74e2a47504b2e69b3ab060",
 };
 
 // Every date the statement prints is one of two kinds. A bare YYYY-MM-DD (the
@@ -217,18 +218,18 @@ const DATE_ROWS = {
 	"dates: final": {
 		...BASE, generatedAt: new Date("2026-08-15T03:00:00.000Z"),
 		status: "owed", finalizedAt: "2026-07-08T03:59:00.000Z", dueDate: "2026-07-31",
-		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0, adjustment: 0, amount: 8790, effectiveAmount: 8790, detail: DATE_DETAIL,
+		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0, adjustment: 0, amount: 7436, effectiveAmount: 7436, detail: DATE_DETAIL,
 	},
 	"dates: paid, corrected, instants": {
 		...BASE, period: "2025-11", periodLabel: "November 2025",
 		status: "paid", paidAt: "2026-01-01T04:30:00.000Z", paidBy: "super_admin",
 		adjustment: -100, adjustmentNote: "Toll", adjustedAfterPaid: true, adjustedAt: "2026-08-10T03:00:00.000Z",
-		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0, amount: 8790, effectiveAmount: 8690, detail: {},
+		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0, amount: 7436, effectiveAmount: 7336, detail: {},
 	},
 	"dates: paid, corrected, bare dates": {
 		...BASE, status: "paid", paidAt: "2026-07-31", paidBy: "super_admin",
 		adjustment: -100, adjustmentNote: "Toll", adjustedAfterPaid: true, adjustedAt: "2026-08-10",
-		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0, amount: 8790, effectiveAmount: 8690, detail: {},
+		breakdown: FROZEN, lossCarriedIn: 0, lossDeferred: 0, amount: 7436, effectiveAmount: 7336, detail: {},
 	},
 };
 // [what, where it prints, what every clock must print there]
@@ -568,10 +569,10 @@ section("§7 a split month that ran at a loss composes to the $0 it settled at")
 		"before this change: August 2026 printed \"now computes to −$250.00\" beside its settled $0.00 (the staging repro)");
 
 	// The whole difference on the pinned loss page is that one note.
-	const NOTE_970 = '<div class="cap">Recorded on the ledger when this period was settled. The composition above reflects our records as of 08/14/2026 and now computes to −$970.00; the settled amount is the amount payable.</div>';
+	const NOTE_815 = '<div class="cap">Recorded on the ledger when this period was settled. The composition above reflects our records as of 08/14/2026 and now computes to −$815.00; the settled amount is the amount payable.</div>';
 	const lossBefore = before.buildPayoutStatementHtml(SPLIT_ROWS["final, a losing month carried forward"]);
 	const lossNow = S.buildPayoutStatementHtml(SPLIT_ROWS["final, a losing month carried forward"]);
-	ok(lossBefore.split(NOTE_970).length === 2 && lossBefore.replace(NOTE_970, "") === lossNow,
+	ok(lossBefore.split(NOTE_815).length === 2 && lossBefore.replace(NOTE_815, "") === lossNow,
 		"the pinned loss month: the new page is 61406a1's page less exactly the change note, nothing else");
 	for (const [name, row] of Object.entries(SPLIT_ROWS)) {
 		if (row.lossDeferred > 0) continue;
