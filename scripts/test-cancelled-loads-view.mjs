@@ -15,7 +15,7 @@
 //      again at the next dashboard:changed, shown once the route answers); no
 //      number on another failure; a Dispatcher, Driver or Investor gets nothing
 //      and asks nothing
-//      the page and the rate-con dialog: D's columns in his order, the blanks,
+//      the page and the rate-con dialog: the plan's column order, the blanks,
 //      the shared login, "Also deleted", View only when rateCon.canView (for a
 //      row with a Load ID) and opening the rate-con tile for that load, "Limited
 //      to the owner" and the server's sentence otherwise, the switched-off line
@@ -403,7 +403,7 @@ if (viewOk) {
   const viewer = await mountView({ reply: () => ({ loads: LOADS, count: LOADS.length, rateCon: { canView: true, note: '' } }) })
   const vt = viewer.m.text()
   const heads = viewer.m.all((x) => x.tag === 'th').map((x) => viewer.m.textOf(x))
-  eq('§2 the columns, D\'s first: date, time, cancelled by, reason, load number, rate confirmation; then driver, route, pickup', heads,
+  eq('§2 the columns in the plan\'s order: date, time, cancelled by, reason, load number, rate confirmation; then driver, route, pickup', heads,
     ['Cancelled date', 'Time', 'Cancelled by', 'Reason', 'Load number', 'Rate confirmation', 'Driver', 'Route', 'Pickup'])
   const rowsTxt = viewer.m.all((x) => x.tag === 'tr').slice(1).map((x) => viewer.m.textOf(x))
   eq('§2 one row per load, as sent: newest recorded first, then the rest', rowsTxt, [
