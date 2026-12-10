@@ -74875,6 +74875,18 @@ if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.st
 // A link answers only once a Super Admin creates it; CUSTOMER_TRACK_LINK_ENABLED is the emergency
 // off-switch. Hours of service come from dispatch's RouteMate clocks, read only while the page's
 // in-app switch is on. Above app.get("*"); scripts/test-customer-track-link.js lifts this block.
+// Trucks without a load, built only while the page's second switch is on: judged from every row of
+// the digest's own Job Tracking read, this filter dropping cancelled and soft-deleted ones, a row's
+// Truck cell matched as the haul code matches it; a day off counts only while R11 is on.
+const fleetTrackIdle = require("./lib/fleet-track-idle").create({
+	db,
+	excludeDropped: excludeDroppedLoads,
+	timeOff: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
+	normalizeName: normalizeDriverName,
+	truckColRe: HAUL_TRUCK_COL_RE,
+	truckByUnit: (unit) => haulTruckByUnitStmt.get(unit),
+	log: console,
+});
 const customerTrackLinks = require("./lib/customer-track-links").create({
 	db,
 	enabled: !/^(false|0|no|off)$/i.test(String(process.env.CUSTOMER_TRACK_LINK_ENABLED ?? "").trim()),
@@ -74885,15 +74897,7 @@ const customerTrackLinks = require("./lib/customer-track-links").create({
 		listHosClocks: (paging) => routemate.listHosClocks(routemateCreds(), paging),
 		log: console,
 	}),
-	// Trucks without a load, built only while the page's second switch is on: judged from every row of
-	// the digest's own Job Tracking read, this filter dropping cancelled and soft-deleted ones; a day off counts only while R11 is on.
-	idle: require("./lib/fleet-track-idle").create({
-		db,
-		excludeDropped: excludeDroppedLoads,
-		timeOff: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
-		normalizeName: normalizeDriverName,
-		log: console,
-	}),
+	idle: fleetTrackIdle,
 	logAudit,
 	notifyChange,
 	log: console,
