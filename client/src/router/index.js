@@ -214,6 +214,13 @@ const routes = [
     meta: { roles: ['Super Admin'] },
   },
   {
+    // GET /api/admin/cancelled-loads, a list only. Linked from Active Loads.
+    path: '/admin/cancelled-loads',
+    name: 'admin-cancelled-loads',
+    component: () => import('../views/CancelledLoadsView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
     path: '/archive',
     name: 'archive',
     component: () => import('../views/ArchiveView.vue'),

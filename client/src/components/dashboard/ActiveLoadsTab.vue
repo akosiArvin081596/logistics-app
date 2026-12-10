@@ -17,6 +17,7 @@
           Needs Review ({{ needsReviewCount }})
         </button>
         <DeletedLoadsLink v-if="auth.isSuperAdmin" />
+        <CancelledLoadsLink v-if="auth.isSuperAdmin" />
       </div>
       <PaginationBar :page="page" :page-size="pageSize" :total="filteredJobs.length" :total-pages="totalPages" :sizes="sizes" @go="goTo" @size="setSize" style="margin:0;padding:0;border:none;" />
     </div>
@@ -557,6 +558,7 @@ import { freshInstructionCodes } from '../../lib/driverInstructionsView'
 import RateConPdfSection from './RateConPdfSection.vue'
 import ChrSendBadge from '../integrations/ChrSendBadge.vue'
 import DeletedLoadsLink from './DeletedLoadsLink.vue'
+import CancelledLoadsLink from './CancelledLoadsLink.vue'
 import DocumentUpload from '../driver/DocumentUpload.vue'
 import { needsReview, countNeedsReview, reviewBadgeText, reviewReasonText, REVIEW_FILTER_TITLE, pickupReview, pickupReviewText, canMarkPickupConfirmed, pickupConfirmTitle, pickupConfirmLabel, runPickupConfirm, pickupConfirmedToast, pickupConfirmErrorText, pickupChanged, withoutPickupReview, freshReview, freshPane } from '../../lib/loadReview'
 import { pickupArrivalLine } from '../../lib/pickupArrival'
