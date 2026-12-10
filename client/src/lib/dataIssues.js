@@ -900,7 +900,28 @@ export function linxupReport(payload) {
     // Written positions need the master write switch; with it off, Linxup
     // messages are counted and discarded, so "0 unlinked" is trivially true.
     ingesting: enabled && hasToken,
+    // Read from the database, so a restart doesn't reset it. null means the
+    // server couldn't read it, which must never show as "None stored".
+    stored: linxupStoredReport(payload.storedPositions),
   }
+}
+
+function linxupStoredReport(s) {
+  if (!s || typeof s !== 'object') return null
+  return {
+    newestAt: s.newestPositionAt || null,
+    windowDays: toNum(s.windowDays) ?? 30,
+    positions: toNum(s.positionsInWindow) ?? 0,
+    devices: toNum(s.devicesInWindow) ?? 0,
+  }
+}
+
+/** The line under the newest stored position: how many the last 30 days hold. */
+export function linxupStoredNote(stored) {
+  if (!stored) return ''
+  const { positions: n, devices: d, windowDays: days } = stored
+  if (!n) return `none in the last ${days} days`
+  return `${n.toLocaleString('en-US')} position${n === 1 ? '' : 's'} from ${d} device${d === 1 ? '' : 's'} in the last ${days} days`
 }
 
 // ---------------------------------------------------------------------------

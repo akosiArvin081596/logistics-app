@@ -428,7 +428,7 @@
                backlog you can open. A bare 0 is ambiguous between "nothing
                unlinked", "just restarted" and "the feed isn't running at all",
                so say which of those we are actually looking at. -->
-          <div class="rollup">
+          <div class="rollup rollup-4">
             <div class="rollup-card">
               <span class="rollup-label">Unattributed positions</span>
               <span class="rollup-value mono">{{ linxup.meaningful ? linxup.unlinked : '—' }}</span>
@@ -448,11 +448,23 @@
               </span>
             </div>
             <div class="rollup-card">
-              <span class="rollup-label">Last message</span>
-              <span class="rollup-value small">{{ fmtWhen(linxup.lastReceived) || 'never' }}</span>
+              <span class="rollup-label">Newest stored Linxup position</span>
+              <span class="rollup-value small">
+                <template v-if="!linxup.stored">Couldn't be read</template>
+                <template v-else-if="linxup.stored.newestAt">{{ fmtWhen(linxup.stored.newestAt) }}</template>
+                <template v-else>None stored</template>
+              </span>
+              <span class="rollup-note">
+                <template v-if="linxup.stored">{{ linxupStoredNote(linxup.stored) }}</template>
+                <template v-else>the database read failed</template>
+              </span>
+            </div>
+            <div class="rollup-card">
+              <span class="rollup-label">Last message since the last restart</span>
+              <span class="rollup-value small">{{ fmtWhen(linxup.lastReceived) || 'none yet' }}</span>
               <span class="rollup-note">
                 <template v-if="linxup.lastWritten">last written {{ fmtWhen(linxup.lastWritten) }}</template>
-                <template v-else>nothing written yet</template>
+                <template v-else>nothing written since the restart</template>
               </span>
             </div>
           </div>
@@ -952,7 +964,7 @@ import {
   voidConfirmMessage, summarizeVoidResult, voidResultText,
   VOID_REASON_MAX, normalizeVoidReason, voidRequestBody,
   rateconReport, onboardingFailures, regenerateBlockedReason,
-  linxupReport, verifyTrucks, countVerifyChecks,
+  linxupReport, linxupStoredNote, verifyTrucks, countVerifyChecks,
   tankDecisionCandidate, tankDecisionFallback,
   periodLockReport, periodIssueCounts, periodLockInconclusiveText,
   refusalCauseText, frozenInvoiceImpact, PERIOD_HISTORY_NOTE,
@@ -1808,6 +1820,7 @@ onMounted(loadAll)
   gap: 0.75rem;
   margin-bottom: 1rem;
 }
+.rollup-4 { grid-template-columns: repeat(4, 1fr); }
 .rollup-card {
   background: var(--bg);
   border: 1px solid var(--border);
