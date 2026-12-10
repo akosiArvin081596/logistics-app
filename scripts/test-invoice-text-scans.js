@@ -138,7 +138,7 @@ const started = Date.now();
 		["Order\t#\t:\t9900305\nPO\n#\n4400123\r\nMove  #  :  9911223", "tabs and line breaks"],
 		["Order\u00a0#:\u00a09900305 Trailer\u00a0TR-4501", "no-break spaces"],
 		["Order\x00#:\x009900305 Total\x00Rate\x00$\x00 1,800.00", "NUL bytes"],
-		["Order #: 7,007,280 PO: 12 Move 123", "numbers too short or split"],
+		["Order #: 9,900,305 PO: 12 Move 123", "numbers too short or split"],
 		["Trailer are required Trailer Required Trailer: 990013", "prose after Trailer, then an id"],
 		["trailers 53' or longer Trailer # SHP2607-A3BJ112", "a longer word, then an id with letters"],
 		["TotalRate:$1,234 Total  Rate $ 99.5 ", "Total Rate written together, odd cents"],
