@@ -17,7 +17,8 @@
       </div>
     </header>
 
-    <main class="fleet-main">
+    <!-- A div: App.vue's main element already holds every route, and a page has one main landmark. -->
+    <div class="fleet-main">
       <section v-if="view === 'stopped'" class="fleet-message" role="status">
         <h1 class="fleet-message-title">{{ stopText }}</h1>
       </section>
@@ -141,7 +142,7 @@
           </table>
         </div>
       </section>
-    </main>
+    </div>
 
     <!-- One truck's details: a side panel on a wide screen, a bottom sheet on a phone.
          Not modal: the map and the list stay usable beside it. -->

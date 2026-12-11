@@ -18,7 +18,8 @@
 //   §6 the views: the map reuses dispatch's marks (no copy), draws every truck's
 //      line from the answer's own legs, keeps each link's href bare; the load's own
 //      page sends the token in its header, names no fix age, hands the map no fix
-//      time; the dashboard copies a new link each time and offers the revoke
+//      time; the dashboard copies a new link each time and offers the revoke;
+//      neither page adds a second main landmark inside App.vue's
 //
 // Made-up loads and places only. No DOM, no server. Files under test come from
 // LOGISX_ROOT (default: this checkout).
@@ -151,6 +152,11 @@ eq('§6 the load\'s own page: the token in its header, no fix age, the map hande
 eq('§6 a stopped truck on the load\'s own page: "Stopped", the drive left, no clock time on the map',
   [/<div class="track-eta-value">Stopped<\/div>/.test(tracker), /drive left &middot;/.test(tracker), /const arrivalShown = computed\(\(\) => etaShown\.value && data\.value\.eta\.stopped !== true\)/.test(tracker)],
   [true, true, true])
+const app = read('client/src/App.vue')
+const markup = (src) => src.replace(/<!--[\s\S]*?-->/g, '')
+eq('§6 one main landmark per page: App.vue\'s <main> holds every route, so neither page adds its own',
+  [/<main\b[\s\S]*<router-view \/>[\s\S]*<\/main>/.test(markup(app)), /<main\b/.test(markup(fleet)), /<main\b/.test(markup(tracker))],
+  [true, false, false])
 for (const [name, src] of [['Active Loads', active], ['Job Board', board]]) {
   eq(`§6 ${name}: "Copy tracking link" makes a new link each time (no load-number-only copy); the revoke line for a load whose ID it is served`,
     [/url = await newTrackLink\(api, String\(loadIdValue\.value\), window\.location\.origin\)/.test(src), /\/track\/\$\{encodeURIComponent\(loadIdValue\.value\)\}/.test(src),

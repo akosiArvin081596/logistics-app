@@ -9,7 +9,8 @@
       <router-link v-if="loadIdParam" to="/track" class="track-another">Track another load</router-link>
     </header>
 
-    <main class="track-main">
+    <!-- A div: App.vue's main element already holds every route, and a page has one main landmark. -->
+    <div class="track-main">
       <!-- No load id in URL → search card -->
       <section v-if="!loadIdParam" class="track-search-card">
         <h1 class="track-search-title">Where's my load?</h1>
@@ -201,7 +202,7 @@
           <span>Updated {{ lastUpdatedText }} &middot; auto-refreshes every 30s</span>
         </div>
       </section>
-    </main>
+    </div>
   </div>
 </template>
 
