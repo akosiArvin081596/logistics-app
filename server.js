@@ -46666,11 +46666,13 @@ function recordOffDutyConfirmation(req, c) {
 	}
 }
 
-// POST /api/dispatch — Assign driver to a load and notify via Socket.IO
+// POST /api/dispatch — Assign driver to a load and notify via Socket.IO. Its handler, named so
+// the C.H. Robinson plan-email job (lib/plan-email-assign.js) assigns through this same code,
+// in-process as a system account; the route registers it below.
 //
 // ⚠️ PERIOD-GUARDED — see dispatchWriteBlocker() above for where the line is
 // drawn and why it is not a blanket refusal.
-app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+async function dispatchAssign(req, res) {
 	try {
 		const { rowIndex: rawRowIndex, driver: rawDriver, origin, destination } = req.body;
 		// A Dispatcher's key reads as the stored ID; every reply names it as shown
@@ -46734,6 +46736,16 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		if (driverColIdx === -1) {
 			return res.status(400).json({ error: "Driver column not found" });
+		}
+
+		// A system assign (the C.H. Robinson plan-email job runs this handler in-process) never replaces a
+		// driver or takes a load past Unassigned, judged on this read, the one the write follows. Only server
+		// code can set the mark: no request body, query or header carries a Symbol key.
+		if (req[Symbol.for("logisx.dispatchOnlyUnassigned")] === true) {
+			const cellAt = (i) => (i === -1 ? "" : String(snapshot.row[i] == null ? "" : snapshot.row[i]).trim());
+			if (cellAt(driverColIdx) || !/^(?:unassigned)?$/i.test(cellAt(statusColIdx))) {
+				return res.status(409).json({ error: "This load already has a driver or is past Unassigned, so it was left as it is.", code: "LOAD_HAS_DRIVER" });
+			}
 		}
 
 		// NO FORMULAS, for every caller but a Super Admin: the rule PUT
@@ -46870,6 +46882,9 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 		console.error("Error dispatching load:", error.message);
 		res.status(500).json({ error: error.message });
 	}
+}
+app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+	await dispatchAssign(req, res);
 });
 
 // POST /api/dispatch/reassign — Reassign a load to a different driver
@@ -75066,6 +75081,54 @@ customerTrackLinks.mount(app, {
 	}),
 });
 // </customer-track-links-wiring>
+
+// <plan-email-assign-wiring>
+// C.H. ROBINSON PLAN EMAILS (lib/plan-email-assign.js): Off / Preview / On, a Super Admin's in-app switch on
+// Data issues (app_settings, audited), off until one sets it. Preview and On read the inbox read-only; On
+// assigns through dispatchAssign(), POST /api/dispatch's own handler, as a system account that never
+// replaces a driver (the no-replace mark) and never confirms "Assign anyway", and keeps the plan's first
+// line as the assigned driver's note. A replica starts no poll and holds no mailbox. Above app.get("*");
+// scripts/test-plan-email-assign.js lifts this block.
+const planEmailAssignLib = require("./lib/plan-email-assign");
+const planEmailAssign = planEmailAssignLib.create({
+	db,
+	replica: Boolean(REPLICA),
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no inbox is read
+	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
+	getJobTrackingCached,
+	liveJobTrackingView,
+	normalizeDriverName,
+	assign: (body) => planEmailAssignLib.runHandler(dispatchAssign, {
+		body,
+		session: { user: { ...planEmailAssignLib.SYSTEM_ACTOR } },
+		[Symbol.for(planEmailAssignLib.DISPATCH_MARK)]: true,
+	}),
+	// R11's rule as the assign routes ask it (approved, live rows), only while R11 is on.
+	timeOffConflict: ({ driver, row, headers }) => {
+		if (!DRIVER_AVAILABILITY_ENABLED) return null;
+		const today = appTodayKey();
+		const rows = driverAvailabilityByName(today).get(normalizeDriverName(driver)) || [];
+		if (!rows.length) return null;
+		const cols = jobTrackingMonthCols(headers);
+		const day = (col) => (col ? sheetDayKey(row[col]) : "");
+		return driverAvailability.offDutyConflict({ rows, pickupKey: day(cols.pickupDateCol), dropoffKey: day(cols.dropoffDateCol), todayKey: today });
+	},
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	// A plan left to a person: an in-app notice to Super Admins only, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	onChange: () => io.to("super-admin").emit(planEmailAssignLib.CHANGED_EVENT),
+	logAudit,
+	log: console,
+});
+planEmailAssign.mount(app, { requireRole, refuseCrossOrigin });
+if (planEmailAssign.jobs().poll && startsJob("C.H. Robinson plan email read")) planEmailAssign.start({ setTimeout, setInterval });
+// </plan-email-assign-wiring>
 
 // <ratecon-stall-watchdog-wiring>
 // THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner
