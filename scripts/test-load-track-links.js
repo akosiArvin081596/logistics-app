@@ -11,21 +11,24 @@
  *      driver's name in place of the truck; a new token each copy; at most 25 active per
  *      load; revoke all at once, audited; after delivery the name is gone; the name only
  *      while "Show driver names and hours of service" is on (off: the bare answer, byte
- *      for byte, a copy still made; on again: the name again)
+ *      for byte, a copy still made; on again: the name again) and the customer link is
+ *      not switched off on the server
  *   §2 a bad token's answer is the bare one, byte for byte: none, empty, malformed,
  *      unknown, revoked, another load's, in the query string; a delivered, cancelled or
  *      driverless load; a Driver cell that is no plain name
  *   §3 the customer link's token (Q1): the name only while the link is active, its names
- *      switch is on and its answer lists the load; each condition refuses on its own
+ *      switch is on and its answer lists the load; each condition refuses on its own;
+ *      nothing but the name is added
  *   §4 no token or hash in any later answer, log line or audit row; only the name is added
  *   §5 the gates: Super Admin and Dispatcher only (401/403), X-Requested-With and
  *      same-origin, a bad ID 400, an unknown load 404, a withheld Load ID 403 for a
  *      Dispatcher, a sheet that can't be read 503; the issuing limiter after the role
  *      gate (429); the public route's own limiter before every token check (429)
  *   §6 one ETA: a load the customer link lists shows the leg behind the link's ETA cell,
- *      with no Routes call for it, but never from a fix past the page's own 3 hours; a
- *      truck stopped on evidence gets its drive left and no clock time, inside the
- *      3-hour window too; one zero-speed reading is no stop
+ *      with no Routes call for it, but never from a fix past the page's own 3 hours, and
+ *      for a moving truck never past 2 hours (read again at the request); a truck
+ *      stopped on evidence gets its drive left and no clock time, inside the 3-hour
+ *      window too; one zero-speed reading is no stop
  *   §7 server.js: the instance beside the route, the block, the order of each route's
  *      handlers, the route snapshot, the constant-time compare
  *
@@ -181,8 +184,9 @@ function quietLog() {
 	return { lines, log: push, info: push, warn: push, error: push };
 }
 
-// The customer link's build, as lib/eta-digest-job.js hands it: two listed In Transit loads.
-function digestRows(atMs) {
+// The customer link's build, as lib/eta-digest-job.js hands it: three listed In Transit loads.
+// `listedAgeMin`: how old the moving truck's fix is at the build.
+function digestRows(atMs, { listedAgeMin = 10 } = {}) {
 	const row = (load, driver, { fixAgeMs, speed, stoppedSinceMs = null, onTime }) => ({
 		loadNumber: load, statusClass: "in_transit", jobStatus: "In Transit",
 		cells: { load, unit: "9301", status: "In Transit", location: "Sampleton, TX", miles: "287", eta: speed > 3 ? "Today, 11:47 AM CST" : "Stopped · 4h 15m drive left", notes: "" },
@@ -195,7 +199,7 @@ function digestRows(atMs) {
 		},
 	});
 	return [
-		row(LOADS.listed, PAT, { fixAgeMs: 10 * MIN, speed: 25, onTime: true }),
+		row(LOADS.listed, PAT, { fixAgeMs: listedAgeMin * MIN, speed: 25, onTime: true }),
 		row(LOADS.parked, RORY, { fixAgeMs: 150 * MIN, speed: 0, stoppedSinceMs: atMs - 185 * MIN, onTime: false }),
 		row(LOADS.longParked, SKY, { fixAgeMs: 270 * MIN, speed: 0, stoppedSinceMs: atMs - 305 * MIN, onTime: null }),
 	];
@@ -220,7 +224,8 @@ function countingDb(db, w) {
 	});
 }
 // `names`: "Show driver names and hours of service" as a Super Admin left it (every customer-facing name follows it).
-async function world({ publicLimiter = passThrough, sheetFails = false, names = true } = {}) {
+// `linkEnabled`: CUSTOMER_TRACK_LINK_ENABLED, the customer link's emergency off (on unless set off).
+async function world({ publicLimiter = passThrough, sheetFails = false, names = true, linkEnabled = true } = {}) {
 	const w = { routeCalls: [], tokenReads: 0, builds: 0, log: quietLog(), nowMs: Date.now() };
 	w.db = makeDb();
 	seed(w.db, w.nowMs);
@@ -248,8 +253,8 @@ async function world({ publicLimiter = passThrough, sheetFails = false, names = 
 		computeStatusPhases: () => [], trackPublicLimiter: publicLimiter, loadTrackLinks: w.ltl,
 	};
 	w.H = new Function(...PROVIDED, `${LIFT.text}\nreturn { ${LIFT.names.join(", ")} };`)(...PROVIDED.map((k) => deps[k]));
-	w.ctl = CTL ? CTL.create({ db: w.db, enabled: true, digest: w.digest, logAudit: w.H.logAudit, log: w.log }) : null;
-	if (w.ctl) w.ctl.mount(w.app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough });
+	w.ctl = CTL ? CTL.create({ db: w.db, enabled: linkEnabled, digest: w.digest, logAudit: w.H.logAudit, log: w.log }) : null;
+	if (w.ctl) w.ctl.mount(w.app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough, previewLimiter: passThrough });
 	if (CTL && names) CTL.writeSettings(w.db, { showDriverAndHours: true, showIdleTrucks: false }, "made_up_admin", Date.now());
 	w.jt = { headers: HEADERS.slice(), data: SHEET.map((r) => Object.fromEntries(HEADERS.map((h, i) => [h, r[i]]))) };
 	if (BLOCK) {
@@ -388,6 +393,13 @@ async function perLoadChecks() {
 	const otOn = await track(offWorld, LOADS.listed, ot);
 	eq([named(otOn), otNever.text === otBare.text], [PAT, true],
 		"§1 never switched on (its default, off): the bare answer; switched on: the name, read at each request");
+	// The customer link's emergency off (CUSTOMER_TRACK_LINK_ENABLED) hides a per-load link's name too.
+	const em = await world({ linkEnabled: false });
+	const emIssue = await issue(em, LOADS.listed, DISP);
+	const emBare = await track(em, LOADS.listed);
+	const emTok = await track(em, LOADS.listed, tokenOf(emIssue));
+	eq([named(swOn), emIssue.status, emTok.status, emTok.text === emBare.text], [PAT, 201, 200, true],
+		"§1 the customer link switched off on the server, names switch on: a per-load link still copies, and its answer is the bare one");
 }
 
 // ------------------------------------------------------------------ §2
@@ -438,8 +450,8 @@ async function customerLinkChecks() {
 	const bare = await track(w, LOADS.listed);
 	const all = await track(w, LOADS.listed, link.token);
 	const opened = named(all) === PAT;
-	eq([all.status, named(all), all.json && all.json.truckUnit, all.json && all.json.fromCustomerLink], [200, PAT, "", true],
-		"§3 an active link's token, its names switch on, a load its answer lists: the driver's name, marked as the link's (the page drops the token from its address)");
+	eq([all.status, named(all), all.json && all.json.truckUnit, all.json && "fromCustomerLink" in all.json], [200, PAT, "", false],
+		"§3 an active link's token, its names switch on, a load its answer lists: the driver's name, nothing else added (the page clears its \"#f=\" hand-off itself)");
 	setNames(w, false);
 	const off = await track(w, LOADS.listed, link.token);
 	eq([opened, off.text === bare.text], [true, true], "§3 names switch off: the bare answer (names only with the switch on)");
@@ -490,7 +502,7 @@ async function secrecyChecks() {
 	const viaLink = await track(w, LOADS.listed, link.token);
 	const added = (r) => keysDeep(r.json).filter((k) => !keysDeep(bare.json).includes(k)).sort();
 	const changed = (r) => Object.keys(bare.json || {}).filter((k) => JSON.stringify((r.json || {})[k]) !== JSON.stringify(bare.json[k])).sort();
-	eq([added(one), changed(one), added(viaLink), changed(viaLink)], [["driverName"], ["truckUnit"], ["driverName", "fromCustomerLink"], ["truckUnit"]],
+	eq([added(one), changed(one), added(viaLink), changed(viaLink)], [["driverName"], ["truckUnit"], ["driverName"], ["truckUnit"]],
 		"§4 only the driver's name is added (and the truck dropped for it): no phone, id or other driver field");
 	ok(typeof named(one) === "string" && /^[A-Za-z][A-Za-z .'-]{0,59}$/.test(named(one)), "§4 ...the name is letters, spaces and . ' - only", named(one));
 }
@@ -589,6 +601,24 @@ async function etaChecks() {
 	eq(light && light.eta && [light.eta.stopped, typeof light.eta.expectedAt], [undefined, "string"], "§6 a single zero-speed reading is no stop: a clock-time ETA as before");
 	const delivered = (await track(own, LOADS.delivered)).json;
 	eq(delivered && delivered.eta, null, "§6 (unchanged) a delivered load has no ETA");
+	// The 2-hour rule read again at the request: the build is up to 2 minutes old, and a moving
+	// truck's fix can pass 2 hours in between (the customer link's own clock, made up here).
+	const clock = { t: Date.now() };
+	const db2 = makeDb();
+	const ctl2 = CTL ? CTL.create({
+		db: db2, enabled: true, logAudit: () => {}, log: quietLog(), now: () => clock.t,
+		digest: { denyListLoaded: true, denyHits: () => false, build: async (atMs) => ({ rows: digestRows(atMs, { listedAgeMin: 119 }), flags: { held: false } }) },
+	}) : null;
+	const hasLeg = (load) => (ctl2 && typeof ctl2.sharedLeg === "function" ? Boolean(ctl2.sharedLeg(load)) : null);
+	if (ctl2 && typeof ctl2.listedDriver === "function") {
+		const l2 = CTL.createLink(db2, "chr", "made_up_admin", clock.t);
+		CTL.writeSettings(db2, { showDriverAndHours: true, showIdleTrucks: false }, "made_up_admin", clock.t);
+		await ctl2.listedDriver(l2.token, LOADS.listed);
+	}
+	const atBuild = [hasLeg(LOADS.listed), hasLeg(LOADS.parked)];
+	clock.t += 90 * 1000;
+	eq([atBuild, [hasLeg(LOADS.listed), hasLeg(LOADS.parked)]], [[true, true], [false, true]],
+		"§6 the link's leg read again at the request: a moving truck's fix 1 h 59 min old at the build, past 2 hours 90 s later, gives no ETA; a stopped truck's still does");
 }
 
 // ------------------------------------------------------------------ §7

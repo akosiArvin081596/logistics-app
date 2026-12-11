@@ -1,5 +1,10 @@
 <template>
   <div class="fleet-page">
+    <!-- The Super Admin preview says what it is, above the page the customer's link opens. -->
+    <div v-if="preview" class="fleet-preview" role="note" data-testid="fleet-preview-line">
+      <strong>{{ PREVIEW_WORDS.previewLine }}</strong>
+      <span>{{ PREVIEW_WORDS.previewSub }}</span>
+    </div>
     <!-- Slim public header: no sidebar, no admin chrome, no links into the app -->
     <header class="fleet-header">
       <div class="fleet-brand">
@@ -13,7 +18,11 @@
     </header>
 
     <main class="fleet-main">
-      <section v-if="view === 'invalid'" class="fleet-message">
+      <section v-if="view === 'stopped'" class="fleet-message" role="status">
+        <h1 class="fleet-message-title">{{ stopText }}</h1>
+      </section>
+
+      <section v-else-if="view === 'invalid'" class="fleet-message">
         <h1 class="fleet-message-title">This link isn't valid.</h1>
       </section>
 
@@ -246,6 +255,13 @@ import {
 } from '../lib/fleetTrackText'
 import { markerEta, overviewLeg, truckMark } from '../lib/fleetTrackMap'
 import { fleetTrackPageUrl } from '../lib/loadTrackLink'
+import { PREVIEW_URL, WORDS as PREVIEW_WORDS, previewStopText } from '../lib/customerTrackLinks'
+
+const props = defineProps({
+  // The Super Admin preview (router: admin-customer-tracking-link-preview): the customer's active
+  // link's answer, read with the signed-in session and never a token.
+  preview: { type: Boolean, default: false },
+})
 
 const ENDPOINT = '/api/public/fleet-track'
 const TOKEN_HEADER = 'X-Fleet-Track-Token'
@@ -274,7 +290,9 @@ const token = (() => {
   return TOKEN_RE.test(t) ? t : null
 })()
 
-const invalid = ref(!token)
+const invalid = ref(!props.preview && !token)
+// The preview's own words when its answer ends the page (no active link, switched off, signed out).
+const stopText = ref('')
 const unavailable = ref(false)
 const reconnecting = ref(false)
 const data = ref(null)
@@ -290,6 +308,7 @@ let disposed = false
 let activeRequest = null
 
 const view = computed(() => {
+  if (stopText.value) return 'stopped'
   if (invalid.value) return 'invalid'
   if (unavailable.value) return 'unavailable'
   if (data.value) return 'ready'
@@ -446,14 +465,15 @@ async function fetchFleet() {
   let res
   let body = null
   try {
-    res = await fetch(ENDPOINT, {
+    // The preview is read with the Super Admin's own session and no token; the customer's page sends no cookie.
+    res = await fetch(props.preview ? PREVIEW_URL : ENDPOINT, {
       method: 'GET',
-      headers: { Accept: 'application/json', [TOKEN_HEADER]: token },
-      credentials: 'omit',
+      headers: props.preview ? { Accept: 'application/json' } : { Accept: 'application/json', [TOKEN_HEADER]: token },
+      credentials: props.preview ? 'same-origin' : 'omit',
       cache: 'no-store',
       signal: ctrl.signal,
     })
-    if (res.ok) body = await res.json()
+    if (res.ok || (props.preview && res.status === 404)) body = await res.json()
   } catch {
     res = null
   } finally {
@@ -461,6 +481,15 @@ async function fetchFleet() {
     if (activeRequest === ctrl) activeRequest = null
   }
   if (disposed) return
+
+  const stop = props.preview && res ? previewStopText(res.status, body && body.code) : null
+  if (stop) {
+    stopText.value = stop
+    invalid.value = true
+    data.value = null
+    stopPolling()
+    return
+  }
 
   if (res && res.status === 404) {
     invalid.value = true
@@ -604,9 +633,10 @@ function movementText(row) {
   return 'Not known'
 }
 
-// A load's own page, opened from here with names on, carries this link's token after its
-// # so it may show the driver's name (the server decides). The link's href stays bare, so
-// a copied link address never carries the token; a click opens the page with it.
+// A load's own page, opened from here with names on, gets this link's token as its "#f="
+// hand-off so it may show the driver's name (the server decides); that page clears it from
+// its address before its first request. The link's href stays bare, so a copied link
+// address never carries the token; a click opens the page with it.
 function openTrackPage(row, ev) {
   const url = fleetTrackPageUrl(row && row.trackUrl, token, namesOn.value)
   if (!url || url === row.trackUrl || ev.defaultPrevented) return
@@ -921,7 +951,7 @@ onMounted(() => {
   tickTimer = setInterval(() => { now.value = Date.now() }, 5_000)
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
-  if (token) poll()
+  if (props.preview || token) poll()
 })
 
 onBeforeUnmount(() => {
@@ -976,6 +1006,18 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .fleet-dot.is-warn { background: #f59e0b; }
+.fleet-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.6rem 1.25rem;
+  background: #fef3c7;
+  border-bottom: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.8rem;
+}
+.fleet-preview strong { font-size: 0.9rem; color: #78350f; }
 
 .fleet-main {
   flex: 1;

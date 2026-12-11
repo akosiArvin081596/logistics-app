@@ -7,11 +7,14 @@
 //   LM2 names: with "Show driver names" on, each label, the table and the panel name the driver; off, no driver's
 //       name anywhere on the page, labels "Load n · City, ST" as before
 //   LM3 refreshed with the page: the next answer (refreshSeconds 15 here) moves the truck's mark, and its line
-//   LM4 the load's own page from the panel: names on, it opens /track/<load>#<the link's token>, which sends the
-//       token in its header, shows the driver in place of the truck and drops the token from its address; names
+//   LM4 the load's own page from the panel: names on, it opens /track/<load>#f=<the link's token>, which clears it
+//       from its address at once, sends it in its header and shows the driver in place of the truck; names
 //       off, it opens the bare /track/<load>, sends no token and shows the truck; each link's href stays bare
 //   LM5 /track/<load> for a truck stopped on evidence: "Stopped" and its drive left, no clock time, no "Last seen"
 //       or age anywhere
+//   LM6 the all-trucks hand-off opened directly (/track/<load>#f=<made-up token>): the token is sent in the header,
+//       and neither the address nor the router's saved history.state.current holds it, at once and after "Track
+//       another load" then Back
 //   LMx no page errors, nothing but GETs; at 390 no sideways scroll
 // Like completed-loads-filters.mjs: no server.js, database, settings file, key or sign-in. A built client is served
 // from 127.0.0.1 (--port, default 3198; 3000, 3003, 5173 and 3901 refused, and so is a port in use), every /api request
@@ -148,7 +151,7 @@ const trackBody = (load, named) => ({
     : { distanceMiles: 218, minutesRemaining: 180, expectedAt: new Date(Date.now() + 180 * 60 * 1000).toISOString(), onTime: true, arrivalLocal: null },
   route: [{ latitude: 32.8, longitude: -96.8 }, { latitude: 35.0, longitude: -101.0 }], distanceMiles: 218, etaMinutes: load === LOAD.parked ? null : 180,
   scheduledPickup: '', scheduledDelivery: '', deliveredAt: null, actualPickup: null, actualDelivery: null,
-  ...(named ? { driverName: DRIVERS[load], fromCustomerLink: true } : {}),
+  ...(named ? { driverName: DRIVERS[load] } : {}),
 })
 
 const trackHeaders = []
@@ -427,6 +430,38 @@ async function stoppedRun(browser, size) {
   }
 }
 
+async function handoffRun(browser, size) {
+  const { ctx } = await openContext(browser, size, true)
+  try {
+    const page = await ctx.newPage()
+    const sentBefore = trackHeaders.length
+    await page.goto(`${BASE}/track/${LOAD.transit}#f=${TOKEN}`, { waitUntil: 'domcontentloaded' })
+    await page.locator('.track-summary-id').waitFor({ state: 'visible', timeout: 15000 })
+    await page.waitForTimeout(400)
+    const where = () => page.evaluate(() => ({ href: location.href, current: history.state && history.state.current }))
+    const opened = await where()
+    await page.locator('a.track-another').click({ timeout: 8000 })
+    await page.locator('.track-search-card').waitFor({ state: 'visible', timeout: 8000 })
+    await page.goBack()
+    await page.locator('.track-summary-id').waitFor({ state: 'visible', timeout: 15000 })
+    await page.waitForTimeout(400)
+    const back = await where()
+    const sent = trackHeaders.slice(sentBefore).filter((h) => h.load === LOAD.transit)
+    const f6 = await shot(page, size, 'LM6', 'handoff-cleared-after-back')
+    const holds = (o) => JSON.stringify(o).includes('#f=') || JSON.stringify(o).includes(TOKEN)
+    const shown = (o) => JSON.stringify(o).split(TOKEN).join('<token>')
+    record(`LM6-${size.tag}`, 'The all-trucks hand-off: gone from the address and history.state.current at once, and after "Track another load" then Back',
+      `opened and after Back: address /track/${LOAD.transit} with no "#f=", history.state.current "/track/${LOAD.transit}"; the first request sent the token`,
+      `opened ${shown(opened)}; after Back ${shown(back)}; first request ${sent[0] && sent[0].sent === TOKEN ? 'sent the token' : 'sent no token'}`,
+      !holds(opened) && !holds(back) && new URL(back.href).pathname === `/track/${LOAD.transit}` && !new URL(back.href).hash
+        && back.current === `/track/${LOAD.transit}` && opened.current === `/track/${LOAD.transit}` && sent.length > 0 && sent[0].sent === TOKEN, f6)
+  } catch (e) {
+    record(`LM6-${size.tag}`, 'The all-trucks hand-off and Back', 'the step runs', `stopped: ${String(e.message || e).slice(0, 160)}`, false)
+  } finally {
+    await ctx.close()
+  }
+}
+
 function writeResults() {
   const file = path.join(SHOTS, `results-${PHASE}.md`)
   const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ')
@@ -453,6 +488,7 @@ async function main() {
       await mapRun(browser, size, false)
       await mapRun(browser, size, true)
       await stoppedRun(browser, size)
+      await handoffRun(browser, size)
     }
   } finally {
     await browser.close()

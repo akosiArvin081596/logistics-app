@@ -59,6 +59,15 @@
  *      clock time), with no age and no stale mark anywhere in the answer; no
  *      line from a truck whose point isn't served; the Status is the Job Status
  *      cell the dashboard shows; a truck with no driver never appears
+ *  §19 each customer's driver list (lib/customer-track-drivers.js): no list,
+ *      every driver; a saved list narrows "Trucks without a load" to its
+ *      drivers at the next answer, never the loads; it outlives Regenerate; an
+ *      unreadable list lists none; the PUT is Super Admin and same-origin only,
+ *      checks its input, is audited and tells open screens; no token or hash in
+ *      the settings answer
+ *  §20 the Super Admin preview: the active link's exact answer, recording no
+ *      use; 401 signed out, 403 for every other role, 404 with no active link or
+ *      the switch off; its own rate limit after the role gate; no token or hash
  *
  * Made-up data only (loads 100000001..., trucks 104...). Temp SQLite in memory;
  * no network beyond the loopback listener (fetch and https are refused and
@@ -92,6 +101,7 @@ const HOSLIB = optional("fleet-track-hos");
 const DETAIL = optional("fleet-track-detail");
 const POLY = optional("polyline");
 const IDLE = optional("fleet-track-idle");
+const DRIVERLIST = optional("customer-track-drivers");
 const OO = require(path.join(ROOT, "lib", "owner-operator.js"));
 const eldPosition = require(path.join(ROOT, "lib", "eld-position.js"));
 const CLIENT_POLYLINE = path.join(ROOT, "client", "src", "lib", "polyline.js");
@@ -132,6 +142,8 @@ const NOT_FOUND_TEXT = JSON.stringify({ error: "not_found" });
 const UNAVAILABLE_TEXT = JSON.stringify({ error: "unavailable" });
 const UTF = D.UPDATE_TO_FOLLOW;
 const SETTINGS_PATH = `${ADMIN}/settings`;
+const DRIVERS_PATH = `${ADMIN}/drivers`;
+const PREVIEW = `${ADMIN}/preview`;
 const ROW_KEYS = ["cells", "statusClass", "late", "position", "movement", "onTime", "notes", "origin", "destination",
 	"pickupAppointment", "deliveryAppointment", "route", "trackUrl"];
 const NA = "Not available";
@@ -445,7 +457,8 @@ function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), uni
 
 // A real Express app on 127.0.0.1: the session from a test header, server.js's
 // JSON body parser, `mountAll` registering through a spy, then an SPA catch-all.
-async function serve(w, mountAll = (app) => w.page.mount(app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: (req, res, next) => next() })) {
+const passThrough = (req, res, next) => next();
+async function serve(w, mountAll = (app) => w.page.mount(app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough, previewLimiter: passThrough })) {
 	const app = express();
 	app.use(express.json());
 	app.use((req, res, next) => {
@@ -593,6 +606,8 @@ async function rotateChecks() {
 		["customer_track_link_regenerate", "customer_track_link", String(regen.json.link.id)],
 		["customer_track_link_revoke", "customer_track_link", String(regen.json.link.id)],
 	], "§2 each write is audited: create, regenerate, revoke");
+	eq(w.notified, ["customer-track-links", "customer-track-links", "customer-track-links"],
+		"§2 ...and each tells open Super Admin screens (the links page, the dashboard's shortcut); the refused ones don't");
 	const before = w.db.prepare("SELECT COUNT(*) AS n FROM customer_track_links").get().n;
 	const cross = await createLink(w, { regenerate: true });
 	ok(cross.status === 201, "§2 (check) a same-origin create still works", cross.status);
@@ -759,6 +774,8 @@ async function blockWorld({ env = {}, routemateOn = false, availabilityOn = fals
 		normalizeDriverName: w.H.normalizeDriverName,
 		HAUL_TRUCK_COL_RE: w.H.HAUL_TRUCK_COL_RE,
 		haulTruckByUnitStmt: w.H.haulTruckByUnitStmt,
+		// The preview limiter's key for a request with no session, as server.js imports it.
+		ipKeyGenerator: RATE_LIMIT.ipKeyGenerator,
 	};
 	w.scope = scope;
 	await serve(w, (app) => {
@@ -836,8 +853,8 @@ async function switchChecks() {
 		[1, 1, 1, true], "§7 ...built in its own top-level statement and handed to the page as idle: fleetTrackIdle");
 	const avail = await blockWorld({ availabilityOn: true });
 	ok(avail.seen.idleDeps && avail.seen.idleDeps.timeOff === avail.scope.driverAvailabilityByName, "§7 the availability flag on: time off is server.js's driverAvailabilityByName()");
-	eq(dflt.registered.map(([verb, p]) => `${verb} ${p}`).sort(), [`get ${ADMIN}`, `get ${PAGE}`, `get ${PUBLIC}`, `post ${ADMIN}`, `post ${ADMIN}/:id/revoke`, `put ${SETTINGS_PATH}`].sort(),
-		"§7 ...its six routes, mounted whatever the switch, so off they answer for themselves");
+	eq(dflt.registered.map(([verb, p]) => `${verb} ${p}`).sort(), [`get ${ADMIN}`, `get ${PAGE}`, `get ${PUBLIC}`, `get ${PREVIEW}`, `post ${ADMIN}`, `post ${ADMIN}/:id/revoke`,
+		`put ${SETTINGS_PATH}`, `put ${DRIVERS_PATH}`].sort(), "§7 ...its eight routes, mounted whatever the switch, so off they answer for themselves");
 	const rm = await blockWorld({ routemateOn: true });
 	ok(rm.seen.deps.hos?.configured === true, "§7 RouteMate on with a key: the hours source is set up");
 	const rmToken = tokenOf(await createLink(rm));
@@ -984,6 +1001,8 @@ async function settingsChecks() {
 	section("§11 the switch \"Show driver names and hours of service\"");
 	const w = await serve(world());
 	const token = tokenOf(await createLink(w));
+	// The create told open screens (§2): this section counts the switch's own.
+	w.notified.length = 0;
 	const off = await call(w, "GET", PUBLIC, { token });
 	eq(off.json && off.json.columns, D.COLUMNS.map(([k, l]) => [k, l]), "§11 off (the default): the digest's columns, with Unit and no Driver");
 	eq(keysDeep(off.json).filter((k) => /driver|hos|hours/i.test(k)), [], "§11 ...no driver or hours field anywhere in the answer");
@@ -1278,6 +1297,8 @@ async function idleChecks() {
 
 	const w = await serve(world({ idleFleet: true, hos: { clocks: [...CLOCKS, IDLE_CLOCK] } }));
 	const token = tokenOf(await createLink(w));
+	// The create told open screens (§2): this section counts the switches' own.
+	w.notified.length = 0;
 	const off = await call(w, "GET", PUBLIC, { token });
 	eq([off.status, "idleTrucks" in (off.json || {}), w.idleCalls], [200, false, 0], "§17 off (the default): no idleTrucks key, and no truck without a load looked for");
 	ok(!/1021|1022|1023|parkville|restford|oldtown|no load/i.test(off.text), "§17 ...no idle truck's unit, town or status anywhere in the answer");
@@ -1545,6 +1566,328 @@ async function reviewChecks() {
 		[["Ignatius Idledriver", "Cornelius Yarddriver"], false], "§18 7. a truck with no driver (1022 once its driver is off it, and 1024 that never had one): never among the trucks without a load, nor anywhere in the answer");
 }
 
+// ------------------------------------------------------------------ §19
+const driversTo =(w, drivers, { user = SA, headers } = {}) => call(w, "PUT", DRIVERS_PATH, { user, body: { customer: "chr", drivers }, ...(headers ? { headers } : {}) });
+const idleUnits = (r) => (idleOf(r)?.rows || []).map((x) => x.unit);
+const idleDrivers = (r) => (idleOf(r)?.rows || []).map((x) => x.driver);
+const driverAudits = (w) => audits(w).filter((a) => a.action === "customer_track_link_drivers").map((a) => [a.entity, a.entity_id, a.details]);
+const LIST_PREFIX = "customer_track_links.drivers.";
+const LIST_KEY = `${LIST_PREFIX}chr`;
+const listRow = (w) => w.db.prepare("SELECT value, updated_by FROM app_settings WHERE key = ?").get(LIST_KEY);
+// The list as stored, written where no route sees it.
+const storeList = (w, drivers) => w.db.prepare(`INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, 'made_up_admin')
+	ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`).run(LIST_KEY, JSON.stringify({ drivers }), new Date(NOW).toISOString());
+const IGNATIUS = IDLE_FLEET[21][0];
+const WINIFRED = IDLE_FLEET[22][0];
+const CORNELIUS = IDLE_FLEET[23][0];
+const byNameLower = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+const AUDIT_HEAD = "C.H. Robinson drivers on the tracking link";
+
+async function driverListChecks() {
+	section("§19 the drivers each customer link shows");
+	ok(DRIVERLIST !== null, "§19 lib/customer-track-drivers.js exists (each customer's driver list)");
+	const w = await serve(world({ idleFleet: true, hos: { clocks: [...CLOCKS, IDLE_CLOCK] } }));
+	const samples = ["  Abner   Madeup ", "ABNER MADEUP", "abner\tmadeup", "", null, undefined, "Zelda O'Madeup-Smith"];
+	if (DRIVERLIST) {
+		eq(samples.map((s) => DRIVERLIST.nameKey(s)), samples.map((s) => w.H.normalizeDriverName(s)), "§19 names compare as server.js normalizeDriverName() compares them");
+		const isChr = (c) => c === "chr";
+		eq([DRIVERLIST.nameKey("José  MADEUP") === DRIVERLIST.nameKey("josé madeup"), DRIVERLIST.listPatch({ customer: "chr", drivers: ["Zoë Madeup"] }, isChr).drivers],
+			[true, ["Zoë Madeup"]], "§19 ...after NFC: an accent typed composed or decomposed is one name, and a saved name is kept composed");
+	}
+	w.db.prepare("UPDATE drivers_directory SET status = 'inactive' WHERE driver_name = ?").run(FLEET[8][0]);
+	const token = tokenOf(await createLink(w));
+	await idleTo(w, true);
+	w.clock = NOW + 5 * 1000;
+	const all = await call(w, "GET", PUBLIC, { token });
+	const d0 = (await call(w, "GET", ADMIN, { user: SA })).json?.drivers;
+	eq([d0 && d0.mode, d0 && d0.chosen, idleUnits(all)], ["every", [], ["1022", "1021", "1023"]],
+		"§19 no list saved (as at deploy): the screen reads every driver, and the page lists every truck without a load, as before");
+	const active = [...Object.values(FLEET).slice(0, 7), [NO_TRUCK], ...Object.values(IDLE_FLEET)].map(([n]) => n).sort(byNameLower);
+	eq(d0 && d0.options, active.map((name) => ({ name, active: true })), "§19 the picker's choices: the drivers directory's active drivers, in name order (an inactive one isn't offered)");
+
+	w.notified.length = 0;
+	const refused = [];
+	for (const u of [DISP, DRIVER, INVESTOR, null]) refused.push((await driversTo(w, [IGNATIUS], { user: u })).status);
+	const cross = await driversTo(w, [IGNATIUS], { headers: { "sec-fetch-site": "cross-site" } });
+	const noXrw = await driversTo(w, [IGNATIUS], { headers: { "X-Requested-With": "" } });
+	eq([...refused, cross.status, noXrw.status], [403, 403, 403, 401, 403, 403],
+		"§19 PUT the list: a Dispatcher, Driver or Investor 403, signed out 401, cross-site or without X-Requested-With 403");
+	const tooLong = `${"A".repeat(30)} ${"B".repeat(31)}`;
+	const bad = [];
+	for (const body of [
+		[IGNATIUS],
+		{ customer: "chr", drivers: [IGNATIUS], extra: true },
+		{ drivers: [IGNATIUS] },
+		{ customer: "made-up-broker", drivers: [IGNATIUS] },
+		{ customer: "chr" },
+		{ customer: "chr", drivers: IGNATIUS },
+		{ customer: "chr", drivers: [IGNATIUS, 7] },
+		{ customer: "chr", drivers: ["Call 555-0142 after 6"] },
+		{ customer: "chr", drivers: [tooLong] },
+		{ customer: "chr", drivers: Array.from({ length: 501 }, (_, i) => `Made Up Driver ${"x".repeat(i % 9)}`) },
+		{ customer: "chr", drivers: [IGNATIUS, "Zachary Notadriver"] },
+		{ customer: "chr", drivers: [FLEET[8][0]] },
+	]) {
+		const r = await call(w, "PUT", DRIVERS_PATH, { user: SA, body });
+		bad.push([r.status, r.json && r.json.code, r.json && r.json.field]);
+	}
+	const badDrivers = [400, "INVALID_DRIVERS", "drivers"];
+	eq(bad, [[400, "INVALID_DRIVERS", null], [400, "INVALID_DRIVERS", "extra"], [400, "INVALID_DRIVERS", "customer"], [400, "INVALID_DRIVERS", "customer"],
+		badDrivers, badDrivers, badDrivers, badDrivers, badDrivers, badDrivers, badDrivers, badDrivers],
+	"§19 ...an object of customer and drivers only, a known customer, drivers a list (at most 500) of names the page could show, each one the list offers (not a stranger, not an inactive driver), or null: else 400 naming the field");
+	eq([listRow(w), driverAudits(w).length, w.notified.length], [undefined, 0, 0], "§19 ...none of them saved a list, wrote an audit row or told a screen");
+
+	const saved = await driversTo(w, [WINIFRED, IGNATIUS, "IGNATIUS   IDLEDRIVER"]);
+	eq(saved.json?.drivers && [saved.status, saved.json.changed, saved.json.drivers.mode, saved.json.drivers.chosen, saved.json.drivers.updatedBy],
+		[200, true, "list", [IGNATIUS, WINIFRED], SA.username], "§19 a Super Admin saves a list: 200; one entry per driver (case and spaces aside), in name order");
+	eq(driverAudits(w), [["customer_track_link", "drivers", `${AUDIT_HEAD}: every driver -> 2 chosen (added ${IGNATIUS}, ${WINIFRED})`]], "§19 ...audited, naming who was added");
+	eq(w.notified, ["customer-track-links"], "§19 ...and open Super Admin screens told");
+	w.clock = NOW + 10 * 1000;
+	const reads = w.sheetReads;
+	const narrowed = await call(w, "GET", PUBLIC, { token });
+	eq([narrowed.status, idleUnits(narrowed), w.sheetReads - reads], [200, ["1022", "1021"], 0],
+		"§19 the saved list filters the idle list: the next answer, from the same build, lists only the trucks of drivers on it");
+	eq(narrowed.json && narrowed.json.rows, all.json && all.json.rows, "§19 ...the loads table exactly as before: the customer's own loads, whoever drives them");
+	ok(!/1023/.test(narrowed.text), "§19 ...a truck whose driver isn't on the list: not in the answer at all");
+	await switchTo(w, true);
+	w.clock = NOW + 15 * 1000;
+	const named = await call(w, "GET", PUBLIC, { token });
+	eq(idleDrivers(named), [WINIFRED, IGNATIUS], "§19 names on: only the listed drivers are named under Trucks without a load");
+	eq([/cornelius|yarddriver/i.test(named.text), (named.json?.rows || []).length, (named.json?.rows || []).some((x) => x.driver === FLEET[1][0])], [false, LISTED.length, true],
+		"§19 ...a driver off the list is named nowhere, and every load row still names its own driver, listed or not");
+	const again = await driversTo(w, [IGNATIUS, WINIFRED]);
+	eq([again.status, again.json && again.json.changed, driverAudits(w).length], [200, false, 1], "§19 the same list again: no change, no second audit row");
+
+	const stored = JSON.stringify(listRow(w));
+	const regen = await createLink(w, { regenerate: true });
+	const t2 = tokenOf(regen);
+	w.clock = NOW + 20 * 1000;
+	const afterRegen = await call(w, "GET", PUBLIC, { token: t2 });
+	const oldToken = await call(w, "GET", PUBLIC, { token });
+	eq([regen.status, oldToken.status, idleDrivers(afterRegen), JSON.stringify(listRow(w)) === stored], [201, 404, [WINIFRED, IGNATIUS], true],
+		"§19 the list survives Regenerate: the new link shows the same drivers (the list is the customer's, not the link's); the old link is refused");
+	await call(w, "POST", `${ADMIN}/${regen.json.link.id}/revoke`, { user: SA });
+	const t3 = tokenOf(await createLink(w));
+	w.clock = NOW + 25 * 1000;
+	eq([idleDrivers(await call(w, "GET", PUBLIC, { token: t3 })), (await call(w, "GET", ADMIN, { user: SA })).json?.drivers?.chosen], [[WINIFRED, IGNATIUS], [IGNATIUS, WINIFRED]],
+		"§19 ...and a revoke and a new link: the same list, on the page and on the screen");
+
+	storeList(w, [CORNELIUS]);
+	w.clock = NOW + 26 * 1000;
+	eq(idleDrivers(await call(w, "GET", PUBLIC, { token: t3 })), [CORNELIUS], "§19 the stored list changed where no route sees it: the next answer follows it (read at the answer)");
+	w.db.prepare("UPDATE drivers_directory SET status = 'inactive' WHERE driver_name = ?").run(CORNELIUS);
+	const inactive = (await call(w, "GET", ADMIN, { user: SA })).json?.drivers;
+	const keepListed = await driversTo(w, [CORNELIUS]);
+	const addInactive = await driversTo(w, [CORNELIUS, FLEET[8][0]]);
+	w.db.prepare("UPDATE drivers_directory SET status = 'active' WHERE driver_name = ?").run(CORNELIUS);
+	eq(inactive && inactive.options.filter((o) => o.name === CORNELIUS), [{ name: CORNELIUS, active: false }],
+		"§19 a listed driver who is no longer active stays a choice, marked inactive, so the list can be changed");
+	eq([keepListed.status, keepListed.json && keepListed.json.changed, addInactive.status, addInactive.json && addInactive.json.code],
+		[200, false, 400, "INVALID_DRIVERS"], "§19 ...a save may keep that driver (already on the list), but not add an inactive one who isn't");
+
+	const cleared = await driversTo(w, null);
+	w.clock = NOW + 30 * 1000;
+	const back = await call(w, "GET", PUBLIC, { token: t3 });
+	eq([cleared.status, cleared.json?.drivers?.mode, driverAudits(w).map((a) => a[2]).pop(), JSON.parse(listRow(w).value), idleDrivers(back)],
+		[200, "every", `${AUDIT_HEAD}: 1 chosen -> every driver`, { drivers: null }, [WINIFRED, IGNATIUS, CORNELIUS]], "§19 cleared with null: every driver again, audited");
+
+	for (const [label, value] of [["text that isn't JSON", "{not json"], ["drivers that aren't a list", '{"drivers":"Made Up"}'], ["a number among the names", `{"drivers":["${IGNATIUS}",7]}`],
+		["no drivers key", "{}"], ["a bare list", `["${IGNATIUS}"]`]]) {
+		w.db.prepare("UPDATE app_settings SET value = ? WHERE key = ?").run(value, LIST_KEY);
+		w.clock += 1000;
+		const r = await call(w, "GET", PUBLIC, { token: t3 });
+		const v = (await call(w, "GET", ADMIN, { user: SA })).json?.drivers;
+		eq([r.status, idleOf(r), (r.json?.rows || []).length, v && v.mode], [200, { available: false, rows: [] }, LISTED.length, "unreadable"],
+			`§19 a stored list that can't be read (${label}): no truck without a load (never every driver), the loads still served, the screen told`);
+	}
+	storeList(w, [IGNATIUS, WINIFRED, CORNELIUS]);
+	const realPrepare = w.db.prepare.bind(w.db);
+	w.db.prepare = (sql) => {
+		const st = realPrepare(sql);
+		if (!/FROM app_settings WHERE key/.test(sql)) return st;
+		return {
+			get: (k) => { if (String(k).startsWith(LIST_PREFIX)) throw new Error("SQLITE_IOERR: made-up disk fault"); return st.get(k); },
+			run: (...a) => st.run(...a),
+			all: (...a) => st.all(...a),
+		};
+	};
+	w.clock += 1000;
+	const faulted = await call(w, "GET", PUBLIC, { token: t3 });
+	w.db.prepare = realPrepare;
+	w.clock += 1000;
+	const healed = await call(w, "GET", PUBLIC, { token: t3 });
+	eq([faulted.status, idleOf(faulted), idleDrivers(healed)], [200, { available: false, rows: [] }, [WINIFRED, IGNATIUS, CORNELIUS]],
+		"§19 a failed read of the list: no truck without a load that answer; the next read lists them again");
+
+	const tokens = [token, t2, t3];
+	const secrets = [...tokens, ...tokens.map(sha256)];
+	const settingsAnswer = await call(w, "GET", ADMIN, { user: SA });
+	const texts = [settingsAnswer.text, saved.text, cleared.text, JSON.stringify(audits(w)), w.log.lines.join("\n")];
+	ok(Boolean(settingsAnswer.json?.drivers) && texts.every((t) => secrets.every((s) => !t.includes(s))),
+		"§19 the settings answer (with its driver list), the list's save answers, the audit rows and the log: no token and no hash");
+
+	// Two drivers on one truck, one on the list: listed, naming that one only.
+	if (DRIVERLIST) {
+		const team = DRIVERLIST.narrowIdle({ available: true, trucks: [
+			{ unit: "1099", location: "Springfield, IL", lastSeenHours: 2, status: "No load", drivers: ["Abner Madeup", "Zelda Madeup"] },
+			{ unit: "1098", location: "Peoria, IL", lastSeenHours: 1, status: "No load", drivers: ["Cyrus Madeup"] },
+			{ unit: "1097", location: "Location not available", lastSeenHours: null, status: "No load", drivers: [] },
+		] }, { mode: "list", drivers: ["zelda  MADEUP"] });
+		eq([team.available, team.trucks.map((t) => [t.unit, t.drivers])], [true, [["1099", ["Zelda Madeup"]]]],
+			"§19 a truck with two drivers, one listed: listed, naming that one; a truck with no listed driver, or no named driver: not listed");
+		const zelda = { available: true, text: "Drive 1h 0m · Shift 2h 0m · Cycle 3h 0m", needsBreak: false, needsReset: false, drive: "1h 0m", shift: "2h 0m", cycle: "3h 0m" };
+		const oneRow = CTL.idleRow(team.trucks[0], { names: true, hours: (n) => (n === "Zelda Madeup" ? zelda : null) });
+		eq([oneRow.driver, oneRow.hos && oneRow.hos.available], ["Zelda Madeup", true], "§19 ...with one driver left, that driver's own hours");
+		const sample = { available: true, trucks: [] };
+		eq([DRIVERLIST.narrowIdle(sample, { mode: "every", drivers: null }) === sample, DRIVERLIST.narrowIdle({ available: false }, { mode: "list", drivers: ["Zelda Madeup"] })],
+			[true, { available: false }], "§19 no list: the build's list untouched; a list never makes an unavailable list available");
+	}
+
+	// The page's own deny-list check runs on the narrowed answer.
+	const deny = await serve(world({ idleFleet: true, idlePlaces: { 21: "Carriercodexville, MO" } }));
+	const dt = tokenOf(await createLink(deny));
+	await idleTo(deny, true);
+	await driversTo(deny, [WINIFRED]);
+	deny.clock = NOW + 5 * 1000;
+	const withoutIt = await call(deny, "GET", PUBLIC, { token: dt });
+	await driversTo(deny, [WINIFRED, IGNATIUS]);
+	deny.clock = NOW + 10 * 1000;
+	const withIt = await call(deny, "GET", PUBLIC, { token: dt });
+	eq([withoutIt.status, idleUnits(withoutIt), withIt.status, withIt.text], [200, ["1022"], 503, UNAVAILABLE_TEXT],
+		"§19 the deny-list check covers the narrowed list: the connection's code in a truck off the list is never served (200); on the list, 503");
+
+	// The directory spells a listed driver another way (case and spaces): still one driver.
+	const sp = await serve(world({ idleFleet: true }));
+	const spt = tokenOf(await createLink(sp));
+	await idleTo(sp, true);
+	await driversTo(sp, [IGNATIUS, WINIFRED]);
+	sp.db.prepare("UPDATE drivers_directory SET driver_name = ? WHERE driver_name = ?").run("IGNATIUS  IdleDriver", IGNATIUS);
+	const respelled = (await call(sp, "GET", ADMIN, { user: SA })).json?.drivers;
+	const ignatiusChoices = (v) => (v?.options || []).filter((o) => o.name.toLowerCase().replace(/\s+/g, " ") === "ignatius idledriver");
+	eq([respelled?.chosen, ignatiusChoices(respelled)], [["IGNATIUS IdleDriver", WINIFRED], [{ name: "IGNATIUS IdleDriver", active: true }]],
+		"§19 a listed driver the directory now spells otherwise (case and spaces): the screen gets the list in the spelling its one choice has");
+	sp.clock = NOW + 5 * 1000;
+	eq(idleUnits(await call(sp, "GET", PUBLIC, { token: spt })), ["1022", "1021"], "§19 ...the page still lists that driver's truck");
+	await driversTo(sp, [WINIFRED]);
+	sp.clock = NOW + 10 * 1000;
+	const dropped = await call(sp, "GET", PUBLIC, { token: spt });
+	const again2 = await driversTo(sp, ["ignatius   IDLEDRIVER", WINIFRED]);
+	sp.clock = NOW + 15 * 1000;
+	eq([idleUnits(dropped), again2.status, again2.json?.drivers?.chosen, idleUnits(await call(sp, "GET", PUBLIC, { token: spt }))],
+		[["1022"], 200, ["IGNATIUS IdleDriver", WINIFRED], ["1022", "1021"]],
+		"§19 ...left off, the truck goes; sent again in any case or spacing, it is the driver the list offers and comes back, shown in the offered spelling");
+	sp.db.prepare("INSERT INTO drivers_directory (driver_name, phone) VALUES (?, ?)").run("Zoë Madeup", PHONE);
+	sp.db.prepare("INSERT INTO drivers_directory (driver_name, phone) VALUES (?, ?)").run("René Madeup", PHONE);
+	const nfc = await driversTo(sp, ["Zoë Madeup", "René Madeup", WINIFRED]);
+	eq([nfc.status, JSON.parse(listRow(sp).value).drivers, (nfc.json?.drivers?.options || []).filter((o) => /Madeup$/.test(o.name)).map((o) => o.name)],
+		[200, ["René Madeup", WINIFRED, "Zoë Madeup"], ["René Madeup", "Zoë Madeup"]],
+		"§19 an accent typed composed or decomposed, in the directory or the save: the same driver, offered and kept composed (NFC)");
+}
+
+// ------------------------------------------------------------------ §20
+const previewOf = (w, user = SA) => call(w, "GET", PREVIEW, { user });
+async function rolesRefused(w) {
+	const out = [];
+	for (const u of [DISP, DRIVER, INVESTOR, null]) {
+		const r = await previewOf(w, u);
+		out.push(r.status, /100000001|rows/.test(r.text));
+	}
+	return out;
+}
+const REFUSED = [403, false, 403, false, 403, false, 401, false];
+
+async function previewChecks() {
+	section("§20 the Super Admin preview of the customer's page");
+	const w = await serve(world({ idleFleet: true }));
+	const none = await previewOf(w);
+	eq([none.status, none.json && none.json.code, none.cache, await rolesRefused(w)], [404, "NO_ACTIVE_LINK", "no-store", REFUSED],
+		"§20 no active link: a Super Admin is told so (404 NO_ACTIVE_LINK); the preview route refuses a Dispatcher, Driver or Investor (403) and a signed-out caller (401)");
+	const made = await createLink(w);
+	const token = tokenOf(made);
+	const usedAt = () => w.db.prepare("SELECT last_used_at FROM customer_track_links WHERE id = ?").get(made.json.link.id).last_used_at;
+	const first = await previewOf(w);
+	const usedAfterPreview = usedAt();
+	const pub = await call(w, "GET", PUBLIC, { token });
+	eq([first.status, first.text === pub.text, (first.json?.rows || []).length, first.cache], [200, true, LISTED.length, "no-store"],
+		"§20 a Super Admin's preview: 200, byte for byte the answer the customer's link gets (the same build), never cached");
+	eq([usedAfterPreview, usedAt() !== ""], ["", true], "§20 ...it records no use of the link (\"Last opened\" stays the customer's)");
+	ok(![token, sha256(token), String(made.json.link.id && `"id":${made.json.link.id}`)].some((s) => first.text.includes(s)), "§20 ...no token, no hash and no link id in the preview's answer");
+	eq(await rolesRefused(w), REFUSED, "§20 with a link: still 403 for every other role and 401 signed out, none shown a row");
+
+	await switchTo(w, true);
+	await idleTo(w, true);
+	await driversTo(w, [WINIFRED]);
+	w.clock = NOW + 5 * 1000;
+	const p2 = await previewOf(w);
+	const pub2 = await call(w, "GET", PUBLIC, { token });
+	eq([p2.status, p2.text === pub2.text, idleDrivers(p2)], [200, true, [WINIFRED]], "§20 the same switches and driver list: names, trucks without a load, only the listed driver");
+
+	await call(w, "POST", `${ADMIN}/${made.json.link.id}/revoke`, { user: SA });
+	const gone = await previewOf(w);
+	const t2 = tokenOf(await createLink(w));
+	w.clock = NOW + 10 * 1000;
+	const p3 = await previewOf(w);
+	const pub3 = await call(w, "GET", PUBLIC, { token: t2 });
+	eq([gone.status, gone.json && gone.json.code, p3.status, p3.text === pub3.text], [404, "NO_ACTIVE_LINK", 200, true],
+		"§20 revoked: no active link (404); a new link: the preview follows it");
+
+	// Revoked while its page was being built: the preview's own 404.
+	const race = await serve(world());
+	const rm = await createLink(race);
+	let release = null;
+	race.sheetGate = new Promise((resolve) => { release = resolve; });
+	const pending = previewOf(race);
+	ok(await waitFor(() => race.sheetReads === 1), "§20 (check) the build has started");
+	CTL.revokeLink(race.db, rm.json.link.id, "made_up_admin", NOW);
+	release();
+	race.sheetGate = null;
+	const raced = await pending;
+	eq([raced.status, raced.json && raced.json.code], [404, "NO_ACTIVE_LINK"], "§20 a link revoked while the preview's page was built: 404 NO_ACTIVE_LINK");
+	const regenRace = await serve(world());
+	await createLink(regenRace);
+	let go = null;
+	regenRace.sheetGate = new Promise((resolve) => { go = resolve; });
+	const waiting = previewOf(regenRace);
+	ok(await waitFor(() => regenRace.sheetReads === 1), "§20 (check) the preview's build has started");
+	const newer = await createLink(regenRace, { regenerate: true });
+	go();
+	regenRace.sheetGate = null;
+	const afterRegen = await waiting;
+	const pubNewer = await call(regenRace, "GET", PUBLIC, { token: tokenOf(newer) });
+	eq([newer.status, afterRegen.status, afterRegen.text === pubNewer.text], [201, 200, true],
+		"§20 a Regenerate while the preview's page was built: the preview answers for the new active link, as the customer's new link gets it");
+
+	const off = await serve(world({ enabled: false }));
+	CTL.createLink(off.db, "chr", "made_up_admin", NOW);
+	const offSa = await previewOf(off);
+	eq([offSa.status, offSa.json && offSa.json.code, await rolesRefused(off), off.sheetReads], [404, "FEATURE_OFF", REFUSED, 0],
+		"§20 the links switched off on the server: 404 FEATURE_OFF, after the role gate; nothing built");
+	const noDeny = await serve(world({ denyList: "" }));
+	const nt = tokenOf(await createLink(noDeny));
+	const pNo = await previewOf(noDeny);
+	const pubNo = await call(noDeny, "GET", PUBLIC, { token: nt });
+	eq([pNo.status, pNo.text, pubNo.text], [503, UNAVAILABLE_TEXT, UNAVAILABLE_TEXT], "§20 no deny list loaded: the customer's 503, as the customer gets it");
+
+	if (!ok(BLOCK !== null, "§20 server.js has one <customer-track-links-wiring> block")) return;
+	const bw = await blockWorld();
+	const stack = routeStack(bw.app, "get", PREVIEW);
+	ok(stack.length === 3 && typeof stack[1].resetKey === "function" && stack[2].name === "customerTrackLinkPreview",
+		"§20 server.js's block: the role gate, then the preview's own limiter, then the answer", stack.map((h) => h.name));
+	const limited = [];
+	for (let i = 0; i < 11; i++) limited.push((await previewOf(bw)).status);
+	const overLimit = await previewOf(bw);
+	const otherAdmin = await previewOf(bw, { ...SA, id: 5, username: "made_up_admin_two" });
+	const dispatcher = [];
+	for (let i = 0; i < 12; i++) dispatcher.push((await previewOf(bw, DISP)).status);
+	eq([limited.slice(0, 10).every((s) => s === 404), limited[10], overLimit.json && overLimit.json.code, otherAdmin.status, [...new Set(dispatcher)]],
+		[true, 429, "PREVIEW_RATE_LIMITED", 404, [403]],
+		"§20 ...10 previews a minute for each Super Admin, then 429; another Super Admin has their own; a Dispatcher is refused before the limiter, never 429");
+	const fixture = fs.readFileSync(path.join(__dirname, "fixtures", "route-snapshot.txt"), "utf8").split("\n");
+	eq([fixture.filter((l) => /^GET \/api\/admin\/customer-track-links\/preview · anon@[0-9a-f]{12} · limiter · customerTrackLinkPreview@[0-9a-f]{12} · \(lib mount\)/.test(l)).length,
+		fixture.filter((l) => /^PUT \/api\/admin\/customer-track-links\/drivers · anon@[0-9a-f]{12} · crossSiteGuardMiddleware@[0-9a-f]{12} · customerTrackLinkDrivers@[0-9a-f]{12} · \(lib mount\)/.test(l)).length],
+	[1, 1], "§20 the route snapshot: the preview behind the role gate and its limiter; the list's PUT behind the role gate and the same-origin check");
+}
+
 async function main() {
 	if (!CTL) {
 		ok(false, "lib/customer-track-links.js exists (the customer tracking link module)");
@@ -1569,6 +1912,8 @@ async function main() {
 	await legacyChecks();
 	await idleChecks();
 	await reviewChecks();
+	await driverListChecks();
+	await previewChecks();
 	eq([outbound.fetch, outbound.https], [0, 0], "no request left the loopback listener");
 }
 

@@ -213,7 +213,7 @@ import StatusTimeline from '../components/shared/StatusTimeline.vue'
 import DriverRouteMap from '../components/driver/DriverRouteMap.vue'
 import { fmtSheetMoment } from '../utils/datetime'
 import { fixAgeMs, fixAllowsEta } from '../lib/fixAge'
-import { tokenFromHash, trackHeaders } from '../lib/loadTrackLink'
+import { linkFromHash, trackHeaders } from '../lib/loadTrackLink'
 
 const route = useRoute()
 const router = useRouter()
@@ -221,14 +221,16 @@ const router = useRouter()
 const loadIdParam = computed(() => (route.params.loadId || '').toString().trim())
 
 // A link's token from after the # of this page's address (lib/loadTrackLink.js): sent in
-// its header with each request for this load, nowhere else. The all-trucks link's token
-// leaves the address bar once the server says it opened the name, so an address copied
-// from here never carries that link on.
-let linkToken = typeof window === 'undefined' ? null : tokenFromHash(window.location.hash)
-function dropLinkTokenFromAddress() {
-  if (typeof window === 'undefined' || !window.location.hash) return
-  window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
-}
+// its header with each request for this load, nowhere else. The all-trucks page's hand-off
+// ("#f=") is kept in memory only and cleared here through the router, whatever the answer:
+// the router keeps its own copy of the address in history.state and writes it back on the
+// next navigation, so only its replace leaves no copy for Back to bring back. The first
+// request waits for it (onMounted).
+const openedWith = typeof window === 'undefined' ? null : linkFromHash(window.location.hash)
+let linkToken = openedWith ? openedWith.token : null
+const handoffCleared = openedWith && openedWith.fromFleet
+  ? router.replace({ path: route.path, query: route.query }).catch(() => undefined)
+  : null
 
 // -- Search card state
 const searchInput = ref('')
@@ -274,7 +276,6 @@ async function fetchTracker() {
     data.value = body
     notFound.value = false
     lastUpdatedAt.value = Date.now()
-    if (body && body.fromCustomerLink === true) dropLinkTokenFromAddress()
   } catch {
     // Network hiccup — keep the last snapshot, try again on the next tick.
   } finally {
@@ -341,6 +342,8 @@ function onVisibilityChange() {
 onMounted(async () => {
   if (loadIdParam.value) {
     loading.value = true
+    // The hand-off leaves the address (and the router's copy of it) before the first request.
+    if (handoffCleared) await handoffCleared
     await fetchTracker()
     startPolling()
     openSocket(loadIdParam.value)

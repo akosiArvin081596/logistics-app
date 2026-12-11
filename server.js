@@ -18207,14 +18207,14 @@ const stopEvidence = require("./lib/stop-evidence");
 // with a token that may show the load's driver, that name in place of the truck. A bad
 // token gets the bare answer itself, so it can't be told from none.
 async function trackAnswerFor(req, entry) {
-	let named = null;
+	let name = null;
 	try {
-		named = await loadTrackLinks.nameFor(req, entry.names);
+		name = await loadTrackLinks.nameFor(req, entry.names);
 	} catch {
-		named = null;
+		name = null;
 	}
-	if (!named) return entry.response;
-	return { ...entry.response, truckUnit: "", driverName: named.name, ...(named.via === "customer" ? { fromCustomerLink: true } : {}) };
+	if (!name) return entry.response;
+	return { ...entry.response, truckUnit: "", driverName: name };
 }
 
 app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
@@ -45358,6 +45358,30 @@ app.get("/api/data", requireRole("Super Admin"), async (req, res) => {
 
 // The Load ID rule a new Job Tracking row is held to (see the append below).
 const loadIdRule = require("./lib/load-id-rule");
+// The range both create routes append a new row with, and the check of where Google wrote it.
+const sheetAppendLanding = require("./lib/sheet-append-landing");
+
+// A new row Google wrote anywhere but column A on the row after its table: the audit
+// row, one email to the alert mailbox and one Super Admin notice, and the body of the
+// route's 500. Nothing is moved: repairing the sheet stays a person's call.
+function reportMisplacedSheetRow(req, { sheet, loadId, verdict }) {
+	const report = sheetAppendLanding.misplacedReport({ sheet, loadId, verdict });
+	logAudit(req, "create_sheet_row_misplaced", "sheet_row", report.audit.entityId, report.audit.details);
+	const to = alertChannels.mailbox(process.env);
+	if (to) {
+		Promise.resolve(sendEmail(to, report.email.subject, report.email.html))
+			.then((sent) => { if (!sent) console.error("[sheet-landing] the misplaced-row email was not sent"); })
+			.catch((e) => console.error("[sheet-landing] the misplaced-row email failed:", e && e.message));
+	}
+	try {
+		insertDispatchNotification.run(report.notice.type, report.notice.title, report.notice.body, JSON.stringify(report.notice.metadata));
+		if (io) io.to("super-admin").emit("dispatch-notification", report.notice);
+	} catch (e) {
+		console.error("[sheet-landing] the misplaced-row notice failed:", e && e.message);
+	}
+	console.error(`[sheet-landing] a new ${report.notice.metadata.sheet} row landed at ${verdict.updatedRange || "a range Google didn't name"} (${verdict.reason})`);
+	return report.answer;
+}
 
 // CREATE — Append a new row
 //
@@ -45552,7 +45576,7 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 		if (deletedLoadClear) return res.status(deletedLoadClear.status).json(deletedLoadClear.body);
 		const response = await sheets.spreadsheets.values.append({
 			spreadsheetId: SPREADSHEET_ID,
-			range: `${sheetName}`,
+			range: sheetAppendLanding.anchorRange(sheetName),
 			valueInputOption: "USER_ENTERED",
 			requestBody: {
 				values: [values],
@@ -45571,6 +45595,15 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			})),
 			guardedChanged: appendHeaders ? changedGuardedCells(appendHeaders, [], values) : [],
 		}));
+		// Google's answer says where the row went. Anywhere but column A on the row after
+		// its table is told to the office now and answered 500 below, so the load isn't
+		// created again; the bookkeeping between still runs, the row being in the sheet.
+		const landing = sheetAppendLanding.landingVerdict(response.data);
+		const misplaced = landing.ok ? null : reportMisplacedSheetRow(req, {
+			sheet: sheetName,
+			loadId: appendHeaders && Array.isArray(values) ? loadIdRule.trimLoadId(values[appendHeaders.findIndex((h) => /load.?id|job.?id/i.test(h))]) : "",
+			verdict: landing,
+		});
 		// PERSON EDIT HOLD: a new Job Tracking row's dates are a person's (decision 7).
 		// The record never fails the save.
 		if (appendHeaders) {
@@ -45591,6 +45624,7 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			} catch { /* non-critical */ }
 		}
 
+		if (misplaced) return res.status(500).json(misplaced);
 		res.json({
 			success: true,
 			updatedRange: response.data.updates.updatedRange,
@@ -52926,9 +52960,11 @@ app.put("/api/notifications/read", requireAuth, driverWriteLimiter, (req, res) =
 // are shown no invoices; sent live the same way), and a load an old delete hides
 // and a deleted load restored or its delete cleared, with the reason
 // (lib/deleted-load-restore.js, sent live the same way), and the Triumph submit job's
-// (TRIUMPH_NOTICE_TYPE in its wiring block, sent live the same way). For every other role GET
+// (TRIUMPH_NOTICE_TYPE in its wiring block, sent live the same way), and a new row a
+// create route's append wrote in the wrong place (reportMisplacedSheetRow(), sent live the
+// same way). For every other role GET
 // /api/dispatch-notifications leaves them out and PUT .../read can't mark them.
-const SUPER_ADMIN_ONLY_NOTICE_TYPES = Object.freeze(["driver-instructions-lock", "receipt-pages", "load-hidden-by-delete", "deleted-load-restored", "factoring"]);
+const SUPER_ADMIN_ONLY_NOTICE_TYPES = Object.freeze(["driver-instructions-lock", "receipt-pages", "load-hidden-by-delete", "deleted-load-restored", "factoring", "sheet-row-misplaced"]);
 // The SQL that leaves them out for `user`, and its parameters.
 function noticeTypeScope(user) {
 	const types = user && user.role === "Super Admin" ? [] : SUPER_ADMIN_ONLY_NOTICE_TYPES;
@@ -55523,7 +55559,7 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		if (deletedLoadClear) return res.status(deletedLoadClear.status).json(deletedLoadClear.body);
 		const appendResp = await sheets.spreadsheets.values.append({
 			spreadsheetId: SPREADSHEET_ID,
-			range: "Job Tracking",
+			range: sheetAppendLanding.anchorRange("Job Tracking"),
 			valueInputOption: "USER_ENTERED",
 			requestBody: { values: [values] },
 		});
@@ -55532,6 +55568,11 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		const rowMatch = updatedRange.match(/![A-Z]+(\d+)/);
 		const rowIndex = rowMatch ? parseInt(rowMatch[1], 10) : null;
 		jtCacheInvalidate();
+		// Google's answer says where the row went. Anywhere but column A on the row after
+		// its table is told to the office now; the steps below still run, so the load is
+		// whole once the row is moved, and the answer is the 500 at the end.
+		const landing = sheetAppendLanding.landingVerdict(appendResp.data);
+		const misplaced = landing.ok ? null : reportMisplacedSheetRow(req, { sheet: "Job Tracking", loadId, verdict: landing });
 		// PERSON EDIT HOLD: a drag-and-drop create's dates are the rate con's (decision
 		// 5). The record never fails the create. NEEDS CONFIRMATION PICKUPS (flag on): a
 		// Pickup Appointment the person changed in the review modal is a person's date, and
@@ -55841,14 +55882,18 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		});
 		notifyChange("dashboard");
 
-		res.json({
-			success: true,
-			loadId,
-			rowIndex,
-			distanceMiles: rpm.distance_miles,
-			ratePerMile: rpm.rate_per_mile,
-			warnings,
-		});
+		if (misplaced) {
+			res.status(500).json(misplaced);
+		} else {
+			res.json({
+				success: true,
+				loadId,
+				rowIndex,
+				distanceMiles: rpm.distance_miles,
+				ratePerMile: rpm.rate_per_mile,
+				warnings,
+			});
+		}
 		// Driver instructions from the PDF just archived, read after the answer
 		// (lib/driver-instructions-runtime.js; inert while its flag is off).
 		if (rateconArchived) driverInstructions.afterDropzone({ loadId, base64: rawPdf, amounts: [fields["Rate"], fields["Total Rate"]], user: req.session.user });
@@ -70777,6 +70822,33 @@ app.get("/api/admin/period-lock-issues", requireRole("Super Admin"), periodIssue
 	}
 });
 
+// GET /api/admin/job-tracking-stray-rows: the Data Issues list of Job Tracking rows out
+// of place (lib/job-tracking-stray-rows.js). Read-only, Super Admin; one whole-tab read
+// per call, so per-user limited after the role gate like the month-end queue.
+const jobTrackingStrayRows = require("./lib/job-tracking-stray-rows");
+const strayRowsLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 30,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many checks of the Job Tracking rows. Try again in a few minutes." },
+	standardHeaders: true,
+});
+app.get("/api/admin/job-tracking-stray-rows", requireRole("Super Admin"), strayRowsLimiter, async (req, res) => {
+	try {
+		const sheets = await getSheets();
+		const resp = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
+		const found = jobTrackingStrayRows.findStrayRows((resp && resp.data && resp.data.values) || []);
+		if (!found.readable) return res.status(502).json({ error: found.error, code: found.code });
+		res.json(found);
+	} catch (err) {
+		console.error("GET /api/admin/job-tracking-stray-rows error:", err.message);
+		res.status(502).json({ error: "The Job Tracking sheet couldn't be read. Try again." });
+	}
+});
+
 // Everything a closing month's settled figures are computed from, as one string:
 // the receipts booked into the months (each one's figure and attribution), the
 // maintenance-fund and compliance rows and override days in them, the trucks,
@@ -74952,6 +75024,17 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
+	previewLimiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
 });
 // </customer-track-links-wiring>
 

@@ -13,7 +13,8 @@
 //      truck's own line while moving (its heading from that line), a dot otherwise
 //   §4 names on the map only with the switch on (the label), never off
 //   §5 the links: the all-trucks page hands a load's own page its token only with
-//      names on; the token read from after the #; the header; an issued path only
+//      names on, as a "#f=" hand-off; a per-load "#<token>" and the hand-off told
+//      apart after the #; the header; an issued path only
 //   §6 the views: the map reuses dispatch's marks (no copy), draws every truck's
 //      line from the answer's own legs, keeps each link's href bare; the load's own
 //      page sends the token in its header, names no fix age, hands the map no fix
@@ -48,7 +49,7 @@ const MAP = (await load('client/src/lib/fleetTrackMap.js')) || {}
 const LINK = (await load('client/src/lib/loadTrackLink.js')) || {}
 const TEXT = (await load('client/src/lib/fleetTrackText.js')) || {}
 const call = (lib, name, ...args) => (typeof lib[name] === 'function' ? lib[name](...args) : undefined)
-eq('§0 client/src/lib/fleetTrackMap.js and loadTrackLink.js load', [typeof MAP.markerEta, typeof LINK.tokenFromHash], ['function', 'function'])
+eq('§0 client/src/lib/fleetTrackMap.js and loadTrackLink.js load', [typeof MAP.markerEta, typeof LINK.linkFromHash], ['function', 'function'])
 
 // A row as FleetTrackView.vue shapes it: decoded legs ({ lat, lng } points).
 const EAST = [{ lat: 33.0, lng: -96.5 }, { lat: 33.0, lng: -96.4995 }, { lat: 33.0, lng: -96.49 }, { lat: 33.0, lng: -96.0 }]
@@ -105,13 +106,14 @@ eq('§4 on: "Name · Load n"; off: the load and its town, never the name', [labe
 
 section('§5 the links')
 const TOKEN = 'qa_made_up_fleet_track_token_'.padEnd(43, '0')
-eq('§5 the all-trucks page\'s link to a load\'s own page: the token after the # with names on, else bare',
+eq('§5 the all-trucks page\'s link to a load\'s own page: the token in its "#f=" hand-off with names on, else bare',
   [call(LINK, 'fleetTrackPageUrl', '/track/100000001', TOKEN, true), call(LINK, 'fleetTrackPageUrl', '/track/100000001', TOKEN, false),
     call(LINK, 'fleetTrackPageUrl', '/track/100000001', null, true), call(LINK, 'fleetTrackPageUrl', '/track/100000001', 'short', true)],
-  [`/track/100000001#${TOKEN}`, '/track/100000001', '/track/100000001', '/track/100000001'])
-eq('§5 the token from after the #: 43 base64url characters, else none',
-  [call(LINK, 'tokenFromHash', `#${TOKEN}`), call(LINK, 'tokenFromHash', `#${TOKEN}x`), call(LINK, 'tokenFromHash', '#not-a-token'), call(LINK, 'tokenFromHash', '')],
-  [TOKEN, null, null, null])
+  [`/track/100000001#f=${TOKEN}`, '/track/100000001', '/track/100000001', '/track/100000001'])
+eq('§5 the link after the #: a per-load "#<token>" kept, the all-trucks "#f=<token>" marked to clear; anything else none',
+  [call(LINK, 'linkFromHash', `#${TOKEN}`), call(LINK, 'linkFromHash', `#f=${TOKEN}`), call(LINK, 'linkFromHash', `#${TOKEN}x`),
+    call(LINK, 'linkFromHash', '#f=not-a-token'), call(LINK, 'linkFromHash', `#g=${TOKEN}`), call(LINK, 'linkFromHash', '')],
+  [{ token: TOKEN, fromFleet: false }, { token: TOKEN, fromFleet: true }, null, null, null, null])
 eq('§5 the header only with a token', [call(LINK, 'trackHeaders', TOKEN), call(LINK, 'trackHeaders', null)],
   [{ Accept: 'application/json', 'X-Fleet-Track-Token': TOKEN }, { Accept: 'application/json' }])
 eq('§5 an issued path made absolute on this site; anything else refused',
