@@ -345,6 +345,11 @@ function offSection() {
 }
 
 // ------------------------------------------------------------------ §7
+// server.js's own key-aware reader (WITHHELD LOAD KEYS), as shipped.
+const LOAD_ID_FOR = (() => {
+	const d = indexDeclarations(SRC).decls.get("loadIdFor");
+	return d ? new Function(`${d.text}\nreturn loadIdFor;`)() : (req, v) => v;
+})();
 function makeWorld({ deny = DENY, sheetRows = [], owner = true } = {}) {
 	const db = new Database(":memory:");
 	db.exec("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '')");
@@ -361,15 +366,16 @@ function makeWorld({ deny = DENY, sheetRows = [], owner = true } = {}) {
 		withheldRe: WITHHELD_RE,
 		loadBelongsToDriver: async () => (typeof owner === "function" ? owner() : owner),
 		sentIfLoadOwnershipUnverified: (res, owned) => { if (owned !== null) return false; res.status(503).json({ code: "LOAD_OWNERSHIP_UNVERIFIED" }); return true; },
+		loadIdFor: LOAD_ID_FOR,
 	});
 	const routes = {};
 	const app = { get: (p, ...h) => { routes[`GET ${p}`] = h; }, put: (p, ...h) => { routes[`PUT ${p}`] = h; } };
 	const requireRole = (...roles) => (req, res, next) => (roles.includes(req.session.user.role) ? next() : res.status(403).json({ error: "Forbidden" }));
 	rt.mount(app, { requireRole, refuseCrossOrigin: (req, res, next) => next() });
-	const call = async (key, { role = "Super Admin", body, loadId, driverName = "Test Driver" } = {}) => {
+	const call = async (key, { role = "Super Admin", body, loadId, driverName = "Test Driver", withheldLoad } = {}) => {
 		const out = { status: 200, body: null };
 		const res = { headersSent: false, set() { return res; }, status(c) { out.status = c; return res; }, json(b) { out.body = b; res.headersSent = true; return res; } };
-		const req = { body, params: { loadId }, session: { user: { id: 1, role, username: role === "Super Admin" ? "super_admin" : "u2", driverName } } };
+		const req = { body, params: { loadId }, session: { user: { id: 1, role, username: role === "Super Admin" ? "super_admin" : "u2", driverName } }, ...(withheldLoad ? { withheldLoad } : {}) };
 		const chain = routes[key] || [];
 		let i = 0;
 		const next = async () => { const h = chain[i++]; if (h) await h(req, res, next); };
@@ -416,6 +422,15 @@ async function switchSection() {
 	const disp = await w.call(`GET ${runtimeLib.STAFF_ROUTE}`, { role: "Dispatcher", loadId: "LX770001" });
 	ok("Dispatcher: 200, no formatted phone anywhere", disp.status === 200 && !/555-010-01\d\d/.test(JSON.stringify(disp.body)), JSON.stringify(disp.body.shipmentIssues));
 	eq("a Driver can't use dispatch's route", (await w.call(`GET ${runtimeLib.STAFF_ROUTE}`, { role: "Driver", loadId: "LX770001" })).status, 403);
+	// WITHHELD LOAD KEYS: a Dispatcher names a withheld load by its opaque key; the gate puts the load
+	// on req.withheldLoad and the route reads it through server.js's loadIdFor().
+	const keyed = await w.call(`GET ${runtimeLib.STAFF_ROUTE}`, { role: "Dispatcher", loadId: "k-opaque-1", withheldLoad: { key: "k-opaque-1", raw: "LX770001", shown: "[contact withheld]" } });
+	eq("a withheld load named by its key: its details; the same text with no key on the request names no load",
+		[keyed.status, keyed.body && keyed.body.stops && keyed.body.stops.length, (await w.call(`GET ${runtimeLib.STAFF_ROUTE}`, { role: "Dispatcher", loadId: "k-opaque-1" })).body.code],
+		[200, 2, "STOP_DETAILS_NONE"]);
+	let threwWiring = "";
+	try { runtimeLib.create({ db: new Database(":memory:"), log: QUIET, logAudit() {}, notifyChange() {}, withheldRe: WITHHELD_RE }); } catch (e) { threwWiring = e.message; }
+	ok("a wiring without the key-aware reader fails at start", /needs loadIdFor/.test(threwWiring), threwWiring);
 	const drv = await w.call(`GET ${runtimeLib.DRIVER_ROUTE}`, { role: "Driver", loadId: "LX770001" });
 	eq("the load's driver: his view, gear first, the requirements block with its amount withheld, no shipment-issues lines, the read date",
 		[drv.status, drv.body.gear.length, drv.body.customerRequirements, drv.body.shipmentIssues, drv.body.withheld, !!drv.body.createdAt], [200, 2, REQUIREMENTS_A_DRIVER, undefined, 0, true]);
@@ -443,7 +458,7 @@ async function switchSection() {
 	const fake = (script) => {
 		const calls = [];
 		let t = 0;
-		const rt = runtimeLib.create({ db: new Database(":memory:"), log: QUIET, logAudit() {}, notifyChange() {}, withheldRe: WITHHELD_RE, clock: () => t });
+		const rt = runtimeLib.create({ db: new Database(":memory:"), log: QUIET, logAudit() {}, notifyChange() {}, withheldRe: WITHHELD_RE, loadIdFor: LOAD_ID_FOR, clock: () => t });
 		const run = async (extra) => {
 			calls.push(extra ? "extra" : "plain");
 			const step = script.shift();
@@ -487,7 +502,7 @@ async function switchSection() {
 		// A fallback that never answers is not waited for past the budget (real timers, a short budget).
 		let first = true;
 		const clock = () => { if (first) { first = false; return 0; } return runtimeLib.EXTRACT_BUDGET_MS - 50; };
-		const rt = runtimeLib.create({ db: new Database(":memory:"), log: QUIET, logAudit() {}, notifyChange() {}, withheldRe: WITHHELD_RE, clock });
+		const rt = runtimeLib.create({ db: new Database(":memory:"), log: QUIET, logAudit() {}, notifyChange() {}, withheldRe: WITHHELD_RE, loadIdFor: LOAD_ID_FOR, clock });
 		let n = 0;
 		const started = Date.now();
 		let failed = "";
@@ -597,7 +612,7 @@ async function createSection() {
 		} } };
 		let rt = { isOn: () => on, sheetCells: () => null, recordCreate: () => "cleared", LIST_FIELDS: [] };
 		if (runtimeLib) {
-			rt = runtimeLib.create({ db, log: QUIET, logAudit() {}, notifyChange() {}, denyList: () => DENY, readJobTracking: async () => ({ headers: [], data: [] }), withheldRe: WITHHELD_RE });
+			rt = runtimeLib.create({ db, log: QUIET, logAudit() {}, notifyChange() {}, denyList: () => DENY, readJobTracking: async () => ({ headers: [], data: [] }), withheldRe: WITHHELD_RE, loadIdFor: LOAD_ID_FOR });
 			if (on) db.prepare("INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, '', 'test')").run(runtimeLib.SETTINGS_KEY, JSON.stringify({ enabled: true }));
 			if (stash) rt.stash.put(brokerContact.rateConStashKey(stash.pdf), { details: stash.details });
 			// An older load's record under the same Load ID (deleted, then created again).
