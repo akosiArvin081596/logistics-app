@@ -377,6 +377,8 @@ function mountRatecon(routeSrc, tabs = RATECON_TABS()) {
 		boundAddressForStorage: H.boundAddressForStorage,
 		ADDRESS_MAX_CHARS: H.ADDRESS_MAX_CHARS,
 		rateconLoad,
+		// The anchored append range and the landing check (scripts/test-job-tracking-append-anchor.js).
+		sheetAppendLanding: require("../lib/sheet-append-landing"),
 		rateConCreateInFlight: inFlight,
 		getSheets: sheet.getSheets,
 		SPREADSHEET_ID: "sheet-under-test",

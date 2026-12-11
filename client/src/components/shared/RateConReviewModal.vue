@@ -279,6 +279,13 @@ async function submit() {
     emit('created', res.loadId || loadNumber.value, res)
     emit('update:open', false)
   } catch (err) {
+    // A load saved in the wrong place in the sheet is still saved: the review closes so a retry
+    // (whose duplicate check can't see the shifted row) doesn't create a second copy.
+    if (err && err.code === 'SHEET_ROW_MISPLACED') {
+      toast(err.message, 'error', 15000)
+      emit('update:open', false)
+      return
+    }
     submitError.value = messageFor(err)
   } finally {
     submitting.value = false

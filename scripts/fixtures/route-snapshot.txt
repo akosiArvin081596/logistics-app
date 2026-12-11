@@ -37,6 +37,7 @@ POST /api/admin/investor-invites/:id/preview/:docKey · requireRole("Super Admin
 POST /api/admin/investor-invites/:id/reissue · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@318a55d974ec
 POST /api/admin/investor-invites/:id/revoke · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@640a4f21c4f5
 POST /api/admin/investor-onboarding/:id/documents/:docKey/regenerate · requireRole("Super Admin")=anon@12b84c4b0134 · onboardingSignLimiter=limiter · inline@de2c4b7d7d2b
+GET /api/admin/job-tracking-stray-rows · requireRole("Super Admin")=anon@12b84c4b0134 · strayRowsLimiter=limiter · inline@f5348459ddbc
 GET /api/admin/kpis · requireRole("Super Admin")=anon@12b84c4b0134 · inline@84275ac66a4a
 PUT /api/admin/kpis/approvals/:key · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@54717d10e1de
 POST /api/admin/kpis/recompute · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · kpiRecomputeLimiter=limiter · inline@48591534e115
@@ -96,7 +97,7 @@ GET /api/config/maintenance · inline@52e452699466
 GET /api/config/maps-key · mapsKeyLimiter=limiter · inline@65cbbd301ebe
 GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@ddd2c2c5af8c
 GET /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@7ba9d8e49ad5
-POST /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@875586509d71
+POST /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@86e8f301287f
 DELETE /api/data/:rowIndex · requireRole("Super Admin")=anon@12b84c4b0134 · inline@03f454e90331
 PUT /api/data/:rowIndex · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@2f0958e33e6f
 ALL /api/db/download · inline@90c4873c481e
@@ -281,7 +282,7 @@ GET /api/loads/:loadId/ratecon.pdf · anon@12b84c4b0134 · listedViewerOnly@6ff1
 GET /api/loads/:loadId/status-history · requireAuth@2f5c61384511 · inline@541bcb63afc9
 PUT /api/loads/:loadId/status-override · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@bf40c7c41e2d
 GET /api/loads/completed/export · requireRole("Super Admin")=anon@12b84c4b0134 · exportLimiter=limiter · inline@8965c8e8fe94
-POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@7a0262e02d75
+POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@bede1a688a04
 POST /api/loads/pickup-confirmed · pickupConfirmedGate@3c832d526593 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8586f14de89
 POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@abee43049aa4
 POST /api/location · requireAuth@2f5c61384511 · locationLimiter=limiter · inline@448bada7c004
