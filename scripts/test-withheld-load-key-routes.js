@@ -361,7 +361,12 @@ section("§1 every route that reads a load ID reads a key through loadIdFor()", 
 	// Code only: block comments and whole-line comments dropped.
 	const codeOf = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
 	const libReading = fs.readdirSync(path.join(ROOT, "lib")).filter((f) => f.endsWith(".js") && LIB_READS_RE.test(codeOf(libText(f)))).sort();
-	const LIB_RESOLVED = ["driver-instructions-runtime.js"];
+	const LIB_RESOLVED = [
+		"driver-instructions-runtime.js",
+		// Both stop-details routes (Super Admin and Dispatcher; the load's driver) read the path's Load ID
+		// only in routeLoadId(), through server.js's loadIdFor(), which create() requires.
+		"ratecon-stop-details-runtime.js",
+	];
 	const LIB_EXEMPT = {
 		"ratecon-pdf-route.js": "Super Admin only: requireRole before any lookup",
 		"chr-routes.js": "Super Admin only: requireRole first on every C.H. Robinson route, before any lookup",

@@ -7940,10 +7940,16 @@ if (startsJob("Gemini recovery check (only while Google refuses the key)")) setI
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
 let rateConGeminiUnavailableAt = 0;
-async function runRateConGemini(base64) {
+// `extra`: the stop details' prompt section, schema property, answer key and output room
+// (lib/ratecon-stop-details.js GEMINI_EXTRA), passed only by the drag-and-drop extract while its
+// switch is on. Without it the request is exactly as before.
+async function runRateConGemini(base64, extra = null) {
 	const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+	const responseSchema = extra
+		? { ...RATECON_PDF_RESPONSE_SCHEMA, properties: { ...RATECON_PDF_RESPONSE_SCHEMA.properties, [extra.field]: extra.schemaProperty } }
+		: RATECON_PDF_RESPONSE_SCHEMA;
 	const body = {
-		system_instruction: { parts: [{ text: RATECON_PDF_SYSTEM_PROMPT }] },
+		system_instruction: { parts: [{ text: extra ? `${RATECON_PDF_SYSTEM_PROMPT}\n\n${extra.prompt}` : RATECON_PDF_SYSTEM_PROMPT }] },
 		contents: [
 			{
 				role: "user",
@@ -7961,9 +7967,9 @@ async function runRateConGemini(base64) {
 			// budget goes to the JSON response. Without this, the schema
 			// truncates mid-output and parsing fails.
 			thinkingConfig: { thinkingBudget: 0 },
-			maxOutputTokens: 4000,
+			maxOutputTokens: extra ? extra.maxOutputTokens : 4000,
 			responseMimeType: "application/json",
-			responseSchema: RATECON_PDF_RESPONSE_SCHEMA,
+			responseSchema,
 		},
 	};
 
@@ -7978,10 +7984,14 @@ async function runRateConGemini(base64) {
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
+	// With `extra`: its own attempts and abort (one longer attempt; the caller falls back to the
+	// request without it). Without, exactly as before.
+	const lastAttempt = extra ? extra.attempts - 1 : 2;
+	const attemptMs = extra ? extra.timeoutMs : 30000;
 	let lastErr = null;
-	for (let attempt = 0; attempt <= 2; attempt++) {
+	for (let attempt = 0; attempt <= lastAttempt; attempt++) {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), 30000);
+		const timer = setTimeout(() => controller.abort(), attemptMs);
 		try {
 			const resp = await fetch(url, {
 				method: "POST",
@@ -8006,6 +8016,11 @@ async function runRateConGemini(base64) {
 				const v = parsed[f];
 				out[f] = (typeof v === "string" && v.trim()) ? v.trim().slice(0, 500) : null;
 			}
+			// The stop details as answered; the caller bounds them (normalizeStopDetails()).
+			if (extra) {
+				const v = parsed[extra.field];
+				out[extra.field] = v && typeof v === "object" && !Array.isArray(v) ? v : null;
+			}
 			return out;
 		} catch (err) {
 			lastErr = err;
@@ -8022,7 +8037,7 @@ async function runRateConGemini(base64) {
 			// still retry exactly as they did.
 			if (err && err.kind === "unavailable") rateConGeminiUnavailableAt = Date.now();
 			if (err && err.kind && err.kind !== "transient") break;
-			if (attempt < 2) {
+			if (attempt < lastAttempt) {
 				await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
 			}
 		} finally {
@@ -45292,6 +45307,30 @@ app.get("/api/data", requireRole("Super Admin"), async (req, res) => {
 
 // The Load ID rule a new Job Tracking row is held to (see the append below).
 const loadIdRule = require("./lib/load-id-rule");
+// The range both create routes append a new row with, and the check of where Google wrote it.
+const sheetAppendLanding = require("./lib/sheet-append-landing");
+
+// A new row Google wrote anywhere but column A on the row after its table: the audit
+// row, one email to the alert mailbox and one Super Admin notice, and the body of the
+// route's 500. Nothing is moved: repairing the sheet stays a person's call.
+function reportMisplacedSheetRow(req, { sheet, loadId, verdict }) {
+	const report = sheetAppendLanding.misplacedReport({ sheet, loadId, verdict });
+	logAudit(req, "create_sheet_row_misplaced", "sheet_row", report.audit.entityId, report.audit.details);
+	const to = alertChannels.mailbox(process.env);
+	if (to) {
+		Promise.resolve(sendEmail(to, report.email.subject, report.email.html))
+			.then((sent) => { if (!sent) console.error("[sheet-landing] the misplaced-row email was not sent"); })
+			.catch((e) => console.error("[sheet-landing] the misplaced-row email failed:", e && e.message));
+	}
+	try {
+		insertDispatchNotification.run(report.notice.type, report.notice.title, report.notice.body, JSON.stringify(report.notice.metadata));
+		if (io) io.to("super-admin").emit("dispatch-notification", report.notice);
+	} catch (e) {
+		console.error("[sheet-landing] the misplaced-row notice failed:", e && e.message);
+	}
+	console.error(`[sheet-landing] a new ${report.notice.metadata.sheet} row landed at ${verdict.updatedRange || "a range Google didn't name"} (${verdict.reason})`);
+	return report.answer;
+}
 
 // CREATE — Append a new row
 //
@@ -45486,7 +45525,7 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 		if (deletedLoadClear) return res.status(deletedLoadClear.status).json(deletedLoadClear.body);
 		const response = await sheets.spreadsheets.values.append({
 			spreadsheetId: SPREADSHEET_ID,
-			range: `${sheetName}`,
+			range: sheetAppendLanding.anchorRange(sheetName),
 			valueInputOption: "USER_ENTERED",
 			requestBody: {
 				values: [values],
@@ -45505,6 +45544,15 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			})),
 			guardedChanged: appendHeaders ? changedGuardedCells(appendHeaders, [], values) : [],
 		}));
+		// Google's answer says where the row went. Anywhere but column A on the row after
+		// its table is told to the office now and answered 500 below, so the load isn't
+		// created again; the bookkeeping between still runs, the row being in the sheet.
+		const landing = sheetAppendLanding.landingVerdict(response.data);
+		const misplaced = landing.ok ? null : reportMisplacedSheetRow(req, {
+			sheet: sheetName,
+			loadId: appendHeaders && Array.isArray(values) ? loadIdRule.trimLoadId(values[appendHeaders.findIndex((h) => /load.?id|job.?id/i.test(h))]) : "",
+			verdict: landing,
+		});
 		// PERSON EDIT HOLD: a new Job Tracking row's dates are a person's (decision 7).
 		// The record never fails the save.
 		if (appendHeaders) {
@@ -45525,6 +45573,7 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			} catch { /* non-critical */ }
 		}
 
+		if (misplaced) return res.status(500).json(misplaced);
 		res.json({
 			success: true,
 			updatedRange: response.data.updates.updatedRange,
@@ -52875,9 +52924,11 @@ app.put("/api/notifications/read", requireAuth, driverWriteLimiter, (req, res) =
 // are shown no invoices; sent live the same way), and a load an old delete hides
 // and a deleted load restored or its delete cleared, with the reason
 // (lib/deleted-load-restore.js, sent live the same way), and the Triumph submit job's
-// (TRIUMPH_NOTICE_TYPE in its wiring block, sent live the same way). For every other role GET
+// (TRIUMPH_NOTICE_TYPE in its wiring block, sent live the same way), and a new row a
+// create route's append wrote in the wrong place (reportMisplacedSheetRow(), sent live the
+// same way). For every other role GET
 // /api/dispatch-notifications leaves them out and PUT .../read can't mark them.
-const SUPER_ADMIN_ONLY_NOTICE_TYPES = Object.freeze(["driver-instructions-lock", "receipt-pages", "load-hidden-by-delete", "deleted-load-restored", "factoring"]);
+const SUPER_ADMIN_ONLY_NOTICE_TYPES = Object.freeze(["driver-instructions-lock", "receipt-pages", "load-hidden-by-delete", "deleted-load-restored", "factoring", "sheet-row-misplaced"]);
 // The SQL that leaves them out for `user`, and its parameters.
 function noticeTypeScope(user) {
 	const types = user && user.role === "Super Admin" ? [] : SUPER_ADMIN_ONLY_NOTICE_TYPES;
@@ -55049,6 +55100,26 @@ function queueReceiptOcr(documentId, imageBuffer) {
 // everything network/Sheets/Drive/SQLite stays here.
 const rateconLoad = require("./lib/ratecon-load");
 
+// <ratecon-stop-details-wiring>
+// EVERY RATE-CON DETAIL, PER STOP (lib/ratecon-stop-details-runtime.js): a Super Admin's in-app switch
+// on Data issues, off until turned on and only in effect while the carrier-number deny list is loaded.
+// On, the drag-and-drop extract asks Gemini for each stop's details, Pickup Info and Drop-off Info keep
+// every number, and the load's record is shown in dispatch's load details and to the load's driver.
+// The deny list is read through its one setting name (lib/driver-instructions-runtime.js).
+const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create({
+	db,
+	logAudit,
+	notifyChange,
+	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
+	readJobTracking: getJobTrackingCached,
+	withheldRe: BROKER_WITHHELD_RE,
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	loadIdFor,
+});
+rateconStopDetails.mount(app, { requireRole, refuseCrossOrigin });
+// </ratecon-stop-details-wiring>
+
 // Caps Gemini spend on PDF extraction the way expenseOcrLimiter caps vision
 // OCR. 60 / 15 min is roomy for a human dropping files one at a time (and for
 // a shared office IP) while still being a firm per-IP ceiling. The endpoints
@@ -55105,15 +55176,39 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// collapsed, phones tidied, "None"/"" → null) so warnings run on clean data
 			// and the review modal shows consistent values across broker layouts.
 			const normalizeOpts = rateConNormalizeOptions(base64);
-			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-			// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
-			// is still missing, re-run once and fill the gaps — some broker formats need
-			// a second look. One extra Gemini call, only when something important is blank.
-			if (rateconNormalize.missingCriticalFields(fields).length) {
-				try {
-					const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-					fields = rateconNormalize.mergeExtractions(fields, retry);
-				} catch { /* keep the first-pass fields if the retry fails */ }
+			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): Gemini is asked for
+			// each stop's details as well. Off, the call and the answer are exactly as before.
+			const stopDetailsOn = rateconStopDetails.isOn();
+			let fields;
+			let stopDetailsFellBack = false;
+			if (stopDetailsOn) {
+				// One bounded attempt with the stop details, the 24 fields alone if it fails, all inside
+				// the dropzone's wait (rateconStopDetails.readWithFallback()).
+				const read = await rateconStopDetails.readWithFallback({
+					run: async (extra) => rateconNormalize.normalizeRateConFields(await runRateConGemini(base64, extra), normalizeOpts),
+					missing: rateconNormalize.missingCriticalFields,
+					merge: rateconNormalize.mergeExtractions,
+				});
+				fields = read.fields;
+				stopDetailsFellBack = read.fellBack;
+			} else {
+				fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+				// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
+				// is still missing, re-run once and fill the gaps — some broker formats need
+				// a second look. One extra Gemini call, only when something important is blank.
+				if (rateconNormalize.missingCriticalFields(fields).length) {
+					try {
+						const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+						fields = rateconNormalize.mergeExtractions(fields, retry);
+					} catch { /* keep the first-pass fields if the retry fails */ }
+				}
+			}
+			// The stop details leave `fields` (kept below for the create, deny-list numbers withheld), and
+			// the review's number fields carry every number of the first pickup and the last delivery.
+			let stopDetails = null;
+			if (stopDetailsOn) {
+				stopDetails = rateconStopDetails.fromReading(fields);
+				fields = stopDetails.fields;
 			}
 			// Every role but Super Admin (BROKER CONTACT BY VALUE): the broker fields
 			// (Broker Name, Phone, Email, Documents Email) null, whatever the kill
@@ -55126,6 +55221,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// person typed (brokerContact.rateConNumberStash).
 			const stashKey = brokerContact.rateConStashKey(base64);
 			brokerContact.rateConNumberStash.put(stashKey, { "Load Number": fields["Load Number"] });
+			if (stopDetails) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
 			// NEEDS CONFIRMATION PICKUPS (flag on): the pickup reading and the extracted
 			// Pickup Appointment, for every role, for the create that follows; the modal
 			// gets one more line when the rate con marks the date "Needs Confirmation".
@@ -55139,14 +55235,25 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 				});
 				if (reading.needsConfirmation) warnOpts.pickupNeedsConfirmation = pickupConfirmation.MODAL_WARNING;
 			}
-			if (req.session.user.role !== "Super Admin") {
+			const warnings = rateconLoad.extractionWarnings(fields, warnOpts);
+			if (stopDetails && stopDetails.left) {
+				warnings.push(`${stopDetails.left} number(s) on the rate con were left out of the reference fields: each looked like an amount, a phone, an email or an account number.`);
+			}
+			if (stopDetailsFellBack) {
+				warnings.push("The rate con's stop details couldn't be read this time, so the fields above were read without them and no stop details will be kept for this load.");
+			}
+			// The stop details as this role may see them (switch on only; read-only in the review).
+			const role = req.session.user.role;
+			const stopDetailsAnswer = stopDetails ? { stopDetails: stopDetails.view(role) } : {};
+			if (role !== "Super Admin") {
 				brokerContact.rateConStash.put(stashKey, fields);
 				return res.json({
 					fields: brokerContact.redactRateConFields(fields, { withheldRe: BROKER_WITHHELD_RE, values: BROKER_CONTACT_VALUE_REDACTION_ENABLED }),
-					warnings: rateconLoad.extractionWarnings(fields, warnOpts),
+					warnings,
+					...stopDetailsAnswer,
 				});
 			}
-			return res.json({ fields, warnings: rateconLoad.extractionWarnings(fields, warnOpts) });
+			return res.json({ fields, warnings, ...stopDetailsAnswer });
 		} catch (err) {
 			// A rejected key or an exhausted quota is the same state as having no key
 			// at all, which this route already answers 503 for six lines above — so
@@ -55317,9 +55424,17 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		//      with "=" when no field does (Job Details' "Details" is two
 		//      cityStateZip() results, and either can begin mid-address). That body
 		//      adds `sheet`, since Job Tracking and Job Details both have "Details".
+		// EVERY RATE-CON DETAIL: with its switch on and a review read with it on, Pickup Info and Drop-off
+		// Info carry every number (rateconStopDetails.sheetCells(), each number through the deny check);
+		// null, and both cells are built exactly as before. The four new number fields are judged too.
+		const stopCells = rateconStopDetails.sheetCells(fields);
 		if (req.session.user.role !== "Super Admin") {
 			const formula = formulaCellRefusal(RATECON_SHEET_FIELDS, [], RATECON_SHEET_FIELDS.map((k) => fields[k]));
 			if (formula) return res.status(400).json(formula);
+		}
+		if (stopCells && req.session.user.role !== "Super Admin") {
+			const listed = formulaCellRefusal(rateconStopDetails.LIST_FIELDS, [], rateconStopDetails.LIST_FIELDS.map((k) => fields[k]));
+			if (listed) return res.status(400).json(listed);
 		}
 
 		// Claim this Load ID for the duration of the write so a double-submit
@@ -55343,6 +55458,9 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		if (blankedFromExtract.length) {
 			const one = blankedFromExtract.length === 1;
 			warnings.push(`${blankedFromExtract.join(", ")}: the value on this rate con could not be saved as read (the sheet would take it as a formula), so ${one ? "it was" : "they were"} left blank. A Super Admin can add ${one ? "it" : "them"}.`);
+		}
+		if (stopCells && stopCells.left) {
+			warnings.push(`${stopCells.left} number(s) were left out of Pickup Info or Drop-off Info: each looked like an amount, a phone, an email or an account number.`);
 		}
 		const sheets = await getSheets();
 
@@ -55434,6 +55552,7 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 			pickupLng: pickupCoords ? pickupCoords.lng : null,
 			dropoffLat: dropoffCoords ? dropoffCoords.lat : null,
 			dropoffLng: dropoffCoords ? dropoffCoords.lng : null,
+			...(stopCells ? { pickupInfo: stopCells.pickupInfo, dropoffInfo: stopCells.dropoffInfo } : {}),
 		});
 		const ownerErr = validateOwnerIdCell("Job Tracking", headers, values);
 		if (ownerErr) return res.status(400).json({ error: ownerErr.error });
@@ -55472,7 +55591,7 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		if (deletedLoadClear) return res.status(deletedLoadClear.status).json(deletedLoadClear.body);
 		const appendResp = await sheets.spreadsheets.values.append({
 			spreadsheetId: SPREADSHEET_ID,
-			range: "Job Tracking",
+			range: sheetAppendLanding.anchorRange("Job Tracking"),
 			valueInputOption: "USER_ENTERED",
 			requestBody: { values: [values] },
 		});
@@ -55481,6 +55600,11 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		const rowMatch = updatedRange.match(/![A-Z]+(\d+)/);
 		const rowIndex = rowMatch ? parseInt(rowMatch[1], 10) : null;
 		jtCacheInvalidate();
+		// Google's answer says where the row went. Anywhere but column A on the row after
+		// its table is told to the office now; the steps below still run, so the load is
+		// whole once the row is moved, and the answer is the 500 at the end.
+		const landing = sheetAppendLanding.landingVerdict(appendResp.data);
+		const misplaced = landing.ok ? null : reportMisplacedSheetRow(req, { sheet: "Job Tracking", loadId, verdict: landing });
 		// PERSON EDIT HOLD: a drag-and-drop create's dates are the rate con's (decision
 		// 5). The record never fails the create. NEEDS CONFIRMATION PICKUPS (flag on): a
 		// Pickup Appointment the person changed in the review modal is a person's date, and
@@ -55489,6 +55613,18 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		try { pickupCreate = rateConCreatePickup(req, pdfBase64, stashKey, headers, fields); } catch (e) { console.error("[ratecon-pickup] reading failed:", e && e.message); }
 		try { recordRateConCreateCellWrites(loadId, headers, values, pickupCreate ? pickupCreate.person : null); } catch (e) { console.error("[person-edit-hold] record failed:", e && e.message); }
 		if (pickupCreate) recordRateConCreatePickupReading(loadId, headers, values, pickupCreate.reading);
+		// EVERY RATE-CON DETAIL: the reading's stop details become this load's record (switch on); on any
+		// other create an older record under this Load ID is cleared. Never fails the create: the row is
+		// already written.
+		try {
+			const kept = rateconStopDetails.recordCreate({ loadId, stashKey, fields, by: req.session.user.username, active: !!stopCells });
+			if (kept === "expired") {
+				warnings.push("The rate con's stop details were not kept for this load (it was read more than 30 minutes ago, or the server restarted). Pickup Info and Drop-off Info have the numbers from the review.");
+			}
+		} catch (e) {
+			console.error("[ratecon-stop-details] record failed:", e && e.message);
+			if (stopCells) warnings.push("The rate con's stop details could not be saved for this load.");
+		}
 
 		// ---- 5/6) Payments Table + Job Details upserts ----
 		// Sheets v4 has no native appendOrUpdate (the n8n node fakes it the same
@@ -55790,14 +55926,18 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		});
 		notifyChange("dashboard");
 
-		res.json({
-			success: true,
-			loadId,
-			rowIndex,
-			distanceMiles: rpm.distance_miles,
-			ratePerMile: rpm.rate_per_mile,
-			warnings,
-		});
+		if (misplaced) {
+			res.status(500).json(misplaced);
+		} else {
+			res.json({
+				success: true,
+				loadId,
+				rowIndex,
+				distanceMiles: rpm.distance_miles,
+				ratePerMile: rpm.rate_per_mile,
+				warnings,
+			});
+		}
 		// Driver instructions from the PDF just archived, read after the answer
 		// (lib/driver-instructions-runtime.js; inert while its flag is off).
 		if (rateconArchived) driverInstructions.afterDropzone({ loadId, base64: rawPdf, amounts: [fields["Rate"], fields["Total Rate"]], user: req.session.user });
@@ -70726,6 +70866,33 @@ app.get("/api/admin/period-lock-issues", requireRole("Super Admin"), periodIssue
 	}
 });
 
+// GET /api/admin/job-tracking-stray-rows: the Data Issues list of Job Tracking rows out
+// of place (lib/job-tracking-stray-rows.js). Read-only, Super Admin; one whole-tab read
+// per call, so per-user limited after the role gate like the month-end queue.
+const jobTrackingStrayRows = require("./lib/job-tracking-stray-rows");
+const strayRowsLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 30,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many checks of the Job Tracking rows. Try again in a few minutes." },
+	standardHeaders: true,
+});
+app.get("/api/admin/job-tracking-stray-rows", requireRole("Super Admin"), strayRowsLimiter, async (req, res) => {
+	try {
+		const sheets = await getSheets();
+		const resp = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
+		const found = jobTrackingStrayRows.findStrayRows((resp && resp.data && resp.data.values) || []);
+		if (!found.readable) return res.status(502).json({ error: found.error, code: found.code });
+		res.json(found);
+	} catch (err) {
+		console.error("GET /api/admin/job-tracking-stray-rows error:", err.message);
+		res.status(502).json({ error: "The Job Tracking sheet couldn't be read. Try again." });
+	}
+});
+
 // Everything a closing month's settled figures are computed from, as one string:
 // the receipts booked into the months (each one's figure and attribution), the
 // maintenance-fund and compliance rows and override days in them, the trucks,
@@ -74901,6 +75068,17 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
+	previewLimiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
 });
 // </customer-track-links-wiring>
 

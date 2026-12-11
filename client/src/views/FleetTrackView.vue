@@ -1,5 +1,10 @@
 <template>
   <div class="fleet-page">
+    <!-- The Super Admin preview says what it is, above the page the customer's link opens. -->
+    <div v-if="preview" class="fleet-preview" role="note" data-testid="fleet-preview-line">
+      <strong>{{ PREVIEW_WORDS.previewLine }}</strong>
+      <span>{{ PREVIEW_WORDS.previewSub }}</span>
+    </div>
     <!-- Slim public header: no sidebar, no admin chrome, no links into the app -->
     <header class="fleet-header">
       <div class="fleet-brand">
@@ -13,7 +18,11 @@
     </header>
 
     <main class="fleet-main">
-      <section v-if="view === 'invalid'" class="fleet-message">
+      <section v-if="view === 'stopped'" class="fleet-message" role="status">
+        <h1 class="fleet-message-title">{{ stopText }}</h1>
+      </section>
+
+      <section v-else-if="view === 'invalid'" class="fleet-message">
         <h1 class="fleet-message-title">This link isn't valid.</h1>
       </section>
 
@@ -82,11 +91,6 @@
                       <span :class="hosClass(row.hos)">{{ cellText(row.cells.hos) }}</span>
                     </template>
                     <template v-else>{{ cellText(row.cells[col.key]) }}</template>
-                    <span
-                      v-if="row.stale && col.key === staleKey"
-                      class="fleet-stale"
-                      :title="staleTitle(row)"
-                    >Stale ELD</span>
                   </span>
                 </td>
                 <td role="cell" class="fleet-cell-action">
@@ -155,9 +159,8 @@
         <button ref="closeBtn" type="button" class="fleet-panel-close" aria-label="Close details" @click="closeDetail()">&times;</button>
       </div>
 
-      <div v-if="etaBadge || selected.stale" class="fleet-panel-chips">
-        <span v-if="etaBadge" class="fleet-badge" :class="etaBadge.cls">{{ etaBadge.text }}</span>
-        <span v-if="selected.stale" class="fleet-stale">Stale ELD</span>
+      <div v-if="etaBadge" class="fleet-panel-chips">
+        <span class="fleet-badge" :class="etaBadge.cls">{{ etaBadge.text }}</span>
       </div>
 
       <dl class="fleet-detail">
@@ -179,7 +182,6 @@
         <dd>
           <span :class="{ 'is-pending': isPending(selected.cells.location) }">{{ cellText(selected.cells.location) }}</span>
           <span v-if="selected.position" class="fleet-detail-sub">{{ positionText(selected.position) }}</span>
-          <span class="fleet-detail-sub">{{ fixText(selected) }}</span>
           <button v-if="selected.position && mapReady" type="button" class="fleet-link-btn" @click="showOnMap()">Show on map</button>
         </dd>
 
@@ -247,9 +249,16 @@ import { fixAgeMs } from '../lib/fixAge'
 import { formatAgeMs } from '../lib/duration'
 import { decodePolyline } from '../lib/polyline'
 import {
-  PENDING_TEXT, isPending, driverName, markerLabel as labelFor, stopLine,
-  IDLE_TITLE, IDLE_EMPTY, IDLE_UNAVAILABLE, idleColumns, lastSeenText,
+  PENDING_TEXT, NOT_AVAILABLE, isPending, cellText, driverName, markerLabel as labelFor, stopLine,
+  IDLE_TITLE, IDLE_EMPTY, IDLE_UNAVAILABLE, idleColumns,
 } from '../lib/fleetTrackText'
+import { PREVIEW_URL, WORDS as PREVIEW_WORDS, previewStopText } from '../lib/customerTrackLinks'
+
+const props = defineProps({
+  // The Super Admin preview (router: admin-customer-tracking-link-preview): the customer's active
+  // link's answer, read with the signed-in session and never a token.
+  preview: { type: Boolean, default: false },
+})
 
 const ENDPOINT = '/api/public/fleet-track'
 const TOKEN_HEADER = 'X-Fleet-Track-Token'
@@ -275,7 +284,9 @@ const token = (() => {
   return TOKEN_RE.test(t) ? t : null
 })()
 
-const invalid = ref(!token)
+const invalid = ref(!props.preview && !token)
+// The preview's own words when its answer ends the page (no active link, switched off, signed out).
+const stopText = ref('')
 const unavailable = ref(false)
 const reconnecting = ref(false)
 const data = ref(null)
@@ -291,6 +302,7 @@ let disposed = false
 let activeRequest = null
 
 const view = computed(() => {
+  if (stopText.value) return 'stopped'
   if (invalid.value) return 'invalid'
   if (unavailable.value) return 'unavailable'
   if (data.value) return 'ready'
@@ -360,10 +372,9 @@ function shapeRow(r, i, cols, keyCount) {
     if (cells[k] === undefined) cells[k] = typeof src[k] === 'string' ? src[k] : ''
   }
   // Only a same-site per-load tracker path may become a link.
-  const trackUrl = typeof r.trackUrl === 'string' && TRACK_URL_RE.test(r.trackUrl) && cells.load && cells.load !== PENDING_TEXT
+  const trackUrl = typeof r.trackUrl === 'string' && TRACK_URL_RE.test(r.trackUrl) && cells.load && cells.load !== PENDING_TEXT && cells.load !== NOT_AVAILABLE
     ? r.trackUrl
     : null
-  const fix = Number(r.fixAgeMinutes)
   const load = LOAD_RE.test(cells.load) ? cells.load : ''
   return {
     // A load's key outlives a refresh, so its open panel follows it.
@@ -372,8 +383,6 @@ function shapeRow(r, i, cols, keyCount) {
     cells,
     statusClass: typeof r.statusClass === 'string' ? r.statusClass : '',
     late: r.late === true,
-    stale: r.stale === true,
-    fixAgeMinutes: r.fixAgeMinutes == null || !Number.isFinite(fix) ? null : Math.max(0, fix),
     position: shapePosition(r.position),
     movement: r.movement === 'moving' || r.movement === 'stopped' ? r.movement : null,
     onTime: typeof r.onTime === 'boolean' ? r.onTime : null,
@@ -405,7 +414,6 @@ function shapeIdle(raw) {
     unit: str(r.unit, 40) || '',
     driver: str(r.driver, 200) || '',
     location: str(r.location, 80) || '',
-    lastSeenHours: Number.isInteger(r.lastSeenHours) && r.lastSeenHours >= 0 ? r.lastSeenHours : null,
     hos: Object.prototype.hasOwnProperty.call(r, 'hos') ? shapeIdleHos(r.hos) : null,
   }))
   return { available: true, rows }
@@ -440,10 +448,6 @@ const note = computed(() => (data.value ? data.value.note : ''))
 const namesOn = computed(() => columns.value.some((c) => c.key === 'driver'))
 const idle = computed(() => (data.value ? data.value.idle : null))
 const idleCols = computed(() => idleColumns(namesOn.value))
-const staleKey = computed(() => {
-  const keys = columns.value.map((c) => c.key)
-  return keys.includes('location') ? 'location' : keys[0]
-})
 
 // -- Fetching. Outcomes follow the contract: 404 ends the page, 503 replaces the
 // rows with a notice, 429 changes nothing, anything else keeps the last rows and
@@ -455,14 +459,15 @@ async function fetchFleet() {
   let res
   let body = null
   try {
-    res = await fetch(ENDPOINT, {
+    // The preview is read with the Super Admin's own session and no token; the customer's page sends no cookie.
+    res = await fetch(props.preview ? PREVIEW_URL : ENDPOINT, {
       method: 'GET',
-      headers: { Accept: 'application/json', [TOKEN_HEADER]: token },
-      credentials: 'omit',
+      headers: props.preview ? { Accept: 'application/json' } : { Accept: 'application/json', [TOKEN_HEADER]: token },
+      credentials: props.preview ? 'same-origin' : 'omit',
       cache: 'no-store',
       signal: ctrl.signal,
     })
-    if (res.ok) body = await res.json()
+    if (res.ok || (props.preview && res.status === 404)) body = await res.json()
   } catch {
     res = null
   } finally {
@@ -470,6 +475,15 @@ async function fetchFleet() {
     if (activeRequest === ctrl) activeRequest = null
   }
   if (disposed) return
+
+  const stop = props.preview && res ? previewStopText(res.status, body && body.code) : null
+  if (stop) {
+    stopText.value = stop
+    invalid.value = true
+    data.value = null
+    stopPolling()
+    return
+  }
 
   if (res && res.status === 404) {
     invalid.value = true
@@ -550,10 +564,6 @@ const updatedText = computed(() => {
   return `Updated ${formatAgeMs(age)} ago`
 })
 
-function cellText(v) {
-  return v ? v : '—'
-}
-
 // The list's status cell and the panel's first fact say where the truck is in
 // its trip; a class this page doesn't know keeps the server's own status.
 function statusText(row) {
@@ -565,12 +575,10 @@ function cellPending(row, key) {
 }
 
 function idleCellText(row, key) {
-  if (key === 'lastSeen') return lastSeenText(row.lastSeenHours) || '—'
   return cellText(row[key])
 }
 function idleCellPending(row, key) {
   if (key === 'hos') return false
-  if (key === 'lastSeen') return !lastSeenText(row.lastSeenHours)
   return isPending(row[key])
 }
 
@@ -582,11 +590,6 @@ const STATUS_CHIPS = {
 }
 function statusChip(cls) {
   return STATUS_CHIPS[cls] || 'chip-assigned'
-}
-
-function staleTitle(row) {
-  if (row.fixAgeMinutes == null) return 'No recent ELD position'
-  return `Last ELD position ${formatAgeMs(row.fixAgeMinutes * 60_000)} ago`
 }
 
 function hosClass(h) {
@@ -617,11 +620,6 @@ function markerLabel(row) {
 }
 function positionText(p) {
   return `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`
-}
-function fixText(row) {
-  if (row.fixAgeMinutes == null) return 'No recent ELD position'
-  if (row.fixAgeMinutes < 1) return 'ELD position just now'
-  return `Last ELD position ${formatAgeMs(row.fixAgeMinutes * 60_000)} ago`
 }
 function movementText(row) {
   if (row.movement === 'moving') return 'Moving'
@@ -740,7 +738,7 @@ function dropRoute() {
 // and a CSSOM write isn't subject to the page's style-src.
 function truckPin(row, isSelected) {
   const el = document.createElement('div')
-  const bg = row.late ? '#b91c1c' : row.stale ? '#64748b' : '#0f3460'
+  const bg = row.late ? '#b91c1c' : '#0f3460'
   const ring = isSelected ? '3px solid #38bdf8' : '2px solid #fff'
   el.style.cssText = `padding:3px 9px;border-radius:9999px;background:${bg};color:#fff;font:700 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;border:${ring};box-shadow:0 1px 4px rgba(0,0,0,0.35);white-space:nowrap;cursor:pointer;`
   el.textContent = markerLabel(row)
@@ -885,7 +883,7 @@ onMounted(() => {
   tickTimer = setInterval(() => { now.value = Date.now() }, 5_000)
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
-  if (token) poll()
+  if (props.preview || token) poll()
 })
 
 onBeforeUnmount(() => {
@@ -939,6 +937,18 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .fleet-dot.is-warn { background: #f59e0b; }
+.fleet-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.6rem 1.25rem;
+  background: #fef3c7;
+  border-bottom: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.8rem;
+}
+.fleet-preview strong { font-size: 0.9rem; color: #78350f; }
 
 .fleet-main {
   flex: 1;
@@ -1112,19 +1122,6 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.35;
-}
-
-.fleet-stale {
-  padding: 0.12rem 0.45rem;
-  font-size: 0.66rem;
-  font-weight: 700;
-  font-style: normal;
-  letter-spacing: 0.03em;
-  border-radius: 6px;
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fdba74;
-  white-space: nowrap;
 }
 
 @media (max-width: 760px) {

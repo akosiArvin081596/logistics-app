@@ -801,6 +801,53 @@
         </template>
       </section>
 
+      <!-- ================= 7. Job Tracking rows out of place ================= -->
+      <section v-if="visible('jtrows')" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-amber">&#128209;</div>
+          Job Tracking rows out of place
+          <span class="section-sub">{{ Q.jtrows.blurb }}</span>
+        </div>
+
+        <QueueStatus
+          :state="st.jtrows"
+          :clear="Q.jtrows.clear"
+          :empty="(strayRows?.rows.length || 0) === 0"
+          :established="established('jtrows')"
+          @retry="loadStrayRows"
+        />
+
+        <template v-if="answered('jtrows') && strayRows && strayRows.rows.length">
+          <p class="read-only-note">
+            <strong>Read-only: nothing here changes the sheet.</strong> The app reads each Job Tracking row from
+            column A across<template v-if="strayRows.lastHeaderColumn">, up to column {{ strayRows.lastHeaderColumn }}</template>:
+            a row with no Load ID shows nowhere, and values past the last column are never read. In the sheet, move a
+            misplaced row's values so they start in column A on a row of its own, or clear them if the load was entered again.
+          </p>
+          <table class="data-table stray-table">
+            <thead>
+              <tr>
+                <th scope="col" class="num">Sheet row</th>
+                <th scope="col">Columns with values</th>
+                <th scope="col">Load ID</th>
+                <th scope="col">Why it's listed</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in strayRows.rows" :key="r.row">
+                <td class="num mono strong">{{ r.row }}</td>
+                <td class="mono">{{ r.columnsText }}</td>
+                <td class="mono">{{ r.loadIdText }}</td>
+                <td class="dim">{{ r.whyText }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="strayRows.truncated" class="dim tiny">
+            Showing the first {{ strayRows.rows.length }} of {{ strayRows.total }} rows.
+          </p>
+        </template>
+      </section>
+
       <!-- ================= Cancelled loads list: its switch ================= -->
       <section v-if="!focus" class="section">
         <div class="section-title">
@@ -808,6 +855,15 @@
           Cancelled loads list
         </div>
         <CancelledLoadsSwitchPanel />
+      </section>
+
+      <!-- ================= Rate-con stop details: its switch ================= -->
+      <section v-if="!focus" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-blue">&#128203;</div>
+          Every rate-con detail, per stop
+        </div>
+        <RateConStopDetailsSwitchPanel />
       </section>
 
       <!-- ================= C.H. Robinson plan emails ================= -->
@@ -964,6 +1020,7 @@ import { useToast } from '../composables/useToast'
 import ConfirmModal from '../components/shared/ConfirmModal.vue'
 import RateConStallWatchdogPanel from '../components/shared/RateConStallWatchdogPanel.vue'
 import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitchPanel.vue'
+import RateConStopDetailsSwitchPanel from '../components/shared/RateConStopDetailsSwitchPanel.vue'
 import ChrPlanEmailPanel from '../components/shared/ChrPlanEmailPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,
@@ -978,6 +1035,7 @@ import {
   tankDecisionCandidate, tankDecisionFallback,
   periodLockReport, periodIssueCounts, periodLockInconclusiveText,
   refusalCauseText, frozenInvoiceImpact, PERIOD_HISTORY_NOTE,
+  strayRowsReport,
 } from '../lib/dataIssues'
 
 const api = useApi()
@@ -992,8 +1050,8 @@ const loading = ref(true)
 const focus = ref('')
 const busy = ref('')
 
-// Per-queue state. SIX endpoints, six independent failure modes: one 403 must
-// never silence the other five, and must never be rendered as "all clear". (The
+// Per-queue state. SEVEN endpoints, seven independent failure modes: one 403 must
+// never silence the other six, and must never be rendered as "all clear". (The
 // arithmetic is ISSUE_QUEUES.length; it was left at five/four when the month-end
 // queue was added, which is why it is spelled out rather than hardcoded below.)
 const st = ref(Object.fromEntries(ISSUE_QUEUES.map((q) => [q.key, emptyQueueState(q)])))
@@ -1030,6 +1088,8 @@ const loadVerify = () => fetchQueue('fuelverify', '/api/fuel/verify')
 // makes this safe to load on mount is that it is one call per page visit, not
 // that it is free. See the note above the endpoint in server.js.
 const loadPeriodLock = () => fetchQueue('periodlock', '/api/admin/period-lock-issues')
+// One read of the Job Tracking tab, the same cost as opening the Data Manager.
+const loadStrayRows = () => fetchQueue('jtrows', '/api/admin/job-tracking-stray-rows')
 
 // `dryRun=true` is an inert no-op server-side (the GET never alerts since the
 // GET/POST split) and is sent only so the request matches the existing runbook.
@@ -1040,7 +1100,7 @@ const loadRatecon = () =>
 
 async function loadAll() {
   loading.value = true
-  await Promise.all([loadDuplicates(), loadOnboarding(), loadLinxup(), loadVerify(), loadPeriodLock()])
+  await Promise.all([loadDuplicates(), loadOnboarding(), loadLinxup(), loadVerify(), loadPeriodLock(), loadStrayRows()])
   loading.value = false
 }
 
@@ -1091,6 +1151,7 @@ const verifyRows = computed(() => verifyTrucks(verifyPayload.value))
 // null until the call answers — never a synthesised zero. See periodLockReport().
 const periodLock = computed(() => periodLockReport(st.value.periodlock.data))
 const periodCounts = computed(() => periodIssueCounts(periodLock.value))
+const strayRows = computed(() => strayRowsReport(st.value.jtrows.data))
 
 // --- The queue bar ----------------------------------------------------------
 // A toggle appears only for a queue that ANSWERED and holds something. A queue
@@ -1113,6 +1174,9 @@ const queueCounts = computed(() => ({
   // Split, not summed: everything in this queue concerns a closed month, but only
   // the rows with no in-app remedy are work. See periodIssueCounts().
   periodlock: periodCounts.value,
+  jtrows: strayRows.value
+    ? { actionable: strayRows.value.total, closed: 0, total: strayRows.value.total }
+    : { actionable: 0, closed: 0, total: 0 },
 }))
 
 const queueToggles = computed(() =>
@@ -2103,6 +2167,8 @@ onMounted(loadAll)
 .strong { font-weight: 700; }
 .tiny { font-size: 0.7rem; }
 .subject-cell { max-width: 26rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long column list or load number wraps inside its cell rather than widening the page on a phone. */
+.stray-table td { overflow-wrap: anywhere; }
 
 /* A closed row is reference material, not work — greyed so it reads that way
    without being hidden. */
