@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// C.H. Robinson plan emails (lib/chr-plan-email.js and its <chr-plan-email-wiring> block in
+// C.H. Robinson plan emails (lib/plan-email-assign.js and its <plan-email-assign-wiring> block in
 // server.js): a plan email whose subject is a listed nickname assigns its load to that driver
 // through POST /api/dispatch's own handler and keeps its first line as the driver's note, while
 // the in-app switch is On; Preview only lists; anything unclear stays with a person.
@@ -22,13 +22,16 @@
 //      need X-Requested-With and same origin, take exact bodies and are audited; the driver's
 //      note answers only while On, only for his own load, and only to the driver it was for
 //   §6 the wiring in server.js: one block above the catch-all, the poll behind startsJob(), no
-//      mailbox password in a replica, the no-replace mark set only by server code
+//      mailbox password in a replica, the no-replace mark set only by server code; the lib's own
+//      source, comments blanked: (a) no process and no settings file, (b) nothing that sends (mail,
+//      SMTP, drafts, webhooks, n8n, HTTP), (c) only read-only IMAP commands, each check also run on
+//      sabotaged copies to show it can fail
 //   §7 the client: the panel's and the note's paths, event and words are the server's; the
 //      note and the email text are plain text (no v-html)
 //
 // Made-up data only: invented drivers, nicknames, loads, addresses and messages. No network.
 // A base run: SERVER_ROOT=<a copy of an older checkout> reads its server.js, lib/ and client/.
-//   node scripts/test-chr-plan-email.js      # exits 1 on any failure
+//   node scripts/test-plan-email-assign.js      # exits 1 on any failure
 "use strict";
 
 process.env.APP_TIMEZONE = "America/New_York";
@@ -50,13 +53,14 @@ const { closure } = require("./lib/server-lift");
 const { schemaDb } = require("./lib/work-days-world");
 const { fakeSheet, HEADERS, COL } = require("./lib/availability-world");
 const SRC = require("./lib/server-source").serverSource();
+const { scanSource } = require("./split/route-context");
 const serverRequire = createRequire(path.join(ROOT, "server.js"));
 
 // Loaded here, so a checkout without it still runs and fails where it is needed.
 let LIB = null;
 let LIB_ERROR = "";
 try {
-	LIB = require(path.join(ROOT, "lib", "chr-plan-email.js"));
+	LIB = require(path.join(ROOT, "lib", "plan-email-assign.js"));
 } catch (err) {
 	LIB_ERROR = String(err && err.message).split("\n")[0];
 }
@@ -76,7 +80,7 @@ function ok(cond, label) { return eq(Boolean(cond), true, label); }
 async function section(title, fn) {
 	console.log(`\n${title}`);
 	try {
-		if (!LIB && title !== "§6 the wiring in server.js" && title !== "§7 the client") throw new Error(`lib/chr-plan-email.js could not be loaded (${LIB_ERROR})`);
+		if (!LIB && title !== "§6 the wiring in server.js" && title !== "§7 the client") throw new Error(`lib/plan-email-assign.js could not be loaded (${LIB_ERROR})`);
 		await fn();
 	} catch (err) {
 		failures.push(`${title}\n      threw: ${String(err && err.message).split("\n")[0]}`);
@@ -337,9 +341,82 @@ function judgeRaw(raw, ctx) {
 }
 const verdict = (j) => `${j.outcome}:${j.reason || "-"}`;
 
+// ── §6's source checks: the lib's text with every comment blanked ───────────────
+// Each answers what it found (nothing when clean), so §6 runs it on the lib as written and on
+// sabotaged copies of it.
+function codeOf(src) {
+	let out = "";
+	let at = 0;
+	for (const [a, b] of scanSource(src).comments) {
+		out += src.slice(at, a) + src.slice(a, b).replace(/[^\n]/g, " ");
+		at = b;
+	}
+	return out + src.slice(at);
+}
+// (a) Credentials and settings reach the lib only through create()'s deps.
+const LIB_REQUIRES = ["crypto", "tls", "./broker-contact", "./chr-events", "./driver-instructions", "./driver-instructions-runtime", "./ratecon-reconcile", "./mime-read"];
+function settingsReads(src) {
+	const code = codeOf(src);
+	const named = [...code.matchAll(/\brequire\(\s*"([^"\n]{1,80})"\s*\)/g)].map((m) => m[1]);
+	return [
+		...(/\bprocess\b/.test(code) ? ["process"] : []),
+		...((code.match(/\brequire\s*\(/g) || []).length === named.length ? [] : ["a require of a computed name"]),
+		...named.filter((n) => !LIB_REQUIRES.includes(n)).map((n) => `require("${n}")`),
+		...(/\bimport\s*\(/.test(code) ? ["import()"] : []),
+	];
+}
+// (b) Nothing that sends.
+const SENDERS = [
+	["a mail client", /\bnodemailer\b|\bcreateTransport\b|\bsendMail\b|\bsendEmail\b/i],
+	["SMTP", /\bsmtp\b/i],
+	["an SMTP verb", /\b(?:HELO|EHLO|MAIL FROM|RCPT TO)\b|\bDATA\\r\\n/],
+	["a draft", /draft/i],
+	["a webhook", /webhook/i],
+	["n8n", /\bn8n\b/i],
+	["fetch()", /\bfetch\s*\(/],
+	["an HTTP client", /\brequire\(\s*["'](?:node:)?(?:https?|http2|net|undici|axios|node-fetch|got|googleapis)["']\s*\)|\bhttps?\s*\.\s*(?:request|get)\s*\(/],
+];
+function senders(src) {
+	const code = codeOf(src);
+	return SENDERS.filter(([, re]) => re.test(code)).map(([what]) => what);
+}
+// (c) The inbox session as written: send()'s one tagged write and the LOGOUT are the only socket
+// writes, and send() is handed LOGIN, EXAMINE, UID SEARCH and UID FETCH of BODY.PEEK items only.
+const IMAP_WRITES = ['"aZ LOGOUT\\r\\n"', "`${t} ${command}\\r\\n`"];
+const IMAP_COMMANDS = ["LOGIN", "EXAMINE", "UID SEARCH", "UID FETCH", "UID FETCH"];
+function imapWrites(src) {
+	const code = codeOf(src);
+	const found = [];
+	const writes = [...code.matchAll(/\.write\(\s*("(?:\\.|[^"\\\n]){0,200}"|`(?:\\.|[^`\\]){0,200}`)\s*\)/g)].map((m) => m[1]);
+	if (writes.length !== (code.match(/\.write\s*\(/g) || []).length) found.push("a socket write of a computed text");
+	if (JSON.stringify(writes) !== JSON.stringify(IMAP_WRITES)) found.push(`socket writes ${JSON.stringify(writes)}`);
+	if (/\.end\(\s*[^)\s]/.test(code)) found.push("a socket end() that writes");
+	const commands = [];
+	for (const m of code.matchAll(/(?<![\w$.])send\s*\(/g)) {
+		const rest = code.slice(m.index, m.index + 400);
+		if (/^send\s*\(\s*[\w$]{0,30}\s*\)\s*\{/.test(rest)) continue; // a method named send (runHandler()'s response), not a call
+		const t = /^send\(`((?:\\.|\$\{[^}\n]{0,120}\}|[^`\\$]|\$(?!\{)){0,300})`\)/.exec(rest);
+		if (t) commands.push(t[1]);
+		else found.push("a send() of a computed command");
+	}
+	const heads = commands.map((c) => (/^(?:UID )?[A-Z]+/.exec(c) || [""])[0]);
+	if (JSON.stringify(heads) !== JSON.stringify(IMAP_COMMANDS)) found.push(`commands ${JSON.stringify(heads)}`);
+	for (const text of [...commands, ...writes]) {
+		const verb = /\b(?:SELECT|STORE|COPY|MOVE|EXPUNGE|APPEND)\b/.exec(text);
+		if (verb) found.push(`the ${verb[0]} command`);
+	}
+	const headerItems = (/\bconst HEADER_ITEMS = (["`])([^"`\n]{1,400})\1;/.exec(code) || [])[2] || "";
+	for (const c of commands.filter((x) => x.startsWith("UID FETCH "))) {
+		const items = c.split("${HEADER_ITEMS}").join(headerItems);
+		if (!items.includes("BODY.PEEK[") || /\bBODY\[|\bRFC822\b(?!\.(?:SIZE|HEADER)\b)/.test(items)) found.push(`a fetch without BODY.PEEK: ${items.slice(0, 80)}`);
+	}
+	if (/\bBODY\[/.test(code)) found.push("a plain BODY[] fetch");
+	return found;
+}
+
 // ── §4/§5's world: server.js's wiring block, as written ─────────────────────────
-const BLOCK_START = "// <chr-plan-email-wiring>";
-const BLOCK_END = "// </chr-plan-email-wiring>";
+const BLOCK_START = "// <plan-email-assign-wiring>";
+const BLOCK_END = "// </plan-email-assign-wiring>";
 const DISPATCH_HEAD = 'app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {';
 const PROVIDED = ["db", "require", "console", "process", "__dirname", "Date", "app", "notifyChange", "getJobTrackingCached", "getSheets",
 	"SPREADSHEET_ID", "io", "sendEmail", "fs", "DATA_DIR", "fetch", "REPLICA", "driverInstructions", "autoInvoice", "invoiceEvidence", "factoringRoutes",
@@ -355,7 +432,7 @@ function lifted() {
 const servers = new Set();
 async function wiredWorld({ mode = "off", modeAt = NOW - 2 * HOUR, messages = [], rows = sheetRows(), r11 = false, sheetFails = false } = {}) {
 	const at = SRC.indexOf(BLOCK_START);
-	if (at === -1 || SRC.indexOf(BLOCK_END) === -1) throw new Error("server.js has no <chr-plan-email-wiring> block");
+	if (at === -1 || SRC.indexOf(BLOCK_END) === -1) throw new Error("server.js has no <plan-email-assign-wiring> block");
 	const block = SRC.slice(at, SRC.indexOf(BLOCK_END) + BLOCK_END.length);
 	const db = schemaDb();
 	seed(db);
@@ -375,9 +452,9 @@ async function wiredWorld({ mode = "off", modeAt = NOW - 2 * HOUR, messages = []
 		next();
 	});
 	// The block runs as written; its lib gets the fake Gmail at the socket, and nothing else changes.
-	const realLib = require(path.join(ROOT, "lib", "chr-plan-email.js"));
+	const realLib = require(path.join(ROOT, "lib", "plan-email-assign.js"));
 	const libWithFakeGmail = { ...realLib, create: (deps) => realLib.create({ ...deps, readInbox: (opts) => realLib.readInbox({ ...opts, connect: gmail.connect }) }) };
-	const req = (m) => (m === "./lib/chr-plan-email" ? libWithFakeGmail : serverRequire(m));
+	const req = (m) => (m === "./lib/plan-email-assign" ? libWithFakeGmail : serverRequire(m));
 	const deps = {
 		db,
 		require: req,
@@ -402,7 +479,7 @@ async function wiredWorld({ mode = "off", modeAt = NOW - 2 * HOUR, messages = []
 		},
 		sendEmail: async () => { throw new Error("no mail in this test"); },
 		fs,
-		DATA_DIR: path.join(os.tmpdir(), "chr-plan-email-no-uploads"),
+		DATA_DIR: path.join(os.tmpdir(), "plan-email-assign-no-uploads"),
 		fetch: () => { throw new Error("no network in this test"); },
 		REPLICA: null,
 		driverInstructions: { annotateDashboardRows() {}, annotateDriverLoads() {}, afterDropzone() { return null; } },
@@ -413,7 +490,7 @@ async function wiredWorld({ mode = "off", modeAt = NOW - 2 * HOUR, messages = []
 		findDraftByMessageId: async () => { throw new Error("no drafts in this test"); },
 		startsJob: () => false,
 	};
-	const body = ['"use strict";', lifted().text, block, "return { chrPlanEmail, chrPlanEmailLib, dispatchAssign };"].join("\n");
+	const body = ['"use strict";', lifted().text, block, "return { planEmailAssign, planEmailAssignLib, dispatchAssign };"].join("\n");
 	Object.assign(w, new Function(...Object.keys(deps), body)(...Object.values(deps)));
 	if (mode !== "off") setMode(db, mode, modeAt);
 	const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
@@ -704,7 +781,7 @@ const rowOf = (id) => sheetRows().findIndex((r) => r[COL["Load ID"]] === id) + 1
 			const w = await wiredWorld({ mode: "preview", messages: [happyMail()] });
 			addNicknames(w.db);
 			const before = JSON.stringify(w.sheet.tabs);
-			await w.chrPlanEmail.tick();
+			await w.planEmailAssign.tick();
 			eq([brief(w.db), JSON.stringify(w.sheet.tabs) === before, w.sheet.log.writes.length], [[`${L.happy}:would_assign:-`], true, 0], "§4 Preview: recorded as would assign; the sheet is not written");
 			eq([w.emits.filter((e) => /^driver:/.test(e.room)).length, w.db.prepare("SELECT COUNT(*) AS n FROM notifications").get().n, w.audits("dispatch_load").length], [0, 0, 0], "§4 ...no driver is told, no notification, no assign audit");
 		}
@@ -712,7 +789,7 @@ const rowOf = (id) => sheetRows().findIndex((r) => r[COL["Load ID"]] === id) + 1
 		{
 			const w = await wiredWorld({ mode: "on", messages: [happyMail()] });
 			addNicknames(w.db);
-			await w.chrPlanEmail.tick();
+			await w.planEmailAssign.tick();
 			const row = rowOf(L.happy);
 			eq([w.cell(row, "Driver"), w.cell(row, "Job Status"), w.cell(row, "Truck"), w.cell(row, "Owner ID")], [D.alder, "Dispatched", "QA-801", "0"], "§4 On: the load's Driver, Job Status, Truck and Owner ID written by POST /api/dispatch");
 			eq(w.emits.filter((e) => e.event === "load-assigned").map((e) => [e.room, e.payload.loadId]), [[`driver:${D.alder.toLowerCase()}`, L.happy]], "§4 ...the driver's app told (load-assigned, his room only)");
@@ -728,11 +805,11 @@ const rowOf = (id) => sheetRows().findIndex((r) => r[COL["Load ID"]] === id) + 1
 			addNicknames(w.db);
 			w.stale = viewOf(w.sheet.tabs["Job Tracking"]);
 			w.sheet.tabs["Job Tracking"][rowOf(L.race) - 1][COL.Driver] = D.cedar;
-			await w.chrPlanEmail.tick();
+			await w.planEmailAssign.tick();
 			eq([w.cell(rowOf(L.race), "Driver"), w.sheet.log.writes.length, brief(w.db)], [D.cedar, 0, [`${L.race}:skipped:load_has_driver`]], "§4 a driver set after the job's read: the route answers 409 LOAD_HAS_DRIVER on its own read, nothing is written");
 			w.sheet.tabs["Job Tracking"][rowOf(L.race) - 1][COL.Driver] = "";
 			w.sheet.tabs["Job Tracking"][rowOf(L.race) - 1][COL["Job Status"]] = "Delivered";
-			const late = await w.chrPlanEmailLib.runHandler(w.dispatchAssign, { body: { rowIndex: rowOf(L.race), loadId: L.race, driver: D.alder }, session: { user: { ...w.chrPlanEmailLib.SYSTEM_ACTOR } }, [Symbol.for(LIB.DISPATCH_MARK)]: true });
+			const late = await w.planEmailAssignLib.runHandler(w.dispatchAssign, { body: { rowIndex: rowOf(L.race), loadId: L.race, driver: D.alder }, session: { user: { ...w.planEmailAssignLib.SYSTEM_ACTOR } }, [Symbol.for(LIB.DISPATCH_MARK)]: true });
 			eq([late.status, late.body && late.body.code, w.sheet.log.writes.length], [409, "LOAD_HAS_DRIVER", 0], "§4 ...nor a load past Unassigned on that read");
 		}
 		// A request without the system mark is the dashboard's, unchanged.
@@ -742,7 +819,7 @@ const rowOf = (id) => sheetRows().findIndex((r) => r[COL["Load ID"]] === id) + 1
 			eq([r.status, w.cell(rowOf(L.hasDriver), "Driver")], [200, D.alder], "§4 a Dispatcher's POST /api/dispatch over HTTP still assigns over a driver, as before");
 			const marked = await httpCall(w, "POST", "/api/dispatch", { user: DISPATCHER, body: { rowIndex: rowOf(L.hasDriver), loadId: L.hasDriver, driver: D.cedar, [LIB.DISPATCH_MARK]: true, DISPATCH_MARK: true } });
 			eq([marked.status, w.cell(rowOf(L.hasDriver), "Driver")], [200, D.cedar], "§4 ...a request can't set the no-replace mark: a look-alike in the body does nothing");
-			const lookalike = await w.chrPlanEmailLib.runHandler(w.dispatchAssign, { body: { rowIndex: rowOf(L.hasDriver), loadId: L.hasDriver, driver: D.alder }, session: { user: { ...DISPATCHER } }, [LIB.DISPATCH_MARK]: true, [Symbol(LIB.DISPATCH_MARK)]: true });
+			const lookalike = await w.planEmailAssignLib.runHandler(w.dispatchAssign, { body: { rowIndex: rowOf(L.hasDriver), loadId: L.hasDriver, driver: D.alder }, session: { user: { ...DISPATCHER } }, [LIB.DISPATCH_MARK]: true, [Symbol(LIB.DISPATCH_MARK)]: true });
 			eq([lookalike.status, w.cell(rowOf(L.hasDriver), "Driver")], [200, D.alder], "§4 ...nor a string key or another Symbol on the request: only the registry Symbol counts");
 		}
 		// Time off, with R11 on.
@@ -751,9 +828,9 @@ const rowOf = (id) => sheetRows().findIndex((r) => r[COL["Load ID"]] === id) + 1
 			addNicknames(w.db);
 			w.db.prepare("INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, created_by, created_at, request_status) VALUES (2, ?, 'vacation', ?, ?, 'made-up-admin', ?, 'approved')")
 				.run(D.birch, dayKey(0), dayKey(3), new Date(NOW).toISOString());
-			await w.chrPlanEmail.tick();
+			await w.planEmailAssign.tick();
 			eq([brief(w.db), w.sheet.log.writes.length], [[`${L.timeOff}:skipped:time_off`], 0], "§4 the driver's approved time off on the load's dates: left to a person, nothing written");
-			const r = await w.chrPlanEmailLib.runHandler(w.dispatchAssign, { body: { rowIndex: rowOf(L.timeOff), loadId: L.timeOff, driver: D.birch }, session: { user: { ...w.chrPlanEmailLib.SYSTEM_ACTOR } }, [Symbol.for(LIB.DISPATCH_MARK)]: true });
+			const r = await w.planEmailAssignLib.runHandler(w.dispatchAssign, { body: { rowIndex: rowOf(L.timeOff), loadId: L.timeOff, driver: D.birch }, session: { user: { ...w.planEmailAssignLib.SYSTEM_ACTOR } }, [Symbol.for(LIB.DISPATCH_MARK)]: true });
 			eq([r.status, r.body && r.body.code, w.sheet.log.writes.length], [409, "DRIVER_OFF_DUTY", 0], "§4 ...and the route itself refuses the system's assign (it never confirms \"Assign anyway\")");
 		}
 	});
@@ -849,26 +926,64 @@ const rowOf = (id) => sheetRows().findIndex((r) => r[COL["Load ID"]] === id) + 1
 
 	await section("§6 the wiring in server.js", async () => {
 		const at = SRC.indexOf(BLOCK_START);
-		ok(at !== -1 && SRC.indexOf(BLOCK_START, at + 1) === -1, "§6 server.js has one <chr-plan-email-wiring> block");
+		ok(at !== -1 && SRC.indexOf(BLOCK_START, at + 1) === -1, "§6 server.js has one <plan-email-assign-wiring> block");
 		const block = SRC.slice(at, SRC.indexOf(BLOCK_END) + BLOCK_END.length);
 		ok(at !== -1 && at < SRC.indexOf('\napp.get("*", '), "§6 ...above the SPA catch-all");
-		ok(/if \(chrPlanEmail\.jobs\(\)\.poll && startsJob\("C\.H\. Robinson plan email read"\)\) chrPlanEmail\.start\(\{ setTimeout, setInterval \}\);/.test(block), "§6 the poll starts only behind startsJob() (no import, no replica)");
+		ok(/if \(planEmailAssign\.jobs\(\)\.poll && startsJob\("C\.H\. Robinson plan email read"\)\) planEmailAssign\.start\(\{ setTimeout, setInterval \}\);/.test(block), "§6 the poll starts only behind startsJob() (no import, no replica)");
 		ok(/pass: REPLICA \? "" : process\.env\.GMAIL_APP_PASSWORD/.test(block), "§6 no mailbox password in a replica");
-		ok(/chrPlanEmail\.mount\(app, \{ requireRole, refuseCrossOrigin \}\);/.test(block), "§6 the routes get server.js's own requireRole and refuseCrossOrigin");
+		ok(/planEmailAssign\.mount\(app, \{ requireRole, refuseCrossOrigin \}\);/.test(block), "§6 the routes get server.js's own requireRole and refuseCrossOrigin");
 		const mark = `Symbol.for(${JSON.stringify(LIB ? LIB.DISPATCH_MARK : "")})`;
 		const fnAt = SRC.indexOf("\nasync function dispatchAssign(req, res) {\n");
 		const fn = fnAt === -1 ? "" : SRC.slice(fnAt, SRC.indexOf("\n}\n", fnAt));
 		ok(SRC.includes(`\n${DISPATCH_HEAD}\n\tawait dispatchAssign(req, res);\n});\n`), "§6 POST /api/dispatch registers dispatchAssign(), its handler, as its one step after the role gate");
-		ok(/assign: \(body\) => chrPlanEmailLib\.runHandler\(dispatchAssign, \{/.test(block), "§6 ...and the job runs that same function");
-		eq([SRC.split(mark).length - 1, fn.split(mark).length - 1, block.split("Symbol.for(chrPlanEmailLib.DISPATCH_MARK)").length - 1, SRC.split("dispatchOnlyUnassigned").length - 1],
+		ok(/assign: \(body\) => planEmailAssignLib\.runHandler\(dispatchAssign, \{/.test(block), "§6 ...and the job runs that same function");
+		eq([SRC.split(mark).length - 1, fn.split(mark).length - 1, block.split("Symbol.for(planEmailAssignLib.DISPATCH_MARK)").length - 1, SRC.split("dispatchOnlyUnassigned").length - 1],
 			[1, 1, 1, 1], "§6 the no-replace mark: read once, by dispatchAssign(), and set once, by the wiring, through the lib's name for it");
 		const check = fn.indexOf(`req[${mark}] === true`);
 		ok(check > fn.indexOf("resolveLoadBinding(") && check < fn.indexOf("sheets.spreadsheets.values.batchUpdate("), "§6 ...checked after the load binding and before the write, on the route's own read");
-		const libSrc = fs.readFileSync(path.join(ROOT, "lib", "chr-plan-email.js"), "utf8");
+		const libSrc = fs.readFileSync(path.join(ROOT, "lib", "plan-email-assign.js"), "utf8");
 		ok(!/_router|\.router\b|app\.handle\b/.test(libSrc), "§6 the lib reads no route table: it is handed the handler, so the route-move tool can place every use of the app");
-		eq([/process\.env/.test(libSrc), /\bsendMail\b|nodemailer|createTransport/.test(libSrc)], [false, false], "§6 the lib reads no setting and has no way to send mail");
-		eq([...libSrc.matchAll(/\bsend\(`([A-Z][A-Z ]{1,24})/g)].map((m) => m[1].trim()), ["LOGIN", "EXAMINE", "UID SEARCH SINCE", "UID FETCH", "UID FETCH"],
-			"§6 the reader's only commands, as written: LOGIN, EXAMINE, UID SEARCH, UID FETCH (and its LOGOUT)");
+		// The three source checks, each on the lib as written and on sabotaged copies of it, so a check
+		// that can no longer fail fails here; a comment alone never trips one.
+		const withLine = (line) => `${libSrc}\n${line}\n`;
+		eq(settingsReads(libSrc), [], "§6 (a) the lib reads no setting: no process at all, and it requires only its own modules (credentials come in through create()'s deps)");
+		eq([
+			"const argv = process.argv;",
+			'const settings = require("./settings");',
+			'const file = "./settings"; const cfg = require(file);',
+			'import("./settings");',
+			'// process.argv, require("./settings"), import("./settings")',
+		].map((line) => settingsReads(withLine(line))), [["process"], ['require("./settings")'], ["a require of a computed name"], ["import()"], []],
+			"§6 (a) ...and fails on a copy that reads process, requires a settings file, requires a computed name or imports one");
+		eq(senders(libSrc), [], "§6 (b) the lib sends nothing: no mail client or SMTP, no draft, webhook or n8n, no fetch or HTTP request");
+		eq([
+			'require("nodemailer").createTransport({ host: "mail.example.test" }).sendMail({});',
+			'const relay = "smtp.example.test";',
+			'sock.write("EHLO logisx.example.test\\r\\n");',
+			"const box = gmail.users.drafts;",
+			'const hookPath = "/webhook/plan-email";',
+			'const flow = "n8n";',
+			'fetch("https://api.example.test/plan");',
+			'require("https").request({ host: "api.example.test" });',
+			'/* nodemailer, smtp, EHLO, drafts, a webhook, n8n, fetch("x"), require("https").request() */',
+		].map((line) => senders(withLine(line))), [["a mail client"], ["SMTP"], ["an SMTP verb"], ["a draft"], ["a webhook"], ["n8n"], ["fetch()"], ["an HTTP client"], []],
+			"§6 (b) ...and fails on a copy with each of those");
+		eq(imapWrites(libSrc), [], "§6 (c) the inbox session sends only LOGIN, EXAMINE, UID SEARCH, UID FETCH of BODY.PEEK items, and LOGOUT");
+		const sabotaged = [
+			["BODY[] for BODY.PEEK[]", libSrc.split("BODY.PEEK[]<0.").join("BODY[]<0."), "a plain BODY[] fetch"],
+			["SELECT", withLine("await send(`SELECT ${imapQuote(MAILBOX)}`);"), "the SELECT command"],
+			["UID STORE", withLine("await send(`UID STORE ${uid} +FLAGS (Seen)`);"), "the STORE command"],
+			["UID COPY", withLine("await send(`UID COPY ${uid} Trash`);"), "the COPY command"],
+			["UID MOVE", withLine("await send(`UID MOVE ${uid} Trash`);"), "the MOVE command"],
+			["EXPUNGE", withLine("await send(`EXPUNGE`);"), "the EXPUNGE command"],
+			["APPEND", withLine("await send(`APPEND Trash {12}`);"), "the APPEND command"],
+			["SELECT written to the socket", withLine('sock.write("a9 SELECT INBOX\\r\\n");'), "the SELECT command"],
+			["a computed command", withLine("await send(command);"), "a send() of a computed command"],
+			["a command written by end()", withLine('sock.end("a9 EXPUNGE\\r\\n");'), "a socket end() that writes"],
+			["a comment alone", withLine('// await send(`SELECT INBOX`); sock.write("a9 EXPUNGE\\r\\n"); BODY[]'), null],
+		];
+		eq(sabotaged.map(([name, copy, want]) => [name, want ? imapWrites(copy).includes(want) : imapWrites(copy).length === 0]), sabotaged.map(([name]) => [name, true]),
+			"§6 (c) ...and fails on a copy that fetches BODY[], sends SELECT, STORE, COPY, MOVE, EXPUNGE or APPEND, sends a computed command or writes through end()");
 	});
 
 	await section("§7 the client", async () => {

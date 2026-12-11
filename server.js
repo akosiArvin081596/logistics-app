@@ -46618,7 +46618,7 @@ function recordOffDutyConfirmation(req, c) {
 }
 
 // POST /api/dispatch — Assign driver to a load and notify via Socket.IO. Its handler, named so
-// the C.H. Robinson plan-email job (lib/chr-plan-email.js) assigns through this same code,
+// the C.H. Robinson plan-email job (lib/plan-email-assign.js) assigns through this same code,
 // in-process as a system account; the route registers it below.
 //
 // ⚠️ PERIOD-GUARDED — see dispatchWriteBlocker() above for where the line is
@@ -74904,15 +74904,15 @@ customerTrackLinks.mount(app, {
 });
 // </customer-track-links-wiring>
 
-// <chr-plan-email-wiring>
-// C.H. ROBINSON PLAN EMAILS (lib/chr-plan-email.js): Off / Preview / On, a Super Admin's in-app switch on
+// <plan-email-assign-wiring>
+// C.H. ROBINSON PLAN EMAILS (lib/plan-email-assign.js): Off / Preview / On, a Super Admin's in-app switch on
 // Data issues (app_settings, audited), off until one sets it. Preview and On read the inbox read-only; On
 // assigns through dispatchAssign(), POST /api/dispatch's own handler, as a system account that never
 // replaces a driver (the no-replace mark) and never confirms "Assign anyway", and keeps the plan's first
 // line as the assigned driver's note. A replica starts no poll and holds no mailbox. Above app.get("*");
-// scripts/test-chr-plan-email.js lifts this block.
-const chrPlanEmailLib = require("./lib/chr-plan-email");
-const chrPlanEmail = chrPlanEmailLib.create({
+// scripts/test-plan-email-assign.js lifts this block.
+const planEmailAssignLib = require("./lib/plan-email-assign");
+const planEmailAssign = planEmailAssignLib.create({
 	db,
 	replica: Boolean(REPLICA),
 	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no inbox is read
@@ -74922,10 +74922,10 @@ const chrPlanEmail = chrPlanEmailLib.create({
 	getJobTrackingCached,
 	liveJobTrackingView,
 	normalizeDriverName,
-	assign: (body) => chrPlanEmailLib.runHandler(dispatchAssign, {
+	assign: (body) => planEmailAssignLib.runHandler(dispatchAssign, {
 		body,
-		session: { user: { ...chrPlanEmailLib.SYSTEM_ACTOR } },
-		[Symbol.for(chrPlanEmailLib.DISPATCH_MARK)]: true,
+		session: { user: { ...planEmailAssignLib.SYSTEM_ACTOR } },
+		[Symbol.for(planEmailAssignLib.DISPATCH_MARK)]: true,
 	}),
 	// R11's rule as the assign routes ask it (approved, live rows), only while R11 is on.
 	timeOffConflict: ({ driver, row, headers }) => {
@@ -74944,13 +74944,13 @@ const chrPlanEmail = chrPlanEmailLib.create({
 		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
 		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
 	},
-	onChange: () => io.to("super-admin").emit(chrPlanEmailLib.CHANGED_EVENT),
+	onChange: () => io.to("super-admin").emit(planEmailAssignLib.CHANGED_EVENT),
 	logAudit,
 	log: console,
 });
-chrPlanEmail.mount(app, { requireRole, refuseCrossOrigin });
-if (chrPlanEmail.jobs().poll && startsJob("C.H. Robinson plan email read")) chrPlanEmail.start({ setTimeout, setInterval });
-// </chr-plan-email-wiring>
+planEmailAssign.mount(app, { requireRole, refuseCrossOrigin });
+if (planEmailAssign.jobs().poll && startsJob("C.H. Robinson plan email read")) planEmailAssign.start({ setTimeout, setInterval });
+// </plan-email-assign-wiring>
 
 // <ratecon-stall-watchdog-wiring>
 // THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner

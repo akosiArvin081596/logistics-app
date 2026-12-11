@@ -1,5 +1,5 @@
-// C.H. Robinson plan emails (lib/chr-plan-email.js on the server): the Data issues panel and the
-// driver's note. Pure, so scripts/test-chr-plan-email.js reads it as the browser does.
+// C.H. Robinson plan emails (lib/plan-email-assign.js on the server): the Data issues panel and the
+// driver's note. Pure, so scripts/test-plan-email-assign.js reads it as the browser does.
 
 export const ADMIN_URL = '/api/admin/chr-plan-email'
 export const MODE_URL = `${ADMIN_URL}/mode`

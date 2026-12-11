@@ -1,7 +1,7 @@
 <!--
   The C.H. Robinson plan email's first line on the driver's load page, under the load
   instructions card. Display only, as plain text: the server answers it for the load's own
-  driver while the plan-email switch is On (lib/chr-plan-email.js). Nothing shows on no note,
+  driver while the plan-email switch is On (lib/plan-email-assign.js). Nothing shows on no note,
   any error, or a 404 (the switch not On).
 -->
 <template>
