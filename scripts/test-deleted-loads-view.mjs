@@ -849,6 +849,8 @@ async function mountDashboard(role, { probeStatus = 404 } = {}) {
     // The Gemini outage banner (scripts/test-gemini-outage.mjs covers it); no outage here.
     '../lib/aiOutageText.js': AI_OUTAGE_LIB,
     '../components/dashboard/AiOutageBanner.vue': { default: stub('x-ai-outage') },
+    // The customer link's shortcut (scripts/test-customer-track-links-client.mjs covers it).
+    '../components/dashboard/CustomerLinkShortcut.vue': { default: stub('x-customer-link') },
   })
   const m = mountInMemory(Comp)
   await drain()

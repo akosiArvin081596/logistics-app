@@ -198,6 +198,8 @@ eq('§7 client/src/views/CustomerTrackLinksView.vue reads', admin.length > 0, tr
 eq('§7 the help text names the condition beside the day-off rule',
   flat.includes("A truck in the shop, out of service, retired, an owner-operator's, or whose driver is off today (while driver availability is on) is not listed."), true)
 eq('§7 ...and never states the rule without it', /whose driver is off today is not listed/.test(flat), false)
+eq('§7 the switch\'s help gives a truck without a load its city and state, and no age',
+  [flat.includes("each with its city and state (a place up to 72 hours old). Never a map point or a street."), /hours ago|last seen/i.test(flat)], [true, false])
 eq('§7 the state: a note shown while the server reports the rule not in force',
   flat.includes("<p v-if=\"!settings.dayOffRuleActive\" class=\"ctl-switch-meta\"> Driver availability is off on the server, so days off aren't read: a truck whose driver is off today can be listed. </p>"), true)
 eq('§7 ...read from the settings answer as a boolean, default off',
