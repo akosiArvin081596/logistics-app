@@ -293,7 +293,7 @@ GET /api/loads/:loadId/stop-details · gate@5f1e80688973 · anon@12b84c4b0134 ·
 GET /api/loads/completed/export · requireRole("Super Admin")=anon@12b84c4b0134 · exportLimiter=limiter · inline@8965c8e8fe94
 POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@25e2b5515476
 POST /api/loads/pickup-confirmed · pickupConfirmedGate@3c832d526593 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8586f14de89
-POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@9be947c4c583
+POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@dfb87b824552
 POST /api/location · requireAuth@2f5c61384511 · locationLimiter=limiter · inline@448bada7c004
 GET /api/locations/latest · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@d72fb5301396
 GET /api/locations/trail · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@8798f347c0a9

@@ -7940,16 +7940,10 @@ if (startsJob("Gemini recovery check (only while Google refuses the key)")) setI
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
 let rateConGeminiUnavailableAt = 0;
-// `extra`: the stop details' prompt section, schema property, answer key and output room
-// (lib/ratecon-stop-details.js GEMINI_EXTRA), passed only by the drag-and-drop extract while its
-// switch is on. Without it the request is exactly as before.
-async function runRateConGemini(base64, extra = null) {
+async function runRateConGemini(base64) {
 	const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-	const responseSchema = extra
-		? { ...RATECON_PDF_RESPONSE_SCHEMA, properties: { ...RATECON_PDF_RESPONSE_SCHEMA.properties, [extra.field]: extra.schemaProperty } }
-		: RATECON_PDF_RESPONSE_SCHEMA;
 	const body = {
-		system_instruction: { parts: [{ text: extra ? `${RATECON_PDF_SYSTEM_PROMPT}\n\n${extra.prompt}` : RATECON_PDF_SYSTEM_PROMPT }] },
+		system_instruction: { parts: [{ text: RATECON_PDF_SYSTEM_PROMPT }] },
 		contents: [
 			{
 				role: "user",
@@ -7967,9 +7961,9 @@ async function runRateConGemini(base64, extra = null) {
 			// budget goes to the JSON response. Without this, the schema
 			// truncates mid-output and parsing fails.
 			thinkingConfig: { thinkingBudget: 0 },
-			maxOutputTokens: extra ? extra.maxOutputTokens : 4000,
+			maxOutputTokens: 4000,
 			responseMimeType: "application/json",
-			responseSchema,
+			responseSchema: RATECON_PDF_RESPONSE_SCHEMA,
 		},
 	};
 
@@ -7984,14 +7978,10 @@ async function runRateConGemini(base64, extra = null) {
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
-	// With `extra`: its own attempts and abort (one longer attempt; the caller falls back to the
-	// request without it). Without, exactly as before.
-	const lastAttempt = extra ? extra.attempts - 1 : 2;
-	const attemptMs = extra ? extra.timeoutMs : 30000;
 	let lastErr = null;
-	for (let attempt = 0; attempt <= lastAttempt; attempt++) {
+	for (let attempt = 0; attempt <= 2; attempt++) {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), attemptMs);
+		const timer = setTimeout(() => controller.abort(), 30000);
 		try {
 			const resp = await fetch(url, {
 				method: "POST",
@@ -8016,11 +8006,6 @@ async function runRateConGemini(base64, extra = null) {
 				const v = parsed[f];
 				out[f] = (typeof v === "string" && v.trim()) ? v.trim().slice(0, 500) : null;
 			}
-			// The stop details as answered; the caller bounds them (normalizeStopDetails()).
-			if (extra) {
-				const v = parsed[extra.field];
-				out[extra.field] = v && typeof v === "object" && !Array.isArray(v) ? v : null;
-			}
 			return out;
 		} catch (err) {
 			lastErr = err;
@@ -8037,7 +8022,7 @@ async function runRateConGemini(base64, extra = null) {
 			// still retry exactly as they did.
 			if (err && err.kind === "unavailable") rateConGeminiUnavailableAt = Date.now();
 			if (err && err.kind && err.kind !== "transient") break;
-			if (attempt < lastAttempt) {
+			if (attempt < 2) {
 				await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
 			}
 		} finally {
@@ -55103,8 +55088,9 @@ const rateconLoad = require("./lib/ratecon-load");
 // <ratecon-stop-details-wiring>
 // EVERY RATE-CON DETAIL, PER STOP (lib/ratecon-stop-details-runtime.js): a Super Admin's in-app switch
 // on Data issues, off until turned on and only in effect while the carrier-number deny list is loaded.
-// On, the drag-and-drop extract asks Gemini for each stop's details, Pickup Info and Drop-off Info keep
-// every number, and the load's record is shown in dispatch's load details and to the load's driver.
+// On, the drag-and-drop extract asks Gemini for each stop's details in a second call of its own (the
+// 24-field request never changes), Pickup Info and Drop-off Info add the numbers it finds, and the
+// load's record is shown in dispatch's load details and to the load's driver.
 // The deny list is read through its one setting name (lib/driver-instructions-runtime.js).
 const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create({
 	db,
@@ -55118,6 +55104,15 @@ const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create(
 	loadIdFor,
 });
 rateconStopDetails.mount(app, { requireRole, refuseCrossOrigin });
+// The stop details' one Gemini call (lib/ratecon-stop-details-gemini.js), for every reader of them, on
+// server.js's own fetch (the replica's guarded one in a replica). A refused key or a spent quota pauses
+// the driver-instructions sweep, as a 24-field read's does.
+const rateconStopDetailsReader = require("./lib/ratecon-stop-details-gemini").createStopDetailsReader({
+	fetch,
+	apiKey: GEMINI_API_KEY,
+	model: GEMINI_OCR_MODEL,
+	onUnavailable: () => { rateConGeminiUnavailableAt = Date.now(); },
+});
 // </ratecon-stop-details-wiring>
 
 // Caps Gemini spend on PDF extraction the way expenseOcrLimiter caps vision
@@ -55176,38 +55171,33 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// collapsed, phones tidied, "None"/"" → null) so warnings run on clean data
 			// and the review modal shows consistent values across broker layouts.
 			const normalizeOpts = rateConNormalizeOptions(base64);
-			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): Gemini is asked for
-			// each stop's details as well. Off, the call and the answer are exactly as before.
+			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): read below in a
+			// call of its own. The 24-field read is the same request whether the switch is on or off.
 			const stopDetailsOn = rateconStopDetails.isOn();
-			let fields;
-			let stopDetailsFellBack = false;
-			if (stopDetailsOn) {
-				// One bounded attempt with the stop details, the 24 fields alone if it fails, all inside
-				// the dropzone's wait (rateconStopDetails.readWithFallback()).
-				const read = await rateconStopDetails.readWithFallback({
-					run: async (extra) => rateconNormalize.normalizeRateConFields(await runRateConGemini(base64, extra), normalizeOpts),
-					missing: rateconNormalize.missingCriticalFields,
-					merge: rateconNormalize.mergeExtractions,
-				});
-				fields = read.fields;
-				stopDetailsFellBack = read.fellBack;
-			} else {
-				fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-				// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
-				// is still missing, re-run once and fill the gaps — some broker formats need
-				// a second look. One extra Gemini call, only when something important is blank.
-				if (rateconNormalize.missingCriticalFields(fields).length) {
-					try {
-						const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-						fields = rateconNormalize.mergeExtractions(fields, retry);
-					} catch { /* keep the first-pass fields if the retry fails */ }
-				}
+			const stopDetailsBudget = stopDetailsOn ? rateconStopDetails.startBudget() : null;
+			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+			// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
+			// is still missing, re-run once and fill the gaps — some broker formats need
+			// a second look. One extra Gemini call, only when something important is blank.
+			if (rateconNormalize.missingCriticalFields(fields).length) {
+				try {
+					const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+					fields = rateconNormalize.mergeExtractions(fields, retry);
+				} catch { /* keep the first-pass fields if the retry fails */ }
 			}
-			// The stop details leave `fields` (kept below for the create, deny-list numbers withheld), and
-			// the review's number fields carry every number of the first pickup and the last delivery.
+			// Switch on, with the 24 fields read: the stop details' own call, only while time is left in the
+			// dropzone's wait. It never changes the 24 fields; when it fails or finds nothing they go on
+			// alone, and the create writes today's cells. Read, the review gets the extra numbers' fields
+			// and the details are held for the create, deny-list numbers withheld.
 			let stopDetails = null;
+			let stopDetailsOutcome = "";
 			if (stopDetailsOn) {
-				stopDetails = rateconStopDetails.fromReading(fields);
+				const second = await rateconStopDetails.readAfterFields({
+					budget: stopDetailsBudget,
+					read: (timeoutMs) => rateconStopDetailsReader(base64, { timeoutMs }),
+				});
+				stopDetails = rateconStopDetails.fromReading(fields, second.details);
+				stopDetailsOutcome = second.outcome;
 				fields = stopDetails.fields;
 			}
 			// Every role but Super Admin (BROKER CONTACT BY VALUE): the broker fields
@@ -55221,7 +55211,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// person typed (brokerContact.rateConNumberStash).
 			const stashKey = brokerContact.rateConStashKey(base64);
 			brokerContact.rateConNumberStash.put(stashKey, { "Load Number": fields["Load Number"] });
-			if (stopDetails) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
+			if (stopDetails && stopDetails.details) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
 			// NEEDS CONFIRMATION PICKUPS (flag on): the pickup reading and the extracted
 			// Pickup Appointment, for every role, for the create that follows; the modal
 			// gets one more line when the rate con marks the date "Needs Confirmation".
@@ -55239,9 +55229,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			if (stopDetails && stopDetails.left) {
 				warnings.push(`${stopDetails.left} number(s) on the rate con were left out of the reference fields: each looked like an amount, a phone, an email or an account number.`);
 			}
-			if (stopDetailsFellBack) {
-				warnings.push("The rate con's stop details couldn't be read this time, so the fields above were read without them and no stop details will be kept for this load.");
-			}
+			if (stopDetails && !stopDetails.details) warnings.push(rateconStopDetails.missedWarning(stopDetailsOutcome));
 			// The stop details as this role may see them (switch on only; read-only in the review).
 			const role = req.session.user.role;
 			const stopDetailsAnswer = stopDetails ? { stopDetails: stopDetails.view(role) } : {};

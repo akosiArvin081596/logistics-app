@@ -233,8 +233,7 @@ ok(`selfTest(): ${st.passed}/${st.total}`, st.failed === 0 && st.total > 0);
 console.log("\n§10 both ingestion routes anchor every pass");
 const src = require("./lib/server-source").serverSource();
 const calls = src.match(/rateconNormalize\.normalizeRateConFields\(([^()]|\([^()]*\))*\)/g) || [];
-// Five: the two routes' first pass and retry, and the drag-and-drop route's stop-details reading.
-ok("server.js normalizes in five places", calls.length === 5, `found ${calls.length}`);
+ok("server.js normalizes in four places", calls.length === 4, `found ${calls.length}`);
 ok("every normalize call passes normalizeOpts", calls.length > 0 && calls.every((c) => /,\s*normalizeOpts\)$/.test(c)), calls.join(" | "));
 const routeBody = (marker) => {
 	const at = src.indexOf(marker);
