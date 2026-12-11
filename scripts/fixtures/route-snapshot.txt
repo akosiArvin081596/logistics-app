@@ -9,6 +9,10 @@ GET /api/admin/cancelled-loads · requireRole("Super Admin")=anon@12b84c4b0134 �
 GET /api/admin/cancelled-loads/settings · anon@12b84c4b0134 · cancelledLoadsSwitchRead@6ce879a31a4d · (lib mount)
 PUT /api/admin/cancelled-loads/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · cancelledLoadsSwitchWrite@e8a0ca82172f · (lib mount)
 GET /api/admin/chr-eta-digest/preview · anon@12b84c4b0134 · limiter · etaDigestPreview@60e5c616e3c0 · (lib mount)
+GET /api/admin/chr-plan-email · anon@12b84c4b0134 · chrPlanEmailRead@8c39aacf1276 · (lib mount)
+PUT /api/admin/chr-plan-email/mode · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrPlanEmailMode@8222db0b1df7 · (lib mount)
+POST /api/admin/chr-plan-email/nicknames · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrPlanEmailNicknameAdd@ada98602b8f7 · (lib mount)
+DELETE /api/admin/chr-plan-email/nicknames/:id · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrPlanEmailNicknameRemove@fda1e9b9511a · (lib mount)
 GET /api/admin/customer-track-links · anon@12b84c4b0134 · customerTrackLinksList@93e76d0c96ac · (lib mount)
 POST /api/admin/customer-track-links · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkFlagGate@e0d797d3dcc1 · customerTrackLinkCreate@85d5702afccf · (lib mount)
 POST /api/admin/customer-track-links/:id/revoke · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkRevoke@abd57f7575d4 · (lib mount)
@@ -106,7 +110,7 @@ GET /api/debug/driver-loads/:driverName · requireRole("Super Admin")=anon@12b84
 GET /api/debug/driver-view/:driverName · requireRole("Super Admin")=anon@12b84c4b0134 · inline@4fa50641a797
 GET /api/debug/sample-row · requireRole("Super Admin")=anon@12b84c4b0134 · inline@1fbfa64d9672
 GET /api/debug/user/:username · requireRole("Super Admin")=anon@12b84c4b0134 · inline@897b544fb74b
-POST /api/dispatch · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@e81c20446f90
+POST /api/dispatch · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8c295a3c5e8
 GET /api/dispatch-notifications · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@89097bc9c137
 PUT /api/dispatch-notifications/read · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@4d5b2c160481
 POST /api/dispatch/cancel · requireRole("Super Admin")=anon@12b84c4b0134 · inline@0217915c1306
@@ -125,6 +129,7 @@ GET /api/driver-instructions/edit-locks · gate@114647a18c99 · anon@12b84c4b013
 POST /api/driver-instructions/edit-locks/:userId/clear · gate@114647a18c99 · anon@12b84c4b0134 · limiter · anon@3dea3af8e54e · (lib mount)
 GET /api/driver/:driverName · requireRole("Super Admin", "Driver")=anon@12b84c4b0134 · inline@56aa82627eef | after: GET ["/api/driver/position","/api/driver/me/position"]
 GET /api/driver/loads/:loadId/instructions · driverGate@7e9b5dcc294e · anon@12b84c4b0134 · anon@3dea3af8e54e · (lib mount)
+GET /api/driver/loads/:loadId/plan-note · anon@12b84c4b0134 · chrPlanEmailDriverNote@46df4c3862f1 · (lib mount)
 GET /api/driver/me/availability · availabilityFlagGate@10695c42d6d5 · requireRole("Driver")=anon@12b84c4b0134 · inline@ad2caf2947da
 POST /api/driver/me/availability · timeOffRequestsFlagGate@8e7690535088 · requireRole("Driver")=anon@12b84c4b0134 · timeOffRequestLimiter=limiter · inline@ca07d9c8a6be
 POST /api/driver/me/availability/:id/cancel · timeOffRequestsFlagGate@8e7690535088 · requireRole("Driver")=anon@12b84c4b0134 · timeOffRequestLimiter=limiter · inline@16b435bf0c6d

@@ -277,6 +277,11 @@ const ALLOW_HEADS = [
 	'app.get("/api/drivers-directory",',
 	'app.delete("/api/drivers-directory/:id",',
 	'app.post("/api/dispatch",',
+	// POST /api/dispatch's handler, named so the C.H. Robinson plan-email job assigns through it too.
+	"async function dispatchAssign(",
+	// The plan-email job leaves a load to a person when its driver is off (R11); it assigns through
+	// dispatchAssign() and pays nothing.
+	"const chrPlanEmail = chrPlanEmailLib.create({",
 	'app.post("/api/dispatch/reassign",',
 	'app.put("/api/data/:rowIndex",',
 	'app.put("/api/load/:loadId",',

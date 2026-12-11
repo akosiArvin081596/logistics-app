@@ -18,6 +18,9 @@
          `_instructions`); what it shows is the server's (LoadInstructions.vue). -->
     <LoadInstructions v-if="load._instructions" :load-id="String(loadId || '')" :summary="load._instructions" />
 
+    <!-- The C.H. Robinson plan email's first line, when the server has one for him (PlanEmailNote.vue). -->
+    <PlanEmailNote :load-id="String(loadId || '')" />
+
     <!-- The arrival pickup date's read-only line: the server's facts, worded by lib/pickupArrival.js. -->
     <p v-if="pickupArrivalText" class="pickup-arrival" role="note">{{ pickupArrivalText }}</p>
 
@@ -298,6 +301,7 @@ import ExpenseForm from './ExpenseForm.vue'
 import ExpenseCard from './ExpenseCard.vue'
 import ZoomableImage from '../shared/ZoomableImage.vue'
 import LoadInstructions from './LoadInstructions.vue'
+import PlanEmailNote from './PlanEmailNote.vue'
 
 const receiptPreview = ref('')
 

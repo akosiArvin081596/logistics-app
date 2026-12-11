@@ -311,7 +311,10 @@ section("§1 every route that reads a load ID reads a key through loadIdFor()", 
 		const head = `app.${m[1]}("${m[2]}",${m[3]}`;
 		const src = extractRoute(head);
 		const mids = (m[3].match(/\b[a-zA-Z]+(?=,)/g) || []).map((n) => topLevelFunction(n) || "").join("\n");
-		const body = `${src}\n${mids}`;
+		// A handler that only hands (req, res) to a top-level function (POST /api/dispatch's
+		// dispatchAssign()) reads what that function reads.
+		const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}\);$/.exec(src);
+		const body = `${src}\n${mids}\n${only ? topLevelFunction(only[1]) || "" : ""}`;
 		const reads = /:loadId\b/.test(m[2])
 			|| /req\.(body|query)\.(loadId|load_id)\b/.test(body)
 			|| /\{[^}]*\b(loadId|load_id)\b[^}]*\}\s*=\s*req\.(body|query)/.test(body)
