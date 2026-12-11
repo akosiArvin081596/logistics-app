@@ -153,7 +153,15 @@ eq('§6 a stopped truck on the load\'s own page: "Stopped", the drive left, no c
   [/<div class="track-eta-value">Stopped<\/div>/.test(tracker), /drive left &middot;/.test(tracker), /const arrivalShown = computed\(\(\) => etaShown\.value && data\.value\.eta\.stopped !== true\)/.test(tracker)],
   [true, true, true])
 const app = read('client/src/App.vue')
-const markup = (src) => src.replace(/<!--[\s\S]*?-->/g, '')
+// Comments dropped until none is left, so one hidden inside another can't survive a single pass.
+const markup = (src) => {
+  let out = src
+  for (let prev = null; prev !== out;) {
+    prev = out
+    out = out.replace(/<!--[\s\S]*?-->/g, '')
+  }
+  return out
+}
 eq('§6 one main landmark per page: App.vue\'s <main> holds every route, so neither page adds its own',
   [/<main\b[\s\S]*<router-view \/>[\s\S]*<\/main>/.test(markup(app)), /<main\b/.test(markup(fleet)), /<main\b/.test(markup(tracker))],
   [true, false, false])
