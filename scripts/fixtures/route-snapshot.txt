@@ -278,6 +278,8 @@ POST /api/loads/:loadId/invoice-preview · requireRole("Super Admin")=anon@12b84
 GET /api/loads/:loadId/ratecon.pdf · anon@12b84c4b0134 · listedViewerOnly@6ff1e735ed9c · limiter · anon@2f1af75e396d · (lib mount)
 GET /api/loads/:loadId/status-history · requireAuth@2f5c61384511 · inline@541bcb63afc9
 PUT /api/loads/:loadId/status-override · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@bf40c7c41e2d
+POST /api/loads/:loadId/track-link · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · limiter · loadTrackLinkIssue@1c50f2cd6b54 · (lib mount)
+POST /api/loads/:loadId/track-links/revoke · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · limiter · loadTrackLinksRevoke@d2b28dfea6b8 · (lib mount)
 GET /api/loads/completed/export · requireRole("Super Admin")=anon@12b84c4b0134 · exportLimiter=limiter · inline@8965c8e8fe94
 POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@7a0262e02d75
 POST /api/loads/pickup-confirmed · pickupConfirmedGate@3c832d526593 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8586f14de89
@@ -323,7 +325,7 @@ POST /api/public/investor-rfi · ...investorRfi.createInvestorRfiMiddleware({ se
 USE /api/public/investor-rfi · ...investorRfi.createBodyParsers()=[anon@da16d61bf485, anon@da16d61bf485, onError@677b226569f1]
 POST /api/public/investor-w9-check · investorTaxFormCheckLimiter=limiter · inline@91296f0c7392 | after: USE /api/public/investor-w9-check
 USE /api/public/investor-w9-check · express.json({ limit: "16kb" })=jsonParser · inline@7d96d1f26713
-GET /api/public/track/:loadId · trackPublicLimiter=limiter · inline@143366a6461b
+GET /api/public/track/:loadId · trackPublicLimiter=limiter · inline@25e1112f4e29
 GET /api/ratecon-stall · anon@12b84c4b0134 · rateconStallBanner@ac8a4145235e · (lib mount)
 GET /api/route · requireRole("Super Admin", "Dispatcher", "Driver")=anon@12b84c4b0134 · routeLimiter=limiter · inline@33deea2f78c7
 GET /api/routemate/fault-codes · requireRole("Super Admin", "Dispatcher", "Investor")=anon@12b84c4b0134 · inline@8c24c9ecfa58

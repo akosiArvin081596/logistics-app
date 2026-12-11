@@ -191,6 +191,7 @@
           <DialogDescription class="sr-only">Details for load {{ loadIdShownValue }}</DialogDescription>
         </DialogHeader>
         <div style="padding:1.25rem;overflow-y:auto;flex:1;">
+          <TrackLinkRevoke v-if="loadRefValue && !selectedLoadIdWithheld" :load-id="loadRefValue" />
           <!-- An unconfirmed rate-con pickup date: why, and in an open month the
                button that keeps the date as it is (the closed-month code has none). -->
           <div v-if="selectedJob && pickupReview(selectedJob)" class="pickup-review" role="note">
@@ -559,6 +560,8 @@ import RateConPdfSection from './RateConPdfSection.vue'
 import ChrSendBadge from '../integrations/ChrSendBadge.vue'
 import DeletedLoadsLink from './DeletedLoadsLink.vue'
 import CancelledLoadsLink from './CancelledLoadsLink.vue'
+import TrackLinkRevoke from './TrackLinkRevoke.vue'
+import { newTrackLink } from '../../lib/loadTrackLink'
 import DocumentUpload from '../driver/DocumentUpload.vue'
 import { needsReview, countNeedsReview, reviewBadgeText, reviewReasonText, REVIEW_FILTER_TITLE, pickupReview, pickupReviewText, canMarkPickupConfirmed, pickupConfirmTitle, pickupConfirmLabel, runPickupConfirm, pickupConfirmedToast, pickupConfirmErrorText, pickupChanged, withoutPickupReview, freshReview, freshPane } from '../../lib/loadReview'
 import { pickupArrivalLine } from '../../lib/pickupArrival'
@@ -802,9 +805,17 @@ const deleteBtnStyle = computed(() => ({
   opacity: deleting.value ? 0.6 : 1,
   transition: 'all 0.15s',
 }))
+// Each copy is a new link of the load's own (lib/loadTrackLink.js): it shows the driver's
+// name until the load is delivered, and the load's links can all be revoked at once.
 async function copyTrackingLink() {
   if (!loadIdValue.value || selectedLoadIdWithheld.value) return
-  const url = `${window.location.origin}/track/${encodeURIComponent(loadIdValue.value)}`
+  let url
+  try {
+    url = await newTrackLink(api, String(loadIdValue.value), window.location.origin)
+  } catch (e) {
+    toast(e && e.message ? e.message : 'The tracking link could not be made. Try again.', 'error')
+    return
+  }
   try {
     await navigator.clipboard.writeText(url)
     linkCopied.value = true

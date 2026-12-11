@@ -94,6 +94,18 @@
             <div class="track-eta-label">Delivered</div>
             <div class="track-eta-value">{{ formatFriendlyDate(data.deliveredAt) }}</div>
           </template>
+          <!-- A truck stopped on evidence: no clock time counted from now, only the drive
+               left (the customer link's table says the same); never "On time". -->
+          <template v-else-if="etaShown && data.eta.stopped">
+            <div class="track-eta-top">
+              <div>
+                <div class="track-eta-label">Estimated arrival</div>
+                <div class="track-eta-value">Stopped</div>
+                <div class="track-eta-sub">{{ formatEta(data.eta.minutesRemaining) }} drive left &middot; ~{{ data.eta.distanceMiles }} mi</div>
+              </div>
+              <div v-if="data.eta.onTime === false" class="track-eta-badge delayed">Delayed</div>
+            </div>
+          </template>
           <template v-else-if="etaShown">
             <div class="track-eta-top">
               <div>
@@ -103,7 +115,6 @@
                      server read it (arrivalLocal, the badge's too), else the app zone;
                      each labelled with its zone. -->
                 <div class="track-eta-sub">~{{ data.eta.distanceMiles }} mi &middot; {{ data.eta.arrivalLocal || formatFriendlyDate(data.eta.expectedAt) }}</div>
-                <div v-if="lastSeen" class="track-eta-sub track-last-seen">{{ lastSeen }}</div>
               </div>
               <!-- The verdict judges the ETA against the appointment on the
                    receiver's clock; arrivalLocal is the ETA on that same clock,
@@ -115,10 +126,11 @@
             </div>
           </template>
           <template v-else-if="fixTooOld">
-            <!-- B11: a position older than 2 hours gives no ETA or distance. -->
+            <!-- B11: a position older than 2 hours gives no ETA or distance. The customer
+                 sees where the truck is, never how long ago it was there. -->
             <div class="track-eta-label">Estimated arrival</div>
             <div class="track-eta-value track-eta-muted">Not available</div>
-            <div class="track-eta-sub">{{ lastSeen ? `${lastSeen}.` : 'The truck has not reported its position recently.' }} We'll show an ETA when it reports again.</div>
+            <div class="track-eta-sub">We'll show an ETA as soon as we have one.</div>
           </template>
           <template v-else>
             <div class="track-eta-label">Estimated arrival</div>
@@ -127,8 +139,19 @@
           </template>
         </div>
 
+        <!-- The driver's name, in place of the truck, only when a link's token opened it
+             (the server decides: lib/load-track-links.js). -->
+        <div v-if="data.driverName" class="track-card track-truck-card">
+          <div class="track-truck-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>
+          </div>
+          <div>
+            <div class="track-truck-label">Driver</div>
+            <div class="track-truck-value">{{ data.driverName }}</div>
+          </div>
+        </div>
         <!-- Truck unit (small card) -->
-        <div v-if="data.truckUnit" class="track-card track-truck-card">
+        <div v-else-if="data.truckUnit" class="track-card track-truck-card">
           <div class="track-truck-icon">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
           </div>
@@ -151,8 +174,9 @@
           show-arrival keys off `eta` because the server omits it for delivered
           loads and when there is no ping — exactly the cases where a fallback
           would have invented an arrival for a truck that already got there.
-          etaShown is `eta` withheld for a fix older than 2 hours (B11), and
-          fix-at lets the map say how old the position is.
+          etaShown is `eta` withheld for a fix older than 2 hours (B11); a
+          stopped truck has no arrival time to show. The map is handed no fix
+          time, so it never says how old the position is.
         -->
         <div v-if="mapLoad" class="track-card track-map-card">
           <div class="track-map-title">Route &amp; current location</div>
@@ -160,12 +184,11 @@
             :load="mapLoad"
             :headers="mapHeaders"
             :driver-position="driverPosition"
-            :fix-at="data.lastPing ? data.lastPing.at : null"
             :preset-route="presetRoute"
             :public-mode="true"
             :dispatch-mode="!data.lastPing"
-            :show-arrival="etaShown"
-            :arrival-at="etaShown ? data.eta.expectedAt : null"
+            :show-arrival="arrivalShown"
+            :arrival-at="arrivalShown ? data.eta.expectedAt : null"
           />
           <div v-if="!data.lastPing" class="track-map-hint">
             GPS not available. We'll refresh automatically when the driver reports in.
@@ -189,12 +212,23 @@ import { io } from 'socket.io-client'
 import StatusTimeline from '../components/shared/StatusTimeline.vue'
 import DriverRouteMap from '../components/driver/DriverRouteMap.vue'
 import { fmtSheetMoment } from '../utils/datetime'
-import { fixAgeMs, lastSeenText, fixAllowsEta } from '../lib/fixAge'
+import { fixAgeMs, fixAllowsEta } from '../lib/fixAge'
+import { tokenFromHash, trackHeaders } from '../lib/loadTrackLink'
 
 const route = useRoute()
 const router = useRouter()
 
 const loadIdParam = computed(() => (route.params.loadId || '').toString().trim())
+
+// A link's token from after the # of this page's address (lib/loadTrackLink.js): sent in
+// its header with each request for this load, nowhere else. The all-trucks link's token
+// leaves the address bar once the server says it opened the name, so an address copied
+// from here never carries that link on.
+let linkToken = typeof window === 'undefined' ? null : tokenFromHash(window.location.hash)
+function dropLinkTokenFromAddress() {
+  if (typeof window === 'undefined' || !window.location.hash) return
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
+}
 
 // -- Search card state
 const searchInput = ref('')
@@ -226,8 +260,9 @@ async function fetchTracker() {
   polling.value = true
   try {
     const res = await fetch(`/api/public/track/${encodeURIComponent(loadIdParam.value)}`, {
-      headers: { Accept: 'application/json' },
+      headers: trackHeaders(linkToken),
       credentials: 'omit',
+      cache: 'no-store',
     })
     if (res.status === 404) {
       notFound.value = true
@@ -239,6 +274,7 @@ async function fetchTracker() {
     data.value = body
     notFound.value = false
     lastUpdatedAt.value = Date.now()
+    if (body && body.fromCustomerLink === true) dropLinkTokenFromAddress()
   } catch {
     // Network hiccup — keep the last snapshot, try again on the next tick.
   } finally {
@@ -325,6 +361,8 @@ onUnmounted(() => {
 // Re-run fetch when the loadId param changes (e.g. /track/:id → /track/:other)
 watch(loadIdParam, async (v, prev) => {
   if (v === prev) return
+  // The token was for the load this page opened with.
+  linkToken = null
   data.value = null
   notFound.value = false
   closeSocket()
@@ -371,13 +409,15 @@ const driverPosition = computed(() => {
   return { latitude: data.value.lastPing.lat, longitude: data.value.lastPing.lng }
 })
 
-// B11 (owner decision 2026-10-15): the last fix's age, on the page's 10 s clock.
-// Older than 30 minutes the page says "Last seen X ago"; older than 2 hours it
-// shows no ETA or distance, even from a payload that still carries one.
+// B11: the last fix's age, on the page's 10 s clock, decides only what is shown,
+// never shown itself: older than 2 hours the page shows no ETA or distance, even
+// from a payload that still carries one, except a stopped truck's drive left
+// (the server keeps that inside its 3-hour window, as the customer link's table does).
 const fixAge = computed(() => fixAgeMs(data.value && data.value.lastPing ? data.value.lastPing.at : null, _nowTick.value))
-const lastSeen = computed(() => lastSeenText(fixAge.value))
 const fixTooOld = computed(() => !!(data.value && data.value.lastPing) && !fixAllowsEta(fixAge.value))
-const etaShown = computed(() => !!(data.value && data.value.eta) && !fixTooOld.value)
+const etaShown = computed(() => !!(data.value && data.value.eta) && (data.value.eta.stopped === true || !fixTooOld.value))
+// A clock time on the map only for a truck counted as driving.
+const arrivalShown = computed(() => etaShown.value && data.value.eta.stopped !== true)
 
 // The route line arrives ON the tracker payload. DriverRouteMap would otherwise
 // fetch it from GET /api/route, which is role-gated — an anonymous customer got
@@ -701,7 +741,6 @@ const lastUpdatedText = computed(() => {
 }
 .track-eta-value.track-eta-muted { color: #94a3b8; font-size: 1.1rem; font-weight: 600; }
 .track-eta-sub { font-size: 0.78rem; color: #64748b; margin-top: 0.35rem; }
-.track-eta-sub.track-last-seen { color: #b45309; font-weight: 600; }
 .track-eta-badge {
   padding: 0.3rem 0.65rem;
   font-size: 0.7rem;

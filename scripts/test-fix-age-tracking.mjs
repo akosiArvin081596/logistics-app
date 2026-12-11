@@ -11,11 +11,14 @@
 //      arrival; 45 minutes old adds "Last seen 45 min ago"; 3 hours old shows
 //      "Last seen 3 h ago" and no miles, no ETA, no arrival; without fixAt (the
 //      driver app's own position) nothing changes
-//   §3 the customer tracking page (TrackLoadView), mounted on a payload: a 3-hour
-//      fix with an ETA still in the payload shows "Not available" and the age,
-//      and hands the map no arrival; 45 minutes shows the ETA and the age; a
-//      fresh fix the ETA alone; no fix "Not available yet"; the map gets the fix
-//      time
+//   §3 the customer tracking page (TrackLoadView), mounted on a payload: it never
+//      says how old the fix is (the customer sees where the truck is, not how long
+//      ago): a 3-hour fix with an ETA still in the payload shows "Not available"
+//      and hands the map no arrival; 45 minutes shows the ETA; no fix "Not
+//      available yet"; the map gets no fix time. A truck stopped on evidence shows
+//      "Stopped" and its drive left, no clock time and never "On time"; a payload
+//      a link's token opened shows the driver in place of the truck; the page
+//      sends the token after its # in its header
 //   §4 the dispatch tracking map (TrackingMap), mounted on /api/locations/latest:
 //      each driver row's age text and the glance metrics' distance and ETA
 //   §5 the parts only a live map reaches (the marker popup, the route summary,
@@ -145,6 +148,12 @@ function mountInMemory(Comp, props, { components = {} } = {}) {
     querySelector: () => null,
     setScopeId() {},
     patchProp(el, key, prev, next) { el.props[key] = next },
+    // Markup Vue hoisted as one static string (an icon's SVG): kept as its visible text.
+    insertStaticContent(content, parent, anchor) {
+      const n = Object.assign(node('text'), { text: String(content).replace(/<[^>]*>/g, ' ') })
+      ops.insert(n, parent, anchor)
+      return [n, n]
+    },
   }
   const { createApp } = Vue.createRenderer(ops)
   const root = node('el', 'root')
@@ -270,27 +279,55 @@ if (Track) {
   })
   const ETA = { distanceMiles: 120.5, minutesRemaining: 125, expectedAt: new Date(Date.now() + 125 * MIN).toISOString(), onTime: true }
   globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }
-  const page = async (body) => {
-    globalThis.fetch = async () => ({ status: 200, ok: true, json: async () => body })
+  // `hash`: the page's address after its #, read once when the page opens.
+  const page = async (body, { hash = '' } = {}) => {
+    const sent = []
+    const replaced = []
+    globalThis.fetch = async (url, init) => { sent.push({ url, headers: { ...((init && init.headers) || {}) } }); return { status: 200, ok: true, json: async () => body } }
+    globalThis.window = { location: { hash, pathname: '/track/T-100', search: '' }, history: { state: null, replaceState: (s, t, u) => replaced.push(u) } }
     stubbed.length = 0
     const m = mountInMemory(Track, {}, { components: { 'router-link': stub('router-link') } })
     await drain()
     const t = m.text()
     const map = lastStub('DriverRouteMap')
     m.unmount()
-    return { t, map: map ? map.attrs : null }
+    delete globalThis.window
+    return { t, map: map ? map.attrs : null, sent, replaced }
   }
+  const NO_AGE_RE = /Last seen|\bago\b|not reported its position/i
   const oldAt = ago(3 * HOUR + 5 * MIN)
   const old = await page(payload({ lat: 31, lng: -92, at: oldAt }, ETA))
-  ok(`§3 a 3-hour fix, ETA still in the payload: "Not available" and the age (${old.t.slice(0, 160)})`,
-    /Estimated arrival Not available Last seen 3 h ago\. We'll show an ETA when it reports again\./.test(old.t) && !old.t.includes('2h 5m') && !old.t.includes('120.5 mi'))
-  ok('§3 ...and the map gets the fix time and no arrival',
-    attr(old.map, 'fix-at', 'fixAt') === oldAt && attr(old.map, 'show-arrival', 'showArrival') === false && attr(old.map, 'arrival-at', 'arrivalAt') == null)
+  ok(`§3 a 3-hour fix, ETA still in the payload: "Not available", and no age (${old.t.slice(0, 160)})`,
+    /Estimated arrival Not available We'll show an ETA as soon as we have one\./.test(old.t) && !old.t.includes('2h 5m') && !old.t.includes('120.5 mi') && !NO_AGE_RE.test(old.t))
+  ok('§3 ...and the map gets no fix time and no arrival',
+    attr(old.map, 'fix-at', 'fixAt') == null && attr(old.map, 'show-arrival', 'showArrival') === false && attr(old.map, 'arrival-at', 'arrivalAt') == null)
   const midAt = ago(45 * MIN + 10000)
   const mid = await page(payload({ lat: 31, lng: -92, at: midAt }, ETA))
-  ok(`§3 a 45-minute fix: the ETA and "Last seen 45 min ago" (${mid.t.slice(0, 160)})`,
-    mid.t.includes('2h 5m') && mid.t.includes('~120.5 mi') && mid.t.includes('Last seen 45 min ago'))
-  ok('§3 ...and the map gets the arrival', attr(mid.map, 'show-arrival', 'showArrival') === true && attr(mid.map, 'arrival-at', 'arrivalAt') === ETA.expectedAt && attr(mid.map, 'fix-at', 'fixAt') === midAt)
+  ok(`§3 a 45-minute fix: the ETA, and no "Last seen" or age (${mid.t.slice(0, 160)})`,
+    mid.t.includes('2h 5m') && mid.t.includes('~120.5 mi') && !NO_AGE_RE.test(mid.t))
+  ok('§3 ...and the map gets the arrival and no fix time', attr(mid.map, 'show-arrival', 'showArrival') === true && attr(mid.map, 'arrival-at', 'arrivalAt') === ETA.expectedAt && attr(mid.map, 'fix-at', 'fixAt') == null)
+  // A truck stopped on evidence, its fix 2 h 30 min old (inside the server's 3-hour window).
+  const STOPPED = { distanceMiles: 287.4, minutesRemaining: 255, expectedAt: null, onTime: null, arrivalLocal: null, stopped: true }
+  const parked = await page(payload({ lat: 31, lng: -92, at: ago(150 * MIN) }, STOPPED))
+  ok(`§3 a truck stopped on evidence: "Stopped" with its drive left, no clock time, no "On time", no age (${parked.t.slice(0, 200)})`,
+    /Estimated arrival Stopped 4h 15m drive left · ~287\.4 mi/.test(parked.t) && !/On time|Not available|Today|Tomorrow|[AP]M E[SD]T/.test(parked.t) && !NO_AGE_RE.test(parked.t))
+  ok('§3 ...the map gets no arrival for it', attr(parked.map, 'show-arrival', 'showArrival') === false && attr(parked.map, 'arrival-at', 'arrivalAt') == null)
+  const parkedLate = await page(payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, { ...STOPPED, onTime: false }))
+  ok(`§3 ...one that can't make its appointment even leaving now: "Delayed" (${parkedLate.t.slice(0, 200)})`, /Stopped 4h 15m drive left · ~287\.4 mi Delayed/.test(parkedLate.t))
+  // A link's token: in the page's header, and a name it opened in place of the truck.
+  const TOKEN = 'qa_made_up_load_track_token_'.padEnd(43, '0')
+  const named = await page({ ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '', driverName: 'Pat Example' }, { hash: `#${TOKEN}` })
+  ok(`§3 a payload a link's token opened: the driver's name in place of the truck (${named.t.slice(0, 220)})`,
+    /Driver Pat Example/.test(named.t) && !/Assigned truck|Truck #/.test(named.t))
+  ok('§3 ...the token after the # went in the X-Fleet-Track-Token header, the page asking no-store',
+    named.sent.length > 0 && named.sent.every((s) => s.headers['X-Fleet-Track-Token'] === TOKEN))
+  ok('§3 ...a per-load link\'s token stays in the address (a bookmark keeps it)', named.replaced.length === 0)
+  const fromFleet = await page({ ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '', driverName: 'Pat Example', fromCustomerLink: true }, { hash: `#${TOKEN}` })
+  ok('§3 ...the all-trucks link\'s token leaves the address bar once the server says so',
+    JSON.stringify(fromFleet.replaced) === JSON.stringify(['/track/T-100']))
+  const bare = await page({ ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '101' }, { hash: '#not-a-token' })
+  ok(`§3 a bare answer: the truck as before; no token sent for a hash that isn't one (${bare.t.slice(0, 200)})`,
+    /Assigned truck Truck #101/.test(bare.t) && !/Driver Pat/.test(bare.t) && bare.sent.every((s) => !('X-Fleet-Track-Token' in s.headers)))
   const fresh = await page(payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA))
   ok('§3 a 5-minute fix: the ETA and no age', fresh.t.includes('2h 5m') && !/Last seen/.test(fresh.t))
   // The badge shows the ETA on the receiver's clock, zone named (lib/eta-on-time.js).

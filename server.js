@@ -17966,14 +17966,17 @@ app.put("/api/investors/:id/payout-basis", requireRole("Super Admin"), refuseCro
 //       no rate / financial columns EVER flow through. The phases[] timeline
 //       is mirrored from the admin modal but with the per-phase `actor`
 //       field stripped, so driver/admin names never leak via the timeline.
+//       The one exception: a link's token (lib/load-track-links.js) may put
+//       the driver's name in place of the truck; no other driver field, ever.
 //     * X-Robots-Tag keeps tracker URLs out of search indexes
 //   - Driver GPS privacy: only the last ping is returned, and only if it's
 //     within the last 3 hours (lib/eld-position.js publicTrackShowsFix(), the
 //     window its live tracker-update push keeps too) — prevents leaking a driver's
 //     off-shift location after they stop reporting.
 //   - With no ping within the last 2 hours there is no ETA, distance or drive
-//     time in the payload (B11, owner decision 2026-10-15); the page shows the
-//     age of a ping it still has from lastPing.at instead.
+//     time in the payload (B11), except for a truck stopped on evidence: its
+//     drive left, never a clock time, as the customer link's table shows it.
+//     The page shows no fix's age.
 const trackPublicLimiter = rateLimit({
 	windowMs: 15 * 60 * 1000,
 	max: 60, // higher than publicFormLimiter — customers refresh a lot
@@ -18188,13 +18191,36 @@ function sanitizeDetails(raw) {
 
 // Per-loadId TTL cache for the public tracker. Caps Google Routes API spend
 // when many customers (or bots) poll the same load. Sits inside the rate
-// limiter so it never bypasses trackPublicLimiter.
+// limiter so it never bypasses trackPublicLimiter. It holds the bare answer
+// only: a driver's name is added per request (trackAnswerFor()).
 const trackResponseCache = new Map();
 const TRACK_CACHE_TTL_MS = 30 * 1000;
 const TRACK_CACHE_MAX = 200;
+// The tracker's links that may show the driver's name, and the customer link's ETA for a
+// load it lists (lib/load-track-links.js). Connected to the customer link, and its routes
+// mounted, in the <load-track-links-wiring> block below.
+const loadTrackLinks = require("./lib/load-track-links").create({ db });
+// A truck's stop evidence, read as the ETA email and the all-trucks link read it.
+const stopEvidence = require("./lib/stop-evidence");
+
+// The tracker's answer for this request: the bare one (`entry.response`, as cached), or,
+// with a token that may show the load's driver, that name in place of the truck. A bad
+// token gets the bare answer itself, so it can't be told from none.
+async function trackAnswerFor(req, entry) {
+	let named = null;
+	try {
+		named = await loadTrackLinks.nameFor(req, entry.names);
+	} catch {
+		named = null;
+	}
+	if (!named) return entry.response;
+	return { ...entry.response, truckUnit: "", driverName: named.name, ...(named.via === "customer" ? { fromCustomerLink: true } : {}) };
+}
 
 app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 	res.setHeader("X-Robots-Tag", "noindex, nofollow");
+	// An answer may carry a name a token opened: no browser or proxy keeps one.
+	res.setHeader("Cache-Control", "no-store");
 	try {
 		const rawId = (req.params.loadId || "").trim();
 		if (!rawId || !/^[A-Za-z0-9\-_.#]{1,40}$/.test(rawId)) {
@@ -18203,7 +18229,7 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		const cacheKey = rawId.toLowerCase().replace(/^#/, "");
 		const cached = trackResponseCache.get(cacheKey);
 		if (cached && Date.now() - cached.time < TRACK_CACHE_TTL_MS) {
-			return res.json(cached.response);
+			return res.json(await trackAnswerFor(req, cached));
 		}
 		const sheets = await getSheets();
 		const response = await sheets.spreadsheets.values.batchGet({
@@ -18283,6 +18309,9 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		let lastPing = null;
 		let lastPingSpeed = 0;
 		let lastPingAgeMs = null;
+		// The customer link's stop rule (lib/stop-evidence.js), for an ELD fix only: stopped on
+		// evidence, never on one speed reading. A phone's fix carries no such evidence.
+		let pingStopped = false;
 		// The 3-hour window (accommodates rural coverage gaps) is
 		// eldPosition.publicTrackShowsFix(), which this page's live push keeps too.
 		if (driverNameKey) {
@@ -18327,6 +18356,8 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 							lng: rmRow.longitude,
 							at: new Date(rmRow.location_date_ms).toISOString(),
 							speed: rmRow.speed || 0,
+							// For the stop rule only, never sent: the device and the fix's own speed reading.
+							eld: { device: pingVehicleId, speed: rmRow.speed, linkedSinceMs: eldDeviceLinkedSinceMs(pingTruck.id, pingVehicleId) },
 						};
 					}
 				}
@@ -18362,37 +18393,60 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 				lastPing = { lat: chosen.lat, lng: chosen.lng, at: new Date(chosen.ts).toISOString() };
 				lastPingSpeed = chosen.speed;
 				lastPingAgeMs = Date.now() - chosen.ts;
+				if (chosen === rmCandidate) {
+					try {
+						pingStopped = stopEvidence.stoppedAt(db, { device: chosen.eld.device, atMs: chosen.ts, speed: chosen.eld.speed, linkedSinceMs: chosen.eld.linkedSinceMs }, Date.now());
+					} catch {
+						pingStopped = false;
+					}
+				}
 			}
 		}
 		// B11: no ETA or distance from a fix over 2 hours old, the rule
-		// /api/locations/latest and the browser use (lib/eld-position.js).
-		const pingFreshForEta = lastPing !== null && eldPosition.fixAllowsEta(lastPingAgeMs);
+		// /api/locations/latest and the browser use (lib/eld-position.js); a truck
+		// stopped on evidence keeps its drive left inside the 3-hour window, as the
+		// customer link's table does (lib/eta-digest.js etaFromFixAge()).
+		const pingFreshForEta = lastPing !== null && (eldPosition.fixAllowsEta(lastPingAgeMs) || pingStopped);
 
 		let eta = null;
 		const deliveredRe = /^(delivered|pod received|completed)$/i;
 		const isDelivered = deliveredRe.test(statusLower);
-		if (!isDelivered && pingFreshForEta && destLat != null && destLng != null) {
+		// One ETA for the load wherever it is read: the customer link's own In Transit leg
+		// while that link's last build lists the load (lib/load-track-links.js sharedLeg():
+		// Routes with traffic, never a straight-line guess, no call made here); otherwise
+		// this page's own route from the fix.
+		const shared = isDelivered ? null : loadTrackLinks.sharedLeg(target);
+		let stopped = pingStopped;
+		if (!isDelivered && (shared || (pingFreshForEta && destLat != null && destLng != null))) {
 			let distanceMiles, minutesRemaining, expectedAt;
-			const route = await getRoute(
-				{ latitude: lastPing.lat, longitude: lastPing.lng },
-				{ latitude: destLat, longitude: destLng },
-			);
-			if (route) {
-				distanceMiles = route.distanceMiles;
-				minutesRemaining = route.durationMin;
-				expectedAt = new Date(Date.now() + route.durationMin * 60 * 1000).toISOString();
+			if (shared) {
+				const arrivalMs = shared.atMs + Math.round(shared.minutes) * 60 * 1000;
+				distanceMiles = Math.round(shared.miles * 10) / 10;
+				minutesRemaining = shared.stopped ? Math.round(shared.minutes) : Math.max(0, Math.round((arrivalMs - Date.now()) / 60000));
+				expectedAt = new Date(arrivalMs).toISOString();
+				stopped = shared.stopped;
 			} else {
-				console.warn(`[track] getRoute fallback for load=${target}`);
-				const DEFAULT_SPEED_MPS = 24.587; // ~55 mph
-				const distMeters = geolib.getDistance(
+				const route = await getRoute(
 					{ latitude: lastPing.lat, longitude: lastPing.lng },
 					{ latitude: destLat, longitude: destLng },
 				);
-				const speed = lastPingSpeed > 1 ? lastPingSpeed : DEFAULT_SPEED_MPS;
-				const etaSeconds = distMeters / speed;
-				distanceMiles = Math.round((distMeters / 1609.34) * 10) / 10;
-				minutesRemaining = Math.round(etaSeconds / 60);
-				expectedAt = new Date(Date.now() + etaSeconds * 1000).toISOString();
+				if (route) {
+					distanceMiles = route.distanceMiles;
+					minutesRemaining = route.durationMin;
+					expectedAt = new Date(Date.now() + route.durationMin * 60 * 1000).toISOString();
+				} else {
+					console.warn(`[track] getRoute fallback for load=${target}`);
+					const DEFAULT_SPEED_MPS = 24.587; // ~55 mph
+					const distMeters = geolib.getDistance(
+						{ latitude: lastPing.lat, longitude: lastPing.lng },
+						{ latitude: destLat, longitude: destLng },
+					);
+					const speed = lastPingSpeed > 1 ? lastPingSpeed : DEFAULT_SPEED_MPS;
+					const etaSeconds = distMeters / speed;
+					distanceMiles = Math.round((distMeters / 1609.34) * 10) / 10;
+					minutesRemaining = Math.round(etaSeconds / 60);
+					expectedAt = new Date(Date.now() + etaSeconds * 1000).toISOString();
+				}
 			}
 			// The appointment is a wall clock at the receiver (lib/eta-on-time.js),
 			// never the server's UTC one. `arrivalLocal` is the ETA on that same
@@ -18406,6 +18460,10 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 				if (verdict) { onTime = verdict.onTime; arrivalLocal = verdict.arrivalLocal; }
 			}
 			eta = { distanceMiles, minutesRemaining, expectedAt, onTime, arrivalLocal };
+			// The table's rules: its verdict when this page shows its leg; a stopped truck gets
+			// no clock time counted from now (the drive left instead) and is never shown on time.
+			if (shared) eta.onTime = shared.onTime;
+			if (stopped) eta = { distanceMiles, minutesRemaining, expectedAt: null, onTime: eta.onTime === false ? false : null, arrivalLocal: null, stopped: true };
 		}
 
 		// --- Route line ------------------------------------------------------
@@ -18459,7 +18517,8 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		// delivered load with a fresh fix keeps the lane's figures, as before.
 		if (eta) {
 			routeDistanceMiles = eta.distanceMiles;
-			routeEtaMinutes = eta.minutesRemaining;
+			// A stopped truck's drive left is no countdown: the ETA card says it, the map's chip doesn't.
+			routeEtaMinutes = eta.stopped ? null : eta.minutesRemaining;
 		} else if (!pingFreshForEta) {
 			routeDistanceMiles = null;
 			routeEtaMinutes = null;
@@ -18522,9 +18581,16 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 			actualPickup,
 			actualDelivery,
 		};
-		trackResponseCache.set(cacheKey, { response: payload, time: Date.now() });
+		const entry = {
+			response: payload,
+			time: Date.now(),
+			// What a token's check reads, never sent: the load as keyed here, whether it is at a
+			// tracker stage before Delivered, and its Driver cell as written.
+			names: { loadKey: target, active: currentStageIdx >= 0 && currentStageIdx < TRACK_STAGES.length - 1, driverName: driverNameRaw },
+		};
+		trackResponseCache.set(cacheKey, entry);
 		if (trackResponseCache.size > TRACK_CACHE_MAX) trackResponseCache.delete(trackResponseCache.keys().next().value);
-		return res.json(payload);
+		return res.json(await trackAnswerFor(req, entry));
 	} catch (err) {
 		console.error("Public track error:", err.message);
 		res.status(500).json({ error: "track_failed" });
@@ -74888,6 +74954,42 @@ customerTrackLinks.mount(app, {
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
 });
 // </customer-track-links-wiring>
+
+// <load-track-links-wiring>
+// THE LOAD TRACKER'S LINKS (lib/load-track-links.js, made beside GET /api/public/track/:loadId):
+// the customer link's name check and shared ETA for that page, and the dashboard's "Copy
+// tracking link" and revoke (Super Admin, Dispatcher; the role gate before the limiter).
+// Above app.get("*").
+loadTrackLinks.connect(customerTrackLinks);
+loadTrackLinks.mount(app, {
+	requireRole,
+	refuseCrossOrigin,
+	logAudit,
+	// Per signed-in user: each copy writes a row.
+	limiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 30,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many tracking links at once. Try again in a minute.", code: "RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+	// The load as the tracker finds it (any Job Tracking row, keyed by `keyOf`), and whether its
+	// Load ID is served withheld to this user: the page is keyed on the ID itself.
+	findLoad: async (req, sent, keyOf) => {
+		const raw = loadIdFor(req, sent);
+		const jt = await getJobTrackingCached();
+		const col = findCol(jt.headers || [], /load.?id|job.?id/i);
+		const key = keyOf(raw);
+		const row = col && key ? (jt.data || []).find((r) => keyOf(r[col]) === key) : null;
+		if (!row) return { found: false };
+		const stored = String(row[col]).trim();
+		return { found: true, loadId: stored, withheld: shownLoadId(req, stored, { row, index: shownLoadIdIndex(jt) }) !== stored };
+	},
+});
+// </load-track-links-wiring>
 
 // <ratecon-stall-watchdog-wiring>
 // THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner
