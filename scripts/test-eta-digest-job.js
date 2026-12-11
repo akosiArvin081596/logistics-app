@@ -23,8 +23,10 @@
  *       a lost answer, a refusal, a slot 46 minutes old, the first run
  *   §8  the deny list holds: no CHR mail, the note names no match
  *   §9  no driver name in any message, subject, log, notice, audit row or row
- *   §10 "Update to follow": a stale fix, no device, a fix before the link, a
- *       null route
+ *   §10 "Update to follow": a fix too old for an ETA (its town stays), no
+ *       device, a fix before the link, a null route; a truck parked for hours
+ *       (RouteMate's fix, the newest the device has): its town, and reported
+ *       stopped, its ETA; past 3 hours a fix must postdate the open link row
  *   §11 the traffic-aware route ({ alternatives: true }), the recommended
  *       route, only the legs a row needs
  *   §12 zero loads: the internal note only
@@ -37,7 +39,7 @@
  *       own values; only the claim's INSERT decides a send; RouteMate's place
  *       text ("5mi NW of Waco, TX"); live's internal copy when a row is flagged
  *   §17 which fix is read (never one stamped after the clock or ahead of its
- *       receipt; the newest; the 30-minute edge); a status cell such as
+ *       receipt; the newest; the 2-hour edge of a truck leg); a status cell such as
  *       "constructor"; a load left out for its Load ID in live; failures that
  *       say what failed; CHR's send recorded before the internal copy; the
  *       recipient backstop; the claim raced on one SQLite file; the timings
@@ -217,10 +219,11 @@ function seed(db, { fixAge = { 1: 5, 2: 3, 3: 2 }, places = { 1: "5mi NW of Dave
 }
 // SQLite's own CURRENT_TIMESTAMP form (UTC), as fetched_at holds the server's receipt time.
 const sqliteStamp = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
-// One telemetry row, received 30 seconds after its stamp unless `fetchedMs` says otherwise.
-function addFix(db, device, stampMs, place, { lat = 41.52, lng = -90.58, fetchedMs = stampMs + 30 * 1000, dropped = "" } = {}) {
+// One telemetry row, received 30 seconds after its stamp unless `fetchedMs` says otherwise;
+// moving (20 m/s) and written by RouteMate unless `speed` and `source` say otherwise.
+function addFix(db, device, stampMs, place, { lat = 41.52, lng = -90.58, fetchedMs = stampMs + 30 * 1000, dropped = "", speed = 20, source = "routemate" } = {}) {
 	db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source, geocoded_location, fetched_at)
-		VALUES (?, ?, ?, 20, ?, ?, 'routemate', ?, ?)`).run(device, lat, lng, stampMs, dropped, place, sqliteStamp(fetchedMs));
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(device, lat, lng, speed, stampMs, dropped, source, place, sqliteStamp(fetchedMs));
 }
 
 // A nodemailer that records, with a knob for each failure.
@@ -720,14 +723,20 @@ async function followChecks() {
 	const base = world({ env: ENV_SHADOW });
 	const d0 = await base.job.build(NOW);
 	eq(cellsOf(d0, "123456789"), { load: "123456789", unit: "104", status: "In Transit", location: "Davenport, IA", miles: "287", eta: "Today, 11:47 AM CST", notes: "" }, "§10 (check) a fresh fix and a route: the full In Transit row");
-	eq(cellsOf(d0, "223456789"), { load: "223456789", unit: "205", status: "Assigned", location: "Des Moines, IA", miles: "412 (loaded)", eta: "Pickup ETA Today, 9:07 AM CST; delivery ETA: After pickup", notes: "" },
-		"§10 (check) ...the Heading to Shipper row (a trailing country part read off the place)");
-	eq(cellsOf(d0, "323456789"), { load: "323456789", unit: "306", status: "Assigned", location: "Ames, IA", miles: "412 (loaded)", eta: "7h 25m drive after loading", notes: "" }, "§10 (check) ...the At Shipper row");
+	eq(cellsOf(d0, "223456789"), { load: "223456789", unit: "205", status: "Assigned", location: "Des Moines, IA", miles: "After pickup", eta: "Pickup ETA Today, 9:07 AM CST; delivery ETA: After pickup", notes: "" },
+		"§10 (check) ...the Heading to Shipper row (a trailing country part read off the place), no miles before pickup");
+	eq(cellsOf(d0, "323456789"), { load: "323456789", unit: "306", status: "Assigned", location: "Ames, IA", miles: "After pickup", eta: "7h 25m drive after loading", notes: "" }, "§10 (check) ...the At Shipper row");
 	eq(d0.rows.map((r) => r.loadNumber), ["123456789", "223456789", "323456789"], "§10 (check) another broker's load and a delivered one are not listed");
+	eq(d0.rows.map((r) => r.jobStatus), ["In Transit", "Heading to Shipper", "At Shipper"], "§10 (check) each row's Job Status as the dashboard writes it");
 
 	const stale = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: 31, 2: 3, 3: 2 } } });
 	const ds = await stale.job.build(NOW);
-	eq([cellsOf(ds, "123456789").location, cellsOf(ds, "123456789").eta, cellsOf(ds, "123456789").miles, stale.routeCalls.filter((c) => c.leg === "delivery").length], [UTF, UTF, UTF, 0], "§10 a fix 31 minutes old: location, ETA and miles to follow; no route asked");
+	eq([cellsOf(ds, "123456789").location, cellsOf(ds, "123456789").eta, cellsOf(ds, "123456789").miles, stale.routeCalls.filter((c) => c.leg === "delivery").length], ["Davenport, IA", "Today, 11:47 AM CST", "287", 1],
+		"§10 a fix 31 minutes old: its town, and the ETA and miles from it (2 hours); the route asked");
+	const old = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: 125, 2: 3, 3: 2 } } });
+	const dold = await old.job.build(NOW);
+	eq([cellsOf(dold, "123456789").location, cellsOf(dold, "123456789").eta, cellsOf(dold, "123456789").miles, old.routeCalls.filter((c) => c.leg === "delivery").length], ["Davenport, IA", UTF, UTF, 0],
+		"§10 a moving fix 2 h 5 min old: its town only; no ETA or miles, no route asked");
 	const noDev = world({ env: ENV_SHADOW, deps: { deviceResolver: () => ({ vehicleForTruckAt: (id) => (id === 1 ? "" : DEVICE_OF[id]) }) } });
 	const dn = await noDev.job.build(NOW);
 	eq([cellsOf(dn, "123456789").location, cellsOf(dn, "123456789").eta, cellsOf(dn, "123456789").unit], [UTF, UTF, "104"], "§10 no device on the truck: to follow (the unit still shows)");
@@ -746,6 +755,69 @@ async function followChecks() {
 	eq(cellsOf(await noRec.job.build(NOW), "123456789").eta, UTF, "§10 an answer whose recommended route is missing: to follow");
 	ok(/Routing unavailable \(delivery leg\)/.test((await nullRoute.job.build(NOW)).internal.text), "§10 ...the internal copy says why");
 
+	// A truck parked 4 h 30 min whose newest fix is RouteMate's (an older Linxup row under the same device id).
+	const parkedWorld = ({ rmAge = 270, lxAge = 360, rmSpeed = 0 } = {}) => {
+		const w = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+		addFix(w.db, DEVICE_OF[1], NOW - lxAge * MIN, "Oldtown, LA", { speed: 0, source: "linxup" });
+		addFix(w.db, DEVICE_OF[1], NOW - rmAge * MIN, "3mi E of Parkedville, LA", { speed: rmSpeed, source: "routemate" });
+		return w;
+	};
+	const pk = parkedWorld();
+	const dpk = await pk.job.build(NOW);
+	const rpk = dpk.rows.find((r) => r.loadNumber === "123456789") || {};
+	eq([cellsOf(dpk, "123456789"), pk.routeCalls.filter((c) => c.leg === "delivery").length],
+		[{ load: "123456789", unit: "104", status: "In Transit", location: "Parkedville, LA", miles: "287", eta: "Stopped · 4h 15m drive left", notes: "" }, 1],
+		"§10 parked 4 h 30 min, RouteMate's fix the newest and reported stopped: its town, the miles left and the drive left from where it stands (no clock time)");
+	eq([rpk.stale, rpk.reasons], [true, ["Stale ELD data, last seen 4h 30m ago"]], "§10 ...the internal copy still says how long the ELD has been quiet");
+	ok(!/ago|stale/i.test(dpk.chr ? dpk.chr.text : "ago"), "§10 ...CHR's copy holds no age and no word of staleness");
+	const pkMoving = await parkedWorld({ rmSpeed: 20 }).job.build(NOW);
+	eq([cellsOf(pkMoving, "123456789").location, cellsOf(pkMoving, "123456789").eta], ["Parkedville, LA", UTF], "§10 ...its last report moving: the town, no ETA");
+	// "Stopped" only on evidence read from the device's own fixes, never one speed reading.
+	const trail = async (fixes) => {
+		const w = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
+		for (const [ageMin, lat, lng, speed] of fixes) addFix(w.db, DEVICE_OF[1], NOW - ageMin * MIN, "Davenport, IA", { lat, lng, speed });
+		const dg = await w.job.build(NOW);
+		return cellsOf(dg, "123456789").eta;
+	};
+	// Every minute for 20 minutes at one spot, 0 m/s, the newest a minute old.
+	eq(await trail(Array.from({ length: 21 }, (_, i) => [1 + i, 41.52, -90.58, 0])), "Stopped · 4h 15m drive left",
+		"§10 fixes 20 minutes in one place (within GPS noise), the newest a minute old: \"Stopped\" and the drive left");
+	// Driving east at 25 m/s, then one 0 m/s fix a minute ago at a light.
+	eq(await trail([[1, 41.52, -90.58, 0], ...Array.from({ length: 10 }, (_, i) => [2 + i, 41.52, -90.6 - 0.02 * i, 25])]), "Today, 11:47 AM CST",
+		"§10 a fresh 0 m/s fix after fixes moving: a clock-time ETA, not \"Stopped\"");
+	// A device that only ever sends 0, its fixes moving about 1.7 km a minute.
+	const zeros = Array.from({ length: 10 }, (_, i) => [1 + i, 41.52, -90.58 - 0.02 * i, 0]);
+	eq(await trail(zeros), "Today, 11:47 AM CST", "§10 a device that only ever sends 0 while its fixes keep moving: not \"Stopped\"");
+	eq(await trail(zeros.map(([a, ...rest]) => [a + 19, ...rest])), "Today, 11:47 AM CST", "§10 ...nor when it then goes quiet 20 minutes (its last move had no speed to show it)");
+	// Driving at 25 m/s into a yard, the last fix there at 0 m/s, then quiet 20 minutes.
+	eq(await trail([[20, 41.52, -90.58, 0], [21, 41.52, -90.62, 25], [22, 41.52, -90.66, 25]]), "Stopped · 4h 15m drive left",
+		"§10 quiet 20 minutes after a stopped last fix (its move came with a speed): \"Stopped\"");
+	const lxNewer = await parkedWorld({ rmAge: 270, lxAge: 60 }).job.build(NOW);
+	eq(cellsOf(lxNewer, "123456789").location, "Oldtown, LA", "§10 the Linxup row the newer one: that town (the newest fix of the device, whoever wrote it)");
+
+	// Past 3 hours an unknown link time no longer keeps a fix: it must postdate the open link row.
+	const linkWorld = (linkAgoMin, fixAgoMin) => {
+		const w = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 }, linkFrom: new Date(NOW - linkAgoMin * MIN).toISOString() } });
+		w.db.prepare("UPDATE eld_device_assignments SET assigned_by = 'system:seed'").run();
+		addFix(w.db, DEVICE_OF[1], NOW - fixAgoMin * MIN, "Faketown, IA", { speed: 0 });
+		return w;
+	};
+	const beforeRow = await linkWorld(240, 300).job.build(NOW);
+	eq([cellsOf(beforeRow, "123456789").location, (beforeRow.rows.find((r) => r.loadNumber === "123456789") || {}).noFix], [UTF, true],
+		"§10 a fix 5 hours old from before a seeded link row opened 4 hours ago: not read");
+	eq(cellsOf(await linkWorld(240, 210).job.build(NOW), "123456789").location, "Faketown, IA", "§10 ...one 3 h 30 min old, after the row opened: read");
+	eq(cellsOf(await linkWorld(120, 179).job.build(NOW), "123456789").location, "Faketown, IA", "§10 ...one 2 h 59 min old before it: read, as before (inside the per-load tracker's 3 hours)");
+	const unreadable = linkWorld(240, 210);
+	const realPrepare = unreadable.db.prepare.bind(unreadable.db);
+	unreadable.db.prepare = (sql) => {
+		if (/^SELECT assigned_from FROM eld_device_assignments/.test(sql)) throw new Error("SQLITE_IOERR: made-up disk fault");
+		return realPrepare(sql);
+	};
+	const dun = await unreadable.job.build(NOW);
+	unreadable.db.prepare = realPrepare;
+	eq([cellsOf(dun, "123456789").location, unreadable.log.lines.some((l) => /a device link could not be read \(Error\)/.test(l))], [UTF, true],
+		"§10 the link row unreadable: an old fix is not read, and the log says so in fixed words");
+
 	section("§11 the traffic-aware route, only the legs a row needs");
 	const r1 = world({ env: ENV_SHADOW });
 	await r1.job.build(NOW);
@@ -759,24 +831,25 @@ async function followChecks() {
 	};
 	for (const status of ["Dispatched", "Assigned"]) {
 		const b = await byStatus(status);
-		eq([b.legs, b.cells.status, b.cells.eta, b.cells.miles, b.cells.location], [["loaded"], "Assigned", "Pickup ETA to follow", "412 (loaded)", "Davenport, IA"], `§11 ${status}: the loaded leg only; "Pickup ETA to follow", the loaded miles`);
+		eq([b.legs, b.cells.status, b.cells.eta, b.cells.miles, b.cells.location], [["loaded"], "Assigned", "Pickup ETA to follow", "After pickup", "Davenport, IA"], `§11 ${status}: the loaded leg only (the page's haul line); "Pickup ETA to follow", miles after pickup`);
 	}
 	eq((await byStatus("Loading")).legs, ["loaded"], "§11 Loading: the loaded leg only");
-	eq((await byStatus("Heading to Shipper", 31)).legs, ["loaded"], "§11 Heading to Shipper with a stale fix: no pickup leg");
+	eq((await byStatus("Heading to Shipper", 31)).legs.sort(), ["loaded", "pickup"], "§11 Heading to Shipper with a fix 31 minutes old: the pickup leg too (2 hours)");
+	eq((await byStatus("Heading to Shipper", 121)).legs, ["loaded"], "§11 Heading to Shipper with a moving fix 2 h 1 min old: no pickup leg");
 	const ahead = await byStatus("In Transit", -6);
 	eq([ahead.legs, ahead.cells.location, ahead.cells.eta], [[], D.UPDATE_TO_FOLLOW, D.UPDATE_TO_FOLLOW], "§11 a fix stamped ahead of the clock: no leg from the truck, location and ETA to follow");
 	eq((await byStatus("At Receiver")).legs, [], "§11 a status not listed: no leg at all");
 	// The legs the job asks for give the same row as every leg would, for every listed status.
 	for (const status of ["In Transit", "Heading to Shipper", "At Shipper", "Loading", "Dispatched", "Assigned"]) {
-		for (const fresh of [true, false]) {
-			const fix = { lat: 41.5, lng: -90.5, atMs: NOW - (fresh ? 5 : 31) * MIN, city: "Davenport", state: "IA" };
+		for (const [label, ageMin, speed] of [["fresh", 5, 20], ["31 minutes old", 31, 20], ["moving, 2 h 5 min old", 125, 20], ["stopped, 5 hours old", 300, 0], ["stopped, 73 hours old", 73 * 60, 0]]) {
+			const fix = { lat: 41.5, lng: -90.5, atMs: NOW - ageMin * MIN, city: "Davenport", state: "IA", speed };
 			const load = (legs) => ({ row: row("123456789", status, NAMES.a), unit: "104", legs, fix, appointment: "12/04/2026 14:00", receiver: {} });
 			const allLegs = { pickup: { minutes: 95, miles: 80 }, loaded: { minutes: 445, miles: 412 }, delivery: { minutes: 255, miles: 287 } };
 			const need = Job.legsNeeded(status.toLowerCase(), fix, NOW);
 			const only = Object.fromEntries(need.map((k) => [k, allLegs[k]]));
 			const full = D.buildDigest({ nowMs: NOW, headers: HEADERS, loads: [load(allLegs)], denyList: DENY_NONE });
 			const part = D.buildDigest({ nowMs: NOW, headers: HEADERS, loads: [load(only)], denyList: DENY_NONE });
-			eq([part.rows[0].cells, part.rows[0].reasons], [full.rows[0].cells, full.rows[0].reasons], `§11 ${status}, ${fresh ? "fresh" : "stale"} fix: ${JSON.stringify(need)} give the same row as every leg`);
+			eq([part.rows[0].cells, part.rows[0].reasons], [full.rows[0].cells, full.rows[0].reasons], `§11 ${status}, a fix ${label}: ${JSON.stringify(need)} give the same row as every leg`);
 		}
 	}
 	eq(Job.legOfRoute({ routes: [{ durationMin: 500, distanceMiles: 400 }, { durationMin: 90, distanceMiles: 61 }], recommendedIdx: 1 }), { minutes: 90, miles: 61 }, "§11 legOfRoute(): the recommended route's minutes and miles");
@@ -1026,8 +1099,8 @@ async function guardChecks() {
 	const fLater = futureWorld(NOW + 3 * 60 * MIN + 10 * MIN);
 	const dLater = await fLater.job.build(NOW);
 	const cLater = cellsOf(dLater, "123456789");
-	eq([cLater.location, cLater.eta, dLater.rows.find((r) => r.loadNumber === "123456789").stale], [UTF, UTF, true],
-		"§17 ...once the clock passes its stamp with the truck quiet: never current (stamped ahead of its own receipt, so never read); the real one reads stale");
+	eq([cLater.location, cLater.eta, dLater.rows.find((r) => r.loadNumber === "123456789").stale], ["Davenport, IA", UTF, true],
+		"§17 ...once the clock passes its stamp with the truck quiet: never current (stamped ahead of its own receipt, so never read); the real one, 3 h 20 min old and moving, gives its town and no ETA");
 	const early = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
 	addFix(early.db, DEVICE_OF[1], NOW - 10 * MIN, "Davenport, IA");
 	// Received a minute ago, stamped 3 minutes from now: within its receipt allowance, after the clock.
@@ -1043,9 +1116,12 @@ async function guardChecks() {
 	const skew6 = world({ env: ENV_SHADOW, seedOpts: { fixAge: { 1: null, 2: 3, 3: 2 } } });
 	addFix(skew6.db, DEVICE_OF[1], NOW - 40 * MIN, "Faketown, IA");
 	addFix(skew6.db, DEVICE_OF[1], NOW - 2 * MIN, "Davenport, IA", { fetchedMs: NOW - 8 * MIN });
-	eq(cellsOf(await skew6.job.build(NOW), "123456789").location, UTF, "§17 ...6 minutes after it: never read (the 40-minute fix before it reads stale)");
-	eq([Job.legsNeeded("in transit", { atMs: NOW - 30 * MIN }, NOW), Job.legsNeeded("in transit", { atMs: NOW - 30 * MIN - 1 }, NOW), Job.legsNeeded("in transit", { atMs: NOW }, NOW)],
-		[["delivery"], [], ["delivery"]], "§17 a fix exactly 30 minutes old asks for the truck leg; a millisecond older does not; one at the clock does");
+	eq(cellsOf(await skew6.job.build(NOW), "123456789").location, "Faketown, IA", "§17 ...6 minutes after it: never read (the 40-minute fix before it is the one read)");
+	const H2 = 2 * 60 * MIN;
+	eq([Job.legsNeeded("in transit", { atMs: NOW - H2 }, NOW), Job.legsNeeded("in transit", { atMs: NOW - H2 - 1 }, NOW), Job.legsNeeded("in transit", { atMs: NOW }, NOW), Job.legsNeeded("in transit", { atMs: NOW + 1 }, NOW)],
+		[["delivery"], [], ["delivery"], []], "§17 a fix exactly 2 hours old asks for the truck leg; a millisecond older does not; one at the clock does; one ahead does not");
+	eq([Job.legsNeeded("in transit", { atMs: NOW - H2 - 1, speed: 0 }, NOW), Job.legsNeeded("in transit", { atMs: NOW - 72 * 60 * MIN, speed: 0 }, NOW), Job.legsNeeded("in transit", { atMs: NOW - 72 * 60 * MIN - 1, speed: 0 }, NOW)],
+		[["delivery"], ["delivery"], []], "§17 ...reported stopped: asked up to 72 hours, not a millisecond more");
 
 	section("§17 sheet text used as a key");
 	const keys = world({ env: ENV_SHADOW, sheet: [...SHEET(), ...["Constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"].map((s, i) => row(`92345678${i}`, s, NAMES.a))] });

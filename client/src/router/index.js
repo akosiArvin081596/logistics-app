@@ -265,6 +265,15 @@ const routes = [
     meta: { roles: ['Super Admin'] },
   },
   {
+    // What the customer's active link shows, signed in; Super Admin only, as on the server. No
+    // sidebar, so it looks as the customer's own page does.
+    path: '/admin/customer-tracking-links/preview',
+    name: 'admin-customer-tracking-link-preview',
+    component: () => import('../views/FleetTrackView.vue'),
+    props: { preview: true },
+    meta: { roles: ['Super Admin'], noSidebar: true },
+  },
+  {
     path: '/',
     redirect: '/login',
   },

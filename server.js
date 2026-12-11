@@ -75053,6 +75053,17 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
+	previewLimiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
 });
 // </customer-track-links-wiring>
 
