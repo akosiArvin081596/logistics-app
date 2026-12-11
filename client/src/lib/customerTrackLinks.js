@@ -2,6 +2,7 @@
 // shortcut's rule, and the driver picker's views of the server's answer. The server decides which
 // drivers a link shows and what the preview answers; this only names them and works out what a
 // save would change. Pinned by scripts/test-customer-track-links-client.mjs.
+import { normDriver } from './driverName.js'
 
 export const LINKS_URL = '/api/admin/customer-track-links'
 export const DRIVERS_URL = `${LINKS_URL}/drivers`
@@ -42,8 +43,9 @@ export const WORDS = Object.freeze({
   saveFailed: 'The driver list could not be saved.',
 })
 
-// One driver however the name is typed: NFC, case and spacing aside, as the server matches names.
-const key = (s) => String(s == null ? '' : s).normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ')
+// One driver however the name is typed: the client's one driver-name key (normDriver(), case and
+// spacing aside) after NFC, as the server matches a customer's driver list.
+const key = (s) => normDriver(String(s == null ? '' : s).normalize('NFC'))
 const byName = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)
 const names = (a) => (Array.isArray(a) ? a.filter((n) => typeof n === 'string' && n) : [])
 
