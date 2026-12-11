@@ -10,7 +10,7 @@
 // WHY A SECOND FILE AT ALL. fuelReview's REVIEW_QUEUES is bound to ONE payload
 // (`isQueueAvailable(fuel, key)` reads `fuel[q.field]`), and its
 // `reviewClearPhrases(fuel)` composes reassurance from that single object.
-// These SIX queues come from six different endpoints with six different failure
+// These SEVEN queues come from seven different endpoints with seven different failure
 // modes, so folding them into that registry would make one payload answer for
 // calls it never made — and would change what ExpensesTab says about fuel. Same
 // pattern, own registry. (The number is ISSUE_QUEUES.length; this sentence has
@@ -95,6 +95,12 @@ export const ISSUE_QUEUES = [
     label: 'Blocked by month-end close',
     clear: 'nothing is held by a closed month',
     blurb: 'Writes a closed month refused, and the invoices it is still holding — un-adjustable, and some of them un-payable.',
+  },
+  {
+    key: 'jtrows',
+    label: 'Job Tracking rows out of place',
+    clear: 'no Job Tracking row is out of place',
+    blurb: "A row with values past the last column, or with values but no Load ID. A load saved in the wrong place lands here, and the app can't show it until it's moved.",
   },
 ]
 
@@ -1339,4 +1345,65 @@ export function periodIssueCounts(report) {
   const total = report.invoiceCount + report.refusalCount
   const actionable = Math.min(report.summary.noRemedy, total)
   return { total, actionable, closed: Math.max(0, total - actionable) }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Job Tracking rows out of place  (GET /api/admin/job-tracking-stray-rows)
+// ---------------------------------------------------------------------------
+
+const COLUMN_RE = /^[A-Z]{1,3}$/
+
+function columnNumber(letters) {
+  let n = 0
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64)
+  return n
+}
+
+// Column letters as short runs, "X–AW" or "C, F, X–AW", so a row written 26 cells
+// wide reads in one line on a phone. `more` is how many columns the server held back.
+export function columnsText(letters, more = 0) {
+  const cols = asList(letters).map((c) => String(c).toUpperCase()).filter((c) => COLUMN_RE.test(c))
+  const runs = []
+  for (const c of cols) {
+    const last = runs[runs.length - 1]
+    if (last && columnNumber(c) === columnNumber(last.to) + 1) last.to = c
+    else runs.push({ from: c, to: c })
+  }
+  const text = runs.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join(', ')
+  return more > 0 ? `${text} and ${more} more` : text
+}
+
+export function normalizeStrayRow(raw) {
+  const row = toNum(raw?.row)
+  const columns = asList(raw?.columns).map((c) => String(c))
+  const columnCount = toNum(raw?.columnCount) ?? columns.length
+  const loadId = String(raw?.loadId ?? '').trim()
+  const loadIdLike = String(raw?.loadIdLike ?? '').trim()
+  const likeColumn = String(raw?.loadIdLikeColumn ?? '').trim()
+  const why = []
+  if (raw?.pastHeaders === true) why.push('values past the last column')
+  if (raw?.noLoadId === true) why.push('no Load ID')
+  return {
+    row: row !== null && row >= 2 ? row : null,
+    columnsText: columnsText(columns, Math.max(0, columnCount - columns.length)),
+    loadIdText: loadId || (loadIdLike ? `none; ${loadIdLike} in column ${likeColumn || '?'}` : 'none'),
+    whyText: why.join(' and ') || '—',
+  }
+}
+
+/**
+ * The rows the finder listed, or null when the call never answered (absent is
+ * never "clean"). `total` is the server's count over every row, so a capped
+ * list never understates the queue.
+ */
+export function strayRowsReport(payload) {
+  if (!payload || typeof payload !== 'object') return null
+  const rows = asList(payload.rows).map(normalizeStrayRow).filter((r) => r.row !== null)
+  const total = toNum(payload.total) ?? rows.length
+  return {
+    rows,
+    total: Math.max(total, rows.length),
+    truncated: payload.truncated === true,
+    lastHeaderColumn: String(payload.lastHeaderColumn ?? '').trim(),
+  }
 }
