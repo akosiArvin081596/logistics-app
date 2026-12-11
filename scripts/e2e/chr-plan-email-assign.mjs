@@ -10,7 +10,7 @@
 //       with X-Requested-With (answered in the browser with a made-up 200) and the panel follows
 //   PE3 a made-up 403 answer: the panel shows the server's own words and the radios stay on Preview
 //   PE4 a nickname added (one POST { nickname, driverName } with X-Requested-With) and removed (one DELETE of its id)
-// As a made-up Driver on his load page (390 x 844 only):
+// As a made-up Driver on his load page (390 x 844 only), from the Pending tab, where a plan-assigned (Dispatched) load waits:
 //   PE5 a load with a note: "From the C.H. Robinson plan email" and the line as plain text, under the load; a load whose
 //       note answers 404 (the switch not On) shows no note card
 //   PEx no page errors, nothing sent but the steps' own writes, and at 390 no sideways scroll
@@ -416,6 +416,8 @@ async function openDriver(browser, size) {
   const page = await ctx.newPage()
   page.on('pageerror', (e) => pageErrors.push(`${size.tag} driver: ${String(e.message || e).slice(0, 200)}`))
   await page.goto(`${BASE}/driver`, { waitUntil: 'domcontentloaded' })
+  // A plan-assigned load is Dispatched: it waits on the Pending tab for the driver's accept.
+  await page.locator('.sub-tab', { hasText: 'Pending' }).first().click({ timeout: 15000 })
   await page.locator('.load-card').first().waitFor({ state: 'visible', timeout: 15000 })
   await settle(page)
   return { ctx, page, seen }
