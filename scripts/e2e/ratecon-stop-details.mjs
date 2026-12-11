@@ -268,8 +268,10 @@ async function dispatchRun(browser, size, on) {
     const req = section.locator('[data-testid="sdv-requirements"]')
     const reqText = await req.evaluate((el) => el.textContent)
     const reqHtml = await req.evaluate((el) => el.innerHTML)
+    // innerText follows CSS text-transform (the staff banner's title is upper-cased), so compare in one case.
+    const tl = t.toLowerCase()
     const v = {
-      gearFirst: t.indexOf('Required gear and safety') >= 0 && t.indexOf('Required gear and safety') < t.indexOf('Customer requirements'),
+      gearFirst: tl.indexOf('required gear and safety') >= 0 && tl.indexOf('required gear and safety') < tl.indexOf('customer requirements'),
       equipment: t.includes('Equipment: Van - Min L=53 W=102 H=110'),
       whole: reqText === REQUIREMENTS,
       plain: !/<b>/i.test(reqHtml.replace(/&lt;b&gt;/g, '')),
