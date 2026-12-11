@@ -52,7 +52,8 @@ const HEAD = 'app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Di
 // sendEmail is a stand-in: the route mails the office when Google writes its row in the wrong place.
 const PROVIDED = ["app", "db", "fs", "path", "require", "console", "process", "requireRole", "rateConLimiter", "io", "notifyChange",
 	"insertDispatchNotification", "logAudit", "upsertLoadCoordsStmt", "getSheets", "getDrive", "geocodeAddress", "jtCacheInvalidate",
-	"SPREADSHEET_ID", "GOOGLE_MAPS_API_KEY", "RATECON_DRIVE_FOLDER_ID", "DATA_DIR", "fetch", "getDeletedLoadIds", "driverInstructions", "sendEmail"];
+	"SPREADSHEET_ID", "GOOGLE_MAPS_API_KEY", "RATECON_DRIVE_FOLDER_ID", "DATA_DIR", "fetch", "getDeletedLoadIds", "driverInstructions", "sendEmail",
+	"rateconStopDetails"];
 const LIFTED = closure(SRC, { routes: [HEAD], provided: PROVIDED, denied: ["server", "auth", "google", "sheetsClient", "transporter"] });
 
 const JT_HEADERS = ["Load ID", "Details", "Driver", "Pickup Address", "Drop-off Address", "Job Status", "  Payment  ", "Assigned Date"];
@@ -110,6 +111,8 @@ async function run({ loadId, drive = "none", localFails = false, pdf = PDF }) {
 		SPREADSHEET_ID: "sheet-under-test-b5", GOOGLE_MAPS_API_KEY: "", RATECON_DRIVE_FOLDER_ID: drive === "none" ? "" : FOLDER,
 		DATA_DIR: dataDir, fetch: async () => { throw new Error("test: no network"); }, getDeletedLoadIds: () => new Set(),
 		sendEmail: async () => false,
+		// Every rate-con detail per stop (scripts/test-ratecon-stop-details.js covers it): switched off here.
+		rateconStopDetails: { isOn: () => false, sheetCells: () => null, recordCreate: () => "cleared", LIST_FIELDS: [] },
 	};
 	new Function(...PROVIDED, `"use strict";\n${LIFTED.text}`)(...PROVIDED.map((n) => deps[n]));
 	const out = { status: 200, body: null };

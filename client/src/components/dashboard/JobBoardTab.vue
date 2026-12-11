@@ -190,6 +190,7 @@
             <DriverRouteMap :load="selectedJob" :headers="mapHeaders" :driver-position="null" dispatch-mode />
           </div>
           <DriverInstructionsSection :load-id="loadRefValue" :open="!!selectedJob" @changed="onInstructionsChanged" />
+          <RateConStopDetailsSection :load-id="loadRefValue" :open="!!selectedJob" />
         </div>
       </DialogContent>
     </Dialog>
@@ -264,6 +265,7 @@
       :warnings="rateConWarnings"
       :pdf-base64="rateConPdf"
       :file-name="rateConFileName"
+      :stop-details="rateConStopDetails"
       @created="onRateConCreated"
     />
   </div>
@@ -288,6 +290,7 @@ import ConfirmModal from '../shared/ConfirmModal.vue'
 import RateConDropzone from '../shared/RateConDropzone.vue'
 import RateConReviewModal from '../shared/RateConReviewModal.vue'
 import DriverInstructionsSection from './DriverInstructionsSection.vue'
+import RateConStopDetailsSection from './RateConStopDetailsSection.vue'
 import { freshInstructionCodes } from '../../lib/driverInstructionsView'
 import { useAuthStore } from '../../stores/auth'
 import { useDashboardStore } from '../../stores/dashboard'
@@ -646,12 +649,14 @@ const rateConFields = ref({})
 const rateConWarnings = ref([])
 const rateConPdf = ref('')
 const rateConFileName = ref('')
+const rateConStopDetails = ref(null)
 
-function onRateConExtracted(fields, warnings, pdfBase64, fileName) {
+function onRateConExtracted(fields, warnings, pdfBase64, fileName, stopDetails) {
   rateConFields.value = fields || {}
   rateConWarnings.value = warnings || []
   rateConPdf.value = pdfBase64 || ''
   rateConFileName.value = fileName || ''
+  rateConStopDetails.value = stopDetails || null
   rateConOpen.value = true
 }
 

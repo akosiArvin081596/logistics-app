@@ -857,6 +857,15 @@
         <CancelledLoadsSwitchPanel />
       </section>
 
+      <!-- ================= Rate-con stop details: its switch ================= -->
+      <section v-if="!focus" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-blue">&#128203;</div>
+          Every rate-con detail, per stop
+        </div>
+        <RateConStopDetailsSwitchPanel />
+      </section>
+
       <!-- ================= Needs a decision ================= -->
       <section v-if="!focus" class="section decisions">
         <div class="section-title">
@@ -1002,6 +1011,7 @@ import { useToast } from '../composables/useToast'
 import ConfirmModal from '../components/shared/ConfirmModal.vue'
 import RateConStallWatchdogPanel from '../components/shared/RateConStallWatchdogPanel.vue'
 import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitchPanel.vue'
+import RateConStopDetailsSwitchPanel from '../components/shared/RateConStopDetailsSwitchPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,
   emptyQueueState, queueAnswered, queueErrorText,

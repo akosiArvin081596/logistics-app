@@ -368,6 +368,9 @@ function mountRatecon(routeSrc, tabs = RATECON_TABS()) {
 		DRIVER_AVAILABILITY_ENABLED: false,
 		// The deleted-load check (scripts/test-deleted-load-restore.js covers it): inert here.
 		deletedLoadRestore: { onCreate: () => null, clearBeforeAppend: () => null },
+		// Every rate-con detail per stop (scripts/test-ratecon-stop-details.js covers it, its new number
+		// fields' formula check too): switched off here, so the cells are built as before.
+		rateconStopDetails: { isOn: () => false, sheetCells: () => null, recordCreate: () => "cleared", LIST_FIELDS: [] },
 		rateConLimiter: null,
 		formulaCellRefusal: H.formulaCellRefusal,
 		RATECON_SHEET_FIELDS,

@@ -60,6 +60,8 @@ GET /api/admin/ratecon-reconcile · requireRole("Super Admin")=anon@12b84c4b0134
 POST /api/admin/ratecon-reconcile/run · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · rateconReconcileLimiter=limiter · inline@886484d835b0
 GET /api/admin/ratecon-stall-watchdog · anon@12b84c4b0134 · rateconStallWatchdogStatus@006f1a357849 · (lib mount)
 PUT /api/admin/ratecon-stall-watchdog/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · rateconStallWatchdogSettings@3cd3cc262ab6 · (lib mount)
+GET /api/admin/ratecon-stop-details/settings · anon@12b84c4b0134 · rateconStopDetailsSwitchRead@83b31a2a3ab1 · (lib mount)
+PUT /api/admin/ratecon-stop-details/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · rateconStopDetailsSwitchWrite@5b664e932054 · (lib mount)
 GET /api/admin/receipt-auto-approve · anon@12b84c4b0134 · anon@d9d42eb8ab85 · (lib mount)
 POST /api/admin/remove-rows · requireRole("Super Admin")=anon@12b84c4b0134 · inline@a71e03edca9b
 ALL /api/admin/routemate/sync-now · inline@0eb4422cf678
@@ -128,6 +130,7 @@ GET /api/driver-instructions/edit-locks · gate@114647a18c99 · anon@12b84c4b013
 POST /api/driver-instructions/edit-locks/:userId/clear · gate@114647a18c99 · anon@12b84c4b0134 · limiter · anon@3dea3af8e54e · (lib mount)
 GET /api/driver/:driverName · requireRole("Super Admin", "Driver")=anon@12b84c4b0134 · inline@56aa82627eef | after: GET ["/api/driver/position","/api/driver/me/position"]
 GET /api/driver/loads/:loadId/instructions · driverGate@7e9b5dcc294e · anon@12b84c4b0134 · anon@3dea3af8e54e · (lib mount)
+GET /api/driver/loads/:loadId/stop-details · gate@5f1e80688973 · anon@12b84c4b0134 · anon@bbe4c0094e1f · (lib mount)
 GET /api/driver/me/availability · availabilityFlagGate@10695c42d6d5 · requireRole("Driver")=anon@12b84c4b0134 · inline@ad2caf2947da
 POST /api/driver/me/availability · timeOffRequestsFlagGate@8e7690535088 · requireRole("Driver")=anon@12b84c4b0134 · timeOffRequestLimiter=limiter · inline@ca07d9c8a6be
 POST /api/driver/me/availability/:id/cancel · timeOffRequestsFlagGate@8e7690535088 · requireRole("Driver")=anon@12b84c4b0134 · timeOffRequestLimiter=limiter · inline@16b435bf0c6d
@@ -281,10 +284,11 @@ POST /api/loads/:loadId/invoice-preview · requireRole("Super Admin")=anon@12b84
 GET /api/loads/:loadId/ratecon.pdf · anon@12b84c4b0134 · listedViewerOnly@6ff1e735ed9c · limiter · anon@2f1af75e396d · (lib mount)
 GET /api/loads/:loadId/status-history · requireAuth@2f5c61384511 · inline@541bcb63afc9
 PUT /api/loads/:loadId/status-override · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@bf40c7c41e2d
+GET /api/loads/:loadId/stop-details · gate@5f1e80688973 · anon@12b84c4b0134 · anon@bbe4c0094e1f · (lib mount)
 GET /api/loads/completed/export · requireRole("Super Admin")=anon@12b84c4b0134 · exportLimiter=limiter · inline@8965c8e8fe94
-POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@bede1a688a04
+POST /api/loads/from-ratecon · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@25e2b5515476
 POST /api/loads/pickup-confirmed · pickupConfirmedGate@3c832d526593 · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@c8586f14de89
-POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@abee43049aa4
+POST /api/loads/ratecon/extract · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · rateConLimiter=limiter · inline@9be947c4c583
 POST /api/location · requireAuth@2f5c61384511 · locationLimiter=limiter · inline@448bada7c004
 GET /api/locations/latest · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@d72fb5301396
 GET /api/locations/trail · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@8798f347c0a9
