@@ -6,7 +6,7 @@
 export const SETTINGS_URL = '/api/admin/ratecon-stop-details/settings'
 export const CHANGED_EVENT = 'ratecon-stop-details:changed'
 export const SWITCH_TITLE = 'Every rate-con detail, per stop'
-export const SWITCH_BLURB = 'For rate cons dropped on the dashboard: every pickup, delivery, appointment and reference number goes into Pickup Info and Drop-off Info, and each stop\'s commodity lines, weights, pallets, instructions and the customer requirements are kept with the load. Dispatch sees them in the load\'s details and the driver on his load page, gear rules first. Loads already created are not read again. Emailed rate cons are not changed.'
+export const SWITCH_BLURB = 'For rate cons dropped on the dashboard: every pickup, delivery, appointment and reference number goes into Pickup Info and Drop-off Info, and each stop\'s commodity lines, weights, pallets, instructions and the customer requirements are kept with the load. For new loads from emailed rate cons, the same details are read from the Rate Confirmations folder every 5 minutes and kept with the load (their sheet cells are not changed). Dispatch sees them in the load\'s details and the driver on his load page, gear rules first. Loads already in progress are read only through the re-read below.'
 export const DENY_LIST_TEXT = "The carrier-number deny list isn't loaded on this server, so this can't go on."
 export const NEVER_CHANGED = 'Never changed (off)'
 
