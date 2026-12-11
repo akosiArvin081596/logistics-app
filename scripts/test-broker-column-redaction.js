@@ -903,6 +903,8 @@ function mountPostData(routeSrc, M, rows) {
 		driverCellRefusal: M.driverCellRefusal,
 		brokerContact: BROKER_CONTACT,
 		loadIdRule: require("../lib/load-id-rule"),
+		// The anchored append range and the landing check (scripts/test-job-tracking-append-anchor.js).
+		sheetAppendLanding: require("../lib/sheet-append-landing"),
 		console: { error() {}, log() {}, warn() {} },
 	};
 	const names = Object.keys(env);
