@@ -409,7 +409,18 @@ const ROUTES = [
 			if (/\bdriverOffDutyRefusal\(/.test(l) && !/^function driverOffDutyRefusal\(/.test(l) && !/^\s*\/\//.test(l)) calls.push(i);
 		});
 		eq("§4.1 the off-duty check is called from exactly five places", calls.length, 5);
-		const routeOf = (i) => { for (let j = i; j >= 0; j--) if (/^app\.\w+\("/.test(lines[j])) return lines[j].slice(0, lines[j].indexOf(",")); return ""; };
+		const routeOf = (i) => {
+			for (let j = i; j >= 0; j--) {
+				if (/^app\.\w+\("/.test(lines[j])) return lines[j].slice(0, lines[j].indexOf(","));
+				// A top-level handler a route only hands (req, res) to (POST /api/dispatch's dispatchAssign()) is that route's.
+				const fn = /^async function ([A-Za-z_$][\w$]*)\(req, res\) \{$/.exec(lines[j]);
+				if (fn) {
+					const k = lines.findIndex((l, n) => /^app\.\w+\("/.test(l) && lines[n + 1] === `\tawait ${fn[1]}(req, res);`);
+					return k === -1 ? "" : lines[k].slice(0, lines[k].indexOf(","));
+				}
+			}
+			return "";
+		};
 		eq("§4.2 ...the five assign routes", calls.map(routeOf).sort(), [
 			'app.post("/api/data"', 'app.post("/api/dispatch"', 'app.post("/api/dispatch/reassign"', 'app.put("/api/data/:rowIndex"', 'app.put("/api/load/:loadId"',
 		]);
