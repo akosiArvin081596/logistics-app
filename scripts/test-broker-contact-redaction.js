@@ -223,6 +223,8 @@ function lift(head, stubs) {
 	const kept = Object.fromEntries(Object.entries(stubs).filter(([, v]) => v !== SHIPPED));
 	// The rate-con driver-instructions runtime (its own runner covers it): inert here.
 	const driverInstructions = { annotateDashboardRows() {}, annotateDriverLoads() {}, afterDropzone() { return null; } };
+	// Every rate-con detail per stop (scripts/test-ratecon-stop-details.js covers it): switched off here.
+	const rateconStopDetails = { isOn: () => false, sheetCells: () => null, recordCreate: () => "cleared", LIST_FIELDS: [] };
 	// The automatic invoice drafts (scripts/test-auto-invoice-wiring.js covers them): off here.
 	const autoInvoice = { mode: "off", annotateCompletedRows: ({ rows }) => rows };
 	// The invoice status (scripts/test-invoice-evidence.js covers it): off here.
@@ -232,7 +234,7 @@ function lift(head, stubs) {
 	// The forward-only ELD link rule (scripts/test-eld-link-forward.js covers it): server.js's two lets as a boot with
 	// the switch off leaves them, decided by the shipped lib, so every ELD reader takes today's path.
 	const eldLinkForwardDecided = ELD_LINK_FORWARD_OFF, eldLinkForwardReportFromMs = null;
-	const scope = makeScope({ app: { get: register, put: register, post: register }, require: realRequire, driverInstructions, autoInvoice, invoiceEvidence, factoringRoutes,
+	const scope = makeScope({ app: { get: register, put: register, post: register }, require: realRequire, driverInstructions, rateconStopDetails, autoInvoice, invoiceEvidence, factoringRoutes,
 		eldLinkForwardDecided, eldLinkForwardReportFromMs, ...kept });
 	new Function("__scope", `with (__scope) { ${src} }`)(scope);
 	if (typeof handler !== "function") throw new Error(`no handler registered by ${head}`);

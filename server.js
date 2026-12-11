@@ -7940,10 +7940,16 @@ if (startsJob("Gemini recovery check (only while Google refuses the key)")) setI
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
 let rateConGeminiUnavailableAt = 0;
-async function runRateConGemini(base64) {
+// `extra`: the stop details' prompt section, schema property, answer key and output room
+// (lib/ratecon-stop-details.js GEMINI_EXTRA), passed only by the drag-and-drop extract while its
+// switch is on. Without it the request is exactly as before.
+async function runRateConGemini(base64, extra = null) {
 	const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+	const responseSchema = extra
+		? { ...RATECON_PDF_RESPONSE_SCHEMA, properties: { ...RATECON_PDF_RESPONSE_SCHEMA.properties, [extra.field]: extra.schemaProperty } }
+		: RATECON_PDF_RESPONSE_SCHEMA;
 	const body = {
-		system_instruction: { parts: [{ text: RATECON_PDF_SYSTEM_PROMPT }] },
+		system_instruction: { parts: [{ text: extra ? `${RATECON_PDF_SYSTEM_PROMPT}\n\n${extra.prompt}` : RATECON_PDF_SYSTEM_PROMPT }] },
 		contents: [
 			{
 				role: "user",
@@ -7961,9 +7967,9 @@ async function runRateConGemini(base64) {
 			// budget goes to the JSON response. Without this, the schema
 			// truncates mid-output and parsing fails.
 			thinkingConfig: { thinkingBudget: 0 },
-			maxOutputTokens: 4000,
+			maxOutputTokens: extra ? extra.maxOutputTokens : 4000,
 			responseMimeType: "application/json",
-			responseSchema: RATECON_PDF_RESPONSE_SCHEMA,
+			responseSchema,
 		},
 	};
 
@@ -7978,10 +7984,14 @@ async function runRateConGemini(base64) {
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
+	// With `extra`: its own attempts and abort (one longer attempt; the caller falls back to the
+	// request without it). Without, exactly as before.
+	const lastAttempt = extra ? extra.attempts - 1 : 2;
+	const attemptMs = extra ? extra.timeoutMs : 30000;
 	let lastErr = null;
-	for (let attempt = 0; attempt <= 2; attempt++) {
+	for (let attempt = 0; attempt <= lastAttempt; attempt++) {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), 30000);
+		const timer = setTimeout(() => controller.abort(), attemptMs);
 		try {
 			const resp = await fetch(url, {
 				method: "POST",
@@ -8006,6 +8016,11 @@ async function runRateConGemini(base64) {
 				const v = parsed[f];
 				out[f] = (typeof v === "string" && v.trim()) ? v.trim().slice(0, 500) : null;
 			}
+			// The stop details as answered; the caller bounds them (normalizeStopDetails()).
+			if (extra) {
+				const v = parsed[extra.field];
+				out[extra.field] = v && typeof v === "object" && !Array.isArray(v) ? v : null;
+			}
 			return out;
 		} catch (err) {
 			lastErr = err;
@@ -8022,7 +8037,7 @@ async function runRateConGemini(base64) {
 			// still retry exactly as they did.
 			if (err && err.kind === "unavailable") rateConGeminiUnavailableAt = Date.now();
 			if (err && err.kind && err.kind !== "transient") break;
-			if (attempt < 2) {
+			if (attempt < lastAttempt) {
 				await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
 			}
 		} finally {
@@ -46717,11 +46732,13 @@ function recordOffDutyConfirmation(req, c) {
 	}
 }
 
-// POST /api/dispatch — Assign driver to a load and notify via Socket.IO
+// POST /api/dispatch — Assign driver to a load and notify via Socket.IO. Its handler, named so
+// the C.H. Robinson plan-email job (lib/plan-email-assign.js) assigns through this same code,
+// in-process as a system account; the route registers it below.
 //
 // ⚠️ PERIOD-GUARDED — see dispatchWriteBlocker() above for where the line is
 // drawn and why it is not a blanket refusal.
-app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+async function dispatchAssign(req, res) {
 	try {
 		const { rowIndex: rawRowIndex, driver: rawDriver, origin, destination } = req.body;
 		// A Dispatcher's key reads as the stored ID; every reply names it as shown
@@ -46785,6 +46802,16 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		if (driverColIdx === -1) {
 			return res.status(400).json({ error: "Driver column not found" });
+		}
+
+		// A system assign (the C.H. Robinson plan-email job runs this handler in-process) never replaces a
+		// driver or takes a load past Unassigned, judged on this read, the one the write follows. Only server
+		// code can set the mark: no request body, query or header carries a Symbol key.
+		if (req[Symbol.for("logisx.dispatchOnlyUnassigned")] === true) {
+			const cellAt = (i) => (i === -1 ? "" : String(snapshot.row[i] == null ? "" : snapshot.row[i]).trim());
+			if (cellAt(driverColIdx) || !/^(?:unassigned)?$/i.test(cellAt(statusColIdx))) {
+				return res.status(409).json({ error: "This load already has a driver or is past Unassigned, so it was left as it is.", code: "LOAD_HAS_DRIVER" });
+			}
 		}
 
 		// NO FORMULAS, for every caller but a Super Admin: the rule PUT
@@ -46921,6 +46948,9 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 		console.error("Error dispatching load:", error.message);
 		res.status(500).json({ error: error.message });
 	}
+}
+app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+	await dispatchAssign(req, res);
 });
 
 // POST /api/dispatch/reassign — Reassign a load to a different driver
@@ -55136,6 +55166,26 @@ function queueReceiptOcr(documentId, imageBuffer) {
 // everything network/Sheets/Drive/SQLite stays here.
 const rateconLoad = require("./lib/ratecon-load");
 
+// <ratecon-stop-details-wiring>
+// EVERY RATE-CON DETAIL, PER STOP (lib/ratecon-stop-details-runtime.js): a Super Admin's in-app switch
+// on Data issues, off until turned on and only in effect while the carrier-number deny list is loaded.
+// On, the drag-and-drop extract asks Gemini for each stop's details, Pickup Info and Drop-off Info keep
+// every number, and the load's record is shown in dispatch's load details and to the load's driver.
+// The deny list is read through its one setting name (lib/driver-instructions-runtime.js).
+const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create({
+	db,
+	logAudit,
+	notifyChange,
+	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
+	readJobTracking: getJobTrackingCached,
+	withheldRe: BROKER_WITHHELD_RE,
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	loadIdFor,
+});
+rateconStopDetails.mount(app, { requireRole, refuseCrossOrigin });
+// </ratecon-stop-details-wiring>
+
 // Caps Gemini spend on PDF extraction the way expenseOcrLimiter caps vision
 // OCR. 60 / 15 min is roomy for a human dropping files one at a time (and for
 // a shared office IP) while still being a firm per-IP ceiling. The endpoints
@@ -55192,15 +55242,39 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// collapsed, phones tidied, "None"/"" → null) so warnings run on clean data
 			// and the review modal shows consistent values across broker layouts.
 			const normalizeOpts = rateConNormalizeOptions(base64);
-			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-			// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
-			// is still missing, re-run once and fill the gaps — some broker formats need
-			// a second look. One extra Gemini call, only when something important is blank.
-			if (rateconNormalize.missingCriticalFields(fields).length) {
-				try {
-					const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-					fields = rateconNormalize.mergeExtractions(fields, retry);
-				} catch { /* keep the first-pass fields if the retry fails */ }
+			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): Gemini is asked for
+			// each stop's details as well. Off, the call and the answer are exactly as before.
+			const stopDetailsOn = rateconStopDetails.isOn();
+			let fields;
+			let stopDetailsFellBack = false;
+			if (stopDetailsOn) {
+				// One bounded attempt with the stop details, the 24 fields alone if it fails, all inside
+				// the dropzone's wait (rateconStopDetails.readWithFallback()).
+				const read = await rateconStopDetails.readWithFallback({
+					run: async (extra) => rateconNormalize.normalizeRateConFields(await runRateConGemini(base64, extra), normalizeOpts),
+					missing: rateconNormalize.missingCriticalFields,
+					merge: rateconNormalize.mergeExtractions,
+				});
+				fields = read.fields;
+				stopDetailsFellBack = read.fellBack;
+			} else {
+				fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+				// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
+				// is still missing, re-run once and fill the gaps — some broker formats need
+				// a second look. One extra Gemini call, only when something important is blank.
+				if (rateconNormalize.missingCriticalFields(fields).length) {
+					try {
+						const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+						fields = rateconNormalize.mergeExtractions(fields, retry);
+					} catch { /* keep the first-pass fields if the retry fails */ }
+				}
+			}
+			// The stop details leave `fields` (kept below for the create, deny-list numbers withheld), and
+			// the review's number fields carry every number of the first pickup and the last delivery.
+			let stopDetails = null;
+			if (stopDetailsOn) {
+				stopDetails = rateconStopDetails.fromReading(fields);
+				fields = stopDetails.fields;
 			}
 			// Every role but Super Admin (BROKER CONTACT BY VALUE): the broker fields
 			// (Broker Name, Phone, Email, Documents Email) null, whatever the kill
@@ -55213,6 +55287,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// person typed (brokerContact.rateConNumberStash).
 			const stashKey = brokerContact.rateConStashKey(base64);
 			brokerContact.rateConNumberStash.put(stashKey, { "Load Number": fields["Load Number"] });
+			if (stopDetails) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
 			// NEEDS CONFIRMATION PICKUPS (flag on): the pickup reading and the extracted
 			// Pickup Appointment, for every role, for the create that follows; the modal
 			// gets one more line when the rate con marks the date "Needs Confirmation".
@@ -55226,14 +55301,25 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 				});
 				if (reading.needsConfirmation) warnOpts.pickupNeedsConfirmation = pickupConfirmation.MODAL_WARNING;
 			}
-			if (req.session.user.role !== "Super Admin") {
+			const warnings = rateconLoad.extractionWarnings(fields, warnOpts);
+			if (stopDetails && stopDetails.left) {
+				warnings.push(`${stopDetails.left} number(s) on the rate con were left out of the reference fields: each looked like an amount, a phone, an email or an account number.`);
+			}
+			if (stopDetailsFellBack) {
+				warnings.push("The rate con's stop details couldn't be read this time, so the fields above were read without them and no stop details will be kept for this load.");
+			}
+			// The stop details as this role may see them (switch on only; read-only in the review).
+			const role = req.session.user.role;
+			const stopDetailsAnswer = stopDetails ? { stopDetails: stopDetails.view(role) } : {};
+			if (role !== "Super Admin") {
 				brokerContact.rateConStash.put(stashKey, fields);
 				return res.json({
 					fields: brokerContact.redactRateConFields(fields, { withheldRe: BROKER_WITHHELD_RE, values: BROKER_CONTACT_VALUE_REDACTION_ENABLED }),
-					warnings: rateconLoad.extractionWarnings(fields, warnOpts),
+					warnings,
+					...stopDetailsAnswer,
 				});
 			}
-			return res.json({ fields, warnings: rateconLoad.extractionWarnings(fields, warnOpts) });
+			return res.json({ fields, warnings, ...stopDetailsAnswer });
 		} catch (err) {
 			// A rejected key or an exhausted quota is the same state as having no key
 			// at all, which this route already answers 503 for six lines above — so
@@ -55404,9 +55490,17 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		//      with "=" when no field does (Job Details' "Details" is two
 		//      cityStateZip() results, and either can begin mid-address). That body
 		//      adds `sheet`, since Job Tracking and Job Details both have "Details".
+		// EVERY RATE-CON DETAIL: with its switch on and a review read with it on, Pickup Info and Drop-off
+		// Info carry every number (rateconStopDetails.sheetCells(), each number through the deny check);
+		// null, and both cells are built exactly as before. The four new number fields are judged too.
+		const stopCells = rateconStopDetails.sheetCells(fields);
 		if (req.session.user.role !== "Super Admin") {
 			const formula = formulaCellRefusal(RATECON_SHEET_FIELDS, [], RATECON_SHEET_FIELDS.map((k) => fields[k]));
 			if (formula) return res.status(400).json(formula);
+		}
+		if (stopCells && req.session.user.role !== "Super Admin") {
+			const listed = formulaCellRefusal(rateconStopDetails.LIST_FIELDS, [], rateconStopDetails.LIST_FIELDS.map((k) => fields[k]));
+			if (listed) return res.status(400).json(listed);
 		}
 
 		// Claim this Load ID for the duration of the write so a double-submit
@@ -55430,6 +55524,9 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		if (blankedFromExtract.length) {
 			const one = blankedFromExtract.length === 1;
 			warnings.push(`${blankedFromExtract.join(", ")}: the value on this rate con could not be saved as read (the sheet would take it as a formula), so ${one ? "it was" : "they were"} left blank. A Super Admin can add ${one ? "it" : "them"}.`);
+		}
+		if (stopCells && stopCells.left) {
+			warnings.push(`${stopCells.left} number(s) were left out of Pickup Info or Drop-off Info: each looked like an amount, a phone, an email or an account number.`);
 		}
 		const sheets = await getSheets();
 
@@ -55521,6 +55618,7 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 			pickupLng: pickupCoords ? pickupCoords.lng : null,
 			dropoffLat: dropoffCoords ? dropoffCoords.lat : null,
 			dropoffLng: dropoffCoords ? dropoffCoords.lng : null,
+			...(stopCells ? { pickupInfo: stopCells.pickupInfo, dropoffInfo: stopCells.dropoffInfo } : {}),
 		});
 		const ownerErr = validateOwnerIdCell("Job Tracking", headers, values);
 		if (ownerErr) return res.status(400).json({ error: ownerErr.error });
@@ -55581,6 +55679,18 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		try { pickupCreate = rateConCreatePickup(req, pdfBase64, stashKey, headers, fields); } catch (e) { console.error("[ratecon-pickup] reading failed:", e && e.message); }
 		try { recordRateConCreateCellWrites(loadId, headers, values, pickupCreate ? pickupCreate.person : null); } catch (e) { console.error("[person-edit-hold] record failed:", e && e.message); }
 		if (pickupCreate) recordRateConCreatePickupReading(loadId, headers, values, pickupCreate.reading);
+		// EVERY RATE-CON DETAIL: the reading's stop details become this load's record (switch on); on any
+		// other create an older record under this Load ID is cleared. Never fails the create: the row is
+		// already written.
+		try {
+			const kept = rateconStopDetails.recordCreate({ loadId, stashKey, fields, by: req.session.user.username, active: !!stopCells });
+			if (kept === "expired") {
+				warnings.push("The rate con's stop details were not kept for this load (it was read more than 30 minutes ago, or the server restarted). Pickup Info and Drop-off Info have the numbers from the review.");
+			}
+		} catch (e) {
+			console.error("[ratecon-stop-details] record failed:", e && e.message);
+			if (stopCells) warnings.push("The rate con's stop details could not be saved for this load.");
+		}
 
 		// ---- 5/6) Payments Table + Job Details upserts ----
 		// Sheets v4 has no native appendOrUpdate (the n8n node fakes it the same
@@ -75073,6 +75183,54 @@ loadTrackLinks.mount(app, {
 	},
 });
 // </load-track-links-wiring>
+
+// <plan-email-assign-wiring>
+// C.H. ROBINSON PLAN EMAILS (lib/plan-email-assign.js): Off / Preview / On, a Super Admin's in-app switch on
+// Data issues (app_settings, audited), off until one sets it. Preview and On read the inbox read-only; On
+// assigns through dispatchAssign(), POST /api/dispatch's own handler, as a system account that never
+// replaces a driver (the no-replace mark) and never confirms "Assign anyway", and keeps the plan's first
+// line as the assigned driver's note. A replica starts no poll and holds no mailbox. Above app.get("*");
+// scripts/test-plan-email-assign.js lifts this block.
+const planEmailAssignLib = require("./lib/plan-email-assign");
+const planEmailAssign = planEmailAssignLib.create({
+	db,
+	replica: Boolean(REPLICA),
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no inbox is read
+	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
+	getJobTrackingCached,
+	liveJobTrackingView,
+	normalizeDriverName,
+	assign: (body) => planEmailAssignLib.runHandler(dispatchAssign, {
+		body,
+		session: { user: { ...planEmailAssignLib.SYSTEM_ACTOR } },
+		[Symbol.for(planEmailAssignLib.DISPATCH_MARK)]: true,
+	}),
+	// R11's rule as the assign routes ask it (approved, live rows), only while R11 is on.
+	timeOffConflict: ({ driver, row, headers }) => {
+		if (!DRIVER_AVAILABILITY_ENABLED) return null;
+		const today = appTodayKey();
+		const rows = driverAvailabilityByName(today).get(normalizeDriverName(driver)) || [];
+		if (!rows.length) return null;
+		const cols = jobTrackingMonthCols(headers);
+		const day = (col) => (col ? sheetDayKey(row[col]) : "");
+		return driverAvailability.offDutyConflict({ rows, pickupKey: day(cols.pickupDateCol), dropoffKey: day(cols.dropoffDateCol), todayKey: today });
+	},
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	// A plan left to a person: an in-app notice to Super Admins only, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	onChange: () => io.to("super-admin").emit(planEmailAssignLib.CHANGED_EVENT),
+	logAudit,
+	log: console,
+});
+planEmailAssign.mount(app, { requireRole, refuseCrossOrigin });
+if (planEmailAssign.jobs().poll && startsJob("C.H. Robinson plan email read")) planEmailAssign.start({ setTimeout, setInterval });
+// </plan-email-assign-wiring>
 
 // <ratecon-stall-watchdog-wiring>
 // THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner

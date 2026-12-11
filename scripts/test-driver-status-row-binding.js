@@ -73,7 +73,18 @@ function routeBody(sig) {
 	let depth = 0, seen = false;
 	for (let j = start; j < SRC.length; j++) {
 		if (SRC[j] === "{") { depth++; seen = true; }
-		else if (SRC[j] === "}") { depth--; if (seen && depth === 0) return SRC.slice(start, j + 1); }
+		else if (SRC[j] === "}") {
+			depth--;
+			if (!seen || depth !== 0) continue;
+			const body = SRC.slice(start, j + 1);
+			// A route whose handler only hands (req, res) to a top-level function (POST /api/dispatch's
+			// dispatchAssign()) is that function.
+			const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}$/.exec(body);
+			if (!only) return body;
+			const at = SRC.indexOf(`\nasync function ${only[1]}(req, res) {\n`);
+			if (at === -1) throw new Error(`no top-level async function ${only[1]}(req, res)`);
+			return SRC.slice(at + 1, SRC.indexOf("\n}\n", at) + 2);
+		}
 	}
 	throw new Error(`unbalanced braces extracting route ${sig}`);
 }

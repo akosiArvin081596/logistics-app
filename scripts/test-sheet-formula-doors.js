@@ -167,7 +167,8 @@ const RATECON_HEAD = 'app.post("/api/loads/from-ratecon", requireRole("Super Adm
 const DISPATCH_HEAD = 'app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {';
 const REASSIGN_HEAD = 'app.post("/api/dispatch/reassign", requireRole("Super Admin", "Dispatcher"), async (req, res) => {';
 const RATECON_SRC = extractRoute(RATECON_HEAD);
-const DISPATCH_SRC = extractRoute(DISPATCH_HEAD);
+// The route runs dispatchAssign(), its handler (the C.H. Robinson plan-email job runs it too).
+const DISPATCH_SRC = `${extract("dispatchAssign")}\n${extractRoute(DISPATCH_HEAD)}`;
 const REASSIGN_SRC = extractRoute(REASSIGN_HEAD);
 
 // ---------------------------------------------------------------- fixtures
@@ -368,6 +369,9 @@ function mountRatecon(routeSrc, tabs = RATECON_TABS()) {
 		DRIVER_AVAILABILITY_ENABLED: false,
 		// The deleted-load check (scripts/test-deleted-load-restore.js covers it): inert here.
 		deletedLoadRestore: { onCreate: () => null, clearBeforeAppend: () => null },
+		// Every rate-con detail per stop (scripts/test-ratecon-stop-details.js covers it, its new number
+		// fields' formula check too): switched off here, so the cells are built as before.
+		rateconStopDetails: { isOn: () => false, sheetCells: () => null, recordCreate: () => "cleared", LIST_FIELDS: [] },
 		rateConLimiter: null,
 		formulaCellRefusal: H.formulaCellRefusal,
 		RATECON_SHEET_FIELDS,
