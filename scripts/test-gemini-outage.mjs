@@ -181,7 +181,7 @@ ok('§3 its notice is stored, sent live and refreshes the dashboard',
 ok('§3 the seam feeds the tracker',
   /onGeminiOutcome\(\(outcome\) => \(outcome\.ok \? geminiOutage\.answered\(\) : geminiOutage\.failed\(outcome\.err\)\)\)/.test(wiring))
 ok('§3 server.js imports the seam', /const \{ geminiFailure, geminiAnswered, onGeminiOutcome \} = require\("\.\/lib\/gemini-errors"\);/.test(SRC))
-const extractor = between('async function runRateConGemini(base64) {', '\n}\n')
+const extractor = between('async function runRateConGemini(base64, extra = null) {', '\n}\n')
 ok('§3 the rate-con extractor reports an answer right after the !resp.ok throw, before the body is read',
   /throw geminiFailure\(resp\.status[^\n]*\n\t\t\t\}\n\t\t\tgeminiAnswered\(\);\n\t\t\tconst data = await resp\.json\(\);/.test(extractor))
 ok('§3 the extractor no longer names a LlamaParse fallback', extractor.length > 0 && !/LlamaParse/.test(extractor))

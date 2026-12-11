@@ -961,8 +961,8 @@ async function postDataSection(M = G, routeSrc = POST_DATA_SRC) {
 	// The time-off loads warning's Load IDs (R11b, driverLoadsForTimeOff()) are
 	// named by shownLoadId() since the Dispatcher Load ID rule (2026-10-21), the
 	// cell's rule with the row's own contact, so it no longer calls the reader.
-	check("the call sites are the ones this file was sized against (reader: dashboard x3, driver page, load GET/PUT; restore: data PUT, load PUT; formula rule: data PUT, load PUT, from-ratecon x3 (the third blanks a held broker field), dispatch, reassign)",
-		calls.length, 15);
+	check("the call sites are the ones this file was sized against (reader: dashboard x3, driver page, load GET/PUT; restore: data PUT, load PUT; formula rule: data PUT, load PUT, from-ratecon x4 (the third blanks a held broker field, the fourth judges the stop details' number fields), dispatch, reassign)",
+		calls.length, 16);
 	const code = (s) => s.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 	for (const [label, src, rowVar] of [["PUT /api/data/:rowIndex", DATA_PUT_SRC, "values"], ["PUT /api/load/:loadId", LOAD_PUT_SRC, "updatedRow"]]) {
 		const c = code(src);

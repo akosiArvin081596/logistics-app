@@ -18,6 +18,10 @@
          `_instructions`); what it shows is the server's (LoadInstructions.vue). -->
     <LoadInstructions v-if="load._instructions" :load-id="String(loadId || '')" :summary="load._instructions" />
 
+    <!-- Every rate-con detail for this load, gear rules first (lib/rateconStopDetails.js). Nothing
+         while the server's switch is off or the load has none. -->
+    <LoadStopDetails :load-id="String(loadId || '')" />
+
     <!-- The arrival pickup date's read-only line: the server's facts, worded by lib/pickupArrival.js. -->
     <p v-if="pickupArrivalText" class="pickup-arrival" role="note">{{ pickupArrivalText }}</p>
 
@@ -298,6 +302,7 @@ import ExpenseForm from './ExpenseForm.vue'
 import ExpenseCard from './ExpenseCard.vue'
 import ZoomableImage from '../shared/ZoomableImage.vue'
 import LoadInstructions from './LoadInstructions.vue'
+import LoadStopDetails from './LoadStopDetails.vue'
 
 const receiptPreview = ref('')
 

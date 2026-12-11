@@ -66,6 +66,13 @@
         <button type="button" class="rc-more" :aria-expanded="showMore" @click="showMore = !showMore">
           {{ showMore ? 'Hide' : 'Show' }} reference numbers &amp; notes ({{ extraFieldCount }})
         </button>
+
+        <!-- The rate con's stop details (its switch on): read-only here, kept with the load as read. -->
+        <section v-if="stopView" class="rc-section" data-testid="rc-stop-details">
+          <div class="rc-section-title">{{ SECTION_TITLE }}</div>
+          <p class="rc-note">{{ REVIEW_NOTE }}</p>
+          <RateConStopDetailsView :view="stopView" :show-issues="true" />
+        </section>
       </div>
 
       <div class="rc-footer">
@@ -104,6 +111,10 @@ import { useAuthStore } from '../../stores/auth'
 import { rateConSectionsFor, BROKER_KEPT_NOTE } from '../../lib/brokerContactView'
 import { restoreDoneText, withDeletedLoadChoice } from '../../lib/deletedLoadsView.js'
 import DeletedLoadChoiceModal from './DeletedLoadChoiceModal.vue'
+import RateConStopDetailsView from './RateConStopDetailsView.vue'
+import {
+  NUMBER_FIELDS, SECTION_TITLE, REVIEW_NOTE, hasListFields, readView, isEmptyView,
+} from '../../lib/rateconStopDetails.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -112,6 +123,8 @@ const props = defineProps({
   warnings: { type: Array, default: () => [] },
   pdfBase64: { type: String, default: '' },
   fileName: { type: String, default: '' },
+  // The extract's `stopDetails` (its switch on), as this role may see it; null otherwise.
+  stopDetails: { type: Object, default: null },
 })
 
 const emit = defineEmits(['update:open', 'created'])
@@ -184,10 +197,29 @@ const SECTIONS = [
   },
 ]
 
-const KNOWN_KEYS = SECTIONS.flatMap(s => s.fields.map(f => f.key))
+// A review read with the stop details on (its fields carry the new number fields): every number in a
+// section of its own, and the two reference fields leave "References & notes" so each shows once.
+// Otherwise the sections are exactly as before.
+const NUMBERS_SECTION = Object.freeze({
+  title: 'Pickup & delivery numbers',
+  fields: NUMBER_FIELDS.map((f) => ({ ...f, wide: true, mono: true })),
+})
+const stopMode = computed(() => hasListFields(props.fields))
+const sections = computed(() => {
+  if (!stopMode.value) return SECTIONS
+  const numberKeys = new Set(NUMBER_FIELDS.map((f) => f.key))
+  const out = SECTIONS.map((s) => (s.extra ? { ...s, fields: s.fields.filter((f) => !numberKeys.has(f.key)) } : s))
+  out.splice(out.findIndex((s) => s.extra), 0, NUMBERS_SECTION)
+  return out
+})
+const knownKeys = computed(() => sections.value.flatMap(s => s.fields.map(f => f.key)))
+const stopView = computed(() => {
+  const v = props.stopDetails ? readView(props.stopDetails) : null
+  return v && !isEmptyView(v) ? v : null
+})
 // The sections this user reviews: no Broker section for a non-Super-Admin
 // (rateConSectionsFor()), so its fields are neither shown nor counted as missing.
-const roleSections = computed(() => rateConSectionsFor(SECTIONS, auth.isSuperAdmin))
+const roleSections = computed(() => rateConSectionsFor(sections.value, auth.isSuperAdmin))
 const roleFields = computed(() => roleSections.value.flatMap(s => s.fields))
 
 const form = reactive({})
@@ -195,7 +227,7 @@ const showMore = ref(false)
 const submitting = ref(false)
 const submitError = ref('')
 
-const extraFieldCount = computed(() => SECTIONS.find(s => s.extra)?.fields.length || 0)
+const extraFieldCount = computed(() => sections.value.find(s => s.extra)?.fields.length || 0)
 const visibleSections = computed(() => roleSections.value.filter(s => !s.extra || showMore.value))
 const loadNumber = computed(() => (form['Load Number'] || '').toString().trim())
 const missingCount = computed(() => roleFields.value.filter(f => f.important && !(form[f.key] || '').toString().trim()).length)
@@ -211,7 +243,7 @@ function escapeRe(s) {
 const warnedKeys = computed(() => {
   const hay = props.warnings.join(' • ')
   if (!hay.trim()) return new Set()
-  return new Set(KNOWN_KEYS.filter(k => new RegExp(`\\b${escapeRe(k)}\\b(?!-)`, 'i').test(hay)))
+  return new Set(knownKeys.value.filter(k => new RegExp(`\\b${escapeRe(k)}\\b(?!-)`, 'i').test(hay)))
 })
 
 function reset() {
@@ -220,7 +252,7 @@ function reset() {
   for (const k of Object.keys(form)) delete form[k]
   const src = props.fields || {}
   for (const [k, v] of Object.entries(src)) form[k] = v == null ? '' : String(v)
-  for (const k of KNOWN_KEYS) if (!(k in form)) form[k] = ''
+  for (const k of knownKeys.value) if (!(k in form)) form[k] = ''
   showMore.value = false
   submitError.value = ''
 }
