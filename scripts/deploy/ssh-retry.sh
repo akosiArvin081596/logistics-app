@@ -57,6 +57,7 @@ done
 # reached the VPS (re-run it once) from one that failed (alarm):
 # scripts/deploy/drift-gate.js reads it back as a check-run annotation, by the
 # title, or by the message prefix alone for Deploy runs from before the title.
+# deploy-rerun.yml reads it the same way (scripts/test-drift-gate.js §10).
 # Keep both stable. Printed only here, after the LAST attempt, so a deploy that
 # connected and failed never carries it. scripts/test-deploy-scripts.js pins it.
 echo "::error title=VPS unreachable::ssh failed to connect after $total attempts — runner→VPS network, not the deploy"

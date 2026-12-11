@@ -65,7 +65,8 @@ name: Deploy drift
 #      skipped, and this workflow never deploys production itself for this
 #      case. Only a Deploy run still on its first attempt, and still main's
 #      newest, is re-run, so a commit gets one automatic re-run, counted by
-#      GitHub's run_attempt.
+#      GitHub's run_attempt. deploy-rerun.yml re-runs such a run as soon as it
+#      fails, under the same count; this is the backstop when it did not.
 # ─────────────────────────────────────────────────────────────────────────────
 on:
   schedule:
@@ -128,10 +129,11 @@ jobs:
         run: |
           set -euo pipefail
           # Same transport retry as every deploy (scripts/deploy/ssh-retry.sh).
+          # Teed to stderr as the deploy action does, so its give-up line reaches
+          # the log even when set -e ends the step at this assignment.
           out=$(bash scripts/deploy/ssh-retry.sh "$USER@$HOST" \
                 "DIR='/var/www/logistics-app' PM2='logistics-app' bash -s" \
-                < scripts/deploy/remote-drift-check.sh)
-          echo "$out"
+                < scripts/deploy/remote-drift-check.sh | tee /dev/stderr)
           state=$(printf '%s' "$out" | grep -oE 'DRIFT_STATE=[a-z-]+' | cut -d= -f2)
           # DRIFT_LOCAL is what production runs as far as the box can tell: its
           # last VERIFIED deploy (HEAD only while no record exists yet). A box
@@ -293,11 +295,11 @@ jobs:
           echo "::warning::production ($EXPECT) is behind main ($TARGET), main's commit passed staging, and production is serving. Most likely a transport-failed deploy. Healing once."
           # Marker first: if the deploy dies halfway, the next tick alarms
           # instead of retrying. Fail-closed. The box refuses if production's
-          # record, HEAD or the marker moved since the check read them.
+          # record, HEAD or the marker moved since the check read them. Teed to
+          # stderr, so a give-up's lines reach the log (see the check step).
           out=$(bash scripts/deploy/ssh-retry.sh "$USER@$HOST" \
                 "DIR='/var/www/logistics-app' TARGET='$TARGET' EXPECT='$EXPECT' EXPECT_HEAD='$EXPECT_HEAD' EXPECT_MARKER='$EXPECT_MARKER' bash -s" \
-                < scripts/deploy/remote-drift-heal.sh)
-          echo "$out"
+                < scripts/deploy/remote-drift-heal.sh | tee /dev/stderr)
           ready=$(printf '%s\n' "$out" | grep -oE '^HEAL_READY=(yes|no)$' | tail -1 | cut -d= -f2 || true)
           echo "ready=${ready:-no}" >> "$GITHUB_OUTPUT"
 
@@ -351,6 +353,13 @@ jobs:
     if: needs.check.outputs.action == 'rerun'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # deploy-rerun.yml asks for re-runs too. The two askers share this queue
+    # (no deploy queue) and each reads the run's attempt back right before
+    # asking, so they never both re-run one run; queue: max cancels neither.
+    concurrency:
+      group: deploy-rerun
+      cancel-in-progress: false
+      queue: max
     # ⚠️ The ONLY job that may write, and only what a re-run needs. Job-level
     # permissions REPLACE the workflow-level ones for this job, so this token
     # holds nothing else. No checkout and no action either: no code but the
