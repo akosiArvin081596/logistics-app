@@ -11,11 +11,18 @@
 //      arrival; 45 minutes old adds "Last seen 45 min ago"; 3 hours old shows
 //      "Last seen 3 h ago" and no miles, no ETA, no arrival; without fixAt (the
 //      driver app's own position) nothing changes
-//   §3 the customer tracking page (TrackLoadView), mounted on a payload: a 3-hour
-//      fix with an ETA still in the payload shows "Not available" and the age,
-//      and hands the map no arrival; 45 minutes shows the ETA and the age; a
-//      fresh fix the ETA alone; no fix "Not available yet"; the map gets the fix
-//      time
+//   §3 the customer tracking page (TrackLoadView), mounted on a payload: it never
+//      says how old the fix is (the customer sees where the truck is, not how long
+//      ago): a 3-hour fix with an ETA still in the payload shows "Not available"
+//      and hands the map no arrival; 45 minutes shows the ETA; no fix "Not
+//      available yet"; the map gets no fix time. A truck stopped on evidence shows
+//      "Stopped" and its drive left, no clock time and never "On time"; a payload
+//      a link's token opened shows the driver in place of the truck; the page
+//      sends the token after its # in its header; the all-trucks page's "#f="
+//      hand-off leaves the address before any request, whatever the answer (a
+//      per-load link's plain "#<token>" stays); through the real vue-router's
+//      web history, neither the address nor history.state.current holds "#f="
+//      after setup, nor after "Track another load" and Back
 //   §4 the dispatch tracking map (TrackingMap), mounted on /api/locations/latest:
 //      each driver row's age text and the glance metrics' distance and ETA
 //   §5 the parts only a live map reaches (the marker popup, the route summary,
@@ -118,8 +125,9 @@ async function ssr(Comp, props) {
 }
 
 // A minimal in-memory renderer, so a component can be MOUNTED (watchers run,
-// awaits resolve, the template re-renders) without a DOM.
-function mountInMemory(Comp, props, { components = {} } = {}) {
+// awaits resolve, the template re-renders) without a DOM. `plugins` are installed
+// first (a router), as the app's main.js installs them.
+function mountInMemory(Comp, props, { components = {}, plugins = [] } = {}) {
   const node = (type, tag) => Vue.markRaw({ type, tag, children: [], parent: null, props: {}, style: {}, text: '', addEventListener() {}, removeEventListener() {} })
   const ops = {
     insert(child, parent, anchor) {
@@ -145,10 +153,17 @@ function mountInMemory(Comp, props, { components = {} } = {}) {
     querySelector: () => null,
     setScopeId() {},
     patchProp(el, key, prev, next) { el.props[key] = next },
+    // Markup Vue hoisted as one static string (an icon's SVG): kept as its visible text.
+    insertStaticContent(content, parent, anchor) {
+      const n = Object.assign(node('text'), { text: String(content).replace(/<[^>]*>/g, ' ') })
+      ops.insert(n, parent, anchor)
+      return [n, n]
+    },
   }
   const { createApp } = Vue.createRenderer(ops)
   const root = node('el', 'root')
   const app = createApp(Comp, props)
+  for (const p of plugins) app.use(p)
   for (const [name, c] of Object.entries(components)) app.component(name, c)
   app.mount(root)
   const textOf = (n) => (n.type === 'text' ? n.text : n.type === 'el' ? n.children.map(textOf).join(' ') : '')
@@ -255,7 +270,11 @@ if (RouteMap) {
 
 // ══ §3 the customer tracking page ═══════════════════════════════════════════
 const routerDeps = {
-  'vue-router': { useRoute: () => ({ params: { loadId: 'T-100' } }), useRouter: () => ({ push() {} }) },
+  // replace(): the address changes as vue-router changes it, its saved copy (history.state.current) included.
+  'vue-router': {
+    useRoute: () => ({ params: { loadId: 'T-100' }, path: '/track/T-100', query: {} }),
+    useRouter: () => ({ push() {}, replace: async (to) => { window.history.replaceState({ ...(window.history.state || {}), current: to.path }, '', to.path) } }),
+  },
   'socket.io-client': { io: () => ({ on() {}, emit() {}, disconnect() {} }) },
 }
 let Track = null
@@ -270,27 +289,83 @@ if (Track) {
   })
   const ETA = { distanceMiles: 120.5, minutesRemaining: 125, expectedAt: new Date(Date.now() + 125 * MIN).toISOString(), onTime: true }
   globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }
-  const page = async (body) => {
-    globalThis.fetch = async () => ({ status: 200, ok: true, json: async () => body })
+  // `hash`: the page's address after its #, read once when the page opens. `status`: the
+  // answer's code; `offline`: the request fails. `events` records each address change and
+  // request in order.
+  const page = async (body, { hash = '', status = 200, offline = false } = {}) => {
+    const sent = []
+    const replaced = []
+    const events = []
+    globalThis.fetch = async (url, init) => {
+      events.push('request')
+      sent.push({ url, headers: { ...((init && init.headers) || {}) } })
+      if (offline) throw new TypeError('made-up network failure')
+      return { status, ok: status >= 200 && status < 300, json: async () => body }
+    }
+    globalThis.window = { location: { hash, pathname: '/track/T-100', search: '' }, history: { state: null, replaceState: (s, t, u) => { events.push('address'); replaced.push(u) } } }
     stubbed.length = 0
     const m = mountInMemory(Track, {}, { components: { 'router-link': stub('router-link') } })
     await drain()
     const t = m.text()
     const map = lastStub('DriverRouteMap')
     m.unmount()
-    return { t, map: map ? map.attrs : null }
+    delete globalThis.window
+    return { t, map: map ? map.attrs : null, sent, replaced, events }
   }
+  const NO_AGE_RE = /Last seen|\bago\b|not reported its position/i
   const oldAt = ago(3 * HOUR + 5 * MIN)
   const old = await page(payload({ lat: 31, lng: -92, at: oldAt }, ETA))
-  ok(`§3 a 3-hour fix, ETA still in the payload: "Not available" and the age (${old.t.slice(0, 160)})`,
-    /Estimated arrival Not available Last seen 3 h ago\. We'll show an ETA when it reports again\./.test(old.t) && !old.t.includes('2h 5m') && !old.t.includes('120.5 mi'))
-  ok('§3 ...and the map gets the fix time and no arrival',
-    attr(old.map, 'fix-at', 'fixAt') === oldAt && attr(old.map, 'show-arrival', 'showArrival') === false && attr(old.map, 'arrival-at', 'arrivalAt') == null)
+  ok(`§3 a 3-hour fix, ETA still in the payload: "Not available", and no age (${old.t.slice(0, 160)})`,
+    /Estimated arrival Not available We'll show an ETA as soon as we have one\./.test(old.t) && !old.t.includes('2h 5m') && !old.t.includes('120.5 mi') && !NO_AGE_RE.test(old.t))
+  ok('§3 ...and the map gets no fix time and no arrival',
+    attr(old.map, 'fix-at', 'fixAt') == null && attr(old.map, 'show-arrival', 'showArrival') === false && attr(old.map, 'arrival-at', 'arrivalAt') == null)
   const midAt = ago(45 * MIN + 10000)
   const mid = await page(payload({ lat: 31, lng: -92, at: midAt }, ETA))
-  ok(`§3 a 45-minute fix: the ETA and "Last seen 45 min ago" (${mid.t.slice(0, 160)})`,
-    mid.t.includes('2h 5m') && mid.t.includes('~120.5 mi') && mid.t.includes('Last seen 45 min ago'))
-  ok('§3 ...and the map gets the arrival', attr(mid.map, 'show-arrival', 'showArrival') === true && attr(mid.map, 'arrival-at', 'arrivalAt') === ETA.expectedAt && attr(mid.map, 'fix-at', 'fixAt') === midAt)
+  ok(`§3 a 45-minute fix: the ETA, and no "Last seen" or age (${mid.t.slice(0, 160)})`,
+    mid.t.includes('2h 5m') && mid.t.includes('~120.5 mi') && !NO_AGE_RE.test(mid.t))
+  ok('§3 ...and the map gets the arrival and no fix time', attr(mid.map, 'show-arrival', 'showArrival') === true && attr(mid.map, 'arrival-at', 'arrivalAt') === ETA.expectedAt && attr(mid.map, 'fix-at', 'fixAt') == null)
+  // A truck stopped on evidence, its fix 2 h 30 min old (inside the server's 3-hour window).
+  const STOPPED = { distanceMiles: 287.4, minutesRemaining: 255, expectedAt: null, onTime: null, arrivalLocal: null, stopped: true }
+  const parked = await page(payload({ lat: 31, lng: -92, at: ago(150 * MIN) }, STOPPED))
+  ok(`§3 a truck stopped on evidence: "Stopped" with its drive left, no clock time, no "On time", no age (${parked.t.slice(0, 200)})`,
+    /Estimated arrival Stopped 4h 15m drive left · ~287\.4 mi/.test(parked.t) && !/On time|Not available|Today|Tomorrow|[AP]M E[SD]T/.test(parked.t) && !NO_AGE_RE.test(parked.t))
+  ok('§3 ...the map gets no arrival for it', attr(parked.map, 'show-arrival', 'showArrival') === false && attr(parked.map, 'arrival-at', 'arrivalAt') == null)
+  const parkedLate = await page(payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, { ...STOPPED, onTime: false }))
+  ok(`§3 ...one that can't make its appointment even leaving now: "Delayed" (${parkedLate.t.slice(0, 200)})`, /Stopped 4h 15m drive left · ~287\.4 mi Delayed/.test(parkedLate.t))
+  // A link's token: in the page's header, and a name it opened in place of the truck.
+  const TOKEN = 'qa_made_up_load_track_token_'.padEnd(43, '0')
+  const named = await page({ ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '', driverName: 'Pat Example' }, { hash: `#${TOKEN}` })
+  ok(`§3 a payload a link's token opened: the driver's name in place of the truck (${named.t.slice(0, 220)})`,
+    /Driver Pat Example/.test(named.t) && !/Assigned truck|Truck #/.test(named.t))
+  ok('§3 ...the token after the # went in the X-Fleet-Track-Token header, the page asking no-store',
+    named.sent.length > 0 && named.sent.every((s) => s.headers['X-Fleet-Track-Token'] === TOKEN))
+  ok('§3 ...a per-load link\'s token ("#<token>") stays in the address (a bookmark keeps it)', named.replaced.length === 0)
+  // The all-trucks page's hand-off ("#f=<token>"): cleared from the address before the first
+  // request, whatever comes back, and still sent in the header from memory.
+  const NAMED = { ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '', driverName: 'Pat Example' }
+  const BARE = { ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '101' }
+  for (const [label, body, opts] of [
+    ['a name', NAMED, {}],
+    ['no name (the switch off, a driver to follow, a load off the list)', BARE, {}],
+    ['a 503', { error: 'unavailable' }, { status: 503 }],
+    ['a 429', { error: 'rate_limited' }, { status: 429 }],
+    ['a 500', { error: 'track_failed' }, { status: 500 }],
+    ['a 404', { error: 'not_found' }, { status: 404 }],
+    ['no answer (offline)', null, { offline: true }],
+  ]) {
+    const r = await page(body, { hash: `#f=${TOKEN}`, ...opts })
+    ok(`§3 the all-trucks hand-off with ${label}: cleared from the address before any request, sent in the header from memory`,
+      JSON.stringify(r.replaced) === JSON.stringify(['/track/T-100']) && r.events[0] === 'address' && r.sent.length > 0
+        && r.sent.every((s) => s.headers['X-Fleet-Track-Token'] === TOKEN))
+  }
+  const perLoadDown = await page({ error: 'unavailable' }, { hash: `#${TOKEN}`, status: 503 })
+  ok('§3 ...a per-load link\'s plain "#<token>" stays in the address whatever the answer',
+    perLoadDown.replaced.length === 0 && perLoadDown.sent.every((s) => s.headers['X-Fleet-Track-Token'] === TOKEN))
+  const badHandoff = await page(BARE, { hash: '#f=not-a-token' })
+  ok('§3 ...a hand-off that holds no token: nothing sent, the address left as it is', badHandoff.replaced.length === 0 && badHandoff.sent.every((s) => !('X-Fleet-Track-Token' in s.headers)))
+  const bare = await page({ ...payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA), truckUnit: '101' }, { hash: '#not-a-token' })
+  ok(`§3 a bare answer: the truck as before; no token sent for a hash that isn't one (${bare.t.slice(0, 200)})`,
+    /Assigned truck Truck #101/.test(bare.t) && !/Driver Pat/.test(bare.t) && bare.sent.every((s) => !('X-Fleet-Track-Token' in s.headers)))
   const fresh = await page(payload({ lat: 31, lng: -92, at: ago(5 * MIN) }, ETA))
   ok('§3 a 5-minute fix: the ETA and no age', fresh.t.includes('2h 5m') && !/Last seen/.test(fresh.t))
   // The badge shows the ETA on the receiver's clock, zone named (lib/eta-on-time.js).
@@ -306,6 +381,71 @@ if (Track) {
   const none = await page(payload(null, null))
   ok('§3 no fix: "Not available yet", as before, and no fix time for the map',
     /Not available yet/.test(none.t) && !/Last seen/.test(none.t) && attr(none.map, 'fix-at', 'fixAt') == null)
+
+  // The hand-off through the real vue-router and its web history, on a browser history kept
+  // here (each entry's address and state, as structured-cloned by a browser). The router
+  // keeps its own copy of the address in history.state; Back must not bring the token back.
+  const browser = (url) => {
+    const entries = [{ url, state: null }]
+    let index = 0
+    const listeners = {}
+    const parts = (u) => { const m = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(u); return { pathname: m[1], search: m[2] || '', hash: m[3] || '' } }
+    const local = (u) => String(u).replace(/^\w+:\/\/[^/]+/, '')
+    const copy = (s) => (s == null ? null : JSON.parse(JSON.stringify(s)))
+    const location = {
+      protocol: 'http:', host: '127.0.0.1:3198',
+      get pathname() { return parts(entries[index].url).pathname },
+      get search() { return parts(entries[index].url).search },
+      get hash() { return parts(entries[index].url).hash },
+    }
+    const history = {
+      get state() { return entries[index].state },
+      get length() { return entries.length },
+      replaceState(state, title, u) { entries[index] = { url: u == null ? entries[index].url : local(u), state: copy(state) } },
+      pushState(state, title, u) { entries.splice(index + 1); entries.push({ url: local(u), state: copy(state) }); index += 1 },
+      go(delta) { index += delta; for (const f of listeners.popstate || []) f({ state: entries[index].state }) },
+      back() { this.go(-1) },
+    }
+    const win = {
+      location, history, scrollX: 0, scrollY: 0,
+      addEventListener(t, f) { (listeners[t] = listeners[t] || []).push(f) },
+      removeEventListener(t, f) { listeners[t] = (listeners[t] || []).filter((g) => g !== f) },
+    }
+    return { win, location, history, entries, at: () => entries[index] }
+  }
+  const b = browser(`/track/T-100#f=${TOKEN}`)
+  Object.assign(globalThis, { window: b.win, location: b.location, history: b.history })
+  globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {}, querySelector: () => null }
+  const realSent = []
+  globalThis.fetch = async (url, init) => { realSent.push({ ...((init && init.headers) || {}) }); return { status: 200, ok: true, json: async () => BARE } }
+  let realRouter = null
+  try { realRouter = clientRequire('vue-router/dist/vue-router.prod.cjs') } catch (err) { ok(`§3 vue-router loads in this harness (${err.message})`, false) }
+  if (realRouter) {
+    const Routed = await compileComponent('client/src/views/TrackLoadView.vue', { 'vue-router': realRouter, 'socket.io-client': routerDeps['socket.io-client'] })
+    const router = realRouter.createRouter({ history: realRouter.createWebHistory('/'), routes: [{ path: '/track', component: Routed }, { path: '/track/:loadId', component: Routed }] })
+    // The app's first navigation (router.install() makes the same one), then the page.
+    await router.push(router.options.history.location)
+    const atOpen = b.history.state && b.history.state.current
+    const m = mountInMemory(Routed, {}, { plugins: [router], components: { 'router-link': stub('router-link') } })
+    await drain()
+    const afterSetup = { url: b.at().url, current: b.history.state && b.history.state.current }
+    // "Track another load", then Back.
+    await router.push('/track')
+    await drain()
+    router.back()
+    await drain()
+    const afterBack = { url: b.at().url, current: b.history.state && b.history.state.current, route: router.currentRoute.value.fullPath }
+    const everything = JSON.stringify(b.entries)
+    m.unmount()
+    ok(`§3 (check) the router itself saved the opening address with the hand-off in history.state.current (${atOpen})`, atOpen === `/track/T-100#f=${TOKEN}`)
+    ok(`§3 the hand-off cleared through the router at setup: the address and history.state.current hold no "#f=" (${JSON.stringify(afterSetup)})`,
+      afterSetup.url === '/track/T-100' && afterSetup.current === '/track/T-100')
+    ok(`§3 ..."Track another load", then Back: the address, history.state.current and the route hold no "#f=" (${JSON.stringify(afterBack)})`,
+      afterBack.url === '/track/T-100' && afterBack.current === '/track/T-100' && afterBack.route === '/track/T-100')
+    ok('§3 ...no history entry or saved state holds the token anywhere, and the first request still sent it from memory',
+      !everything.includes(TOKEN) && !everything.includes('#f=') && realSent.length > 0 && realSent[0]['X-Fleet-Track-Token'] === TOKEN)
+  }
+  for (const k of ['window', 'location', 'history']) delete globalThis[k]
   delete globalThis.fetch
   delete globalThis.document
 }

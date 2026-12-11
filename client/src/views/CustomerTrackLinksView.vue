@@ -52,6 +52,7 @@
         <p class="ctl-switch-help">
           On, the page names each load's driver in place of the truck's unit number and shows the driver's hours of service
           from the ELD ("Hours not available" when the ELD has none); off, it shows neither.
+          The same switch decides whether a load's own tracking page, opened from this link or from a copied "Copy tracking link", shows the driver's name.
         </p>
         <label class="ctl-switch ctl-switch-next">
           <input

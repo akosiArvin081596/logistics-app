@@ -17,7 +17,8 @@
       </div>
     </header>
 
-    <main class="fleet-main">
+    <!-- A div: App.vue's main element already holds every route, and a page has one main landmark. -->
+    <div class="fleet-main">
       <section v-if="view === 'stopped'" class="fleet-message" role="status">
         <h1 class="fleet-message-title">{{ stopText }}</h1>
       </section>
@@ -82,7 +83,7 @@
                 >
                   <span class="fleet-cell-value">
                     <template v-if="col.key === 'load' && row.trackUrl">
-                      <a :href="row.trackUrl" target="_blank" rel="noopener noreferrer" class="fleet-load-link">{{ row.cells.load }}</a>
+                      <a :href="row.trackUrl" target="_blank" rel="noopener noreferrer" class="fleet-load-link" @click="openTrackPage(row, $event)">{{ row.cells.load }}</a>
                     </template>
                     <template v-else-if="col.key === 'status'">
                       <span class="fleet-chip fleet-chip-line" :class="statusChip(row.statusClass)">{{ statusText(row) }}</span>
@@ -141,7 +142,7 @@
           </table>
         </div>
       </section>
-    </main>
+    </div>
 
     <!-- One truck's details: a side panel on a wide screen, a bottom sheet on a phone.
          Not modal: the map and the list stay usable beside it. -->
@@ -237,6 +238,7 @@
         target="_blank"
         rel="noopener noreferrer"
         class="fleet-panel-track"
+        @click="openTrackPage(selected, $event)"
       >Open this load's tracking page</a>
     </aside>
   </div>
@@ -244,7 +246,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { useGoogleMaps, createDotPin } from '../composables/useGoogleMaps'
+import { useGoogleMaps, createDotPin, createTruckArrow } from '../composables/useGoogleMaps'
 import { fixAgeMs } from '../lib/fixAge'
 import { formatAgeMs } from '../lib/duration'
 import { decodePolyline } from '../lib/polyline'
@@ -252,6 +254,8 @@ import {
   PENDING_TEXT, NOT_AVAILABLE, isPending, cellText, driverName, markerLabel as labelFor, stopLine,
   IDLE_TITLE, IDLE_EMPTY, IDLE_UNAVAILABLE, idleColumns,
 } from '../lib/fleetTrackText'
+import { markerEta, overviewLeg, truckMark } from '../lib/fleetTrackMap'
+import { fleetTrackPageUrl } from '../lib/loadTrackLink'
 import { PREVIEW_URL, WORDS as PREVIEW_WORDS, previewStopText } from '../lib/customerTrackLinks'
 
 const props = defineProps({
@@ -275,9 +279,12 @@ const ROUTE_LEGS = new Set(['to_receiver', 'to_shipper', 'loaded'])
 const NARROW_MQ = '(max-width: 760px)'
 // The server lists at most 200 trucks without a load.
 const IDLE_MAX = 200
+// Dispatch's truck mark, as its map draws it.
+const TRUCK_SIZE = 22
 
 // The token lives only in the fragment (never sent to a server by the browser)
-// and in this closure: not reactive state, not storage, not a URL or a log.
+// and in this closure: not reactive state, not storage or a log. The one URL it
+// goes into is a load's own page opened from here with names on (openTrackPage()).
 const token = (() => {
   const raw = typeof window === 'undefined' ? '' : String(window.location.hash || '')
   const t = raw.startsWith('#') ? raw.slice(1) : raw
@@ -627,6 +634,17 @@ function movementText(row) {
   return 'Not known'
 }
 
+// A load's own page, opened from here with names on, gets this link's token as its "#f="
+// hand-off so it may show the driver's name (the server decides); that page clears it from
+// its address before its first request. The link's href stays bare, so a copied link
+// address never carries the token; a click opens the page with it.
+function openTrackPage(row, ev) {
+  const url = fleetTrackPageUrl(row && row.trackUrl, token, namesOn.value)
+  if (!url || url === row.trackUrl || ev.defaultPrevented) return
+  ev.preventDefault()
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
 // -- The detail panel: one load at a time, by row key.
 const selectedKey = ref('')
 const selected = computed(() => rows.value.find((r) => r.key === selectedKey.value) || null)
@@ -719,6 +737,7 @@ let map = null
 let markers = []
 let routeLines = []
 let routeDots = []
+let overviewLines = []
 let mapGen = 0
 let fittedSet = null
 
@@ -733,16 +752,62 @@ function dropRoute() {
   routeLines = []
   routeDots = []
 }
+function dropOverview() {
+  for (const l of overviewLines) l.setMap(null)
+  overviewLines = []
+}
 
 // Built with textContent and style.cssText: server text never becomes markup,
-// and a CSSOM write isn't subject to the page's style-src.
+// and a CSSOM write isn't subject to the page's style-src. Dispatch's truck mark
+// sits on the point (an arrow along the truck's line while it moves, the parked
+// mark while it stands); the label beside it names the truck and gives its ETA.
 function truckPin(row, isSelected) {
+  const color = row.late ? '#b91c1c' : '#0f3460'
+  const mark = truckMark(row)
+  const icon = !mark || mark.kind === 'dot'
+    ? createDotPin(color, 14)
+    : createTruckArrow({ color, heading: mark.kind === 'arrow' ? mark.heading : 0, moving: mark.kind === 'arrow', size: TRUCK_SIZE })
   const el = document.createElement('div')
-  const bg = row.late ? '#b91c1c' : '#0f3460'
+  // The marker's anchor is its content's bottom centre: shifted down half, the mark's centre is on the point.
+  el.style.cssText = `position:relative;display:flex;align-items:center;justify-content:center;width:${TRUCK_SIZE}px;height:${TRUCK_SIZE}px;transform:translateY(50%);cursor:pointer;`
+  el.appendChild(icon)
+  const label = document.createElement('div')
   const ring = isSelected ? '3px solid #38bdf8' : '2px solid #fff'
-  el.style.cssText = `padding:3px 9px;border-radius:9999px;background:${bg};color:#fff;font:700 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;border:${ring};box-shadow:0 1px 4px rgba(0,0,0,0.35);white-space:nowrap;cursor:pointer;`
-  el.textContent = markerLabel(row)
+  label.style.cssText = `position:absolute;left:${TRUCK_SIZE + 4}px;top:50%;transform:translateY(-50%);padding:3px 9px;border-radius:10px;background:${color};color:#fff;font:700 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;border:${ring};box-shadow:0 1px 4px rgba(0,0,0,0.35);white-space:nowrap;`
+  const name = document.createElement('div')
+  name.textContent = markerLabel(row)
+  label.appendChild(name)
+  const eta = markerEta(row)
+  if (eta) {
+    const line = document.createElement('div')
+    line.style.cssText = 'font-weight:600;font-size:11px;opacity:0.92;'
+    line.textContent = eta
+    label.appendChild(line)
+  }
+  el.appendChild(label)
   return el
+}
+
+// Every truck's line to its next stop, as dispatch's all-loads view draws each route;
+// the open load's own lines are renderRoute()'s. From the answer's own legs only.
+function renderOverview() {
+  const maps = window.google && window.google.maps
+  dropOverview()
+  if (!map || !maps) return
+  for (const row of rows.value) {
+    if (row.key === selectedKey.value) continue
+    const leg = overviewLeg(row)
+    if (!leg) continue
+    overviewLines.push(new maps.Polyline({
+      map,
+      path: leg.points,
+      clickable: false,
+      strokeColor: row.late ? '#b91c1c' : '#2563eb',
+      strokeOpacity: 0.6,
+      strokeWeight: 4,
+      zIndex: 0,
+    }))
+  }
 }
 
 function renderMarkers() {
@@ -847,6 +912,7 @@ watch(mapEl, async (el) => {
   const gen = ++mapGen
   dropMarkers()
   dropRoute()
+  dropOverview()
   map = null
   mapReady.value = false
   fittedSet = null
@@ -864,6 +930,7 @@ watch(mapEl, async (el) => {
     mapFailed.value = false
     mapReady.value = true
     renderMarkers()
+    renderOverview()
     renderRoute()
   } catch {
     if (gen === mapGen) mapFailed.value = true
@@ -872,10 +939,12 @@ watch(mapEl, async (el) => {
 
 watch(rows, () => {
   renderMarkers()
+  renderOverview()
   renderRoute()
 }, { flush: 'post' })
 watch(selectedKey, () => {
   renderMarkers()
+  renderOverview()
   renderRoute()
 }, { flush: 'post' })
 
@@ -896,6 +965,7 @@ onBeforeUnmount(() => {
   mapGen++
   dropMarkers()
   dropRoute()
+  dropOverview()
   map = null
 })
 </script>
