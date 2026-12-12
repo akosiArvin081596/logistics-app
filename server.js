@@ -56107,7 +56107,8 @@ const rateconStopDetailsReread = require("./lib/ratecon-stop-details-reread-runt
 	readJobTracking: getJobTrackingCached,
 	readJobTrackingFresh: async () => {
 		jtCacheInvalidate();
-		return getJobTrackingCached();
+		const fresh = await getJobTrackingCached();
+		return fresh;
 	},
 	rowMonths: rateconRereadRowMonths,
 	monthState: rateconRereadMonthState,
