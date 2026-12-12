@@ -1236,10 +1236,23 @@ db.exec(`
 `);
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_trail(timestamp)`); } catch {}
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_trail(entity, entity_id)`); } catch {}
+// How the actor reached the route: '' for a browser session, assistant:t<token>:a<approval> for
+// the assistant (lib/assistant-auth.js viaOf()).
+if (!db.prepare("SELECT 1 AS one FROM pragma_table_info('audit_trail') WHERE name = 'via'").get()) {
+	db.exec("ALTER TABLE audit_trail ADD COLUMN via TEXT NOT NULL DEFAULT ''");
+}
 
 function logAudit(req, action, entity, entityId, details) {
 	try {
 		const user = req.session?.user || {};
+		// viaOf() written out: runners lift this function alone. A browser row keeps the old insert.
+		const a = req.assistant;
+		const via = a && Number.isSafeInteger(a.tokenId) ? `assistant:t${a.tokenId}${a.approvalId ? `:a${a.approvalId}` : ""}` : "";
+		if (via) {
+			db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+				.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '', via);
+			return;
+		}
 		db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 			.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '');
 	} catch (err) { console.error("Audit log error:", err.message); }
@@ -7616,6 +7629,25 @@ function resolveSessionSameSite(raw, secure) {
 	return want;
 }
 const SESSION_COOKIE_SAMESITE = resolveSessionSameSite(process.env.SESSION_COOKIE_SAMESITE, SESSION_COOKIE_SECURE);
+
+// <assistant-auth-wiring>
+// THE ASSISTANT (lib/assistant-auth.js): a bearer token acting as a named Super Admin on the
+// allowlisted routes only. Registered before sessionMiddleware so a request it passes never gets a
+// session row or cookie; a request with no Authorization header goes straight on. Off until a Super
+// Admin turns it on in Settings > Assistant access (lib/assistant-routes.js, mounted below).
+const assistantAuthLib = require("./lib/assistant-auth");
+assistantAuthLib.ensureSchema(db);
+const assistantAuth = assistantAuthLib.create({
+	db,
+	logAuditRefusal,
+	readLimiter: rateLimit(assistantAuthLib.limiterOptions("read")),
+	writeLimiter: rateLimit(assistantAuthLib.limiterOptions("write")),
+	log: console,
+});
+app.use(assistantAuth.assistantAuth);
+// In front of each money route: nothing for a browser session, the route's body rule for the assistant.
+const assistantBodyRule = assistantAuthLib.assistantBodyRule;
+// </assistant-auth-wiring>
 
 // Shared between Express and Socket.IO so connection upgrades inherit the
 // session object. socket.io v4's engine.use() runs middleware on the
@@ -29576,7 +29608,7 @@ app.put("/api/invoices/:id/submit", requireAuth, async (req, res) => {
 //   Approved → Processing (or Paid)
 //   Processing → Paid
 // Every successful transition fires an email to the driver.
-app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res) => {
+app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, async (req, res) => {
 	try {
 		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
 		if (!invoice || invoice.deleted_at) return res.status(404).json({ error: "Invoice not found" });
@@ -32264,7 +32296,7 @@ const personalLinesLimiter = rateLimit({
 // receipt in an open month is approved in the same write; a receipt in a
 // finalized month keeps its status and its month: its credit books to the open
 // month (in_place 0). 201 { personal }; the same mark again 200 alreadyMarked.
-app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {
+app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalRouteLimiter, async (req, res) => {
 	try {
 		if (!PERSONAL_EXPENSE_DEDUCTIONS_ENABLED) {
 			return res.status(403).json({ error: "Marking receipts Personal is switched off on this server.", code: "PERSONAL_DISABLED" });
@@ -41785,6 +41817,8 @@ app.get("/api/admin/audit-trail", requireRole("Super Admin"), (req, res) => {
 	const params = [];
 	if (entity) { conditions.push("entity = ?"); params.push(entity); }
 	if (username) { conditions.push("LOWER(username) = LOWER(?)"); params.push(username); }
+	// ?via=assistant: the rows the assistant wrote (lib/assistant-auth.js viaOf()).
+	if (req.query.via === "assistant") conditions.push("via LIKE 'assistant:%'");
 	if (conditions.length) sql += " WHERE " + conditions.join(" AND ");
 	sql += " ORDER BY id DESC LIMIT ?";
 	params.push(parseInt(limit) || 100);
@@ -52791,7 +52825,13 @@ app.post("/api/messages", requireAuth, driverWriteLimiter, (req, res) => {
 			return res.status(400).json({ error: "That attachment can't be sent. Attach the file again.", code: attachmentRefusal });
 		}
 
-		const sent = sendChatMessage({ from, to: parties.to, message, loadId: messageLoadIdFor(req, loadId, parties.to, parties.partyUserId), attachmentUrl, attachmentType, assetRef });
+		const sentLoadId = messageLoadIdFor(req, loadId, parties.to, parties.partyUserId);
+		const sent = sendChatMessage({ from, to: parties.to, message, loadId: sentLoadId, attachmentUrl, attachmentType, assetRef });
+		// The assistant's message is on the record by id: the recipient's kind and the load, never the text.
+		if (req.assistant) {
+			const kind = parties.partyUserId ? (db.prepare("SELECT role FROM users WHERE id = ?").get(parties.partyUserId)?.role || "account") : "desk";
+			logAudit(req, "message_send", "message", String(sent.id), `Message #${sent.id} sent to a ${kind}${sentLoadId ? ` on load ${String(sentLoadId).slice(0, 64)}` : ""}`);
+		}
 		res.json({ success: true, id: sent.id });
 	} catch (error) {
 		console.error("Error sending message:", error.message);
@@ -56153,7 +56193,7 @@ const factoringRoutes = require("./lib/factoring-routes").create({
 	triumphJob: () => triumph,
 	notifyChange: (domain) => notifyChange(domain),
 });
-factoringRoutes.mount(app, { requireRole, refuseCrossSite });
+factoringRoutes.mount(app, { requireRole, refuseCrossSite, assistantBodyRule });
 console.log(`[factoring] marking ${factoringRoutes.markingOn ? "on" : "off"}; listed accounts: ${factoringRoutes.markIds.state}; assignment lines ${factoringRoutes.noaLinesSet ? "set" : "unset"}; submit ${factoringRoutes.submitMode}; Process with Triumph ${factoringRoutes.processButtonOn ? (factoringRoutes.buttonWorks() ? "on" : "on, but idle until marking is on, submit is live and the re-issue hold is on") : "off"}`);
 // </factoring-wiring>
 
@@ -75198,6 +75238,13 @@ customerTrackLinks.mount(app, {
 	}),
 });
 // </customer-track-links-wiring>
+
+// <assistant-routes-wiring>
+// THE ASSISTANT, the Super Admin side (lib/assistant-routes.js): Settings > Assistant access, its
+// switch and its tokens, for a signed-in browser only. Above app.get("*").
+const assistantRoutes = require("./lib/assistant-routes").create({ db, auth: assistantAuth, logAudit, notifyChange, log: console });
+assistantRoutes.mount(app, { requireRole, refuseCrossOrigin });
+// </assistant-routes-wiring>
 
 // <load-track-links-wiring>
 // THE LOAD TRACKER'S LINKS (lib/load-track-links.js, made beside GET /api/public/track/:loadId):
