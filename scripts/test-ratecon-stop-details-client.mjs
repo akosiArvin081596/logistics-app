@@ -152,7 +152,10 @@ else {
   eq('...a delivery\'s', lib.numberRows(v.stops[1]).map((r) => r.label), ['Delivery #', 'Ref #'])
   eq('the commodity cells in the table\'s order', lib.lineParts(v.stops[0].lines[0]).map((p) => p.label), ['Commodity', 'Est. weight', 'Units', 'Count'])
   eq('what was left out, in words', [lib.withheldText(0), lib.withheldText(1)], ['', "1 line from the rate con isn't shown here. Ask dispatch if you need it."])
-  eq('a review read with the switch on carries the new fields', [lib.hasListFields({ 'Pickup Ref #': '' }), lib.hasListFields({ 'P/U Reference Number': 'x' })], [true, false])
+  eq('a review whose stop details were read carries the list fields', [lib.hasListFields({ 'Pickup Ref #': '' }), lib.hasListFields({ 'More Pickup #': '' }), lib.hasListFields({ 'P/U Reference Number': 'x' })], [true, true, false])
+  let serverLists = null
+  try { serverLists = createRequire(path.join(ROOT, 'server.js'))('./lib/ratecon-stop-details.js').LIST_FIELDS } catch { serverLists = null }
+  eq('the list fields are the server\'s (lib/ratecon-stop-details.js LIST_FIELDS), each shown in the review', [lib.LIST_FIELD_KEYS, lib.LIST_FIELD_KEYS.every((k) => lib.NUMBER_FIELDS.some((f) => f.key === k))], [serverLists, true])
   eq('the routes, the load ID encoded', [lib.staffUrl('A/1'), lib.driverUrl('A 1')], ['/api/loads/A%2F1/stop-details', '/api/driver/loads/A%201/stop-details'])
   eq('the switch read safely', lib.readSettings({ enabled: true, effective: true, denyListLoaded: true, updatedBy: ' super_admin ' }), { enabled: true, effective: true, denyListLoaded: true, updatedAt: null, updatedBy: 'super_admin' })
   eq('...never changed', lib.lastChangedText({}), 'Never changed (off)')
@@ -221,11 +224,13 @@ try {
   const offFields = { 'Load Number': 'LX770001', 'P/U Reference Number': '7000000001' }
   const off = await review(offFields, null)
   ok('a review read with the switch off: no numbers section, no stop details', !visible(off.html).includes('Pickup & delivery numbers') && !off.stubs.some((s) => s.name === 'RateConStopDetailsView'))
-  const onFields = { ...offFields, 'P/U Reference Number': '7000000001; SAMPLE12345', 'Pickup Appointment #': '900000001', 'Pickup Ref #': '', 'Delivery Appointment #': '', 'Delivery Ref #': '', 'Delivery Reference Number': '' }
+  const onFields = { ...offFields, 'More Pickup #': 'SAMPLE12345', 'Pickup Appointment #': '900000001', 'Pickup Ref #': '', 'More Delivery #': '', 'Delivery Appointment #': '', 'Delivery Ref #': '', 'Delivery Reference Number': '' }
   const on = await review(onFields, ANSWER)
   const t = visible(on.html)
-  ok('switch on: the numbers section, each field labelled', t.includes('Pickup & delivery numbers') && t.includes('Pickup #s') && t.includes('Delivery appointment #s'))
-  eq('...the Pickup # field shown once', (on.html.match(/id="rc-p-u-reference-number"/g) || []).length, 1)
+  ok('stop details read: the numbers section, each field labelled', t.includes('Pickup & delivery numbers') && t.includes('More pickup #s') && t.includes('Delivery appointment #s'))
+  eq('...the 24-field Pickup # shown once, as read, and the added ones in their own field',
+    [(on.html.match(/id="rc-p-u-reference-number"/g) || []).length, /id="rc-p-u-reference-number"[^>]*value="7000000001"|value="7000000001"[^>]*id="rc-p-u-reference-number"/.test(on.html), (on.html.match(/id="rc-more-pickup-"/g) || []).length],
+    [1, true, 1])
   ok('...the stop details handed to the view as read', on.stubs.some((s) => s.name === 'RateConStopDetailsView' && s.attrs.view && s.attrs.view.customerRequirements === REQUIREMENTS))
 } catch (e) { ok('§4', false, e.message) }
 

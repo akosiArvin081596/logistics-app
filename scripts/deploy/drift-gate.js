@@ -54,6 +54,8 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 //     message without a title, and runs from then must classify too.
 // scripts/test-deploy-scripts.js runs ssh-retry.sh and feeds the line it
 // prints back through neverReachedVps(), so the two cannot drift apart.
+// deploy-rerun.yml's classifier matches the same title and prefix, pinned to
+// these two by scripts/test-drift-gate.js §10.
 // An annotation is a hint, not proof; that is enough here because acting on
 // it only ever re-runs the Deploy run once, and the re-run still goes through
 // staging before production.

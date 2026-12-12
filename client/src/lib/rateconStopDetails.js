@@ -6,7 +6,7 @@
 export const SETTINGS_URL = '/api/admin/ratecon-stop-details/settings'
 export const CHANGED_EVENT = 'ratecon-stop-details:changed'
 export const SWITCH_TITLE = 'Every rate-con detail, per stop'
-export const SWITCH_BLURB = 'For rate cons dropped on the dashboard: every pickup, delivery, appointment and reference number goes into Pickup Info and Drop-off Info, and each stop\'s commodity lines, weights, pallets, instructions and the customer requirements are kept with the load. For new loads from emailed rate cons, the same details are read from the Rate Confirmations folder every 5 minutes and kept with the load (their sheet cells are not changed). Dispatch sees them in the load\'s details and the driver on his load page, gear rules first. Loads already in progress are read only through the re-read below.'
+export const SWITCH_BLURB = 'For rate cons dropped on the dashboard: a second reading of the rate con adds every other pickup, delivery, appointment and reference number to Pickup Info and Drop-off Info, after the numbers they hold today, and each stop\'s commodity lines, weights, pallets, instructions and the customer requirements are kept with the load. For new loads from emailed rate cons, the same details are read from the Rate Confirmations folder every 5 minutes and kept with the load (their sheet cells are not changed). Dispatch sees them in the load\'s details and the driver on his load page, gear rules first. Loads already in progress are read only through the re-read below.'
 export const DENY_LIST_TEXT = "The carrier-number deny list isn't loaded on this server, so this can't go on."
 export const NEVER_CHANGED = 'Never changed (off)'
 
@@ -19,17 +19,20 @@ export const LOADING_TEXT = 'Loading the rate-con details…'
 export const ERROR_TEXT = "The rate-con details couldn't be loaded."
 export const REVIEW_NOTE = 'Read from the rate con. Shown to check before creating; these lines are kept with the load as read.'
 
-// The review's number fields while the switch is on, in the order the review shows them.
+// The review's number fields when the stop details were read, in the order the review shows them: the
+// two read with the 24 fields (today's Pickup Info), then the numbers the stop details add to the cells.
 export const NUMBER_FIELDS = Object.freeze([
-  { key: 'P/U Reference Number', label: 'Pickup #s' },
+  { key: 'P/U Reference Number', label: 'P/U Reference #' },
+  { key: 'More Pickup #', label: 'More pickup #s' },
   { key: 'Pickup Appointment #', label: 'Pickup appointment #s' },
   { key: 'Pickup Ref #', label: 'Pickup ref #s' },
-  { key: 'Delivery Reference Number', label: 'Delivery #s' },
+  { key: 'Delivery Reference Number', label: 'Delivery Reference #' },
+  { key: 'More Delivery #', label: 'More delivery #s' },
   { key: 'Delivery Appointment #', label: 'Delivery appointment #s' },
   { key: 'Delivery Ref #', label: 'Delivery ref #s' },
 ])
-// The four that exist only in a review read with the switch on.
-export const LIST_FIELD_KEYS = Object.freeze(['Pickup Appointment #', 'Pickup Ref #', 'Delivery Appointment #', 'Delivery Ref #'])
+// The six that exist only in a review whose stop details were read (lib/ratecon-stop-details.js LIST_FIELDS).
+export const LIST_FIELD_KEYS = Object.freeze(['More Pickup #', 'Pickup Appointment #', 'Pickup Ref #', 'More Delivery #', 'Delivery Appointment #', 'Delivery Ref #'])
 
 export const LINE_LABELS = Object.freeze({
   commodity: 'Commodity', weight: 'Est. weight', units: 'Units', count: 'Count', pallets: 'Pallets', temp: 'Temp', ref: 'Ref #',

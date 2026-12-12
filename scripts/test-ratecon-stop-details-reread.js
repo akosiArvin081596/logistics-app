@@ -18,10 +18,14 @@
  *      after the switch went on with no record, kept masked and audited; never read twice; a file waiting
  *      for its load; the shared budget.
  *   §6 the routes and the wiring: Super Admin only (401/403), same-origin writes, the deny list, the timer.
+ *   §7 file names, the CSV's contact, an unreadable folder, an old month.
+ *   §8 every reading is the stop details' own call (server.js's rateconStopDetailsReader), never the
+ *      24-field extractor: one request per rate con, the stop-details request; a refused key pauses.
  *
  * Every world runs server.js's own wiring block as written, with server.js's requireRole,
- * refuseCrossOrigin, logAudit, loadIdFor and month rules lifted, over HTTP on 127.0.0.1; Drive, Gemini
- * and the sheet are fakes. Made-up loads, places, numbers and people only; the deny value is invented.
+ * refuseCrossOrigin, logAudit, loadIdFor and month rules lifted, and server.js's own stop-details reader
+ * built as written, over HTTP on 127.0.0.1; Drive, Gemini's HTTP answers and the sheet are fakes.
+ * Made-up loads, places, numbers and people only; the deny value is invented.
  *   node scripts/test-ratecon-stop-details-reread.js
  *   SERVER_ROOT=<a copy of a base checkout> node scripts/test-ratecon-stop-details-reread.js   # a base: fails
  */
@@ -121,7 +125,7 @@ function driveFile(name, bytes, { at = T0 - 2 * 24 * 60 * MIN, owner = UPLOADER,
 		bytes,
 	};
 }
-// What Gemini answers for a load: the 24 fields' load number and rates, and the stop details.
+// What the stop details' own call reads for a load (lib/ratecon-stop-details.js RESPONSE_SCHEMA), or null.
 function answerFor(id, over = {}) {
 	const details = {
 		stops: [
@@ -136,10 +140,13 @@ function answerFor(id, over = {}) {
 		shipmentIssues: ["Shipment issues: 555-010-0110."],
 		...(over.details || {}),
 	};
-	return { "Load Number": id, Rate: "$1,200.00", "Total Rate": "$1,200.00", [sdLib ? sdLib.FIELD : "Stop Details"]: over.none ? null : details };
+	return over.none ? null : details;
 }
-const quota = () => Object.assign(new Error("Gemini 429: quota"), { status: 429, kind: "unavailable" });
-const broken = () => Object.assign(new Error("Gemini 500: upstream"), { status: 500, kind: "transient" });
+// A Gemini answer that fails: the HTTP status and body the fake call answers with.
+const failing = (status, body) => ({ failing: { status, body } });
+const quota = () => failing(429, '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}');
+const broken = () => failing(500, '{"error":{"code":500,"status":"INTERNAL"}}');
+const refused = () => failing(403, '{"error":{"code":403,"status":"PERMISSION_DENIED"}}');
 
 // ------------------------------------------------------------------ the world: server.js's wiring, as written
 const BLOCK_START = "// <ratecon-stop-details-reread-wiring>";
@@ -150,6 +157,16 @@ function wiringBlock() {
 	if (a < 0 || b < 0) throw new Error("server.js has no <ratecon-stop-details-reread-wiring> block");
 	return SRC.slice(a, b + BLOCK_END.length);
 }
+// server.js's one stop-details reader (its <ratecon-stop-details-wiring>), as written: its refusal hook
+// sets the pause load ingestion and the driver-instructions sweep share, here the world's own marker.
+const READER_RE = /^const rateconStopDetailsReader = require\("\.\/lib\/ratecon-stop-details-gemini"\)\.createStopDetailsReader\(\{\n[\s\S]*?\n\}\);$/m;
+function readerStatement() {
+	const m = READER_RE.exec(SRC);
+	if (!m) throw new Error("server.js builds no rateconStopDetailsReader");
+	const text = m[0].replace("rateConGeminiUnavailableAt = Date.now()", "__ingestionSet()");
+	if (text === m[0]) throw new Error("the reader's refusal hook isn't where the runner expects it");
+	return text;
+}
 const ddl = (name) => {
 	const m = new RegExp(`CREATE TABLE IF NOT EXISTS ${name} \\([\\s\\S]*?\\n\\t\\)`).exec(SRC);
 	if (!m) throw new Error(`server.js has no ${name} table`);
@@ -159,7 +176,7 @@ const blockRequire = (p) => (p.startsWith("./") ? require(path.join(ROOT, p)) : 
 // server.js's own guards, audit row and month rules, lifted for one database.
 function lifted(db, proc) {
 	const roots = ["requireRole", "refuseCrossOrigin", "logAudit", "loadIdFor", "assignedDateColumn", "sheetCellMonths", "loadRowAccountingMonths",
-		"periodWriteLocked", "periodLocksReadable", "lockedPeriodsDesc", "rateConNormalizeOptions"];
+		"periodWriteLocked", "periodLocksReadable", "lockedPeriodsDesc"];
 	const PROVIDED = ["db", "console", "process", "require", "rateconNormalize"];
 	const lift = closure(SRC, { roots, provided: PROVIDED, denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA"] });
 	return new Function(...PROVIDED, `${lift.text}\nreturn { ${lift.names.join(", ")} };`)(db, QUIET, proc, blockRequire, rateconNormalize);
@@ -181,7 +198,7 @@ async function world({ rows = [], files = [], answers = {}, deny = DENY, env = {
 	const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rr-reread-"));
 	const w = {
 		db, dataDir, rows: rows.map((r) => ({ ...r })), files: [...files], answers: { ...answers }, pdfs: new Map(), now: T0, ingestionAt: 0,
-		calls: { gemini: [], list: [], download: [], meta: [], sheet: 0, invalidate: 0 }, told: [], jobs: [], intervals: [], driveFails: false, sheetFails: false,
+		calls: { gemini: [], extractor: 0, list: [], download: [], meta: [], sheet: 0, invalidate: 0 }, told: [], jobs: [], intervals: [], driveFails: false, sheetFails: false,
 	};
 	for (const f of w.files) if (f.loadId) w.pdfs.set(sha(f.bytes), f.loadId);
 	for (const d of dropped) {
@@ -223,12 +240,25 @@ async function world({ rows = [], files = [], answers = {}, deny = DENY, env = {
 		if (w.sheetFails) throw new Error("sheets down");
 		return { headers: [...HEADERS], data: w.rows.map((r, i) => ({ ...r, _rowIndex: i + 2 })) };
 	};
-	const fakeGemini = async (base64, extra) => {
+	// Gemini over HTTP, as the stop-details reader calls it: each request noted (whether it is exactly the
+	// stop-details request for that PDF), the load's answer as Gemini wraps it, or a failing status.
+	const fakeFetch = async (url, init = {}) => {
+		const body = JSON.parse(String(init.body || "{}"));
+		const part = (((body.contents || [])[0] || {}).parts || [])[0] || {};
+		const base64 = String((part.inline_data && part.inline_data.data) || "");
 		const id = w.pdfs.get(sha(Buffer.from(base64, "base64"))) || "";
-		w.calls.gemini.push({ id, extra: !!extra && extra === (sdLib && sdLib.GEMINI_EXTRA) });
-		const a = w.answers[id];
-		if (typeof a === "function") return a(id);
-		return a || answerFor(id);
+		w.calls.gemini.push({ id, url: String(url), stopDetailsRequest: !!sdLib && init.body === JSON.stringify(sdLib.geminiRequestBody(base64)) });
+		let a = w.answers[id] === undefined ? answerFor(id) : w.answers[id];
+		if (typeof a === "function") a = a(id);
+		if (a && a.failing) return { ok: false, status: a.failing.status, text: async () => a.failing.body };
+		return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(a) }] } }] }) };
+	};
+	const reader = new Function("require", "fetch", "GEMINI_API_KEY", "GEMINI_OCR_MODEL", "__ingestionSet", `"use strict";\n${readerStatement()}\nreturn rateconStopDetailsReader;`)(
+		blockRequire, fakeFetch, "qa-gemini-key", "qa-model", () => { w.ingestionAt = w.now; });
+	// The 24-field extractor: no reading may reach it.
+	const extractor = async () => {
+		w.calls.extractor++;
+		throw new Error("the 24-field extractor");
 	};
 	const app = express();
 	app.use(express.json());
@@ -252,8 +282,8 @@ async function world({ rows = [], files = [], answers = {}, deny = DENY, env = {
 	});
 	const before = routes.length;
 	const scope = {
-		db, rateconStopDetails: stopDetails, driverInstructions, process: proc, require: blockRequire, rateconNormalize, runRateConGemini: fakeGemini,
-		rateConNormalizeOptions: G.rateConNormalizeOptions, GEMINI_API_KEY: "qa-gemini-key", getDrive, getJobTrackingCached, jtCacheInvalidate: () => { w.calls.invalidate++; },
+		db, rateconStopDetails: stopDetails, driverInstructions, process: proc, require: blockRequire, runRateConGemini: extractor,
+		rateconStopDetailsReader: reader, GEMINI_API_KEY: "qa-gemini-key", getDrive, getJobTrackingCached, jtCacheInvalidate: () => { w.calls.invalidate++; },
 		assignedDateColumn: G.assignedDateColumn, sheetCellMonths: G.sheetCellMonths, loadRowAccountingMonths: G.loadRowAccountingMonths, periodWriteLocked: G.periodWriteLocked,
 		lockedPeriodsDesc: G.lockedPeriodsDesc, appMonthKey: () => "2026-12", periodLocksReadable: G.periodLocksReadable, loadIdFor: G.loadIdFor,
 		notifyChange: (d) => w.told.push(d), path, DATA_DIR: dataDir,
@@ -324,12 +354,12 @@ function rulesSection() {
 	const ctx = di.buildContext({ denyList: DENY });
 	const good = rules.judgeReading(answerFor("QA1"), ctx);
 	eq("a reading with a pickup and a delivery: kept, every number whole", [good.outcome, good.details.stops[0].numbers.stop], ["gain", [puOf("QA1"), "SAMPLE12345"]]);
-	eq("no stop details, or none that hold anything: empty", [rules.judgeReading(answerFor("QA1", { none: true }), ctx).outcome, rules.judgeReading({ "Stop Details": { stops: [] } }, ctx).outcome], ["read_empty", "read_empty"]);
+	eq("no stop details, or none that hold anything: empty", [rules.judgeReading(answerFor("QA1", { none: true }), ctx).outcome, rules.judgeReading({ stops: [] }, ctx).outcome], ["read_empty", "read_empty"]);
 	const partial = answerFor("QA1");
-	partial["Stop Details"].stops.pop();
+	partial.stops.pop();
 	eq("the delivery missing: partial, nothing kept", [rules.judgeReading(partial, ctx).outcome, rules.judgeReading(partial, ctx).details], ["read_partial", null]);
 	const denied = answerFor("QA1", { details: { customerRequirements: `Quote ${DENY} at the gate.` } });
-	denied["Stop Details"].stops[0].referenceNumbers = ["REF-0001", DENY];
+	denied.stops[0].referenceNumbers = ["REF-0001", DENY];
 	const dj = rules.judgeReading(denied, ctx);
 	eq("a deny-list number in a number and in a text: a hit, masked in what may be kept", [dj.outcome, dj.hits, hasDeny(dj.details)], ["deny_list_hit", 2, false]);
 	ok("...the carrier-number shape counts too", rules.judgeReading(answerFor("QA1", { details: { equipment: "Van, carrier T1234567" } }), ctx).outcome === "deny_list_hit");
@@ -363,8 +393,8 @@ async function budgetSection() {
 	const w = await world({ rows: ids.map((id) => loadRow(id)), files: ids.map((id) => fileOf(id)) });
 	await w.preview();
 	let st = await w.state();
-	eq("8 loads to read: 6 read in the first 15 minutes, one Gemini call each, with the stop-details request; 2 wait for a slot",
-		[w.calls.gemini.length, w.calls.gemini.every((c) => c.extra), st.totals.gained, st.totals.waiting, st.run.status, st.budget.windowUsed, st.budget.dayUsed],
+	eq("8 loads to read: 6 read in the first 15 minutes, one Gemini call each, the stop-details request; 2 wait for a slot",
+		[w.calls.gemini.length, w.calls.gemini.every((c) => c.stopDetailsRequest), st.totals.gained, st.totals.waiting, st.run.status, st.budget.windowUsed, st.budget.dayUsed],
 		[6, true, 6, 2, "running", 6, 6]);
 	eq("...the waiting loads say why", st.loads.filter((l) => l.status === "waiting").map((l) => l.waiting), ["budget", "budget"]);
 	w.now += 5 * MIN;
@@ -386,7 +416,7 @@ async function budgetSection() {
 
 	// A 429: paused 30 minutes, then 60 after a second one; nothing read meanwhile.
 	const q = await world({ rows: ["QA772201", "QA772202", "QA772203"].map((id) => loadRow(id)), files: ["QA772201", "QA772202", "QA772203"].map((id) => fileOf(id)),
-		answers: { QA772201: () => { throw quota(); } } });
+		answers: { QA772201: quota } });
 	await q.preview();
 	st = await q.state();
 	eq("a 429 on the first reading: paused 30 minutes, the other loads not read, all waiting",
@@ -417,7 +447,7 @@ async function budgetSection() {
 	eq("thirty minutes after it: read", g.calls.gemini.length, 1);
 
 	// A reading that fails is tried again, three times in all, then left out.
-	const f = await world({ rows: [loadRow("QA772401")], files: [fileOf("QA772401")], answers: { QA772401: () => { throw broken(); } } });
+	const f = await world({ rows: [loadRow("QA772401")], files: [fileOf("QA772401")], answers: { QA772401: broken } });
 	await f.preview();
 	st = await f.state();
 	eq("a failed reading: the load waits for another try", [f.calls.gemini.length, f.byId(st, "QA772401").status, f.byId(st, "QA772401").waiting], [1, "waiting", "retry"]);
@@ -447,21 +477,22 @@ function mixedWorld(extra = {}) {
 		loadRow("QA771012"),
 		loadRow("QA771013", { status: "Delivered", assigned: "11/03/2026", pickupAppt: "11/04/2026 08:00", dropAppt: "11/05/2026 14:00" }),
 		loadRow("QA771014"),
+		loadRow("QA771018"),
 		loadRow("QA771016"),
 		loadRow("QA771017", { status: "Cancelled", assigned: "12/05/2026" }),
 	];
 	const partial = answerFor("QA771009");
-	partial["Stop Details"].stops.pop();
+	partial.stops.pop();
 	const denied = answerFor("QA771011");
-	denied["Stop Details"].stops[0].referenceNumbers = ["REF-0001", DENY];
-	const scanned = scannedPdf();
+	denied.stops[0].referenceNumbers = ["REF-0001", DENY];
 	const files = [
 		fileOf("QA771001"),
 		fileOf("QA771002"), fileOf("QA771003"), fileOf("QA771004"), fileOf("QA771013"), fileOf("QA771014"), fileOf("QA771017"),
 		Object.assign(driveFile("Loads QA771006 and QA771007.pdf", pdfWith(rcText("QA771006"))), { loadId: "QA771006" }),
 		fileOf("QA771008", { text: { total: "$3,333.00", city: "Dover, DE" } }),
-		fileOf("QA771009"), fileOf("QA771010"), fileOf("QA771011"),
-		Object.assign(driveFile("Load QA771016.pdf", scanned), { loadId: "QA771016" }),
+		fileOf("QA771009"), fileOf("QA771010"), fileOf("QA771011"), fileOf("QA771016"),
+		// A scan: no text to match its load by.
+		Object.assign(driveFile("Load QA771018.pdf", scannedPdf()), { loadId: "QA771018" }),
 		// Not n8n's: never a load's rate con.
 		Object.assign(driveFile("Load QA771005.pdf", pdfWith(rcText("QA771005")), { owner: "someone@example.invalid" }), { loadId: "QA771005" }),
 	];
@@ -476,7 +507,7 @@ function mixedWorld(extra = {}) {
 // The mixed world, with the record QA771014 already has (an earlier create): out of the re-read's scope.
 async function mixed(extra = {}) {
 	const w = await world(mixedWorld(extra));
-	w.stopDetails.addRecord({ loadId: "QA771014", details: sdLib.normalizeStopDetails(answerFor("QA771014")["Stop Details"]), source: "ratecon-drop", by: "qa" });
+	w.stopDetails.addRecord({ loadId: "QA771014", details: sdLib.normalizeStopDetails(answerFor("QA771014")), source: "ratecon-drop", by: "qa" });
 	// The records anything else added.
 	w.added = () => w.records().filter((r) => r.load_id !== "QA771014");
 	return w;
@@ -492,15 +523,16 @@ async function previewSection() {
 	eq("Preview with the switch off: 202, a run started", [r.status, r.json && r.json.started, r.json && r.json.switchOn], [202, true, false]);
 	const st = await w.state();
 	const show = (id) => { const l = w.byId(st, id); return l ? [l.status, l.reason || l.waiting || ""] : null; };
-	eq("each load's outcome", ["QA771001", "QA771002", "QA771003", "QA771004", "QA771005", "QA771006", "QA771007", "QA771008", "QA771009", "QA771010", "QA771011", "QA771012", "QA771013", "QA771014", "QA771016", "QA771017"].map(show), [
+	eq("each load's outcome", ["QA771001", "QA771002", "QA771003", "QA771004", "QA771005", "QA771006", "QA771007", "QA771008", "QA771009", "QA771010", "QA771011", "QA771012", "QA771013", "QA771014", "QA771016", "QA771017", "QA771018"].map(show), [
 		["pending", ""], ["skipped", "delivered"], ["skipped", "closed_month"], ["skipped", "no_assigned_date"], ["skipped", "no_rate_con"],
 		["skipped", "ambiguous_match"], ["skipped", "ambiguous_match"], ["skipped", "not_confirmed"], ["skipped", "read_partial"], ["skipped", "read_empty"],
-		["skipped", "deny_list_hit"], ["pending", ""], null, null, ["pending", ""], ["skipped", "cancelled"],
+		["skipped", "deny_list_hit"], ["pending", ""], null, null, ["pending", ""], ["skipped", "cancelled"], ["skipped", "scanned"],
 	]);
 	eq("a delivered load, a closed month's, an unassigned one, a cancelled one and one with a record: never downloaded, never read",
 		["QA771002", "QA771003", "QA771004", "QA771013", "QA771014", "QA771017"].map((id) => [w.downloadsOf(id), w.geminiFor(id)]), Array(6).fill([0, 0]));
 	eq("a rate con that doesn't match its load's own details: downloaded, never sent to Gemini", [w.downloadsOf("QA771008"), w.geminiFor("QA771008")], [1, 0]);
-	eq("a scanned rate con: read, then matched by its own load number, city and pickup number", [w.geminiFor("QA771016"), show("QA771016")], [1, ["pending", ""]]);
+	eq("a scanned rate con in the folder: downloaded, never sent to Gemini (the stop details' call reads no load number to match it by)",
+		[w.downloadsOf("QA771018"), w.geminiFor("QA771018"), show("QA771018")], [1, 0, ["skipped", "scanned"]]);
 	eq("the dropped copy is read from the app's own archive, not the folder", [w.geminiFor("QA771012"), w.byId(st, "QA771012").file], [1, { name: "QA771012.pdf", source: "dropped", created: w.byId(st, "QA771012").file.created }]);
 	eq("Preview writes no record: the table as it was", w.records(), recordBefore);
 	const runtimeSrc = fs.readFileSync(path.join(ROOT, "lib", "ratecon-stop-details-reread-runtime.js"), "utf8");
@@ -509,7 +541,7 @@ async function previewSection() {
 	const totals = st.totals;
 	eq("the totals: eligible (undelivered, open month), read, gained, waiting, skipped by reason",
 		[totals.eligible, totals.read, totals.gained, totals.waiting, Object.fromEntries(totals.skipped.map((s) => [s.reason, s.count]).sort())],
-		[10, 6, 3, 0, { ambiguous_match: 2, cancelled: 1, closed_month: 1, delivered: 1, deny_list_hit: 1, no_assigned_date: 1, no_rate_con: 1, not_confirmed: 1, read_empty: 1, read_partial: 1 }]);
+		[11, 6, 3, 0, { ambiguous_match: 2, cancelled: 1, closed_month: 1, delivered: 1, deny_list_hit: 1, no_assigned_date: 1, no_rate_con: 1, not_confirmed: 1, read_empty: 1, read_partial: 1, scanned: 1 }]);
 	const p = w.byId(st, "QA771001");
 	eq("a pending load, ready to check by hand: its rate con's file name, every number of each stop by kind, the gains",
 		[p.file.name, p.file.source, p.stops.map((s) => [s.seq, s.kind, s.numbers]), p.gain.numbers, p.gain.gear, p.gain.equipment],
@@ -545,7 +577,7 @@ async function previewSection() {
 	const rowsWanted = st3.loads.reduce((n, l) => n + (l.status === "pending" ? l.stops.length : 1), 0);
 	eq("Export preview (CSV): an attachment, the header, one row per stop of each pending reading and one per other load",
 		[csv.status, /text\/csv/.test(csv.type), /attachment; filename="rate-con-re-read-preview-2026-12-10\.csv"/.test(csv.disposition), lines[0].startsWith('"Load ID","Status","Why"'), lines.length - 1, rowsWanted],
-		[200, true, true, true, 17, 17]);
+		[200, true, true, true, 18, 18]);
 	ok("...a pending stop's row carries its numbers as the panel shows them", lines.some((l) => l.startsWith('"QA771001","Would gain"') && l.includes(`"${puOf("QA771001")}; SAMPLE12345","900000001","REF-0001"`)));
 }
 
@@ -643,7 +675,7 @@ async function shownOnlySection() {
 	await w.preview();
 	const readOf = (id) => w.db.prepare("SELECT id, state FROM ratecon_stop_details_reads WHERE load_id = ? ORDER BY id").all(id);
 	// A pending reading of a load the preview lists as left out (an earlier run's, or one written aside).
-	const details = JSON.stringify(sdLib.normalizeStopDetails(answerFor("QA771005")["Stop Details"]));
+	const details = JSON.stringify(sdLib.normalizeStopDetails(answerFor("QA771005")));
 	w.db.prepare(`INSERT INTO ratecon_stop_details_reads (load_key, load_id, file_ref, purpose, state, details, amounts, read_at, updated_at)
 		VALUES ('qa771005', 'QA771005', 'drive:qa-aside', 'reread', 'pending', ?, '[]', ?, ?)`).run(details, new Date(T0 - 5 * MIN).toISOString(), new Date(T0).toISOString());
 	let st = await w.state();
@@ -661,7 +693,7 @@ async function shownOnlySection() {
 	await s.preview();
 	const first = readOf("QA771001");
 	const partial = answerFor("QA771001");
-	partial["Stop Details"].stops.pop();
+	partial.stops.pop();
 	s.answers.QA771001 = partial;
 	s.addFile(fileOf("QA771001", { name: "Load QA771001 rev.pdf", at: T0 - 20 * MIN, bytes: pdfWith(`${rcText("QA771001")} Rev`) }));
 	s.now += 16 * MIN;
@@ -724,7 +756,7 @@ async function sweepSection() {
 	const NEW = "QA773002";
 	const LATER = "QA773003";
 	const denied = answerFor(NEW);
-	denied["Stop Details"].stops[0].instructions = ["Check in at the guard shack.", `Quote ${DENY} at the gate.`];
+	denied.stops[0].instructions = ["Check in at the guard shack.", `Quote ${DENY} at the gate.`];
 	w.answers[NEW] = denied;
 	w.rows.push(loadRow(NEW, { assigned: "" }));
 	w.addFile(fileOf(NEW, { at: onAt + MIN }));
@@ -738,7 +770,7 @@ async function sweepSection() {
 	const recs = w.records();
 	eq("the sweep keeps one record: the new load's, from its new rate con, masked", [recs.map((r) => [r.load_id, r.source]), hasDeny(recs)], [[[NEW, "drive-sweep"]], false]);
 	ok("...the deny-list number withheld in place in the kept text", JSON.parse(recs[0].details).stops[0].instructions.some((t) => t.includes("[number withheld]")));
-	eq("...one Gemini call, the stop-details request", w.calls.gemini.map((c) => [c.id, c.extra]), [[NEW, true]]);
+	eq("...one Gemini call, the stop-details request", w.calls.gemini.map((c) => [c.id, c.stopDetailsRequest]), [[NEW, true]]);
 	const notes = Object.fromEntries(w.db.prepare("SELECT drive_file_id, state, note FROM ratecon_stop_details_sweep_files").all().map((r) => [w.files.find((f) => f.meta.id === r.drive_file_id).meta.name, `${r.state}:${r.note}`]));
 	eq("each file's outcome: the old load's email left for the re-read, the later load waits, the rest left out", notes, {
 		[`Load ${NEW}.pdf`]: "done:kept", [`Load ${OLD} rev.pdf`]: "done:predates_switch", [`Load ${LATER}.pdf`]: "waiting:no_load_yet", "Load QA773009.pdf": "done:delivered",
@@ -877,7 +909,7 @@ async function hygieneSection() {
 	// A file name (an email's subject) holding the deny-list number, and a stop holding contact.
 	const NAMED = "QA776001";
 	const contact = answerFor(NAMED, { details: { equipment: "Van; questions to dock.desk@example.invalid" } });
-	contact["Stop Details"].stops[0].name = "Test Mill dock 555-010-0177";
+	contact.stops[0].name = "Test Mill dock 555-010-0177";
 	const w = await world({
 		rows: [loadRow(NAMED)], answers: { [NAMED]: contact },
 		files: [fileOf(NAMED, { name: `Load ${NAMED} carrier ${DENY}.pdf` })],
@@ -922,6 +954,40 @@ async function hygieneSection() {
 		["skipped", "closed_month", 0, 0, "pending"]);
 }
 
+// ------------------------------------------------------------------ §8
+async function readerSection() {
+	section("§8 every reading is the stop details' own call");
+	const code = wiringBlock().replace(/^\s*\/\/.*$/gm, "");
+	ok("the wiring reads each rate con through server.js's stop-details reader, never the 24-field extractor or its normalizer (code only)",
+		/\breadStopDetails: \(base64\) => rateconStopDetailsReader\(base64\),/.test(code) && !/runRateConGemini|GEMINI_EXTRA|normalizeRateConFields/.test(code),
+		(code.match(/\bread\w*: [^\n]*/g) || []).join(" | "));
+	if (!rrLib || !sdRuntime || !diRuntime || !sdLib) { ok("the runtimes exist", false); return; }
+	// A Preview over a folder rate con and a dropped copy, then the sweep over a new load's emailed one.
+	const w = await world({ rows: [loadRow("QA778001"), loadRow("QA778002")], files: [fileOf("QA778001")], dropped: [{ loadId: "QA778002", bytes: pdfWith(rcText("QA778002")) }] });
+	await w.preview();
+	await w.switchOn();
+	w.now += MIN;
+	w.rows.push(loadRow("QA778003", { assigned: "" }));
+	w.addFile(fileOf("QA778003", { at: w.now }));
+	w.now += MIN;
+	await w.pass();
+	const st = await w.state();
+	eq("Preview and the sweep: one Gemini request per rate con, each exactly the stop-details request, to the reader's model; the 24-field extractor never called",
+		[w.calls.gemini.map((c) => [c.id, c.stopDetailsRequest, /\/models\/qa-model:generateContent$/.test(c.url)]), w.calls.extractor],
+		[[["QA778001", true, true], ["QA778002", true, true], ["QA778003", true, true]], 0]);
+	const recs = w.records();
+	eq("...the two re-read readings pending, the new load's record kept by the sweep with the load's Payment as its amount (the call reads no pay)",
+		[w.byId(st, "QA778001").status, w.byId(st, "QA778002").status, recs.map((r) => [r.load_id, r.source, JSON.parse(r.amounts)])],
+		["pending", "pending", [["QA778003", "drive-sweep", ["$1,200.00"]]]]);
+	// A key Google refuses: the pause load ingestion and the driver-instructions sweep share is set, as
+	// after the drag-and-drop's call, and the re-read waits too.
+	const r = await world({ rows: [loadRow("QA778101"), loadRow("QA778102")], files: [fileOf("QA778101"), fileOf("QA778102")], answers: { QA778101: refused } });
+	await r.preview();
+	const rs = await r.state();
+	eq("a refused key: the shared pause set, the re-read paused 30 minutes, nothing more read",
+		[r.ingestionAt, rs.budget.pausedUntil, r.calls.gemini.length, r.byId(rs, "QA778102").waiting, r.calls.extractor], [T0, new Date(T0 + 30 * MIN).toISOString(), 1, "paused", 0]);
+}
+
 (async () => {
 	await guard("§1", async () => rulesSection());
 	await guard("§2", budgetSection);
@@ -931,6 +997,7 @@ async function hygieneSection() {
 	await guard("§5", sweepSection);
 	await guard("§6", routesSection);
 	await guard("§7", hygieneSection);
+	await guard("§8", readerSection);
 	for (const s of openServers) s.close();
 	console.log(`\ntest-ratecon-stop-details-reread: ${pass} passed, ${failures.length} failed`);
 	process.exit(failures.length ? 1 : 0);

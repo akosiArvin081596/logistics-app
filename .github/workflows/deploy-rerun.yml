@@ -1,0 +1,134 @@
+name: Deploy re-run
+
+# A Deploy run on main that failed only because its runners never reached the
+# box over ssh is re-run once, on new runners. What re-runs, when, and what
+# never does: README.md, "Deploy re-run".
+on:
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
+
+# Nothing at the workflow level: the one job sets the two scopes it needs.
+permissions: {}
+
+jobs:
+  rerun:
+    name: re-run a Deploy run whose runners never reached the box
+    # Only a failed first attempt of a push to main. GitHub's run_attempt is
+    # the "once", as in deploy-drift.yml's rerun job.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Shared with deploy-drift.yml's rerun job, the other job that asks for a
+    # re-run: one asks at a time, and each reads the attempt back right before
+    # it asks. The jobs it re-runs queue in deploy.yml's own groups.
+    concurrency:
+      group: deploy-rerun
+      cancel-in-progress: false
+      queue: max
+    # actions: write to ask for the re-run, checks: read for the failed jobs'
+    # annotations. No checkout, action, secret or environment, so nothing but
+    # this script ever holds the token.
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Re-run its failed jobs once if each one only failed to connect over ssh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # The event's values are checked before any API path is built from them.
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" == "1" && "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Deploy re-run::not re-running: the event named run '$RUN_ID', attempt '$ATTEMPT', commit '$SHA' (want digits, 1 and a full SHA)"
+            exit 1
+          fi
+          run="Deploy run $RUN_ID (commit ${SHA:0:7})"
+          summary() {
+            {
+              echo "### Deploy re-run"
+              echo ""
+              echo "| | |"
+              echo "|---|---|"
+              echo "| Deploy run | [$RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID), attempt 1 |"
+              echo "| commit | \`$SHA\` |"
+              echo "| re-run | $1 |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          # Every outcome prints exactly one line: the run, and why.
+          skip() {
+            echo "::notice title=Deploy re-run::$run is not re-run: $1."
+            summary "no: $1"
+            exit 0
+          }
+          fail() {
+            echo "::error title=Deploy re-run::$run is not re-run: $1."
+            summary "no, this job failed: $1"
+            exit 1
+          }
+
+          # A job whose ssh never connected carries two failures and no other:
+          # ssh-retry.sh's give-up line (its title, or the message alone on older
+          # runs; drift-gate.js matches the same two) and its step's exit 255.
+          classify='.[] | select(.annotation_level == "failure")
+            | if (.title // "") == "VPS unreachable" or ((.message // "") | startswith("ssh failed to connect after ")) then "give-up"
+              elif (.message // "") == "Process completed with exit code 255." then "exit-255"
+              else "other" end'
+          # Attempt 1's jobs; a job's id is its check-run id. Every failed job must
+          # be a give-up, so a deploy, smoke, edge, record or rollback that ran and
+          # failed is never re-run, and nor is a cancelled or timed-out job.
+          if ! job_list=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" --jq '.jobs[] | "\(.id) \(.conclusion) \(.name)"'); then
+            fail "its jobs could not be read"
+          fi
+          failed=""
+          why=""
+          while read -r id conclusion name; do
+            [ -n "$id" ] || continue
+            case "$conclusion" in
+              success|skipped) continue ;;
+              failure) ;;
+              *) why="job '$name' concluded '$conclusion'"; break ;;
+            esac
+            [[ "$id" =~ ^[0-9]+$ ]] || fail "job '$name' has the id '$id', not a number"
+            if ! kinds=$(gh api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations?per_page=100" --jq "$classify" </dev/null); then
+              fail "the annotations of job '$name' could not be read"
+            fi
+            if ! grep -qx 'give-up' <<<"$kinds" || grep -qx 'other' <<<"$kinds"; then
+              why="job '$name' failed for a reason other than ssh never connecting"
+              break
+            fi
+            failed="${failed:+$failed, }$name"
+          done <<<"$job_list"
+          [ -n "$why" ] || [ -n "$failed" ] || why="none of its jobs failed"
+          [ -z "$why" ] || skip "$why"
+
+          # Compare-and-swap, as deploy-drift.yml's rerun job does: the same read,
+          # right before asking. A re-run since it failed was its one re-run.
+          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status) \(.event) \(.head_branch) \(.path) \(.head_sha)"'); then
+            fail "it could not be read back"
+          fi
+          shape='^[0-9]+ [a-z_]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+$'
+          [[ "$now" =~ $shape ]] || fail "GitHub answered '$now' when it was read back"
+          read -r run_attempt run_status run_event run_branch run_path run_sha <<<"$now"
+          if [ "$run_event $run_branch $run_path $run_sha" != "push main .github/workflows/deploy.yml $SHA" ]; then
+            fail "it reads back as $run_event on '$run_branch', $run_path, commit $run_sha, not main's push-triggered Deploy run of this commit"
+          fi
+          [ "$run_attempt $run_status" = "1 completed" ] || skip "it is now attempt $run_attempt ($run_status), so it was re-run already"
+          # A newer push's own Deploy run decides for main, as in deploy-drift.yml.
+          if ! newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0].id'); then
+            fail "main's newest Deploy run could not be read"
+          fi
+          [[ "$newest" =~ ^[0-9]+$ ]] || fail "GitHub answered '$newest' for main's newest Deploy run"
+          [ "$newest" = "$RUN_ID" ] || skip "main moved on, and Deploy run $newest decides for main now"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs" --silent \
+            || fail "GitHub refused the re-run; by hand: gh run rerun $RUN_ID --failed"
+          echo "::warning title=Deploy re-run::$run failed only because its runners never reached the box over ssh ($failed). Its failed jobs were re-run once, on new runners; production still runs only after a passed staging job."
+          summary "yes, once: $failed"

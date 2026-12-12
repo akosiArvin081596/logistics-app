@@ -311,7 +311,10 @@ section("§1 every route that reads a load ID reads a key through loadIdFor()", 
 		const head = `app.${m[1]}("${m[2]}",${m[3]}`;
 		const src = extractRoute(head);
 		const mids = (m[3].match(/\b[a-zA-Z]+(?=,)/g) || []).map((n) => topLevelFunction(n) || "").join("\n");
-		const body = `${src}\n${mids}`;
+		// A handler that only hands (req, res) to a top-level function (POST /api/dispatch's
+		// dispatchAssign()) reads what that function reads.
+		const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}\);$/.exec(src);
+		const body = `${src}\n${mids}\n${only ? topLevelFunction(only[1]) || "" : ""}`;
 		const reads = /:loadId\b/.test(m[2])
 			|| /req\.(body|query)\.(loadId|load_id)\b/.test(body)
 			|| /\{[^}]*\b(loadId|load_id)\b[^}]*\}\s*=\s*req\.(body|query)/.test(body)
@@ -360,6 +363,7 @@ section("§1 every route that reads a load ID reads a key through loadIdFor()", 
 	const libReading = fs.readdirSync(path.join(ROOT, "lib")).filter((f) => f.endsWith(".js") && LIB_READS_RE.test(codeOf(libText(f)))).sort();
 	const LIB_RESOLVED = [
 		"driver-instructions-runtime.js",
+		"load-track-links.js",
 		// Both stop-details routes (Super Admin and Dispatcher; the load's driver) read the path's Load ID
 		// only in routeLoadId(), through server.js's loadIdFor(), which create() requires.
 		"ratecon-stop-details-runtime.js",
@@ -376,6 +380,12 @@ section("§1 every route that reads a load ID reads a key through loadIdFor()", 
 	const pathReads = (s) => (codeOf(s).match(/req\.params\.loadId/g) || []).length;
 	check("§1 lib/driver-instructions-runtime.js reads req.params.loadId only in routeLoadId(), which reads the key on req.withheldLoad",
 		[!!helper, !!helper && pathReads(runtime) > 0 && pathReads(helper[0]) === pathReads(runtime), !!helper && /\breq\.withheldLoad\b/.test(helper[0])], [true, true, true]);
+	// lib/load-track-links.js hands the path's load ID to server.js's findLoad(), which reads a key through loadIdFor().
+	const trackLinks = libText("load-track-links.js");
+	const trackWiring = (/\n\/\/ <load-track-links-wiring>\n[\s\S]*?\n\/\/ <\/load-track-links-wiring>\n/.exec(SRC) || [""])[0];
+	check("§1 lib/load-track-links.js reads req.params.loadId once and looks the load up only through findLoad(), whose server.js copy reads it through loadIdFor()",
+		[pathReads(trackLinks), /load = await findLoad\(req, sent, loadKeyOf\);/.test(trackLinks), /findLoad: async \(req, sent, keyOf\) => \{\n\t\tconst raw = loadIdFor\(req, sent\);/.test(trackWiring)],
+		[1, true, true]);
 	const unguarded = Object.keys(LIB_EXEMPT).filter((f) => libText(f).split("\n")
 		.filter((l) => /\bapp\.(get|post|put|patch|delete)\(/.test(l))
 		.some((l) => !/\bapp\.(get|post|put|patch|delete)\([^,]+, requireRole\("Super Admin"\)/.test(l)));

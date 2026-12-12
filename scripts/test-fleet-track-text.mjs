@@ -6,14 +6,16 @@
 //      (no city); no load, the name alone; switch off, or a placeholder name,
 //      "Load n · City, ST", "Truck" or "Truck · City, ST" as before
 //   §2 the label's 40-character cap and its "…"
-//   §3 the stop line for each status class; a missing place or appointment is
-//      left out, with neither only the words before the colon; an unknown
-//      class gives no line
+//   §3 the stop line: the Job Status as the dashboard writes it, then the stop
+//      ("In Transit to Exampleville, TX · appt ..."), never "Dropping off at"; a
+//      missing place or appointment is left out, with neither the status alone;
+//      an unknown class gives no line
 //   §4 the view: it takes its words from the helper, the list's status cell and
-//      the panel's first fact show the stop line, and the map label doesn't
+//      the panel's first fact show the stop line, and the map label doesn't; no
+//      "Stale ELD" badge and no fix age anywhere
 //   §5 trucks without a load: the section's words, its columns with names off
-//      and on, "Last seen" in whole hours, "Location not available" greyed as
-//      the server's own placeholder
+//      and on (no "Last seen"), "Location not available" greyed as the server's
+//      own placeholder; a cell reads "Not available", never "Update to follow"
 //   §6 the view's second table: shown only when the answer has idleTrucks,
 //      known fields only, no point kept, never on the map, no click panel
 //   §7 the Super Admin screen (CustomerTrackLinksView.vue): the day-off
@@ -102,33 +104,39 @@ const full = {
   pickupAppointment: 'Dec 4, 2:00 PM EST',
   deliveryAppointment: 'Dec 5, 8:00 AM CST - 2:00 PM CST',
 }
-// The server's own status text, as the digest words it, rides along unused.
-const statusOf = (cls) => (cls === 'in_transit' ? 'In Transit' : 'Assigned')
-const line = (statusClass, over = {}) => {
+// The Status cell as the server sends it: the Job Status as the dashboard writes it.
+const STATUS_OF = { not_started: 'Dispatched', pre_pickup: 'Heading to Shipper', at_pickup: 'At Shipper', in_transit: 'In Transit' }
+const line = (statusClass, over = {}, status = STATUS_OF[statusClass] || 'Assigned') => {
   const row = truck()
-  row.cells.status = statusOf(statusClass)
+  row.cells.status = status
   return call('stopLine', { ...row, ...full, statusClass, ...over })
 }
-eq('§3 not_started (may be queued behind another load): neutral words, no movement claimed', line('not_started'), 'Pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
-eq('§3 pre_pickup: heading to pickup, its place and appointment', line('pre_pickup'), 'Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
-eq('§3 at_pickup: at pickup and its place, no appointment', line('at_pickup'), 'At pickup: Sampleton, OH')
-eq('§3 in_transit: dropping off, the drop-off place and appointment', line('in_transit'), 'Dropping off at: Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
-eq('§3 no pickup place: the appointment alone', line('pre_pickup', { origin: null }), 'Heading to pickup: appt Dec 4, 2:00 PM EST')
-eq('§3 no pickup appointment: the place alone', line('not_started', { pickupAppointment: null }), 'Pickup: Sampleton, OH')
-eq('§3 neither: the words before the colon', line('pre_pickup', { origin: null, pickupAppointment: '' }), 'Heading to pickup')
-eq('§3 at pickup, no place', line('at_pickup', { origin: null }), 'At pickup')
-eq('§3 in transit, no drop-off appointment', line('in_transit', { deliveryAppointment: null }), 'Dropping off at: Exampleville, TX')
-eq('§3 in transit, no drop-off place: "at" is dropped', line('in_transit', { destination: null }), 'Dropping off: appt Dec 5, 8:00 AM CST - 2:00 PM CST')
-eq('§3 in transit, neither', line('in_transit', { destination: null, deliveryAppointment: null }), 'Dropping off')
-eq('§3 a placeholder is never written into the line', line('in_transit', { destination: 'Update to follow', deliveryAppointment: '  ' }), 'Dropping off')
+eq('§3 in_transit: the Job Status, "to" the receiver\'s town, its appointment', line('in_transit'), 'In Transit to Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
+eq('§3 pre_pickup: Heading to Shipper "in" the shipper\'s town, its appointment', line('pre_pickup'), 'Heading to Shipper in Sampleton, OH · appt Dec 4, 2:00 PM EST')
+eq('§3 at_pickup: At Shipper or Loading, the town, no appointment', [line('at_pickup'), line('at_pickup', {}, 'Loading')], ['At Shipper in Sampleton, OH', 'Loading in Sampleton, OH'])
+eq('§3 not_started (may be queued behind another load): "for pickup in", no movement claimed', [line('not_started'), line('not_started', {}, 'Assigned')],
+  ['Dispatched for pickup in Sampleton, OH · appt Dec 4, 2:00 PM EST', 'Assigned for pickup in Sampleton, OH · appt Dec 4, 2:00 PM EST'])
+eq('§3 never "Dropping off" or "at" the receiver for a load in transit', ['in_transit', 'pre_pickup', 'at_pickup', 'not_started'].map((c) => line(c)).some((s) => /dropping off|at:/i.test(String(s))), false)
+eq('§3 a Status the class doesn\'t cover (an older answer\'s "Assigned" on a load heading to the shipper): the class\'s own words',
+  [line('pre_pickup', {}, 'Assigned'), line('in_transit', {}, 'Assigned'), line('at_pickup', {}, ''), line('not_started', {}, 'Update to follow')],
+  ['Heading to Shipper in Sampleton, OH · appt Dec 4, 2:00 PM EST', 'In Transit to Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST', 'At Shipper in Sampleton, OH', 'Assigned for pickup in Sampleton, OH · appt Dec 4, 2:00 PM EST'])
+eq('§3 the Job Status list', L.JOB_STATUSES, ['Dispatched', 'Assigned', 'Heading to Shipper', 'At Shipper', 'Loading', 'In Transit'])
+eq('§3 no pickup place: the status and the appointment', line('pre_pickup', { origin: null }), 'Heading to Shipper · appt Dec 4, 2:00 PM EST')
+eq('§3 no pickup appointment: the place alone', line('not_started', { pickupAppointment: null }), 'Dispatched for pickup in Sampleton, OH')
+eq('§3 neither: the status alone', line('pre_pickup', { origin: null, pickupAppointment: '' }), 'Heading to Shipper')
+eq('§3 at the shipper, no place', line('at_pickup', { origin: null }), 'At Shipper')
+eq('§3 in transit, no drop-off appointment', line('in_transit', { deliveryAppointment: null }), 'In Transit to Exampleville, TX')
+eq('§3 in transit, no drop-off place', line('in_transit', { destination: null }), 'In Transit · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
+eq('§3 in transit, neither', line('in_transit', { destination: null, deliveryAppointment: null }), 'In Transit')
+eq('§3 a placeholder is never written into the line', [line('in_transit', { destination: 'Update to follow', deliveryAppointment: '  ' }), line('pre_pickup', { origin: 'Not available', pickupAppointment: null })], ['In Transit', 'Heading to Shipper'])
 eq('§3 "Not available" never appears', [line('pre_pickup', { origin: null, pickupAppointment: null }), line('in_transit', { destination: null })].some((s) => /not available/i.test(String(s))), false)
 eq('§3 the line is the same with names on or off (no name in it)', /Sam Sample/.test(String(line('in_transit'))), false)
 const MULTI = 'Behind appointment; Multi-stop: ETA to final stop'
-eq('§3 multi-stop in transit: the final destination, no appointment (it may be an earlier stop\'s)', line('in_transit', { notes: MULTI }), 'Dropping off at: Exampleville, TX (multi-stop)')
-eq('§3 multi-stop in transit, no destination', line('in_transit', { notes: MULTI, destination: null }), 'Dropping off (multi-stop)')
-eq('§3 single-stop in transit (other notes only): unchanged, with its appointment', line('in_transit', { notes: 'Behind appointment' }), 'Dropping off at: Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
-eq('§3 multi-stop before pickup: the pickup line is unchanged', line('pre_pickup', { notes: MULTI }), 'Heading to pickup: Sampleton, OH · appt Dec 4, 2:00 PM EST')
-eq('§3 a note that only mentions multi-stop is not the digest\'s note', line('in_transit', { notes: 'Multi-stop maybe' }), 'Dropping off at: Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
+eq('§3 multi-stop in transit: the final destination, no appointment (it may be an earlier stop\'s)', line('in_transit', { notes: MULTI }), 'In Transit to Exampleville, TX (multi-stop)')
+eq('§3 multi-stop in transit, no destination', line('in_transit', { notes: MULTI, destination: null }), 'In Transit (multi-stop)')
+eq('§3 single-stop in transit (other notes only): unchanged, with its appointment', line('in_transit', { notes: 'Behind appointment' }), 'In Transit to Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
+eq('§3 multi-stop before pickup: the pickup line is unchanged', line('pre_pickup', { notes: MULTI }), 'Heading to Shipper in Sampleton, OH · appt Dec 4, 2:00 PM EST')
+eq('§3 a note that only mentions multi-stop is not the digest\'s note', line('in_transit', { notes: 'Multi-stop maybe' }), 'In Transit to Exampleville, TX · appt Dec 5, 8:00 AM CST - 2:00 PM CST')
 {
   let digest = ''
   try { digest = fs.readFileSync(path.join(ROOT, 'lib', 'eta-digest.js'), 'utf8') } catch { digest = '' }
@@ -152,19 +160,20 @@ eq('§4 the panel\'s first fact is the status', firstDt && firstDt[1], 'Status')
 eq('§4 ...and it shows the stop line', dl >= 0 && /<dt>Status<\/dt>\s*<dd>\s*<span[^>]*>\{\{\s*statusText\(selected\)\s*\}\}<\/span>/.test(view.slice(dl)), true)
 const pin = view.match(/function truckPin\([^)]*\)\s*\{[\s\S]*?\n\}/)
 eq('§4 the map label carries no stop line', !!pin && /markerLabel\(row\)/.test(pin[0]) && !/stopLine|statusText/.test(pin[0]), true)
+eq('§4 no "Stale ELD" badge, stale mark or fix age anywhere in the view', /Stale ELD|\.stale\b|fixAgeMinutes|fleet-stale|Last ELD position|No recent ELD position/.test(view), false)
+eq('§4 the view prints cells through the helper\'s cellText (no local copy)', /cellText,?[\s\S]{0,200}from '\.\.\/lib\/fleetTrackText'/.test(view) && !/function cellText\(/.test(view), true)
 
 section('§5 trucks without a load: the words')
 eq('§5 the section\'s title, empty and unavailable words', [L.IDLE_TITLE, L.IDLE_EMPTY, L.IDLE_UNAVAILABLE],
   ['Trucks without a load', 'No trucks without a load right now.', "The list of trucks without a load isn't available right now."])
 const labels = (namesOn) => (call('idleColumns', namesOn) || []).map((c) => `${c.key}:${c.label}`)
-eq('§5 names off: Unit, Location, Last seen', labels(false), ['unit:Unit', 'location:Location', 'lastSeen:Last seen'])
-eq('§5 names on: Driver, Location, Last seen, Hours of service (no unit)', labels(true), ['driver:Driver', 'location:Location', 'lastSeen:Last seen', 'hos:Hours of service'])
-eq('§5 last seen: under an hour, whole hours, 72 hours',
-  [call('lastSeenText', 0), call('lastSeenText', 1), call('lastSeenText', 5), call('lastSeenText', 72)],
-  ['under 1 h ago', '1 h ago', '5 h ago', '72 h ago'])
-eq('§5 last seen: nothing for no place, a fraction, a negative or a string',
-  [call('lastSeenText', null), call('lastSeenText', undefined), call('lastSeenText', 1.5), call('lastSeenText', -1), call('lastSeenText', '3')],
-  ['', '', '', '', ''])
+eq('§5 names off: Unit, Location (no "Last seen")', labels(false), ['unit:Unit', 'location:Location'])
+eq('§5 names on: Driver, Location, Hours of service (no unit, no "Last seen")', labels(true), ['driver:Driver', 'location:Location', 'hos:Hours of service'])
+eq('§5 the helper has no age wording left', [typeof L.lastSeenText, /last seen|\bago\b/i.test(fs.readFileSync(path.join(ROOT, 'client', 'src', 'lib', 'fleetTrackText.js'), 'utf8').replace(/^\s*\/\/.*$/gm, ''))], ['undefined', false])
+eq('§5 a cell as printed: "Not available" for the email\'s "Update to follow", a dash for nothing, any other text as sent',
+  [call('cellText', 'Update to follow'), call('cellText', ''), call('cellText', null), call('cellText', 'Sampleton, OH'), call('cellText', 'Not available')],
+  ['Not available', '—', '—', 'Sampleton, OH', 'Not available'])
+eq('§5 "Not available" and "After pickup" are greyed as placeholders', [call('isPending', 'Not available'), call('isPending', 'After pickup'), call('isPending', 'Sampleton, OH')], [true, true, false])
 {
   let idleLib = ''
   try { idleLib = fs.readFileSync(path.join(ROOT, 'lib', 'fleet-track-idle.js'), 'utf8') } catch { idleLib = '' }
@@ -184,7 +193,7 @@ eq('§6 ...its columns from idleColumns() by the names switch', /const idleCols 
 eq('§6 ...no click, no Details button, no marker', [/@click|openDetail|fleet-details-btn|fleet-row/.test(idleBlock)], [false])
 const shapeIdleFn = view.match(/function shapeIdle\([^)]*\)\s*\{[\s\S]*?\n\}/)
 const idleKeys = shapeIdleFn ? [...shapeIdleFn[0].matchAll(/^\s{4}(\w+):/gm)].map((m) => m[1]) : []
-eq('§6 an idle row keeps only its key, unit, driver, location, last seen and hours: no point', idleKeys, ['key', 'unit', 'driver', 'location', 'lastSeenHours', 'hos'])
+eq('§6 an idle row keeps only its key, unit, driver, location and hours: no point, no age', idleKeys, ['key', 'unit', 'driver', 'location', 'hos'])
 const idleHosFn = view.match(/function shapeIdleHos\([^)]*\)\s*\{[\s\S]*?\n\}/)
 eq('§6 ...its hours the clocks only (no duty status, no driving flag)', !!idleHosFn && !/dutyStatus|driving/.test(idleHosFn[0]), true)
 const markersFn = view.match(/function renderMarkers\(\)\s*\{[\s\S]*?\n\}/)
@@ -198,6 +207,8 @@ eq('§7 client/src/views/CustomerTrackLinksView.vue reads', admin.length > 0, tr
 eq('§7 the help text names the condition beside the day-off rule',
   flat.includes("A truck in the shop, out of service, retired, an owner-operator's, or whose driver is off today (while driver availability is on) is not listed."), true)
 eq('§7 ...and never states the rule without it', /whose driver is off today is not listed/.test(flat), false)
+eq('§7 the switch\'s help gives a truck without a load its city and state, and no age',
+  [flat.includes("each with its city and state (a place up to 72 hours old). Never a map point or a street."), /hours ago|last seen/i.test(flat)], [true, false])
 eq('§7 the state: a note shown while the server reports the rule not in force',
   flat.includes("<p v-if=\"!settings.dayOffRuleActive\" class=\"ctl-switch-meta\"> Driver availability is off on the server, so days off aren't read: a truck whose driver is off today can be listed. </p>"), true)
 eq('§7 ...read from the settings answer as a boolean, default off',

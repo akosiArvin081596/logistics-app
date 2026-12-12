@@ -1,5 +1,10 @@
 <template>
   <div class="fleet-page">
+    <!-- The Super Admin preview says what it is, above the page the customer's link opens. -->
+    <div v-if="preview" class="fleet-preview" role="note" data-testid="fleet-preview-line">
+      <strong>{{ PREVIEW_WORDS.previewLine }}</strong>
+      <span>{{ PREVIEW_WORDS.previewSub }}</span>
+    </div>
     <!-- Slim public header: no sidebar, no admin chrome, no links into the app -->
     <header class="fleet-header">
       <div class="fleet-brand">
@@ -12,8 +17,13 @@
       </div>
     </header>
 
-    <main class="fleet-main">
-      <section v-if="view === 'invalid'" class="fleet-message">
+    <!-- A div: App.vue's main element already holds every route, and a page has one main landmark. -->
+    <div class="fleet-main">
+      <section v-if="view === 'stopped'" class="fleet-message" role="status">
+        <h1 class="fleet-message-title">{{ stopText }}</h1>
+      </section>
+
+      <section v-else-if="view === 'invalid'" class="fleet-message">
         <h1 class="fleet-message-title">This link isn't valid.</h1>
       </section>
 
@@ -73,7 +83,7 @@
                 >
                   <span class="fleet-cell-value">
                     <template v-if="col.key === 'load' && row.trackUrl">
-                      <a :href="row.trackUrl" target="_blank" rel="noopener noreferrer" class="fleet-load-link">{{ row.cells.load }}</a>
+                      <a :href="row.trackUrl" target="_blank" rel="noopener noreferrer" class="fleet-load-link" @click="openTrackPage(row, $event)">{{ row.cells.load }}</a>
                     </template>
                     <template v-else-if="col.key === 'status'">
                       <span class="fleet-chip fleet-chip-line" :class="statusChip(row.statusClass)">{{ statusText(row) }}</span>
@@ -82,11 +92,6 @@
                       <span :class="hosClass(row.hos)">{{ cellText(row.cells.hos) }}</span>
                     </template>
                     <template v-else>{{ cellText(row.cells[col.key]) }}</template>
-                    <span
-                      v-if="row.stale && col.key === staleKey"
-                      class="fleet-stale"
-                      :title="staleTitle(row)"
-                    >Stale ELD</span>
                   </span>
                 </td>
                 <td role="cell" class="fleet-cell-action">
@@ -137,7 +142,7 @@
           </table>
         </div>
       </section>
-    </main>
+    </div>
 
     <!-- One truck's details: a side panel on a wide screen, a bottom sheet on a phone.
          Not modal: the map and the list stay usable beside it. -->
@@ -155,9 +160,8 @@
         <button ref="closeBtn" type="button" class="fleet-panel-close" aria-label="Close details" @click="closeDetail()">&times;</button>
       </div>
 
-      <div v-if="etaBadge || selected.stale" class="fleet-panel-chips">
-        <span v-if="etaBadge" class="fleet-badge" :class="etaBadge.cls">{{ etaBadge.text }}</span>
-        <span v-if="selected.stale" class="fleet-stale">Stale ELD</span>
+      <div v-if="etaBadge" class="fleet-panel-chips">
+        <span class="fleet-badge" :class="etaBadge.cls">{{ etaBadge.text }}</span>
       </div>
 
       <dl class="fleet-detail">
@@ -179,7 +183,6 @@
         <dd>
           <span :class="{ 'is-pending': isPending(selected.cells.location) }">{{ cellText(selected.cells.location) }}</span>
           <span v-if="selected.position" class="fleet-detail-sub">{{ positionText(selected.position) }}</span>
-          <span class="fleet-detail-sub">{{ fixText(selected) }}</span>
           <button v-if="selected.position && mapReady" type="button" class="fleet-link-btn" @click="showOnMap()">Show on map</button>
         </dd>
 
@@ -235,6 +238,7 @@
         target="_blank"
         rel="noopener noreferrer"
         class="fleet-panel-track"
+        @click="openTrackPage(selected, $event)"
       >Open this load's tracking page</a>
     </aside>
   </div>
@@ -242,14 +246,23 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { useGoogleMaps, createDotPin } from '../composables/useGoogleMaps'
+import { useGoogleMaps, createDotPin, createTruckArrow } from '../composables/useGoogleMaps'
 import { fixAgeMs } from '../lib/fixAge'
 import { formatAgeMs } from '../lib/duration'
 import { decodePolyline } from '../lib/polyline'
 import {
-  PENDING_TEXT, isPending, driverName, markerLabel as labelFor, stopLine,
-  IDLE_TITLE, IDLE_EMPTY, IDLE_UNAVAILABLE, idleColumns, lastSeenText,
+  PENDING_TEXT, NOT_AVAILABLE, isPending, cellText, driverName, markerLabel as labelFor, stopLine,
+  IDLE_TITLE, IDLE_EMPTY, IDLE_UNAVAILABLE, idleColumns,
 } from '../lib/fleetTrackText'
+import { markerEta, overviewLeg, truckMark } from '../lib/fleetTrackMap'
+import { fleetTrackPageUrl } from '../lib/loadTrackLink'
+import { PREVIEW_URL, WORDS as PREVIEW_WORDS, previewStopText } from '../lib/customerTrackLinks'
+
+const props = defineProps({
+  // The Super Admin preview (router: admin-customer-tracking-link-preview): the customer's active
+  // link's answer, read with the signed-in session and never a token.
+  preview: { type: Boolean, default: false },
+})
 
 const ENDPOINT = '/api/public/fleet-track'
 const TOKEN_HEADER = 'X-Fleet-Track-Token'
@@ -266,16 +279,21 @@ const ROUTE_LEGS = new Set(['to_receiver', 'to_shipper', 'loaded'])
 const NARROW_MQ = '(max-width: 760px)'
 // The server lists at most 200 trucks without a load.
 const IDLE_MAX = 200
+// Dispatch's truck mark, as its map draws it.
+const TRUCK_SIZE = 22
 
 // The token lives only in the fragment (never sent to a server by the browser)
-// and in this closure: not reactive state, not storage, not a URL or a log.
+// and in this closure: not reactive state, not storage or a log. The one URL it
+// goes into is a load's own page opened from here with names on (openTrackPage()).
 const token = (() => {
   const raw = typeof window === 'undefined' ? '' : String(window.location.hash || '')
   const t = raw.startsWith('#') ? raw.slice(1) : raw
   return TOKEN_RE.test(t) ? t : null
 })()
 
-const invalid = ref(!token)
+const invalid = ref(!props.preview && !token)
+// The preview's own words when its answer ends the page (no active link, switched off, signed out).
+const stopText = ref('')
 const unavailable = ref(false)
 const reconnecting = ref(false)
 const data = ref(null)
@@ -291,6 +309,7 @@ let disposed = false
 let activeRequest = null
 
 const view = computed(() => {
+  if (stopText.value) return 'stopped'
   if (invalid.value) return 'invalid'
   if (unavailable.value) return 'unavailable'
   if (data.value) return 'ready'
@@ -360,10 +379,9 @@ function shapeRow(r, i, cols, keyCount) {
     if (cells[k] === undefined) cells[k] = typeof src[k] === 'string' ? src[k] : ''
   }
   // Only a same-site per-load tracker path may become a link.
-  const trackUrl = typeof r.trackUrl === 'string' && TRACK_URL_RE.test(r.trackUrl) && cells.load && cells.load !== PENDING_TEXT
+  const trackUrl = typeof r.trackUrl === 'string' && TRACK_URL_RE.test(r.trackUrl) && cells.load && cells.load !== PENDING_TEXT && cells.load !== NOT_AVAILABLE
     ? r.trackUrl
     : null
-  const fix = Number(r.fixAgeMinutes)
   const load = LOAD_RE.test(cells.load) ? cells.load : ''
   return {
     // A load's key outlives a refresh, so its open panel follows it.
@@ -372,8 +390,6 @@ function shapeRow(r, i, cols, keyCount) {
     cells,
     statusClass: typeof r.statusClass === 'string' ? r.statusClass : '',
     late: r.late === true,
-    stale: r.stale === true,
-    fixAgeMinutes: r.fixAgeMinutes == null || !Number.isFinite(fix) ? null : Math.max(0, fix),
     position: shapePosition(r.position),
     movement: r.movement === 'moving' || r.movement === 'stopped' ? r.movement : null,
     onTime: typeof r.onTime === 'boolean' ? r.onTime : null,
@@ -405,7 +421,6 @@ function shapeIdle(raw) {
     unit: str(r.unit, 40) || '',
     driver: str(r.driver, 200) || '',
     location: str(r.location, 80) || '',
-    lastSeenHours: Number.isInteger(r.lastSeenHours) && r.lastSeenHours >= 0 ? r.lastSeenHours : null,
     hos: Object.prototype.hasOwnProperty.call(r, 'hos') ? shapeIdleHos(r.hos) : null,
   }))
   return { available: true, rows }
@@ -440,10 +455,6 @@ const note = computed(() => (data.value ? data.value.note : ''))
 const namesOn = computed(() => columns.value.some((c) => c.key === 'driver'))
 const idle = computed(() => (data.value ? data.value.idle : null))
 const idleCols = computed(() => idleColumns(namesOn.value))
-const staleKey = computed(() => {
-  const keys = columns.value.map((c) => c.key)
-  return keys.includes('location') ? 'location' : keys[0]
-})
 
 // -- Fetching. Outcomes follow the contract: 404 ends the page, 503 replaces the
 // rows with a notice, 429 changes nothing, anything else keeps the last rows and
@@ -455,14 +466,15 @@ async function fetchFleet() {
   let res
   let body = null
   try {
-    res = await fetch(ENDPOINT, {
+    // The preview is read with the Super Admin's own session and no token; the customer's page sends no cookie.
+    res = await fetch(props.preview ? PREVIEW_URL : ENDPOINT, {
       method: 'GET',
-      headers: { Accept: 'application/json', [TOKEN_HEADER]: token },
-      credentials: 'omit',
+      headers: props.preview ? { Accept: 'application/json' } : { Accept: 'application/json', [TOKEN_HEADER]: token },
+      credentials: props.preview ? 'same-origin' : 'omit',
       cache: 'no-store',
       signal: ctrl.signal,
     })
-    if (res.ok) body = await res.json()
+    if (res.ok || (props.preview && res.status === 404)) body = await res.json()
   } catch {
     res = null
   } finally {
@@ -470,6 +482,15 @@ async function fetchFleet() {
     if (activeRequest === ctrl) activeRequest = null
   }
   if (disposed) return
+
+  const stop = props.preview && res ? previewStopText(res.status, body && body.code) : null
+  if (stop) {
+    stopText.value = stop
+    invalid.value = true
+    data.value = null
+    stopPolling()
+    return
+  }
 
   if (res && res.status === 404) {
     invalid.value = true
@@ -550,10 +571,6 @@ const updatedText = computed(() => {
   return `Updated ${formatAgeMs(age)} ago`
 })
 
-function cellText(v) {
-  return v ? v : '—'
-}
-
 // The list's status cell and the panel's first fact say where the truck is in
 // its trip; a class this page doesn't know keeps the server's own status.
 function statusText(row) {
@@ -565,12 +582,10 @@ function cellPending(row, key) {
 }
 
 function idleCellText(row, key) {
-  if (key === 'lastSeen') return lastSeenText(row.lastSeenHours) || '—'
   return cellText(row[key])
 }
 function idleCellPending(row, key) {
   if (key === 'hos') return false
-  if (key === 'lastSeen') return !lastSeenText(row.lastSeenHours)
   return isPending(row[key])
 }
 
@@ -582,11 +597,6 @@ const STATUS_CHIPS = {
 }
 function statusChip(cls) {
   return STATUS_CHIPS[cls] || 'chip-assigned'
-}
-
-function staleTitle(row) {
-  if (row.fixAgeMinutes == null) return 'No recent ELD position'
-  return `Last ELD position ${formatAgeMs(row.fixAgeMinutes * 60_000)} ago`
 }
 
 function hosClass(h) {
@@ -618,15 +628,21 @@ function markerLabel(row) {
 function positionText(p) {
   return `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`
 }
-function fixText(row) {
-  if (row.fixAgeMinutes == null) return 'No recent ELD position'
-  if (row.fixAgeMinutes < 1) return 'ELD position just now'
-  return `Last ELD position ${formatAgeMs(row.fixAgeMinutes * 60_000)} ago`
-}
 function movementText(row) {
   if (row.movement === 'moving') return 'Moving'
   if (row.movement === 'stopped') return 'Stopped'
   return 'Not known'
+}
+
+// A load's own page, opened from here with names on, gets this link's token as its "#f="
+// hand-off so it may show the driver's name (the server decides); that page clears it from
+// its address before its first request. The link's href stays bare, so a copied link
+// address never carries the token; a click opens the page with it.
+function openTrackPage(row, ev) {
+  const url = fleetTrackPageUrl(row && row.trackUrl, token, namesOn.value)
+  if (!url || url === row.trackUrl || ev.defaultPrevented) return
+  ev.preventDefault()
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 // -- The detail panel: one load at a time, by row key.
@@ -721,6 +737,7 @@ let map = null
 let markers = []
 let routeLines = []
 let routeDots = []
+let overviewLines = []
 let mapGen = 0
 let fittedSet = null
 
@@ -735,16 +752,62 @@ function dropRoute() {
   routeLines = []
   routeDots = []
 }
+function dropOverview() {
+  for (const l of overviewLines) l.setMap(null)
+  overviewLines = []
+}
 
 // Built with textContent and style.cssText: server text never becomes markup,
-// and a CSSOM write isn't subject to the page's style-src.
+// and a CSSOM write isn't subject to the page's style-src. Dispatch's truck mark
+// sits on the point (an arrow along the truck's line while it moves, the parked
+// mark while it stands); the label beside it names the truck and gives its ETA.
 function truckPin(row, isSelected) {
+  const color = row.late ? '#b91c1c' : '#0f3460'
+  const mark = truckMark(row)
+  const icon = !mark || mark.kind === 'dot'
+    ? createDotPin(color, 14)
+    : createTruckArrow({ color, heading: mark.kind === 'arrow' ? mark.heading : 0, moving: mark.kind === 'arrow', size: TRUCK_SIZE })
   const el = document.createElement('div')
-  const bg = row.late ? '#b91c1c' : row.stale ? '#64748b' : '#0f3460'
+  // The marker's anchor is its content's bottom centre: shifted down half, the mark's centre is on the point.
+  el.style.cssText = `position:relative;display:flex;align-items:center;justify-content:center;width:${TRUCK_SIZE}px;height:${TRUCK_SIZE}px;transform:translateY(50%);cursor:pointer;`
+  el.appendChild(icon)
+  const label = document.createElement('div')
   const ring = isSelected ? '3px solid #38bdf8' : '2px solid #fff'
-  el.style.cssText = `padding:3px 9px;border-radius:9999px;background:${bg};color:#fff;font:700 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;border:${ring};box-shadow:0 1px 4px rgba(0,0,0,0.35);white-space:nowrap;cursor:pointer;`
-  el.textContent = markerLabel(row)
+  label.style.cssText = `position:absolute;left:${TRUCK_SIZE + 4}px;top:50%;transform:translateY(-50%);padding:3px 9px;border-radius:10px;background:${color};color:#fff;font:700 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;border:${ring};box-shadow:0 1px 4px rgba(0,0,0,0.35);white-space:nowrap;`
+  const name = document.createElement('div')
+  name.textContent = markerLabel(row)
+  label.appendChild(name)
+  const eta = markerEta(row)
+  if (eta) {
+    const line = document.createElement('div')
+    line.style.cssText = 'font-weight:600;font-size:11px;opacity:0.92;'
+    line.textContent = eta
+    label.appendChild(line)
+  }
+  el.appendChild(label)
   return el
+}
+
+// Every truck's line to its next stop, as dispatch's all-loads view draws each route;
+// the open load's own lines are renderRoute()'s. From the answer's own legs only.
+function renderOverview() {
+  const maps = window.google && window.google.maps
+  dropOverview()
+  if (!map || !maps) return
+  for (const row of rows.value) {
+    if (row.key === selectedKey.value) continue
+    const leg = overviewLeg(row)
+    if (!leg) continue
+    overviewLines.push(new maps.Polyline({
+      map,
+      path: leg.points,
+      clickable: false,
+      strokeColor: row.late ? '#b91c1c' : '#2563eb',
+      strokeOpacity: 0.6,
+      strokeWeight: 4,
+      zIndex: 0,
+    }))
+  }
 }
 
 function renderMarkers() {
@@ -849,6 +912,7 @@ watch(mapEl, async (el) => {
   const gen = ++mapGen
   dropMarkers()
   dropRoute()
+  dropOverview()
   map = null
   mapReady.value = false
   fittedSet = null
@@ -866,6 +930,7 @@ watch(mapEl, async (el) => {
     mapFailed.value = false
     mapReady.value = true
     renderMarkers()
+    renderOverview()
     renderRoute()
   } catch {
     if (gen === mapGen) mapFailed.value = true
@@ -874,10 +939,12 @@ watch(mapEl, async (el) => {
 
 watch(rows, () => {
   renderMarkers()
+  renderOverview()
   renderRoute()
 }, { flush: 'post' })
 watch(selectedKey, () => {
   renderMarkers()
+  renderOverview()
   renderRoute()
 }, { flush: 'post' })
 
@@ -885,7 +952,7 @@ onMounted(() => {
   tickTimer = setInterval(() => { now.value = Date.now() }, 5_000)
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('keydown', onKeydown)
-  if (token) poll()
+  if (props.preview || token) poll()
 })
 
 onBeforeUnmount(() => {
@@ -898,6 +965,7 @@ onBeforeUnmount(() => {
   mapGen++
   dropMarkers()
   dropRoute()
+  dropOverview()
   map = null
 })
 </script>
@@ -939,6 +1007,18 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .fleet-dot.is-warn { background: #f59e0b; }
+.fleet-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.6rem 1.25rem;
+  background: #fef3c7;
+  border-bottom: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.8rem;
+}
+.fleet-preview strong { font-size: 0.9rem; color: #78350f; }
 
 .fleet-main {
   flex: 1;
@@ -1112,19 +1192,6 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.35;
-}
-
-.fleet-stale {
-  padding: 0.12rem 0.45rem;
-  font-size: 0.66rem;
-  font-weight: 700;
-  font-style: normal;
-  letter-spacing: 0.03em;
-  border-radius: 6px;
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fdba74;
-  white-space: nowrap;
 }
 
 @media (max-width: 760px) {

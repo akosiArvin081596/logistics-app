@@ -167,7 +167,8 @@ const RATECON_HEAD = 'app.post("/api/loads/from-ratecon", requireRole("Super Adm
 const DISPATCH_HEAD = 'app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {';
 const REASSIGN_HEAD = 'app.post("/api/dispatch/reassign", requireRole("Super Admin", "Dispatcher"), async (req, res) => {';
 const RATECON_SRC = extractRoute(RATECON_HEAD);
-const DISPATCH_SRC = extractRoute(DISPATCH_HEAD);
+// The route runs dispatchAssign(), its handler (the C.H. Robinson plan-email job runs it too).
+const DISPATCH_SRC = `${extract("dispatchAssign")}\n${extractRoute(DISPATCH_HEAD)}`;
 const REASSIGN_SRC = extractRoute(REASSIGN_HEAD);
 
 // ---------------------------------------------------------------- fixtures

@@ -18,6 +18,9 @@
          `_instructions`); what it shows is the server's (LoadInstructions.vue). -->
     <LoadInstructions v-if="load._instructions" :load-id="String(loadId || '')" :summary="load._instructions" />
 
+    <!-- The C.H. Robinson plan email's first line, when the server has one for him (PlanEmailNote.vue). -->
+    <PlanEmailNote :load-id="String(loadId || '')" />
+
     <!-- Every rate-con detail for this load, gear rules first (lib/rateconStopDetails.js). Nothing
          while the server's switch is off or the load has none. -->
     <LoadStopDetails :load-id="String(loadId || '')" />
@@ -302,6 +305,7 @@ import ExpenseForm from './ExpenseForm.vue'
 import ExpenseCard from './ExpenseCard.vue'
 import ZoomableImage from '../shared/ZoomableImage.vue'
 import LoadInstructions from './LoadInstructions.vue'
+import PlanEmailNote from './PlanEmailNote.vue'
 import LoadStopDetails from './LoadStopDetails.vue'
 
 const receiptPreview = ref('')

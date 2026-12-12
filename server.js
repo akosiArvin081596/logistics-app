@@ -7940,16 +7940,10 @@ if (startsJob("Gemini recovery check (only while Google refuses the key)")) setI
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
 let rateConGeminiUnavailableAt = 0;
-// `extra`: the stop details' prompt section, schema property, answer key and output room
-// (lib/ratecon-stop-details.js GEMINI_EXTRA), passed only by the drag-and-drop extract while its
-// switch is on. Without it the request is exactly as before.
-async function runRateConGemini(base64, extra = null) {
+async function runRateConGemini(base64) {
 	const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-	const responseSchema = extra
-		? { ...RATECON_PDF_RESPONSE_SCHEMA, properties: { ...RATECON_PDF_RESPONSE_SCHEMA.properties, [extra.field]: extra.schemaProperty } }
-		: RATECON_PDF_RESPONSE_SCHEMA;
 	const body = {
-		system_instruction: { parts: [{ text: extra ? `${RATECON_PDF_SYSTEM_PROMPT}\n\n${extra.prompt}` : RATECON_PDF_SYSTEM_PROMPT }] },
+		system_instruction: { parts: [{ text: RATECON_PDF_SYSTEM_PROMPT }] },
 		contents: [
 			{
 				role: "user",
@@ -7967,9 +7961,9 @@ async function runRateConGemini(base64, extra = null) {
 			// budget goes to the JSON response. Without this, the schema
 			// truncates mid-output and parsing fails.
 			thinkingConfig: { thinkingBudget: 0 },
-			maxOutputTokens: extra ? extra.maxOutputTokens : 4000,
+			maxOutputTokens: 4000,
 			responseMimeType: "application/json",
-			responseSchema,
+			responseSchema: RATECON_PDF_RESPONSE_SCHEMA,
 		},
 	};
 
@@ -7984,14 +7978,10 @@ async function runRateConGemini(base64, extra = null) {
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
-	// With `extra`: its own attempts and abort (one longer attempt; the caller falls back to the
-	// request without it). Without, exactly as before.
-	const lastAttempt = extra ? extra.attempts - 1 : 2;
-	const attemptMs = extra ? extra.timeoutMs : 30000;
 	let lastErr = null;
-	for (let attempt = 0; attempt <= lastAttempt; attempt++) {
+	for (let attempt = 0; attempt <= 2; attempt++) {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), attemptMs);
+		const timer = setTimeout(() => controller.abort(), 30000);
 		try {
 			const resp = await fetch(url, {
 				method: "POST",
@@ -8016,11 +8006,6 @@ async function runRateConGemini(base64, extra = null) {
 				const v = parsed[f];
 				out[f] = (typeof v === "string" && v.trim()) ? v.trim().slice(0, 500) : null;
 			}
-			// The stop details as answered; the caller bounds them (normalizeStopDetails()).
-			if (extra) {
-				const v = parsed[extra.field];
-				out[extra.field] = v && typeof v === "object" && !Array.isArray(v) ? v : null;
-			}
 			return out;
 		} catch (err) {
 			lastErr = err;
@@ -8037,7 +8022,7 @@ async function runRateConGemini(base64, extra = null) {
 			// still retry exactly as they did.
 			if (err && err.kind === "unavailable") rateConGeminiUnavailableAt = Date.now();
 			if (err && err.kind && err.kind !== "transient") break;
-			if (attempt < lastAttempt) {
+			if (attempt < 2) {
 				await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
 			}
 		} finally {
@@ -17981,14 +17966,17 @@ app.put("/api/investors/:id/payout-basis", requireRole("Super Admin"), refuseCro
 //       no rate / financial columns EVER flow through. The phases[] timeline
 //       is mirrored from the admin modal but with the per-phase `actor`
 //       field stripped, so driver/admin names never leak via the timeline.
+//       The one exception: a link's token (lib/load-track-links.js) may put
+//       the driver's name in place of the truck; no other driver field, ever.
 //     * X-Robots-Tag keeps tracker URLs out of search indexes
 //   - Driver GPS privacy: only the last ping is returned, and only if it's
 //     within the last 3 hours (lib/eld-position.js publicTrackShowsFix(), the
 //     window its live tracker-update push keeps too) — prevents leaking a driver's
 //     off-shift location after they stop reporting.
 //   - With no ping within the last 2 hours there is no ETA, distance or drive
-//     time in the payload (B11, owner decision 2026-10-15); the page shows the
-//     age of a ping it still has from lastPing.at instead.
+//     time in the payload (B11), except for a truck stopped on evidence: its
+//     drive left, never a clock time, as the customer link's table shows it.
+//     The page shows no fix's age.
 const trackPublicLimiter = rateLimit({
 	windowMs: 15 * 60 * 1000,
 	max: 60, // higher than publicFormLimiter — customers refresh a lot
@@ -18203,13 +18191,36 @@ function sanitizeDetails(raw) {
 
 // Per-loadId TTL cache for the public tracker. Caps Google Routes API spend
 // when many customers (or bots) poll the same load. Sits inside the rate
-// limiter so it never bypasses trackPublicLimiter.
+// limiter so it never bypasses trackPublicLimiter. It holds the bare answer
+// only: a driver's name is added per request (trackAnswerFor()).
 const trackResponseCache = new Map();
 const TRACK_CACHE_TTL_MS = 30 * 1000;
 const TRACK_CACHE_MAX = 200;
+// The tracker's links that may show the driver's name, and the customer link's ETA for a
+// load it lists (lib/load-track-links.js). Connected to the customer link, and its routes
+// mounted, in the <load-track-links-wiring> block below.
+const loadTrackLinks = require("./lib/load-track-links").create({ db });
+// A truck's stop evidence, read as the ETA email and the all-trucks link read it.
+const stopEvidence = require("./lib/stop-evidence");
+
+// The tracker's answer for this request: the bare one (`entry.response`, as cached), or,
+// with a token that may show the load's driver, that name in place of the truck. A bad
+// token gets the bare answer itself, so it can't be told from none.
+async function trackAnswerFor(req, entry) {
+	let name = null;
+	try {
+		name = await loadTrackLinks.nameFor(req, entry.names);
+	} catch {
+		name = null;
+	}
+	if (!name) return entry.response;
+	return { ...entry.response, truckUnit: "", driverName: name };
+}
 
 app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 	res.setHeader("X-Robots-Tag", "noindex, nofollow");
+	// An answer may carry a name a token opened: no browser or proxy keeps one.
+	res.setHeader("Cache-Control", "no-store");
 	try {
 		const rawId = (req.params.loadId || "").trim();
 		if (!rawId || !/^[A-Za-z0-9\-_.#]{1,40}$/.test(rawId)) {
@@ -18218,7 +18229,7 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		const cacheKey = rawId.toLowerCase().replace(/^#/, "");
 		const cached = trackResponseCache.get(cacheKey);
 		if (cached && Date.now() - cached.time < TRACK_CACHE_TTL_MS) {
-			return res.json(cached.response);
+			return res.json(await trackAnswerFor(req, cached));
 		}
 		const sheets = await getSheets();
 		const response = await sheets.spreadsheets.values.batchGet({
@@ -18298,6 +18309,9 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		let lastPing = null;
 		let lastPingSpeed = 0;
 		let lastPingAgeMs = null;
+		// The customer link's stop rule (lib/stop-evidence.js), for an ELD fix only: stopped on
+		// evidence, never on one speed reading. A phone's fix carries no such evidence.
+		let pingStopped = false;
 		// The 3-hour window (accommodates rural coverage gaps) is
 		// eldPosition.publicTrackShowsFix(), which this page's live push keeps too.
 		if (driverNameKey) {
@@ -18342,6 +18356,8 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 							lng: rmRow.longitude,
 							at: new Date(rmRow.location_date_ms).toISOString(),
 							speed: rmRow.speed || 0,
+							// For the stop rule only, never sent: the device and the fix's own speed reading.
+							eld: { device: pingVehicleId, speed: rmRow.speed, linkedSinceMs: eldDeviceLinkedSinceMs(pingTruck.id, pingVehicleId) },
 						};
 					}
 				}
@@ -18377,37 +18393,60 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 				lastPing = { lat: chosen.lat, lng: chosen.lng, at: new Date(chosen.ts).toISOString() };
 				lastPingSpeed = chosen.speed;
 				lastPingAgeMs = Date.now() - chosen.ts;
+				if (chosen === rmCandidate) {
+					try {
+						pingStopped = stopEvidence.stoppedAt(db, { device: chosen.eld.device, atMs: chosen.ts, speed: chosen.eld.speed, linkedSinceMs: chosen.eld.linkedSinceMs }, Date.now());
+					} catch {
+						pingStopped = false;
+					}
+				}
 			}
 		}
 		// B11: no ETA or distance from a fix over 2 hours old, the rule
-		// /api/locations/latest and the browser use (lib/eld-position.js).
-		const pingFreshForEta = lastPing !== null && eldPosition.fixAllowsEta(lastPingAgeMs);
+		// /api/locations/latest and the browser use (lib/eld-position.js); a truck
+		// stopped on evidence keeps its drive left inside the 3-hour window, as the
+		// customer link's table does (lib/eta-digest.js etaFromFixAge()).
+		const pingFreshForEta = lastPing !== null && (eldPosition.fixAllowsEta(lastPingAgeMs) || pingStopped);
 
 		let eta = null;
 		const deliveredRe = /^(delivered|pod received|completed)$/i;
 		const isDelivered = deliveredRe.test(statusLower);
-		if (!isDelivered && pingFreshForEta && destLat != null && destLng != null) {
+		// One ETA for the load wherever it is read: the customer link's own In Transit leg
+		// while that link's last build lists the load (lib/load-track-links.js sharedLeg():
+		// Routes with traffic, never a straight-line guess, no call made here); otherwise
+		// this page's own route from the fix.
+		const shared = isDelivered ? null : loadTrackLinks.sharedLeg(target);
+		let stopped = pingStopped;
+		if (!isDelivered && (shared || (pingFreshForEta && destLat != null && destLng != null))) {
 			let distanceMiles, minutesRemaining, expectedAt;
-			const route = await getRoute(
-				{ latitude: lastPing.lat, longitude: lastPing.lng },
-				{ latitude: destLat, longitude: destLng },
-			);
-			if (route) {
-				distanceMiles = route.distanceMiles;
-				minutesRemaining = route.durationMin;
-				expectedAt = new Date(Date.now() + route.durationMin * 60 * 1000).toISOString();
+			if (shared) {
+				const arrivalMs = shared.atMs + Math.round(shared.minutes) * 60 * 1000;
+				distanceMiles = Math.round(shared.miles * 10) / 10;
+				minutesRemaining = shared.stopped ? Math.round(shared.minutes) : Math.max(0, Math.round((arrivalMs - Date.now()) / 60000));
+				expectedAt = new Date(arrivalMs).toISOString();
+				stopped = shared.stopped;
 			} else {
-				console.warn(`[track] getRoute fallback for load=${target}`);
-				const DEFAULT_SPEED_MPS = 24.587; // ~55 mph
-				const distMeters = geolib.getDistance(
+				const route = await getRoute(
 					{ latitude: lastPing.lat, longitude: lastPing.lng },
 					{ latitude: destLat, longitude: destLng },
 				);
-				const speed = lastPingSpeed > 1 ? lastPingSpeed : DEFAULT_SPEED_MPS;
-				const etaSeconds = distMeters / speed;
-				distanceMiles = Math.round((distMeters / 1609.34) * 10) / 10;
-				minutesRemaining = Math.round(etaSeconds / 60);
-				expectedAt = new Date(Date.now() + etaSeconds * 1000).toISOString();
+				if (route) {
+					distanceMiles = route.distanceMiles;
+					minutesRemaining = route.durationMin;
+					expectedAt = new Date(Date.now() + route.durationMin * 60 * 1000).toISOString();
+				} else {
+					console.warn(`[track] getRoute fallback for load=${target}`);
+					const DEFAULT_SPEED_MPS = 24.587; // ~55 mph
+					const distMeters = geolib.getDistance(
+						{ latitude: lastPing.lat, longitude: lastPing.lng },
+						{ latitude: destLat, longitude: destLng },
+					);
+					const speed = lastPingSpeed > 1 ? lastPingSpeed : DEFAULT_SPEED_MPS;
+					const etaSeconds = distMeters / speed;
+					distanceMiles = Math.round((distMeters / 1609.34) * 10) / 10;
+					minutesRemaining = Math.round(etaSeconds / 60);
+					expectedAt = new Date(Date.now() + etaSeconds * 1000).toISOString();
+				}
 			}
 			// The appointment is a wall clock at the receiver (lib/eta-on-time.js),
 			// never the server's UTC one. `arrivalLocal` is the ETA on that same
@@ -18421,6 +18460,10 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 				if (verdict) { onTime = verdict.onTime; arrivalLocal = verdict.arrivalLocal; }
 			}
 			eta = { distanceMiles, minutesRemaining, expectedAt, onTime, arrivalLocal };
+			// The table's rules: its verdict when this page shows its leg; a stopped truck gets
+			// no clock time counted from now (the drive left instead) and is never shown on time.
+			if (shared) eta.onTime = shared.onTime;
+			if (stopped) eta = { distanceMiles, minutesRemaining, expectedAt: null, onTime: eta.onTime === false ? false : null, arrivalLocal: null, stopped: true };
 		}
 
 		// --- Route line ------------------------------------------------------
@@ -18474,7 +18517,8 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		// delivered load with a fresh fix keeps the lane's figures, as before.
 		if (eta) {
 			routeDistanceMiles = eta.distanceMiles;
-			routeEtaMinutes = eta.minutesRemaining;
+			// A stopped truck's drive left is no countdown: the ETA card says it, the map's chip doesn't.
+			routeEtaMinutes = eta.stopped ? null : eta.minutesRemaining;
 		} else if (!pingFreshForEta) {
 			routeDistanceMiles = null;
 			routeEtaMinutes = null;
@@ -18537,9 +18581,16 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 			actualPickup,
 			actualDelivery,
 		};
-		trackResponseCache.set(cacheKey, { response: payload, time: Date.now() });
+		const entry = {
+			response: payload,
+			time: Date.now(),
+			// What a token's check reads, never sent: the load as keyed here, whether it is at a
+			// tracker stage before Delivered, and its Driver cell as written.
+			names: { loadKey: target, active: currentStageIdx >= 0 && currentStageIdx < TRACK_STAGES.length - 1, driverName: driverNameRaw },
+		};
+		trackResponseCache.set(cacheKey, entry);
 		if (trackResponseCache.size > TRACK_CACHE_MAX) trackResponseCache.delete(trackResponseCache.keys().next().value);
-		return res.json(payload);
+		return res.json(await trackAnswerFor(req, entry));
 	} catch (err) {
 		console.error("Public track error:", err.message);
 		res.status(500).json({ error: "track_failed" });
@@ -46666,11 +46717,13 @@ function recordOffDutyConfirmation(req, c) {
 	}
 }
 
-// POST /api/dispatch — Assign driver to a load and notify via Socket.IO
+// POST /api/dispatch — Assign driver to a load and notify via Socket.IO. Its handler, named so
+// the C.H. Robinson plan-email job (lib/plan-email-assign.js) assigns through this same code,
+// in-process as a system account; the route registers it below.
 //
 // ⚠️ PERIOD-GUARDED — see dispatchWriteBlocker() above for where the line is
 // drawn and why it is not a blanket refusal.
-app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+async function dispatchAssign(req, res) {
 	try {
 		const { rowIndex: rawRowIndex, driver: rawDriver, origin, destination } = req.body;
 		// A Dispatcher's key reads as the stored ID; every reply names it as shown
@@ -46734,6 +46787,16 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		if (driverColIdx === -1) {
 			return res.status(400).json({ error: "Driver column not found" });
+		}
+
+		// A system assign (the C.H. Robinson plan-email job runs this handler in-process) never replaces a
+		// driver or takes a load past Unassigned, judged on this read, the one the write follows. Only server
+		// code can set the mark: no request body, query or header carries a Symbol key.
+		if (req[Symbol.for("logisx.dispatchOnlyUnassigned")] === true) {
+			const cellAt = (i) => (i === -1 ? "" : String(snapshot.row[i] == null ? "" : snapshot.row[i]).trim());
+			if (cellAt(driverColIdx) || !/^(?:unassigned)?$/i.test(cellAt(statusColIdx))) {
+				return res.status(409).json({ error: "This load already has a driver or is past Unassigned, so it was left as it is.", code: "LOAD_HAS_DRIVER" });
+			}
 		}
 
 		// NO FORMULAS, for every caller but a Super Admin: the rule PUT
@@ -46870,6 +46933,9 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 		console.error("Error dispatching load:", error.message);
 		res.status(500).json({ error: error.message });
 	}
+}
+app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+	await dispatchAssign(req, res);
 });
 
 // POST /api/dispatch/reassign — Reassign a load to a different driver
@@ -55088,8 +55154,9 @@ const rateconLoad = require("./lib/ratecon-load");
 // <ratecon-stop-details-wiring>
 // EVERY RATE-CON DETAIL, PER STOP (lib/ratecon-stop-details-runtime.js): a Super Admin's in-app switch
 // on Data issues, off until turned on and only in effect while the carrier-number deny list is loaded.
-// On, the drag-and-drop extract asks Gemini for each stop's details, Pickup Info and Drop-off Info keep
-// every number, and the load's record is shown in dispatch's load details and to the load's driver.
+// On, the drag-and-drop extract asks Gemini for each stop's details in a second call of its own (the
+// 24-field request never changes), Pickup Info and Drop-off Info add the numbers it finds, and the
+// load's record is shown in dispatch's load details and to the load's driver.
 // The deny list is read through its one setting name (lib/driver-instructions-runtime.js).
 const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create({
 	db,
@@ -55103,6 +55170,15 @@ const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create(
 	loadIdFor,
 });
 rateconStopDetails.mount(app, { requireRole, refuseCrossOrigin });
+// The stop details' one Gemini call (lib/ratecon-stop-details-gemini.js), for every reader of them, on
+// server.js's own fetch (the replica's guarded one in a replica). A refused key or a spent quota pauses
+// the driver-instructions sweep, as a 24-field read's does.
+const rateconStopDetailsReader = require("./lib/ratecon-stop-details-gemini").createStopDetailsReader({
+	fetch,
+	apiKey: GEMINI_API_KEY,
+	model: GEMINI_OCR_MODEL,
+	onUnavailable: () => { rateConGeminiUnavailableAt = Date.now(); },
+});
 // </ratecon-stop-details-wiring>
 
 // Caps Gemini spend on PDF extraction the way expenseOcrLimiter caps vision
@@ -55161,38 +55237,33 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// collapsed, phones tidied, "None"/"" → null) so warnings run on clean data
 			// and the review modal shows consistent values across broker layouts.
 			const normalizeOpts = rateConNormalizeOptions(base64);
-			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): Gemini is asked for
-			// each stop's details as well. Off, the call and the answer are exactly as before.
+			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): read below in a
+			// call of its own. The 24-field read is the same request whether the switch is on or off.
 			const stopDetailsOn = rateconStopDetails.isOn();
-			let fields;
-			let stopDetailsFellBack = false;
-			if (stopDetailsOn) {
-				// One bounded attempt with the stop details, the 24 fields alone if it fails, all inside
-				// the dropzone's wait (rateconStopDetails.readWithFallback()).
-				const read = await rateconStopDetails.readWithFallback({
-					run: async (extra) => rateconNormalize.normalizeRateConFields(await runRateConGemini(base64, extra), normalizeOpts),
-					missing: rateconNormalize.missingCriticalFields,
-					merge: rateconNormalize.mergeExtractions,
-				});
-				fields = read.fields;
-				stopDetailsFellBack = read.fellBack;
-			} else {
-				fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-				// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
-				// is still missing, re-run once and fill the gaps — some broker formats need
-				// a second look. One extra Gemini call, only when something important is blank.
-				if (rateconNormalize.missingCriticalFields(fields).length) {
-					try {
-						const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-						fields = rateconNormalize.mergeExtractions(fields, retry);
-					} catch { /* keep the first-pass fields if the retry fails */ }
-				}
+			const stopDetailsBudget = stopDetailsOn ? rateconStopDetails.startBudget() : null;
+			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+			// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
+			// is still missing, re-run once and fill the gaps — some broker formats need
+			// a second look. One extra Gemini call, only when something important is blank.
+			if (rateconNormalize.missingCriticalFields(fields).length) {
+				try {
+					const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+					fields = rateconNormalize.mergeExtractions(fields, retry);
+				} catch { /* keep the first-pass fields if the retry fails */ }
 			}
-			// The stop details leave `fields` (kept below for the create, deny-list numbers withheld), and
-			// the review's number fields carry every number of the first pickup and the last delivery.
+			// Switch on, with the 24 fields read: the stop details' own call, only while time is left in the
+			// dropzone's wait. It never changes the 24 fields; when it fails or finds nothing they go on
+			// alone, and the create writes today's cells. Read, the review gets the extra numbers' fields
+			// and the details are held for the create, deny-list numbers withheld.
 			let stopDetails = null;
+			let stopDetailsOutcome = "";
 			if (stopDetailsOn) {
-				stopDetails = rateconStopDetails.fromReading(fields);
+				const second = await rateconStopDetails.readAfterFields({
+					budget: stopDetailsBudget,
+					read: (timeoutMs) => rateconStopDetailsReader(base64, { timeoutMs }),
+				});
+				stopDetails = rateconStopDetails.fromReading(fields, second.details);
+				stopDetailsOutcome = second.outcome;
 				fields = stopDetails.fields;
 			}
 			// Every role but Super Admin (BROKER CONTACT BY VALUE): the broker fields
@@ -55206,7 +55277,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// person typed (brokerContact.rateConNumberStash).
 			const stashKey = brokerContact.rateConStashKey(base64);
 			brokerContact.rateConNumberStash.put(stashKey, { "Load Number": fields["Load Number"] });
-			if (stopDetails) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
+			if (stopDetails && stopDetails.details) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
 			// NEEDS CONFIRMATION PICKUPS (flag on): the pickup reading and the extracted
 			// Pickup Appointment, for every role, for the create that follows; the modal
 			// gets one more line when the rate con marks the date "Needs Confirmation".
@@ -55224,9 +55295,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			if (stopDetails && stopDetails.left) {
 				warnings.push(`${stopDetails.left} number(s) on the rate con were left out of the reference fields: each looked like an amount, a phone, an email or an account number.`);
 			}
-			if (stopDetailsFellBack) {
-				warnings.push("The rate con's stop details couldn't be read this time, so the fields above were read without them and no stop details will be kept for this load.");
-			}
+			if (stopDetails && !stopDetails.details) warnings.push(rateconStopDetails.missedWarning(stopDetailsOutcome));
 			// The stop details as this role may see them (switch on only; read-only in the review).
 			const role = req.session.user.role;
 			const stopDetailsAnswer = stopDetails ? { stopDetails: stopDetails.view(role) } : {};
@@ -55998,8 +56067,9 @@ if (driverInstructions.config().sweepConfigured && startsJob("rate-con driver-in
 // emailed rate cons' sweep, every 5 minutes while the stop-details switch is on, and the Super Admin's
 // re-read of loads in progress on Data issues (Preview keeps each reading pending; Apply publishes the
 // chosen ones, add-only and audited). The folder, its uploader check and the load match are the
-// driver-instructions sweep's; a reading is runRateConGemini() with the stop-details request, one call per
-// rate con. It writes the stop-details records and its own ledgers only: no sheet cell, no n8n change.
+// driver-instructions sweep's; a reading is the stop details' own call (rateconStopDetailsReader), one
+// per rate con, never the 24-field request. It writes the stop-details records and its own ledgers only:
+// no sheet cell, no n8n change.
 // The months a load's dates fall in: its Assigned Date's (every column that names it) and the row's
 // accounting months (the money math's own reading); null where a date can't be placed.
 function rateconRereadRowMonths(headers, row) {
@@ -56030,7 +56100,7 @@ const rateconStopDetailsReread = require("./lib/ratecon-stop-details-reread-runt
 	stopDetails: rateconStopDetails,
 	matching: driverInstructions.backfill,
 	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
-	readRateCon: async (base64) => rateconNormalize.normalizeRateConFields(await runRateConGemini(base64, require("./lib/ratecon-stop-details").GEMINI_EXTRA), rateConNormalizeOptions(base64)),
+	readStopDetails: (base64) => rateconStopDetailsReader(base64),
 	geminiConfigured: () => !!GEMINI_API_KEY,
 	getDrive,
 	driveConfig: () => driverInstructions.config(),
@@ -75114,8 +75184,103 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
+	previewLimiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
 });
 // </customer-track-links-wiring>
+
+// <load-track-links-wiring>
+// THE LOAD TRACKER'S LINKS (lib/load-track-links.js, made beside GET /api/public/track/:loadId):
+// the customer link's name check and shared ETA for that page, and the dashboard's "Copy
+// tracking link" and revoke (Super Admin, Dispatcher; the role gate before the limiter).
+// Above app.get("*").
+loadTrackLinks.connect(customerTrackLinks);
+loadTrackLinks.mount(app, {
+	requireRole,
+	refuseCrossOrigin,
+	logAudit,
+	// Per signed-in user: each copy writes a row.
+	limiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 30,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many tracking links at once. Try again in a minute.", code: "RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+	// The load as the tracker finds it (any Job Tracking row, keyed by `keyOf`), and whether its
+	// Load ID is served withheld to this user: the page is keyed on the ID itself.
+	findLoad: async (req, sent, keyOf) => {
+		const raw = loadIdFor(req, sent);
+		const jt = await getJobTrackingCached();
+		const col = findCol(jt.headers || [], /load.?id|job.?id/i);
+		const key = keyOf(raw);
+		const row = col && key ? (jt.data || []).find((r) => keyOf(r[col]) === key) : null;
+		if (!row) return { found: false };
+		const stored = String(row[col]).trim();
+		return { found: true, loadId: stored, withheld: shownLoadId(req, stored, { row, index: shownLoadIdIndex(jt) }) !== stored };
+	},
+});
+// </load-track-links-wiring>
+
+// <plan-email-assign-wiring>
+// C.H. ROBINSON PLAN EMAILS (lib/plan-email-assign.js): Off / Preview / On, a Super Admin's in-app switch on
+// Data issues (app_settings, audited), off until one sets it. Preview and On read the inbox read-only; On
+// assigns through dispatchAssign(), POST /api/dispatch's own handler, as a system account that never
+// replaces a driver (the no-replace mark) and never confirms "Assign anyway", and keeps the plan's first
+// line as the assigned driver's note. A replica starts no poll and holds no mailbox. Above app.get("*");
+// scripts/test-plan-email-assign.js lifts this block.
+const planEmailAssignLib = require("./lib/plan-email-assign");
+const planEmailAssign = planEmailAssignLib.create({
+	db,
+	replica: Boolean(REPLICA),
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no inbox is read
+	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
+	getJobTrackingCached,
+	liveJobTrackingView,
+	normalizeDriverName,
+	assign: (body) => planEmailAssignLib.runHandler(dispatchAssign, {
+		body,
+		session: { user: { ...planEmailAssignLib.SYSTEM_ACTOR } },
+		[Symbol.for(planEmailAssignLib.DISPATCH_MARK)]: true,
+	}),
+	// R11's rule as the assign routes ask it (approved, live rows), only while R11 is on.
+	timeOffConflict: ({ driver, row, headers }) => {
+		if (!DRIVER_AVAILABILITY_ENABLED) return null;
+		const today = appTodayKey();
+		const rows = driverAvailabilityByName(today).get(normalizeDriverName(driver)) || [];
+		if (!rows.length) return null;
+		const cols = jobTrackingMonthCols(headers);
+		const day = (col) => (col ? sheetDayKey(row[col]) : "");
+		return driverAvailability.offDutyConflict({ rows, pickupKey: day(cols.pickupDateCol), dropoffKey: day(cols.dropoffDateCol), todayKey: today });
+	},
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	// A plan left to a person: an in-app notice to Super Admins only, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	onChange: () => io.to("super-admin").emit(planEmailAssignLib.CHANGED_EVENT),
+	logAudit,
+	log: console,
+});
+planEmailAssign.mount(app, { requireRole, refuseCrossOrigin });
+if (planEmailAssign.jobs().poll && startsJob("C.H. Robinson plan email read")) planEmailAssign.start({ setTimeout, setInterval });
+// </plan-email-assign-wiring>
 
 // <ratecon-stall-watchdog-wiring>
 // THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner
