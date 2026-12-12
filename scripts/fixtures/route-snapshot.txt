@@ -3,7 +3,12 @@
 # in front of it, or in what importing the server starts: say why in the PR.
 
 [routes]
-GET /api/admin/audit-trail · requireRole("Super Admin")=anon@12b84c4b0134 · inline@b16a8d9621f5
+GET /api/admin/assistant · anon@12b84c4b0134 · browserOnly@21568c2ec51d · assistantAccessRead@7b720c6dcae8 · (lib mount)
+PUT /api/admin/assistant/settings · anon@12b84c4b0134 · browserOnly@21568c2ec51d · crossSiteGuardMiddleware@aa37960cca47 · assistantSwitchWrite@0611a381c3b0 · (lib mount)
+POST /api/admin/assistant/tokens · anon@12b84c4b0134 · browserOnly@21568c2ec51d · crossSiteGuardMiddleware@aa37960cca47 · assistantTokenCreate@c305d787a136 · (lib mount)
+POST /api/admin/assistant/tokens/:id/regenerate · anon@12b84c4b0134 · browserOnly@21568c2ec51d · crossSiteGuardMiddleware@aa37960cca47 · assistantTokenRegenerate@ccce388c5725 · (lib mount)
+POST /api/admin/assistant/tokens/:id/revoke · anon@12b84c4b0134 · browserOnly@21568c2ec51d · crossSiteGuardMiddleware@aa37960cca47 · assistantTokenRevoke@3647781580d6 · (lib mount)
+GET /api/admin/audit-trail · requireRole("Super Admin")=anon@12b84c4b0134 · inline@9c102d8bff6e
 POST /api/admin/backfill-road-distances · requireRole("Super Admin")=anon@12b84c4b0134 · inline@b785924d31dc
 GET /api/admin/cancelled-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@c17aa0c27a56
 GET /api/admin/cancelled-loads/settings · anon@12b84c4b0134 · cancelledLoadsSwitchRead@6ce879a31a4d · (lib mount)
@@ -174,7 +179,7 @@ POST /api/expenses · requireAuth@2f5c61384511 · driverWriteLimiter=limiter · 
 POST /api/expenses/:id/extract-details · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · expenseOcrLimiter=limiter · inline@937a224600bf
 PATCH /api/expenses/:id/location · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@59a266c035f1
 DELETE /api/expenses/:id/personal · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · personalRouteLimiter=limiter · inline@137ee876c16b
-POST /api/expenses/:id/personal · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · personalRouteLimiter=limiter · inline@821f6fe85059
+POST /api/expenses/:id/personal · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · personalRouteLimiter=limiter · inline@821f6fe85059
 POST /api/expenses/:id/personal/reverse · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · personalRouteLimiter=limiter · inline@6eb1fe73329a
 GET /api/expenses/:id/receipt-pages · requireRole("Super Admin")=anon@12b84c4b0134 · receiptPagesLimiter=limiter · inline@a0e4cfda1ab8
 POST /api/expenses/:id/receipt-pages/:page · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · receiptPagesLimiter=limiter · inline@c0c52349f763
@@ -194,9 +199,9 @@ POST /api/expenses/ocr · requireAuth@2f5c61384511 · expenseOcrLimiter=limiter 
 GET /api/expenses/personal/lines · requireRole("Super Admin")=anon@12b84c4b0134 · personalLinesLimiter=limiter · inline@49441b58aa16
 GET /api/expenses/personal/waiting-corrections · requireRole("Super Admin")=anon@12b84c4b0134 · personalListLimiter=limiter · inline@1a7294757bd7
 GET /api/expenses/receipts-download · requireRole("Super Admin")=anon@12b84c4b0134 · inline@2b3a3d1e254c
-POST /api/factoring/loads/:loadKey · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · anon@0de31441b522 · (lib mount)
+POST /api/factoring/loads/:loadKey · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · anon@0de31441b522 · (lib mount)
 POST /api/factoring/loads/:loadKey/handled-outside · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · anon@89ffb89678b8 · (lib mount)
-POST /api/factoring/process-with-triumph · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · anon@6a161b0c76de · (lib mount)
+POST /api/factoring/process-with-triumph · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · anon@6a161b0c76de · (lib mount)
 POST /api/factoring/triumph-retry · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · anon@cc1f64d5bd3c · (lib mount)
 GET /api/financials · requireRole("Super Admin")=anon@12b84c4b0134 · inline@aa6b0c7fb53d
 GET /api/financials/overview · requireRole("Super Admin")=anon@12b84c4b0134 · inline@7c94116b08cc
@@ -251,7 +256,7 @@ POST /api/investors/:id/profile-picture · requireAuth@2f5c61384511 · inline@34
 GET /api/invoices · requireAuth@2f5c61384511 · inline@020b9b464aae
 DELETE /api/invoices/:id · requireRole("Super Admin")=anon@12b84c4b0134 · inline@900b8022103e
 PUT /api/invoices/:id/adjust · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@b55c3e6f9f8b
-PUT /api/invoices/:id/approve · requireRole("Super Admin")=anon@12b84c4b0134 · inline@200a31d86f91
+PUT /api/invoices/:id/approve · requireRole("Super Admin")=anon@12b84c4b0134 · assistantBodyRule@1411d17c831d · inline@200a31d86f91
 POST /api/invoices/:id/corrections · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · correctionRouteLimiter=limiter · inline@a508b7189faa
 GET /api/invoices/:id/pdf · requireAuth@2f5c61384511 · inline@1507fb41e75d | after: GET /api/invoices/report/pdf
 GET /api/invoices/:id/personal-receipts/:lineId · requireAuth@2f5c61384511 · personalReceiptLimiter=limiter · inline@6a7f184e69df
@@ -306,7 +311,7 @@ GET /api/locations/trail · requireRole("Super Admin", "Dispatcher")=anon@12b84c
 GET /api/maintenance-fund · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@ad9dc461289b
 POST /api/maintenance-fund · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@48262c834a1d
 GET /api/messages · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@169d206d45b5
-POST /api/messages · requireAuth@2f5c61384511 · driverWriteLimiter=limiter · inline@a5af3ff7c9a9
+POST /api/messages · requireAuth@2f5c61384511 · driverWriteLimiter=limiter · inline@2b82064c2fc0
 GET /api/messages/:driverName · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@e69909a6de9d
 DELETE /api/messages/:id/voice · requireRole("Super Admin")=anon@12b84c4b0134 · voiceNoteUploadLimiter=limiter · inline@a63c565fbe27
 GET /api/messages/:id/voice · requireAuth@2f5c61384511 · voiceNotePlaybackLimiter=limiter · uploadMissLimiter@8f0251d68f52 · inline@0b29b84a7625
@@ -388,6 +393,7 @@ POST ["/api/loads/:loadId/draft-invoice","/api/loads/:loadId/draft-bison-invoice
 USE / · inline@0b6a9c7a9ce3 | first
 USE / · compression()=compression | first
 USE / · express.json({ limit: "50mb" })=jsonParser | after: USE /api/public/investor-rfi, USE /api/public/investor-w9-check
+USE / · assistantAuth.assistantAuth=assistantAuth@50874840570e | after: USE /api/public/investor-rfi, USE /api/public/investor-w9-check
 USE / · sessionMiddleware=session | after: USE /api/public/investor-rfi, USE /api/public/investor-w9-check
 USE / · refreshPasswordChangeFlag@b641bea4399b | after: USE /api/public/investor-rfi, USE /api/public/investor-w9-check
 USE / · signOutEndedAccount@ce4c28ff665c | after: USE /api/public/investor-rfi, USE /api/public/investor-w9-check
@@ -399,7 +405,7 @@ USE / · inline@adbfc3fa9d44 | last
 USE / · inline@cf4b230f13b8 | last
 
 [import]
-setInterval · node_modules/better-sqlite3-session-store
 setInterval · node_modules/express-rate-limit
+setInterval · node_modules/better-sqlite3-session-store
 fs.readdirSync the temp folder · server.js purgeOrphanedDbExports()
 setInterval 60000 · server.js: const socketSessionSweepTimer = setInterval(sweepSessionlessSockets, SOCKET_SESSION_SWEEP_MS);
