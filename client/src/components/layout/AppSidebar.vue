@@ -150,6 +150,7 @@ const navConfig = {
     { divider: true, label: 'Integrations' },
     { to: '/admin/integrations/chr', icon: '&#128279;', label: 'C.H. Robinson' },
     { to: '/admin/customer-tracking-links', icon: '&#128205;', label: 'Customer Tracking Links' },
+    { to: '/admin/assistant-access', icon: '&#128273;', label: 'Assistant Access' },
   ],
   Dispatcher: [
     { to: '/dashboard', icon: '&#9635;', label: 'Dashboard' },
