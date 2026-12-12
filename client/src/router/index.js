@@ -274,6 +274,13 @@ const routes = [
     meta: { roles: ['Super Admin'], noSidebar: true },
   },
   {
+    // The assistant: its switch and tokens; Super Admin only, as on the server.
+    path: '/admin/assistant-access',
+    name: 'admin-assistant-access',
+    component: () => import('../views/AssistantAccessView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
     path: '/',
     redirect: '/login',
   },
