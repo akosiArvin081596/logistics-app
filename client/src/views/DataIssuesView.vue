@@ -864,6 +864,7 @@
           Every rate-con detail, per stop
         </div>
         <RateConStopDetailsSwitchPanel />
+        <RateConStopDetailsRereadPanel />
       </section>
 
       <!-- ================= C.H. Robinson plan emails ================= -->
@@ -1021,6 +1022,7 @@ import ConfirmModal from '../components/shared/ConfirmModal.vue'
 import RateConStallWatchdogPanel from '../components/shared/RateConStallWatchdogPanel.vue'
 import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitchPanel.vue'
 import RateConStopDetailsSwitchPanel from '../components/shared/RateConStopDetailsSwitchPanel.vue'
+import RateConStopDetailsRereadPanel from '../components/shared/RateConStopDetailsRereadPanel.vue'
 import ChrPlanEmailPanel from '../components/shared/ChrPlanEmailPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,

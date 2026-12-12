@@ -56062,6 +56062,69 @@ if (driverInstructions.config().sweepConfigured && startsJob("rate-con driver-in
 }
 // </driver-instructions-wiring>
 
+// <ratecon-stop-details-reread-wiring>
+// RATE-CON STOP DETAILS FOR LOADS CREATED WITHOUT THEM (lib/ratecon-stop-details-reread-runtime.js): the
+// emailed rate cons' sweep, every 5 minutes while the stop-details switch is on, and the Super Admin's
+// re-read of loads in progress on Data issues (Preview keeps each reading pending; Apply publishes the
+// chosen ones, add-only and audited). The folder, its uploader check and the load match are the
+// driver-instructions sweep's; a reading is the stop details' own call (rateconStopDetailsReader), one
+// per rate con, never the 24-field request. It writes the stop-details records and its own ledgers only:
+// no sheet cell, no n8n change.
+// The months a load's dates fall in: its Assigned Date's (every column that names it) and the row's
+// accounting months (the money math's own reading); null where a date can't be placed.
+function rateconRereadRowMonths(headers, row) {
+	const cells = headers.map((h) => (row[h] == null ? "" : row[h]));
+	let assigned = [];
+	for (let i = 0; i < headers.length && assigned; i++) {
+		if (!assignedDateColumn(headers[i])) continue;
+		const months = sheetCellMonths(cells[i]);
+		assigned = months === null ? null : assigned.concat(months);
+	}
+	return { assigned, all: loadRowAccountingMonths(headers, cells) };
+}
+// Open only after the newest locked month and up to this one: a month before the newest lock is closed
+// even without a lock row of its own (not every closed month has one), and one that can't be told is closed.
+function rateconRereadMonthState(mk) {
+	if (periodWriteLocked(mk)) return "closed";
+	let newest = "";
+	try {
+		newest = lockedPeriodsDesc()[0] || "";
+	} catch {
+		return "closed";
+	}
+	if (newest && mk <= newest) return "closed";
+	return mk > appMonthKey() ? "future" : "open";
+}
+const rateconStopDetailsReread = require("./lib/ratecon-stop-details-reread-runtime").create({
+	db,
+	stopDetails: rateconStopDetails,
+	matching: driverInstructions.backfill,
+	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
+	readStopDetails: (base64) => rateconStopDetailsReader(base64),
+	geminiConfigured: () => !!GEMINI_API_KEY,
+	getDrive,
+	driveConfig: () => driverInstructions.config(),
+	readJobTracking: getJobTrackingCached,
+	readJobTrackingFresh: async () => {
+		jtCacheInvalidate();
+		const fresh = await getJobTrackingCached();
+		return fresh;
+	},
+	rowMonths: rateconRereadRowMonths,
+	monthState: rateconRereadMonthState,
+	locksReadable: periodLocksReadable,
+	loadIdFor,
+	ingestionGeminiUnavailableAt: () => rateConGeminiUnavailableAt,
+	notifyChange,
+	uploadsDir: path.join(DATA_DIR, "uploads"),
+	log: console,
+});
+rateconStopDetailsReread.mount(app, { requireRole, refuseCrossOrigin });
+if (rateconStopDetails.denyLoaded() && startsJob("rate-con stop details: emailed rate cons and the re-read")) {
+	setInterval(() => { rateconStopDetailsReread.tick().catch(() => {}); }, rateconStopDetailsReread.tickMs);
+}
+// </ratecon-stop-details-reread-wiring>
+
 // <factoring-wiring>
 // FACTORED LOADS (Triumph, per load): the marker every path that hands a broker invoice
 // to Gmail reads, so a factored load is never emailed (lib/factoring-store.js, the

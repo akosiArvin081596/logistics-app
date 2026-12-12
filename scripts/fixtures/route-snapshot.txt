@@ -64,6 +64,10 @@ GET /api/admin/ratecon-reconcile · requireRole("Super Admin")=anon@12b84c4b0134
 POST /api/admin/ratecon-reconcile/run · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · rateconReconcileLimiter=limiter · inline@886484d835b0
 GET /api/admin/ratecon-stall-watchdog · anon@12b84c4b0134 · rateconStallWatchdogStatus@006f1a357849 · (lib mount)
 PUT /api/admin/ratecon-stall-watchdog/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · rateconStallWatchdogSettings@3cd3cc262ab6 · (lib mount)
+GET /api/admin/ratecon-stop-details/reread · anon@12b84c4b0134 · rateconRereadState@f4d19ec578bb · (lib mount)
+POST /api/admin/ratecon-stop-details/reread/apply · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · limiter · rateconRereadApply@418e97661b64 · (lib mount)
+GET /api/admin/ratecon-stop-details/reread/export.csv · anon@12b84c4b0134 · rateconRereadExport@db49c1b23222 · (lib mount)
+POST /api/admin/ratecon-stop-details/reread/preview · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · limiter · rateconRereadPreview@2c41101bb884 · (lib mount)
 GET /api/admin/ratecon-stop-details/settings · anon@12b84c4b0134 · rateconStopDetailsSwitchRead@83b31a2a3ab1 · (lib mount)
 PUT /api/admin/ratecon-stop-details/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · rateconStopDetailsSwitchWrite@5b664e932054 · (lib mount)
 GET /api/admin/receipt-auto-approve · anon@12b84c4b0134 · anon@d9d42eb8ab85 · (lib mount)
