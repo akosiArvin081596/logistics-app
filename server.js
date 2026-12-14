@@ -1237,7 +1237,7 @@ db.exec(`
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_trail(timestamp)`); } catch {}
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_trail(entity, entity_id)`); } catch {}
 // How the actor reached the route: '' for a browser session, assistant:t<token>:a<approval> for
-// the assistant (lib/assistant-auth.js viaOf()).
+// the assistant, plus :k<key> on a signed money approval (lib/assistant-auth.js viaOf()).
 if (!db.prepare("SELECT 1 AS one FROM pragma_table_info('audit_trail') WHERE name = 'via'").get()) {
 	db.exec("ALTER TABLE audit_trail ADD COLUMN via TEXT NOT NULL DEFAULT ''");
 }
@@ -1247,7 +1247,7 @@ function logAudit(req, action, entity, entityId, details) {
 		const user = req.session?.user || {};
 		// viaOf() written out: runners lift this function alone. A browser row keeps the old insert.
 		const a = req.assistant;
-		const via = a && Number.isSafeInteger(a.tokenId) ? `assistant:t${a.tokenId}${a.approvalId ? `:a${a.approvalId}` : ""}` : "";
+		const via = a && Number.isSafeInteger(a.tokenId) ? `assistant:t${a.tokenId}${a.approvalId ? `:a${a.approvalId}` : ""}${Number.isSafeInteger(a.keyId) ? `:k${a.keyId}` : ""}` : "";
 		if (via) {
 			db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
 				.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '', via);
@@ -7637,12 +7637,19 @@ const SESSION_COOKIE_SAMESITE = resolveSessionSameSite(process.env.SESSION_COOKI
 // Admin turns it on in Settings > Assistant access (lib/assistant-routes.js, mounted below).
 const assistantAuthLib = require("./lib/assistant-auth");
 assistantAuthLib.ensureSchema(db);
+// Money routes: refused unless the money switch is on, and then only with a phone-signed approval
+// (lib/assistant-money-guard.js), which each money route runs after its body rule.
+const assistantMoneyLib = require("./lib/assistant-money-guard");
+require("./lib/assistant-device-keys").ensureSchema(db);
+assistantMoneyLib.ensureSchema(db);
+const assistantMoney = assistantMoneyLib.create({ db, logAudit, logAuditRefusal, log: console });
 const assistantAuth = assistantAuthLib.create({
 	db,
 	logAuditRefusal,
 	readLimiter: rateLimit(assistantAuthLib.limiterOptions("read")),
 	writeLimiter: rateLimit(assistantAuthLib.limiterOptions("write")),
 	log: console,
+	isMoneyAllowed: () => assistantMoney.isOn(),
 });
 app.use(assistantAuth.assistantAuth);
 // In front of each money route: nothing for a browser session, the route's body rule for the assistant.
@@ -29608,7 +29615,33 @@ app.put("/api/invoices/:id/submit", requireAuth, async (req, res) => {
 //   Approved → Processing (or Paid)
 //   Processing → Paid
 // Every successful transition fires an email to the driver.
-app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, async (req, res) => {
+// The assistant's signed approval names the invoice's total due (invoiceTotalDue(): adjustment,
+// Personal and correction lines included, the figure approving it approves), payee and week while it
+// is Submitted; the guard reads the row without an await, so nothing can change it before the write below.
+// A signed approval is good for "approve" only: any other action in the body is refused as a mismatch.
+// The assistant (not the browser) is refused an invoice whose week touches a closed month, or whose
+// month can't be confirmed open, before its nonce is spent: 409 MONTH_CLOSED, or PERIOD_LOCK_UNREADABLE.
+const invoiceApproveMoneyGuard = assistantMoney.route({
+	action: "invoice.approve",
+	targetOf: (req) => (req.body && req.body.action === "approve" && /^\d{1,12}$/.test(String(req.params.id)) ? `invoice:${Number(req.params.id)}` : ""),
+	figure: (req) => {
+		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
+		if (!invoice || invoice.deleted_at || invoice.status !== "Submitted") return null;
+		const lock = invoiceMonthLockBlockers(invoice);
+		if (lock.unreadable) {
+			return { refuse: { status: 409, code: "PERIOD_LOCK_UNREADABLE", error: "The period lock table could not be read, so no month can be confirmed open. The assistant's approval is held until that is fixed." } };
+		}
+		if (lock.blockers.length) {
+			const months = [...new Set(lock.blockers.flatMap((b) => b.periods || []).filter(Boolean))].sort();
+			return { refuse: { status: 409, code: "MONTH_CLOSED", extra: { months },
+				error: months.length
+					? `${months.join(", ")} ${months.length === 1 ? "is" : "are"} closed, so the assistant can't approve this invoice.`
+					: "This invoice's week can't be resolved to a month, so the assistant can't confirm it is open and won't approve it." } };
+		}
+		return { cents: Math.round(invoiceTotalDue(invoice) * 100), extra: { payee: String(invoice.driver || ""), week: String(invoice.week_start || "") } };
+	},
+});
+app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, invoiceApproveMoneyGuard, async (req, res) => {
 	try {
 		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
 		if (!invoice || invoice.deleted_at) return res.status(404).json({ error: "Invoice not found" });
@@ -29677,6 +29710,11 @@ app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRu
 			newStatus = "Approved";
 			db.prepare("UPDATE invoices SET status = 'Approved', approved_at = ?, approved_by = ? WHERE id = ?")
 				.run(now, adminName, invoice.id);
+			// The assistant's approval is on the record beside its signed statement; a browser's writes none, as before.
+			if (req.assistant) {
+				logAudit(req, "approve_invoice", "invoice", invoice.id,
+					`approved ${invoice.invoice_number || `invoice #${invoice.id}`} (${invoice.driver || "no driver"}, ${invoice.week_start || "?"} — ${invoice.week_end || "?"}, $${Number(invoice.total_earnings || 0).toFixed(2)}, status ${currentStatus} -> Approved)`);
+			}
 		} else if (action === "reject") {
 			newStatus = "Rejected";
 			db.prepare("UPDATE invoices SET status = 'Rejected', rejection_note = ?, approved_at = ?, approved_by = ? WHERE id = ?")
@@ -32296,7 +32334,18 @@ const personalLinesLimiter = rateLimit({
 // receipt in an open month is approved in the same write; a receipt in a
 // finalized month keeps its status and its month: its credit books to the open
 // month (in_place 0). 201 { personal }; the same mark again 200 alreadyMarked.
-app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalRouteLimiter, async (req, res) => {
+// The assistant's signed approval names the cents this request would deduct, read as the route reads them.
+const personalMoneyGuard = assistantMoney.route({
+	action: "expense.personal",
+	targetOf: (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? `expense:${Number(req.params.id)}` : ""),
+	figure: (req) => {
+		const expense = personalExpenseById(req);
+		if (!expense) return null;
+		const amount = personalExpense.parseAmountCents(req.body ? req.body.amount : undefined, personalExpense.receiptCents(expense.amount));
+		return amount.code ? null : { cents: amount.cents, extra: {} };
+	},
+});
+app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalMoneyGuard, personalRouteLimiter, async (req, res) => {
 	try {
 		if (!PERSONAL_EXPENSE_DEDUCTIONS_ENABLED) {
 			return res.status(403).json({ error: "Marking receipts Personal is switched off on this server.", code: "PERSONAL_DISABLED" });
@@ -32314,6 +32363,8 @@ app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOr
 		const receiptCents = personalExpense.receiptCents(expense.amount);
 		const amount = personalExpense.parseAmountCents(req.body ? req.body.amount : undefined, receiptCents);
 		if (amount.code) return res.status(400).json({ error: amount.error, code: amount.code });
+		// The rate limiter ran after the assistant's guard: its signed figure must still be this one.
+		if (req.assistantMoney && amount.cents !== req.assistantMoney.expectedCents) return req.assistantMoney.stale(res);
 		const user = req.session.user;
 		const existing = livePersonalDeduct(id);
 		if (existing) return personalAlreadyMarked(res, existing, amount.cents, user);
@@ -41819,6 +41870,8 @@ app.get("/api/admin/audit-trail", requireRole("Super Admin"), (req, res) => {
 	if (username) { conditions.push("LOWER(username) = LOWER(?)"); params.push(username); }
 	// ?via=assistant: the rows the assistant wrote (lib/assistant-auth.js viaOf()).
 	if (req.query.via === "assistant") conditions.push("via LIKE 'assistant:%'");
+	// ?action=: one action's rows, e.g. the accepted money approvals without their refusals.
+	if (typeof req.query.action === "string" && req.query.action) { conditions.push("action = ?"); params.push(req.query.action.slice(0, 100)); }
 	if (conditions.length) sql += " WHERE " + conditions.join(" AND ");
 	sql += " ORDER BY id DESC LIMIT ?";
 	params.push(parseInt(limit) || 100);
@@ -56193,7 +56246,7 @@ const factoringRoutes = require("./lib/factoring-routes").create({
 	triumphJob: () => triumph,
 	notifyChange: (domain) => notifyChange(domain),
 });
-factoringRoutes.mount(app, { requireRole, refuseCrossSite, assistantBodyRule });
+factoringRoutes.mount(app, { requireRole, refuseCrossSite, assistantBodyRule, assistantMoneyGuard: assistantMoney.route });
 console.log(`[factoring] marking ${factoringRoutes.markingOn ? "on" : "off"}; listed accounts: ${factoringRoutes.markIds.state}; assignment lines ${factoringRoutes.noaLinesSet ? "set" : "unset"}; submit ${factoringRoutes.submitMode}; Process with Triumph ${factoringRoutes.processButtonOn ? (factoringRoutes.buttonWorks() ? "on" : "on, but idle until marking is on, submit is live and the re-issue hold is on") : "off"}`);
 // </factoring-wiring>
 
@@ -75244,6 +75297,14 @@ customerTrackLinks.mount(app, {
 // switch and its tokens, for a signed-in browser only. Above app.get("*").
 const assistantRoutes = require("./lib/assistant-routes").create({ db, auth: assistantAuth, logAudit, notifyChange, log: console });
 assistantRoutes.mount(app, { requireRole, refuseCrossOrigin });
+// Its money side (lib/assistant-money-routes.js): the money switch and the phone keys. Pairing a
+// phone starts from the assistant; approving it needs the key's own Super Admin on the web.
+const assistantMoneyRoutesLib = require("./lib/assistant-money-routes");
+const assistantMoneyRoutes = assistantMoneyRoutesLib.create({
+	db, auth: assistantAuth, logAudit, logAuditRefusal, notifyChange, log: console,
+	verifyPassword: (password, hash) => bcrypt.compare(password, hash),
+});
+assistantMoneyRoutes.mount(app, { requireRole, refuseCrossOrigin, approveLimiter: rateLimit(assistantMoneyRoutesLib.approveLimiterOptions()) });
 // </assistant-routes-wiring>
 
 // <load-track-links-wiring>
