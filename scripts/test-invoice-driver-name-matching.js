@@ -164,7 +164,7 @@ const ASYNC_FNS = ["generateInvoiceHandler", "runWeeklyInvoiceBatch", "runUndate
 const ROUTES = [
 	'app.get("/api/invoices", requireAuth, (req, res) => {',
 	'app.post("/api/invoices/manual", requireRole("Super Admin"), async (req, res) => {',
-	'app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res) => {',
+	'app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, async (req, res) => {',
 	'app.put("/api/invoices/:id/restore", requireRole("Super Admin"), (req, res) => {',
 	'app.put("/api/invoices/:id/adjust", requireRole("Super Admin"), refuseCrossOrigin, async (req, res) => {',
 ];
@@ -395,6 +395,7 @@ function buildWorld(opts = {}) {
 		requireAuth: passthrough(),
 		requireRole: passthrough,
 		refuseCrossOrigin: passthrough(),
+		assistantBodyRule: passthrough(),
 		invoiceMonthLockBlockers: () => ({ blockers: [] }),
 		periodLockUnreadableResponse: () => { throw new Error("period locks are not under test here"); },
 		periodBlockedResponse: () => { throw new Error("period locks are not under test here"); },

@@ -346,6 +346,7 @@ because it produces a file everyone believes is clean):
 | Data | Treatment | Why |
 |---|---|---|
 | `sessions` | deleted | A session row caches the user record, so a survivor authenticates against the **old** hash — clearing them is what makes the re-hash below take effect. Forces re-login. |
+| `service_tokens`, `app_settings` `assistant.enabled` | deleted | The assistant's tokens sign in as a production Super Admin, like a session; a copy has none, and its assistant switch is off. |
 | `users.password_hash` | each replaced with a bcrypt hash of **its own** random 32-byte secret, which is then discarded | bcrypt is not reversible, but these *are* production's live credentials — a copy on a laptop is a copy of production authentication. A separate unknowable secret per account means the copy accepts **no** password anyone knows, and no secret could open a second account. Nothing prints or stores them. See [Signing in to a refreshed copy](#signing-in-to-a-refreshed-copy). |
 | `demo_viewer` | deleted | Super Admin role, password published in a public repo, gated only by a method check. Removed from production 2026-08-04; a copy is the same hole. |
 | Email — `users`, `drivers_directory`, `investors`, `investor_applications`, `investor_outreach_log`, `job_applications`, `sheet_job_tracking` | rewritten to `<id-or-username>@invalid` | `.invalid` is RFC 2606 reserved and **can never resolve**, so even a misconfigured mailer cannot deliver. Per-row rather than a single constant, so accounts stay distinguishable. |

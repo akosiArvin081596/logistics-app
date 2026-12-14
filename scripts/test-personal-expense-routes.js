@@ -346,7 +346,7 @@ async function seedLines(w) {
 	section("§10 every Personal route is rate limited, after its gate");
 	{
 		const heads = [
-			'app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
+			'app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalRouteLimiter, async (req, res) => {',
 			'app.delete("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
 			'app.post("/api/expenses/:id/personal/reverse", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
 			'app.post("/api/invoices/personal-corrections", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',

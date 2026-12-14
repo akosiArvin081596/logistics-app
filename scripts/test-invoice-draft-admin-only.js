@@ -522,7 +522,7 @@ function factoringGateViolations(src) {
 	const end = SRC.indexOf("// </factoring-wiring>");
 	const block = start >= 0 && end > start ? SRC.slice(start, end) : "";
 	ok("server.js mounts them from its <factoring-wiring> block, with its own requireRole and refuseCrossSite, and nowhere else",
-		block.split("factoringRoutes.mount(").length === 2 && /factoringRoutes\.mount\(app, \{ requireRole, refuseCrossSite \}\);/.test(block) &&
+		block.split("factoringRoutes.mount(").length === 2 && /factoringRoutes\.mount\(app, \{ requireRole, refuseCrossSite, assistantBodyRule \}\);/.test(block) &&
 		SRC.split("factoringRoutes.mount(").length === 2 && !/["']\/api\/factoring\//.test(SRC) && !/invoice-draft-inflight/.test(SRC));
 	const from = 'requireRole("Super Admin")';
 	if (FACTORING_SRC.split(from).length - 1 !== 5) ok("factoring mutant anchor found on each of the five routes", false);

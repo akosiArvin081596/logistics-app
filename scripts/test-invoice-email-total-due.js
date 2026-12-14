@@ -73,7 +73,7 @@ const liftRoute = (src, head) => liftBetween(src, `\n${head}`, "\n});\n", head);
 
 const FNS = ["escHtml", "invoiceEmailHtml", "invoiceStatusChangeEmail", "invoiceTotalDue", "invoicePayBasis", "invoiceLoadCount", "invoiceCountRows"];
 const SUBMIT = 'app.put("/api/invoices/:id/submit", requireAuth, async (req, res) => {';
-const APPROVE = 'app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res) => {';
+const APPROVE = 'app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, async (req, res) => {';
 
 const DDL = `CREATE TABLE invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_number TEXT NOT NULL UNIQUE,
 	driver TEXT NOT NULL, week_start TEXT NOT NULL, week_end TEXT NOT NULL, loads_count INTEGER NOT NULL DEFAULT 0,
@@ -104,6 +104,7 @@ function buildWorld(src) {
 		db, app, fs, path, DATA_DIR: root,
 		requireAuth: passthrough(),
 		requireRole: passthrough,
+		assistantBodyRule: passthrough(),
 		driverOwnsInvoice: () => true,
 		notifyChange: () => {},
 		// One Driver account carries the invoice's name, so the status email has

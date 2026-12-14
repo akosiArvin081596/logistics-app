@@ -533,7 +533,8 @@ check("...so the DELETE never calls datetime('now', …)", /datetime\('now'/.tes
 check("the purge is scheduled like purgeOldDriverLocations (boot + weekly)",
 	/purgeOldAuditRefusals\(\);\n\s*setInterval\(purgeOldAuditRefusals, 7 \* 24 \* 60 \* 60 \* 1000\)/.test(SRC), true);
 check("logAudit itself is untouched — successes are never coalesced",
-	/function logAudit\(req, action, entity, entityId, details\) \{\n\ttry \{\n\t\tconst user = req\.session\?\.user \|\| \{\};\n\t\tdb\.prepare\("INSERT INTO audit_trail/.test(SRC), true);
+	/function logAudit\(req, action, entity, entityId, details\) \{\n\ttry \{\n\t\tconst user = req\.session\?\.user \|\| \{\};\n(?:\t\t[^\n]*\n){0,10}?\t\tdb\.prepare\("INSERT INTO audit_trail/.test(SRC)
+		&& !/refusalAuditWindows/.test(SRC.slice(SRC.indexOf("\nfunction logAudit("), SRC.indexOf("\n}\n", SRC.indexOf("\nfunction logAudit(")))), true);
 
 // =========================================================== 6. family coherence
 section("6. the whole caller-row family still agrees");

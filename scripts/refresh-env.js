@@ -684,6 +684,16 @@ async function main() {
 		const n = db.prepare("DELETE FROM sessions").run().changes;
 		summary.push(`sessions: cleared (${n}) — forces re-login`);
 	}
+	// The assistant's tokens (lib/assistant-auth.js) sign in as a production Super Admin, like a
+	// session: none on a copy, and its switch off (no row reads as off).
+	if (tableExists("service_tokens")) {
+		const n = db.prepare("DELETE FROM service_tokens").run().changes;
+		summary.push(`service_tokens: emptied (${n}) — the assistant's tokens stay on production`);
+	}
+	if (tableExists("app_settings")) {
+		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.enabled'").run().changes;
+		summary.push(`assistant.enabled: ${n ? "removed (off)" : "not set (off)"}`);
+	}
 	// The IP and browser kept for staff sign-ins (sign_in_network, lib/sign-in.js):
 	// personal data about who signed in, for production's own Super Admins only,
 	// like the signers' IP and browser blanked in 3f. Never on a copy.
