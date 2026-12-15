@@ -112,6 +112,8 @@ async function world({ apply = null } = {}) {
 	fuelPass.ensureSchema(db);
 	db.exec("CREATE TABLE owner_operators (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL UNIQUE)");
 	db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name) VALUES (1, 'made_up_admin', 'x', 'Super Admin', ''), (2, 'made_up_dispatcher', 'x', 'Dispatcher', '')").run();
+	// server.js adds owner_id to investor_config in a migration, not in its CREATE TABLE.
+	db.exec("ALTER TABLE investor_config ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0");
 	// The longest grace: no made-up receipt's month is due for close.
 	db.prepare("INSERT INTO investor_config (owner_id, key, value) VALUES (0, 'settlement_grace_days', '28')").run();
 	const G = liftHelpers(db);
