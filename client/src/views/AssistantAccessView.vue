@@ -5,8 +5,8 @@
         <h2>Assistant access</h2>
         <p class="asa-desc">
           The assistant reaches LogisX with a secret token that acts as one named Super Admin, on a fixed list of routes only:
-          reads, and a few one-tap actions, each with its approval. Money actions stay off. Everything it does is in the audit
-          trail, marked as the assistant's.
+          reads, and a few one-tap actions, each with its approval. Money actions need their own switch and, each time, an
+          approval signed on a paired phone. Everything it does is in the audit trail, marked as the assistant's.
         </p>
       </div>
     </div>
@@ -115,6 +115,76 @@
         </TableBody>
       </Table>
 
+      <section class="asa-card asa-sub-gap" aria-labelledby="asa-money-title">
+        <h3 id="asa-money-title" class="asa-card-title">Money actions</h3>
+        <p v-if="moneyError" class="asa-help" role="alert">{{ moneyError }}</p>
+        <template v-else>
+          <label class="asa-switch">
+            <input type="checkbox" role="switch" :checked="money.settings.enabled" :disabled="busy" @change="onMoneySwitch" />
+            <span>Let the assistant do money actions</span>
+          </label>
+          <p class="asa-help">
+            Approve an invoice, mark a receipt Personal, mark a load factored, send a load to Triumph: each needs an approval
+            signed on a paired phone for that exact item and amount, minutes old and used once. LogisX checks the amount
+            against its own figure and every rule still applies. Off, every money action is refused. Works only while the
+            assistant is let in above.
+          </p>
+          <p v-if="money.settings.updatedAt" class="asa-meta">
+            Last changed {{ fmtAppInstant(money.settings.updatedAt) }}{{ money.settings.updatedBy ? ` by ${money.settings.updatedBy}` : '' }}.
+          </p>
+        </template>
+      </section>
+
+      <h3 class="asa-sub">Phones</h3>
+      <p class="asa-help asa-help-gap">
+        A phone is paired from the assistant, which shows a 6-digit code. The phone's own pairing screen also shows its key's
+        16-character fingerprint. Only the account it was paired for can approve it here, with the code, that fingerprint
+        copied from the phone itself (never from this page) and its password, within {{ money.limits.pendingMinutes }} minutes.
+        At most {{ money.limits.maxActive }} active phones per account.
+      </p>
+      <EmptyState v-if="!phones.length">No phones yet.</EmptyState>
+      <ul v-else class="asa-cards" aria-label="Phones">
+        <li v-for="k in phones" :key="k.id" class="asa-item">
+          <div class="asa-item-head">#{{ k.id }} {{ k.label }} · <span :class="k.state === 'active' ? 'asa-on' : 'asa-off'">{{ stateText(k) }}</span></div>
+          <dl class="asa-fields">
+            <div class="asa-field"><dt>Account</dt><dd>{{ k.username || `account ${k.userId}` }}</dd></div>
+            <div v-if="k.fingerprint" class="asa-field"><dt>Fingerprint</dt><dd class="asa-mono">{{ k.fingerprint }}</dd></div>
+            <div v-if="k.state === 'pending'" class="asa-field"><dt>Code expires</dt><dd>{{ fmtAppInstant(k.pendingExpiresAt) }}</dd></div>
+            <div v-if="k.approvedAt" class="asa-field"><dt>Approved</dt><dd>{{ fmtAppInstant(k.approvedAt) }}{{ k.approvedBy ? ` by ${k.approvedBy}` : '' }}</dd></div>
+            <div v-if="k.state === 'active'" class="asa-field"><dt>Last used</dt><dd>{{ k.lastUsedAt ? fmtAppInstant(k.lastUsedAt) : 'Never' }}</dd></div>
+            <div v-if="k.revokedAt" class="asa-field"><dt>Revoked</dt><dd>{{ fmtAppInstant(k.revokedAt) }}{{ k.revokedBy ? ` by ${k.revokedBy}` : '' }}</dd></div>
+          </dl>
+          <form v-if="k.state === 'pending' && isMine(k)" class="asa-form asa-approve" @submit.prevent="approvePhone(k)">
+            <label class="asa-label" :for="`asa-code-${k.id}`">Code</label>
+            <input :id="`asa-code-${k.id}`" v-model="approveForm[k.id].code" class="asa-input" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
+            <label class="asa-label" :for="`asa-fp-${k.id}`">Fingerprint, as the phone shows it</label>
+            <input :id="`asa-fp-${k.id}`" v-model="approveForm[k.id].fingerprint" class="asa-input asa-mono" type="text" maxlength="32" autocomplete="off" spellcheck="false" autocapitalize="off" />
+            <p class="asa-help">Copy the fingerprint from the phone's own pairing screen, not from the assistant or this page. If they differ, don't approve: revoke the key.</p>
+            <label class="asa-label" :for="`asa-pw-${k.id}`">Password</label>
+            <input :id="`asa-pw-${k.id}`" v-model="approveForm[k.id].password" class="asa-input" type="password" autocomplete="current-password" />
+            <div class="asa-actions">
+              <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || !/^\d{6}$/.test(approveForm[k.id].code) || !/^[0-9a-fA-F]{16}$/.test(approveForm[k.id].fingerprint.trim()) || !approveForm[k.id].password">Approve phone</button>
+            </div>
+          </form>
+          <p v-else-if="k.state === 'pending'" class="asa-help">Only {{ k.username || 'its account' }}, signed in, can approve it.</p>
+          <div v-if="k.state === 'active' || k.state === 'pending'" class="asa-actions">
+            <button type="button" class="btn btn-secondary btn-sm asa-revoke" :disabled="busy" @click="ask('revokePhone', k)">Revoke</button>
+          </div>
+        </li>
+      </ul>
+
+      <h3 class="asa-sub asa-sub-gap">Money approvals</h3>
+      <p class="asa-help asa-help-gap">Each signed approval LogisX accepted, newest first. The action's own row follows it in the list below.</p>
+      <p v-if="moneyAuditError" class="asa-help" role="alert">{{ moneyAuditError }}</p>
+      <EmptyState v-else-if="!moneyAudit.length">None yet.</EmptyState>
+      <ul v-else class="asa-audit" aria-label="Money approvals">
+        <li v-for="r in moneyAudit" :key="r.id" class="asa-audit-row">
+          <span class="asa-audit-when">{{ fmtAppInstant(r.timestamp) }}</span>
+          <span class="asa-audit-what">{{ r.entity_id }}</span>
+          <span class="asa-audit-via">{{ r.username }} · {{ r.via }}</span>
+        </li>
+      </ul>
+
       <h3 class="asa-sub asa-sub-gap">What the assistant did</h3>
       <p class="asa-help asa-help-gap">The newest audit trail rows written through a token, refusals included.</p>
       <p v-if="auditError" class="asa-help" role="alert">{{ auditError }}</p>
@@ -133,7 +203,7 @@
       :title="confirmView.title"
       :message="confirmView.message"
       :confirm-text="confirmView.confirmText"
-      :danger="pending === 'revoke' || pending === 'on'"
+      :danger="pending === 'revoke' || pending === 'on' || pending === 'moneyOn' || pending === 'revokePhone'"
       :confirm-disabled="busy"
       @confirm="doAction"
       @cancel="pending = ''"
@@ -158,6 +228,10 @@ import ConfirmModal from '../components/shared/ConfirmModal.vue'
 // Super Admin only (router meta and requireRole on the routes).
 const BASE = '/api/admin/assistant'
 const AUDIT = '/api/admin/audit-trail?via=assistant&limit=50'
+// GET /api/admin/assistant/money and PUT .../settings; POST /api/assistant/device-keys/:id/(approve|revoke).
+const MONEY = '/api/admin/assistant/money'
+const KEYS = '/api/assistant/device-keys'
+const MONEY_AUDIT = '/api/admin/audit-trail?via=assistant&entity=assistant_approval&action=assistant_money_approval&limit=50'
 const api = useApi()
 const auth = useAuthStore()
 const { show: toast } = useToast()
@@ -179,6 +253,17 @@ const pending = ref('')
 const target = ref(null)
 // The token with its secret, held in memory for this one showing; never stored or logged.
 const fresh = ref(null)
+const money = ref({ settings: { enabled: false, updatedAt: null, updatedBy: null }, limits: { pendingMinutes: 10, maxActive: 2 } })
+const phones = ref([])
+const moneyError = ref('')
+const moneyAudit = ref([])
+const moneyAuditError = ref('')
+// The code and password typed for each pending phone; cleared after every try.
+const approveForm = ref({})
+
+const STATE_TEXT = { active: 'Active', pending: 'Waiting for approval', expired: 'Code expired', voided: 'Voided', revoked: 'Revoked' }
+const stateText = (k) => STATE_TEXT[k.state] || k.state
+const isMine = (k) => auth.user && Number(auth.user.id) === Number(k.userId)
 
 const confirmView = computed(() => {
   const t = target.value
@@ -191,6 +276,10 @@ const confirmView = computed(() => {
       return { title: `Regenerate token #${t ? t.id : ''}?`, message: 'It stops working at once. Put the new one in the assistant\'s settings.', confirmText: 'Regenerate' }
     case 'revoke':
       return { title: `Revoke token #${t ? t.id : ''}?`, message: 'It stops working at once, for good.', confirmText: 'Revoke' }
+    case 'moneyOn':
+      return { title: 'Let the assistant do money actions?', message: 'Each one still needs an approval signed on a paired phone, for that exact item and amount.', confirmText: 'Turn on' }
+    case 'revokePhone':
+      return { title: `Revoke phone #${t ? t.id : ''}?`, message: 'Approvals it signs stop working at once, for good. Pair it again to use it.', confirmText: 'Revoke' }
     default:
       return { title: '', message: '', confirmText: 'Confirm' }
   }
@@ -219,6 +308,22 @@ function apply(res) {
   if (res && res.limits) limits.value = res.limits
 }
 
+function applyMoney(res) {
+  const s = res && res.settings
+  money.value = {
+    settings: {
+      enabled: Boolean(s && s.enabled === true),
+      updatedAt: s && typeof s.updatedAt === 'string' ? s.updatedAt : null,
+      updatedBy: s && typeof s.updatedBy === 'string' ? s.updatedBy : null,
+    },
+    limits: (res && res.limits) || money.value.limits,
+  }
+  phones.value = Array.isArray(res && res.keys) ? res.keys : []
+  const forms = {}
+  for (const k of phones.value) forms[k.id] = approveForm.value[k.id] || { code: '', fingerprint: '', password: '' }
+  approveForm.value = forms
+}
+
 async function loadAudit() {
   try {
     const res = await api.get(AUDIT)
@@ -226,6 +331,61 @@ async function loadAudit() {
     auditError.value = ''
   } catch (err) {
     auditError.value = errorText(err, 'The audit trail could not be loaded.')
+  }
+  try {
+    const res = await api.get(MONEY_AUDIT)
+    moneyAudit.value = Array.isArray(res && res.logs) ? res.logs : []
+    moneyAuditError.value = ''
+  } catch (err) {
+    moneyAuditError.value = errorText(err, 'The money approvals could not be loaded.')
+  }
+}
+
+async function loadMoney() {
+  try {
+    applyMoney(await api.get(MONEY))
+    moneyError.value = ''
+  } catch (err) {
+    moneyError.value = errorText(err, 'The money settings could not be loaded.')
+  }
+}
+
+function onMoneySwitch(ev) {
+  const want = ev.target.checked
+  ev.target.checked = money.value.settings.enabled
+  if (want) ask('moneyOn')
+  else saveMoneySwitch(false)
+}
+
+async function saveMoneySwitch(on) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    applyMoney(await api.put(`${MONEY}/settings`, { enabled: on }))
+    toast(on ? 'Money actions are on, each with a phone approval.' : 'Money actions are off for the assistant.', 'success')
+  } catch (err) {
+    toast(errorText(err, 'The setting could not be saved.'), 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function approvePhone(k) {
+  const f = approveForm.value[k.id]
+  if (busy.value || !f) return
+  busy.value = true
+  try {
+    applyMoney(await api.post(`${KEYS}/${k.id}/approve`, { code: f.code, fingerprint: f.fingerprint, password: f.password }))
+    toast(`Phone #${k.id} approved.`, 'success')
+  } catch (err) {
+    const left = err && err.data && Number.isInteger(err.data.attemptsLeft) ? err.data.attemptsLeft : null
+    const voided = Boolean(err && err.data && err.data.voided)
+    toast(voided ? 'Too many wrong tries: this pairing is void. Pair the phone again.'
+      : `${(err && err.message) || 'The phone could not be approved.'}${left !== null ? ` ${left} tries left.` : ''}`, 'error')
+    loadMoney()
+  } finally {
+    if (approveForm.value[k.id]) approveForm.value[k.id] = { code: '', fingerprint: '', password: '' }
+    busy.value = false
   }
 }
 
@@ -241,7 +401,10 @@ async function load() {
   } finally {
     loading.value = false
   }
-  if (loaded.value) loadAudit()
+  if (loaded.value) {
+    loadMoney()
+    loadAudit()
+  }
 }
 
 function ask(action, t = null) {
@@ -277,6 +440,7 @@ async function doAction() {
   if (!action || busy.value) return
   pending.value = ''
   if (action === 'on') return saveSwitch(true)
+  if (action === 'moneyOn') return saveMoneySwitch(true)
   busy.value = true
   try {
     if (action === 'create') {
@@ -293,6 +457,9 @@ async function doAction() {
     } else if (action === 'revoke' && t) {
       apply(await api.post(`${BASE}/tokens/${t.id}/revoke`, {}))
       toast(`Token #${t.id} revoked.`, 'success')
+    } else if (action === 'revokePhone' && t) {
+      applyMoney(await api.post(`${KEYS}/${t.id}/revoke`, {}))
+      toast(`Phone #${t.id} revoked.`, 'success')
     }
   } catch (err) {
     toast(errorText(err, 'The change could not be saved.'), 'error')
@@ -313,7 +480,7 @@ async function copyFresh() {
 
 // Another Super Admin's change shows here without a reload.
 useSocketRefresh('assistant:changed', load)
-onBeforeUnmount(() => { fresh.value = null })
+onBeforeUnmount(() => { fresh.value = null; approveForm.value = {} })
 load()
 </script>
 
@@ -376,6 +543,8 @@ load()
   color: inherit;
 }
 .asa-sub { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.asa-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+.asa-approve { margin-top: 0.75rem; }
 .asa-sub-gap { margin-top: 1.5rem; }
 .asa-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .asa-item {

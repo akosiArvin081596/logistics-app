@@ -694,6 +694,17 @@ async function main() {
 		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.enabled'").run().changes;
 		summary.push(`assistant.enabled: ${n ? "removed (off)" : "not set (off)"}`);
 	}
+	// The phone keys that sign money approvals (lib/assistant-device-keys.js), their used nonces and
+	// the money switch: a statement signed for production must not be spendable on a copy.
+	for (const t of ["assistant_device_keys", "assistant_used_nonces"]) {
+		if (!tableExists(t)) continue;
+		const n = db.prepare(`DELETE FROM ${t}`).run().changes;
+		summary.push(`${t}: emptied (${n}) — the phone keys stay on production`);
+	}
+	if (tableExists("app_settings")) {
+		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.money_approvals.enabled'").run().changes;
+		summary.push(`assistant.money_approvals.enabled: ${n ? "removed (off)" : "not set (off)"}`);
+	}
 	// The IP and browser kept for staff sign-ins (sign_in_network, lib/sign-in.js):
 	// personal data about who signed in, for production's own Super Admins only,
 	// like the signers' IP and browser blanked in 3f. Never on a copy.

@@ -48,7 +48,7 @@ const DRIVER_B = "Test Driver B";
 const OWNER_OP = "Test Owner Op";
 
 const ROUTE_HEADS = {
-	mark: 'app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalRouteLimiter, async (req, res) => {',
+	mark: 'app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalMoneyGuard, personalRouteLimiter, async (req, res) => {',
 	undo: 'app.delete("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
 	reverse: 'app.post("/api/expenses/:id/personal/reverse", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
 	corrections: 'app.post("/api/invoices/personal-corrections", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
@@ -84,6 +84,8 @@ const ROOTS = [
 const PROVIDED = ["db", "require", "console", "process", "__dirname", "Date", "app", "notifyChange",
 	"getJobTrackingCached", "getSheets", "SPREADSHEET_ID", "REPLICA", "SHEET_TARGET", "renderPolicy", "fs", "DATA_DIR",
 	"fetch", "io", "sendEmail", "fuelAnalyticsLimiter", "personalReceiptLimiter", "personalRouteLimiter", "personalListLimiter", "personalLinesLimiter",
+	// The assistant's money guard passes every browser request (scripts/test-assistant-money-guard.js).
+	"personalMoneyGuard",
 	// The PDF receipt child's self-test probes: made-up files a runner names
 	// (opts.receiptPdfProbes); without them the self-test fails and every PDF
 	// receipt keeps its note, as on a server whose probes are missing.
@@ -288,6 +290,7 @@ function buildPersonalWorld(opts = {}) {
 		fuelAnalyticsLimiter: (req, res, next) => next(),
 		personalReceiptLimiter: (req, res, next) => next(),
 		personalRouteLimiter: (req, res, next) => next(),
+		personalMoneyGuard: (req, res, next) => next(),
 		personalListLimiter: (req, res, next) => next(),
 		personalLinesLimiter: (req, res, next) => next(),
 		receiptPdfProbePaths: () => ({ ...(opts.receiptPdfProbes || { env: "", db: "" }) }),

@@ -68,7 +68,7 @@ const PLANNED = [
 	"GET /api/admin/scan-stale-locations", "GET /api/admin/period-lock-issues", "GET /api/admin/job-tracking-stray-rows",
 	"GET /api/admin/ratecon-reconcile",
 	"POST /api/dispatch", "POST /api/dispatch/reassign", "POST /api/messages", "POST /api/driver-availability/:id/approve",
-	"POST /api/driver-availability/:id/decline", "POST /api/admin/chr-plan-email/nicknames",
+	"POST /api/driver-availability/:id/decline", "POST /api/admin/chr-plan-email/nicknames", "POST /api/assistant/device-keys/pending",
 	"PUT /api/invoices/:id/approve", "POST /api/expenses/:id/personal", "POST /api/factoring/loads/:loadKey",
 	"POST /api/factoring/process-with-triumph",
 ];
@@ -76,7 +76,7 @@ const MONEY = ["PUT /api/invoices/:id/approve", "POST /api/expenses/:id/personal
 ok("§1 lib/assistant-allowlist.js exists", !!AL);
 const ENTRIES = AL ? AL.ENTRIES : [];
 const label = (e) => `${e.method} ${e.path}`;
-eq("§1 the entries are exactly the plan's thirty, in its order", ENTRIES.map(label), PLANNED);
+eq("§1 the entries are exactly the plan's thirty-one, in its order", ENTRIES.map(label), PLANNED);
 eq("§1 the money entries are exactly the plan's four", ENTRIES.filter((e) => e.money).map(label), MONEY);
 ok("§1 the table and each entry are frozen", Object.isFrozen(ENTRIES) && ENTRIES.every((e) => Object.isFrozen(e)));
 eq("§1 body rules: invoice approve and factoring mark only", ENTRIES.filter((e) => e.bodyRule).map(label), ["PUT /api/invoices/:id/approve", "POST /api/factoring/loads/:loadKey"]);
@@ -189,7 +189,15 @@ function runMw(mw, req) {
 	return { nexted, status: nexted ? null : res.statusCode, code: res.body && res.body.code };
 }
 if (A && AL) {
-	eq("§3 money is refused while L2 is not built: moneyAllowed() is false for every money entry", ENTRIES.filter((e) => e.money).map((e) => A.moneyAllowed(e, {})), [false, false, false, false]);
+	{
+		const db = scratchDb();
+		const off = A.moneyAllowed(db);
+		db.prepare("INSERT INTO app_settings (key, value) VALUES ('assistant.money_approvals.enabled', ?)").run(JSON.stringify({ enabled: "true" }));
+		const textTrue = A.moneyAllowed(db);
+		db.prepare("UPDATE app_settings SET value = ? WHERE key = 'assistant.money_approvals.enabled'").run(JSON.stringify({ enabled: true }));
+		eq("§3 money reaches its route only with the money switch stored on (no row, or anything but true: no)", [off, textTrue, A.moneyAllowed(db)], [false, false, true]);
+		db.close();
+	}
 	const entry = (l) => ENTRIES.find((e) => label(e) === l);
 	const audits = [];
 	const asReq = (l, method, routePath, body) => {
