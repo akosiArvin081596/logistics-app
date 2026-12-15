@@ -12,13 +12,17 @@
 //   §3  never judged: a person decided it (status record, status row, bulk row), a locked
 //       month, a live Personal line, an owner-operator; a person's write during the read wins
 //   §4  read caps per pass and per day, newest first
-//   §5  an unavailable reader (or no key) waits without writing; a failed read is a look
+//   §5  an unavailable reader, no key, or a brief failure past the reader's tries (a 503) waits
+//       without writing and a later pass sorts; a read that fails its shape check is a look
 //   §6  backlogDays (added at the lead's request): 3 days old picked, 20 days old with 14
 //       not, 0 picks only receipts filed after the switch first left Off; each pick says backlog
 //   §7  the switch: Super Admin only, X-Requested-With, On refused (409 SORT_ON_NOT_BUILT)
 //       without apply, bounds, one audit row per change, none for a no-op, leftOffAt kept
 //   §8  the routes: status, list, decided (200, 409, 404, 400), Dispatcher 403
 //   §9  the pass requires neither the rules nor the reader module; no value is spliced into SQL
+//   §10 a suspected duplicate (lib/receipt-duplicates.js) is a look DUPLICATE with no read; a vendor
+//       difference, a pair kept on purpose or a Rejected other side sorts as usual; a decided other
+//       side still counts; a duplicate check that throws records nothing until a later pass
 //
 // Made-up data only. A base run: --root=<a copy of the base's lib/ parent> reads lib/ from it.
 //   node scripts/test-receipt-sort-pass.js      # exits 1 on any failure
@@ -40,6 +44,7 @@ const express = require(path.join(HERE, "node_modules", "express"));
 const appTime = require(path.join(HERE, "lib", "app-time.js"));
 const personalExpense = require(path.join(HERE, "lib", "personal-expense.js"));
 const fuelPass = require(path.join(HERE, "lib", "receipt-auto-approve-pass.js"));
+const duplicates = require(path.join(HERE, "lib", "receipt-duplicates.js"));
 const C = require(path.join(ROOT, "lib", "receipt-sort-contract.js"));
 const optional = (p) => {
 	try { return require(p); } catch (e) { return { missing: String(e.message).split("\n")[0] }; }
@@ -117,7 +122,7 @@ async function world({ apply = null } = {}) {
 	// The longest grace: no made-up receipt's month is due for close.
 	db.prepare("INSERT INTO investor_config (owner_id, key, value) VALUES (0, 'settlement_grace_days', '28')").run();
 	const G = liftHelpers(db);
-	const w = { db, G, now: NOW, reads: [], judged: [], schemaCalls: 0, readMode: "good", lines: {}, readHook: null, notified: [] };
+	const w = { db, G, now: NOW, reads: [], judged: [], schemaCalls: 0, readMode: "good", lines: {}, readHook: null, notified: [], duplicateThrows: false };
 	const deps = {
 		db,
 		judge: (input) => { w.judged.push(input); return fakeJudge(input); },
@@ -138,6 +143,11 @@ async function world({ apply = null } = {}) {
 		normalizeDriverName: G.normalizeDriverName,
 		logAudit: G.logAudit,
 		notifyChange: (d) => w.notified.push(d),
+		// server.js passes lib/receipt-duplicates.js's own; the runner can make it throw.
+		findDuplicateGroups: (list, opts) => {
+			if (w.duplicateThrows) throw Object.assign(new Error("made-up"), { code: "MADE_UP_DUP" });
+			return duplicates.findDuplicateGroups(list, opts);
+		},
 		clock: () => new Date(w.now),
 		log: QUIET,
 	};
@@ -300,8 +310,9 @@ async function main() {
 		await w.close();
 	});
 
-	await section("5. an unavailable reader waits without writing; a failed read is a look", async () => {
-		for (const mode of ["unavailable", "no_key"]) {
+	await section("5. an unavailable reader or a brief failure (503) waits without writing; a failed read is a look", async () => {
+		// "transient": the reader's answer to a 503, a timeout or a network error after its tries.
+		for (const mode of ["unavailable", "no_key", "transient"]) {
 			const w = await world();
 			await switchOn(w);
 			addReceipt(w, 51);
@@ -425,6 +436,57 @@ async function main() {
 		const spliced = [...src.matchAll(/prepare\(`[^`]*\$\{([^}]*)\}/g)].map((m) => m[1].trim());
 		eq(spliced, ['byTruck ? "truck_unit = ?" : "driver = ?"'], "the only splice into SQL picks a column, never a value");
 		ok(Object.isFrozen(C.DEFAULT_SETTINGS) && C.DEFAULT_SETTINGS.mode === "off", "the contract ships Off");
+	});
+
+	await section("10. a suspected duplicate goes to D without a read", async () => {
+		const w = await world();
+		await switchOn(w);
+		const food = { type: "Food", amount: 14.25, gallons: 0 };
+		// The same $14.25 food receipt filed twice (no merchant on either copy): truck, day and amount agree.
+		addReceipt(w, 101, { ...food, truck_unit: "T-500" });
+		addReceipt(w, 102, { ...food, truck_unit: "T-500" });
+		// The same truck, day and amount at two different merchants: two purchases.
+		addReceipt(w, 103, { ...food, truck_unit: "T-600", vendor_normalized: "MADE-UP STOP A" });
+		addReceipt(w, 104, { ...food, truck_unit: "T-600", vendor_normalized: "MADE-UP STOP B" });
+		// A pair a person kept on purpose at filing.
+		addReceipt(w, 105, { ...food, truck_unit: "T-700" });
+		addReceipt(w, 106, { ...food, truck_unit: "T-700" });
+		w.G.logAudit({ session: { user: ADMIN } }, "expense_duplicate_override", "expense", "106", "made-up: kept as a separate purchase");
+		// A $400 repair whose first copy a person already approved: the second still looks.
+		const repair = { type: "Maintenance", amount: 400, gallons: 0 };
+		addReceipt(w, 107, { ...repair, truck_unit: "T-800", status: "Approved", status_by_role: "Super Admin", status_by_name: "made_up_admin" });
+		addReceipt(w, 108, { ...repair, truck_unit: "T-800" });
+		// A Rejected first copy is not spend, so the second sorts as usual.
+		addReceipt(w, 109, { ...repair, truck_unit: "T-900", status: "Rejected", status_by_role: "Dispatcher", status_by_name: "made_up_dispatcher" });
+		addReceipt(w, 110, { ...repair, truck_unit: "T-900" });
+		const r = await w.pass.run();
+		eq(sortedIds(w), [101, 102, 103, 104, 105, 106, 108, 110], "every open receipt gets one row");
+		eq(rows(w.db, "SELECT expense_id, verdict, personal_cents, reasons, read_json FROM receipt_sorts WHERE verdict = 'look' ORDER BY expense_id")
+			.map((x) => [x.expense_id, x.verdict, x.personal_cents, x.reasons, x.read_json]),
+		[[101, "look", 0, '["DUPLICATE"]', "null"], [102, "look", 0, '["DUPLICATE"]', "null"], [108, "look", 0, '["DUPLICATE"]', "null"]],
+		"both copies of the food receipt, and the repair's second copy, are look DUPLICATE with no read");
+		eq(w.reads.slice().sort((a, b) => a - b), [103, 104, 105, 106, 110], "only the receipts that are not suspected are read");
+		eq(rows(w.db, "SELECT verdict FROM receipt_sorts WHERE expense_id IN (103, 104, 105, 106, 110)").map((x) => x.verdict), Array(5).fill("approve"),
+			"a vendor difference, a pair kept on purpose and a Rejected other copy sort as usual");
+		ok(w.judged.length === 5 && w.judged.every((j) => j.duplicateSuspected === false), "the rules hear duplicateSuspected false for each receipt read");
+		eq([r.duplicates, r.reads, r.look, r.duplicateCheckFailed], [3, 5, 3, 0], "the pass's counts");
+		eq(w.pass.status().readsToday, 5, "a suspected pair costs no reads against the day's cap");
+		await w.close();
+
+		const z = await world();
+		await switchOn(z);
+		addReceipt(z, 111);
+		addReceipt(z, 112, { ageDays: 1 });
+		z.duplicateThrows = true;
+		const before = dump(z.db);
+		const t = await z.pass.run();
+		eq(changedTables(before, dump(z.db)), [], "a duplicate check that throws: no table changes");
+		eq([z.reads.length, z.judged.length, t.duplicateCheckFailed, t.picks.map((p) => p.outcome)], [0, 0, 2, ["duplicate_check_failed", "duplicate_check_failed"]],
+			"…no read, no judge, each pick says why");
+		z.duplicateThrows = false;
+		await z.pass.run();
+		eq(sortedIds(z), [111, 112], "a later pass sorts both");
+		await z.close();
 	});
 
 	console.log(`\n${passed} passed, ${failures.length} failed`);

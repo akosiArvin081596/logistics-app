@@ -28758,6 +28758,7 @@ const receiptSort = receiptSortPass.create({
 	normalizeDriverName,
 	logAudit,
 	notifyChange,
+	findDuplicateGroups: receiptDuplicates.findDuplicateGroups,
 	log: console,
 });
 console.log(receiptSortPass.startLine(receiptSort.settings()));
