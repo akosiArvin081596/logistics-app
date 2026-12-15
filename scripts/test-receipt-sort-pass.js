@@ -23,6 +23,9 @@
 //   §10 a suspected duplicate (lib/receipt-duplicates.js) is a look DUPLICATE with no read; a vendor
 //       difference, a pair kept on purpose or a Rejected other side sorts as usual; a decided other
 //       side still counts; a duplicate check that throws records nothing until a later pass
+//   §11 a receipt that fails briefly ("transient") on every try waits on passes 1 and 2 and is a look
+//       UNREAD on its 3rd, the pass going on to the next; each try counts against the day's cap;
+//       an outage (unavailable, no key) stores no try
 //
 // Made-up data only. A base run: --root=<a copy of the base's lib/ parent> reads lib/ from it.
 //   node scripts/test-receipt-sort-pass.js      # exits 1 on any failure
@@ -122,7 +125,7 @@ async function world({ apply = null } = {}) {
 	// The longest grace: no made-up receipt's month is due for close.
 	db.prepare("INSERT INTO investor_config (owner_id, key, value) VALUES (0, 'settlement_grace_days', '28')").run();
 	const G = liftHelpers(db);
-	const w = { db, G, now: NOW, reads: [], judged: [], schemaCalls: 0, readMode: "good", lines: {}, readHook: null, notified: [], duplicateThrows: false };
+	const w = { db, G, now: NOW, reads: [], judged: [], schemaCalls: 0, readMode: "good", readModeFor: {}, lines: {}, readHook: null, notified: [], duplicateThrows: false };
 	const deps = {
 		db,
 		judge: (input) => { w.judged.push(input); return fakeJudge(input); },
@@ -130,8 +133,10 @@ async function world({ apply = null } = {}) {
 			const id = Number(/made-up-(\d+)/.exec(uri)[1]);
 			w.reads.push(id);
 			if (w.readHook) await w.readHook(id);
-			if (w.readMode === "throw") throw Object.assign(new Error("made-up"), { code: "MADE_UP" });
-			if (w.readMode !== "good") return { ok: false, error: w.readMode };
+			// One receipt can answer differently from the rest (§11).
+			const mode = w.readModeFor[id] || w.readMode;
+			if (mode === "throw") throw Object.assign(new Error("made-up"), { code: "MADE_UP" });
+			if (mode !== "good") return { ok: false, error: mode };
 			return goodRead(db, id, w.lines[id]);
 		},
 		ensureSortSchema: (d) => { w.schemaCalls++; d.exec(SORTS_DDL); },
@@ -320,7 +325,8 @@ async function main() {
 			w.readMode = mode;
 			const before = dump(w.db);
 			const r = await w.pass.run();
-			eq(changedTables(before, dump(w.db)), [], `${mode}: no table changes`);
+			// A brief failure's try is stored (§11); an outage stores nothing.
+			eq(changedTables(before, dump(w.db)), mode === "transient" ? ["receipt_sort_tries"] : [], `${mode}: no sort row${mode === "transient" ? ", one try stored" : ", no table changes"}`);
 			eq([r.reads, r.waiting, r.deferred, w.judged.length], [1, 1, 1, 0], `${mode}: one read tried, the rest wait, nothing judged`);
 			eq(w.pass.health.lastSkip, `reader_${mode}`, `${mode}: the health says why`);
 			w.readMode = "good";
@@ -487,6 +493,56 @@ async function main() {
 		await z.pass.run();
 		eq(sortedIds(z), [111, 112], "a later pass sorts both");
 		await z.close();
+	});
+
+	await section("11. a receipt that fails briefly on every try is a look UNREAD on its 3rd; each try counts against the day", async () => {
+		// The stored tries by receipt, or null when there is no table to store them in.
+		const tries = (x) => (rows(x.db, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'receipt_sort_tries'").length
+			? rows(x.db, "SELECT expense_id FROM receipt_sort_tries ORDER BY id").map((r) => r.expense_id) : null);
+		const w = await world();
+		await switchOn(w, { daysAgo: 10, readsPerPass: 4, readsPerDay: 4 });
+		addReceipt(w, 121, { ageDays: 1 });
+		addReceipt(w, 122, { ageDays: 2 });
+		addReceipt(w, 123, { ageDays: 3 });
+		// The newest receipt answers "transient" every time; the others read fine.
+		w.readModeFor[121] = "transient";
+		for (const n of [1, 2]) {
+			const r = await w.pass.run();
+			eq([sortedIds(w), r.reads, r.waiting, r.deferred], [[], 1, 1, 2], `pass ${n}: one try, no sort row, the rest wait`);
+			eq(w.pass.health.lastSkip, "reader_transient", `pass ${n}: the health says reader_transient`);
+			eq(tries(w), Array(n).fill(121), `pass ${n}: the try is stored`);
+		}
+		eq(w.pass.status().readsToday, 2, "the two tries count as the day's reads");
+		const r3 = await w.pass.run();
+		eq(w.reads, [121, 121, 121, 122], "pass 3: the 3rd try, then the next receipt is read in the same pass");
+		const row = w.db.prepare("SELECT verdict, reasons, read_json FROM receipt_sorts WHERE expense_id = 121").get();
+		eq(row && [row.verdict, row.reasons, JSON.parse(row.read_json)], ["look", '["UNREAD"]', { ok: false, error: "failed" }], "pass 3: 121 is recorded as look UNREAD");
+		eq(w.db.prepare("SELECT verdict FROM receipt_sorts WHERE expense_id = 122").get(), { verdict: "approve" }, "pass 3: 122 is sorted");
+		eq([r3.reads, r3.failedReads, r3.deferred, tries(w)], [2, 1, 1, [121, 121]], "pass 3: three tries plus one read reach the day's cap of 4, so 123 waits");
+		const before = dump(w.db);
+		const r4 = await w.pass.run();
+		eq([r4.reads, r4.deferred, w.pass.status().readsToday], [0, 1, 4], "pass 4: the day's cap holds");
+		eq(changedTables(before, dump(w.db)), [], "…and writes nothing");
+		w.now = NOW + D;
+		await w.pass.run();
+		eq(sortedIds(w), [121, 122, 123], "the next day reads 123");
+		await w.close();
+
+		// An outage of the whole reader is not one receipt's: no try is stored and none counts toward the 3.
+		for (const mode of ["unavailable", "no_key"]) {
+			const z = await world();
+			await switchOn(z);
+			addReceipt(z, 124);
+			addReceipt(z, 125, { ageDays: 1 });
+			z.readMode = mode;
+			const before = dump(z.db);
+			for (let n = 0; n < 4; n++) await z.pass.run();
+			eq([changedTables(before, dump(z.db)), z.reads, z.pass.status().readsToday], [[], [125, 125, 125, 125], 0], `${mode}: four passes write nothing, store no try and count no read`);
+			z.readMode = "transient";
+			await z.pass.run();
+			eq([sortedIds(z), tries(z)], [[], [125]], `${mode}: a brief failure after it is the receipt's 1st try`);
+			await z.close();
+		}
 	});
 
 	console.log(`\n${passed} passed, ${failures.length} failed`);
