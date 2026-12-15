@@ -28737,6 +28737,33 @@ console.log(receiptAutoApprovePass.startLine(receiptAutoApproveConfig));
 receiptAutoApprove.mount(app, { requireRole });
 if (receiptAutoApproveConfig.runs && startsJob("receipt auto-approve pass")) receiptAutoApprove.start({ setTimeout, setInterval });
 // </receipt-auto-approve-wiring>
+// <receipt-sort-wiring>
+// AI receipt sorting: an in-app switch (Off / Suggest / On, Super Admin, app_settings
+// "receiptSort.settings", ships Off). Suggest records one receipt_sorts row per Pending receipt and
+// writes nothing else; On is refused until an `apply` is wired. The timer reads the switch each tick.
+const receiptSortPass = require("./lib/receipt-sort-pass");
+const receiptSortRules = require("./lib/receipt-sort-rules");
+const receiptSortRead = require("./lib/receipt-sort-read");
+const receiptSort = receiptSortPass.create({
+	db,
+	judge: receiptSortRules.judge,
+	readReceiptLines: (uri) => receiptSortRead.readReceiptLines(uri),
+	ensureSortSchema: receiptSortRead.ensureSchema,
+	closeRunning: () => periodCloseRunning,
+	receiptUri: receiptDataUriForOcr,
+	expenseRowPeriodLocked,
+	expensePostedPeriod,
+	monthDue: (period) => isPastGrace(period, settlementGraceDays()),
+	personalLiveIds: personalLiveExpenseIds,
+	normalizeDriverName,
+	logAudit,
+	notifyChange,
+	log: console,
+});
+console.log(receiptSortPass.startLine(receiptSort.settings()));
+receiptSort.mount(app, { requireRole, refuseCrossOrigin });
+if (startsJob("receipt sort pass")) receiptSort.start({ setTimeout });
+// </receipt-sort-wiring>
 // What GET /api/expenses/all carries of the pass: its mode, and each verdict in on mode only.
 const receiptAutoApproveList = require("./lib/receipt-auto-approve-list");
 
