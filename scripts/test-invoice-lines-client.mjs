@@ -230,9 +230,10 @@ guard('§4', () => {
   ok('…given the server\'s figures, never figures of its own', mounts.length === 1 && /:summary="linesSummary"/.test(mounts[0]) && /:footnote-default="str\(seeded\.footnote\)"/.test(mounts[0]))
   ok('…disabled while approving', mounts.length === 1 && /:disabled="approving"/.test(mounts[0]))
 
-  // The total is the line haul while a line is ticked.
+  // The total is the line haul while a line is ticked, unless a held C.H. Robinson original rate
+  // waits for a typed total (scripts/test-chr-invoice-original-rate.js).
   ok('linesLockTotal: a line ticked under the flag',
-    MODAL.includes('const linesLockTotal = computed(() => !!linesState.value && form.lineIds.length > 0)'))
+    MODAL.includes('const linesLockTotal = computed(() => !!linesState.value && form.lineIds.length > 0 && !totalConfirmNeeded.value)'))
   const totalTag = (MODAL.match(/<input\s[^>]*id="idp-total"[^>]*>/) || [''])[0]
   ok('the Total input is read-only while locked', /:readonly="linesLockTotal"/.test(totalTag))
   ok('…and its label says "Line haul" then', MODAL.includes("{{ linesLockTotal ? 'Line haul' : 'Total' }}"))

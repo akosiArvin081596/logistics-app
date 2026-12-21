@@ -48,6 +48,14 @@
  *      automatic invoice with that advance prints Triumph's block, the advance and the
  *      balance due, and the batch built from its render carries INVAMT 1650.00, the
  *      balance it prints.
+ *  §12 C.H. Robinson's original rate (lib/chr-invoice-original-rate.js): a CHR load with Payment
+ *      $1,680.10 and a re-issued rate con at $1,610.10 with two $35.00 DVIR lines drafts
+ *      $1,680.10 with the switch on ("sheet-dvir", recorded on the row) and $1,610.10 with it
+ *      off, with no switch or a switch that throws; a drop the DVIR lines don't confirm, or one
+ *      with no DVIR line, is held: Payment by default, and the approve refuses
+ *      (INVOICE_TOTAL_CONFIRM_REQUIRED) until a total is typed; a non-CHR load, a drop that isn't
+ *      DVIR-sized, a rise and a Payment that isn't one amount keep today's rule; the automatic
+ *      path is unchanged (TOTAL_MISMATCH) and never asks the switch.
  *
  * server.js helpers (sheet parsing, the override validator, latestDraftNotes,
  * logAudit, …) are lifted from its text with scripts/lib/server-lift.js;
@@ -207,7 +215,9 @@ const ADMIN = { session: { user: { id: 1, username: "super_admin", role: "Super 
 // `log` is the console the engine writes to.
 // `denyHits`: the carrier deny list's check the engine is handed (none: the list is unset).
 // `readable`: the renderer writes the page's text into a PDF the way Chromium writes text.
-function world({ env = {}, gemini = null, rendererBusy = false, linesTable = false, sheet = SHEET, ratecons = RATECONS, log = QUIET, assignmentFor, denyHits, readable = false } = {}) {
+// `chrOn`: the in-app original-rate switch the engine is handed (a value, or a function); none: no switch.
+// `pods`: the POD rows, [load_id as stored, file name].
+function world({ env = {}, gemini = null, rendererBusy = false, linesTable = false, sheet = SHEET, ratecons = RATECONS, log = QUIET, assignmentFor, denyHits, readable = false, chrOn, pods = PODS } = {}) {
 	const db = new Database(":memory:");
 	db.exec(DRAFTS_SQL);
 	for (const a of DRAFTS_ALTERS) db.exec(a);
@@ -215,7 +225,7 @@ function world({ env = {}, gemini = null, rendererBusy = false, linesTable = fal
 	db.exec(DOCUMENTS_SQL);
 	db.exec("ALTER TABLE documents ADD COLUMN deleted_at DATETIME DEFAULT NULL");
 	const addPod = db.prepare("INSERT INTO documents (load_id, driver, type, file_name, uploaded_at) VALUES (?, 'QA Driver', 'POD', ?, '2026-10-14T15:00:00Z')");
-	for (const [id, file] of PODS) addPod.run(id, file);
+	for (const [id, file] of pods) addPod.run(id, file);
 	if (linesTable || env.BROKER_INVOICE_LINES_ENABLED) brokerInvoice.invoiceLines.ensureSchema(db);
 	const helpers = new Function("db", "brokerInvoice", "console", `${lifted.text}\nreturn { ${lifted.names.join(", ")} };`)(db, brokerInvoice, QUIET);
 	const seen = { rateconCalls: [], gemini: 0, renders: 0, pages: [] };
@@ -252,6 +262,7 @@ function world({ env = {}, gemini = null, rendererBusy = false, linesTable = fal
 		console: log,
 		...(assignmentFor === undefined ? {} : { assignmentFor }),
 		...(denyHits === undefined ? {} : { denyHits }),
+		...(chrOn === undefined ? {} : { chrOriginalRateOn: typeof chrOn === "function" ? chrOn : () => chrOn }),
 	});
 	const ov = (body = {}) => helpers.parseInvoiceOverrides(body);
 	const auto = (loadId, extra = {}) => engine.prepare({ loadId, mode: "auto", ...extra });
@@ -989,6 +1000,109 @@ const code = (r) => (r.ok ? "ok" : r.code || `${r.http}`);
 		}) : { ok: false };
 		eq([batch.ok, batch.row && batch.row.INVAMT], [true, "1650.00"], "§11 FAILS ON THE OLD CODE: the batch built from its render carries INVAMT 1650.00, the balance due it prints");
 		eq(batch.ok ? triumphBatch.unprintedFields(batch.pdf, batch.row) : null, [], "§11 ...which the merged PDF's text shows, with the invoice number, the date and the PO");
+	}
+
+	// ===================================================================== §12
+	// Made-up C.H. Robinson loads (9-digit made-up numbers on the CHR mail domain, made-up addresses).
+	section("12. C.H. Robinson's original rate — a re-issue lower only by its DVIR lines");
+	{
+		const CHR_AGENT = "made-up.agent@chrobinson.com";
+		const CHR_DOCS = "made-up.billing@chrobinson.com";
+		const esc = (s) => s.replace(/[\\()]/g, (c) => `\\${c}`);
+		const INTRO = ["Carrier Rate Confirmation for a test load.", "Pickup at Test Shipper, delivery appointment at Test Consignee.", "Equipment: van; trailer as booked; weight 20,000 lbs."];
+		const DVIR_LINE = ["Missing Pre-Trip DVIR Inspection", "1.00", "-$35.00", "-$35.00"];
+		// A re-issued rate con: its billing block (the free scan's total) and `dvir` DVIR deduction lines.
+		const chrRateCon = (total, dvir) => pdfWith(
+			`BT /F1 10 Tf 72 720 Td (Billing Information: Order #: 1001001 PO #: PO-77 Move #: 5501) Tj 0 -14 Td (Total Rate: ${total}) Tj 0 -14 Td ` +
+			`(Email the signed POD and all billing documents to ${CHR_DOCS}) Tj 0 -14 Td ` +
+			[...INTRO, "Line Haul", "1.00", "$1,680.10", "$1,680.10", ...Array(dvir).fill(DVIR_LINE).flat()].map((l) => `(${esc(l)}) Tj 0 -14 Td`).join(" ") + " ET",
+		);
+		const row = (id, email, pay) => [id, "Delivered", email, "QA Desk", "QA Driver", "", "12/10/2026", pay];
+		const C = {
+			KEPT: "900000101", HELD: "900000102", NO_LINE: "900000103", OTHER: "900000104",
+			NOT_DVIR: "900000105", RISE: "900000106", TWO_FIGURES: "900000107",
+		};
+		const sheet = [HEADERS,
+			row(C.KEPT, CHR_AGENT, "1680.10"),
+			row(C.HELD, CHR_AGENT, "1680.10"),
+			row(C.NO_LINE, CHR_AGENT, "1680.10"),
+			row(C.OTHER, BROKER, "1680.10"),
+			row(C.NOT_DVIR, CHR_AGENT, "1680.10"),
+			row(C.RISE, CHR_AGENT, "1680.10"),
+			row(C.TWO_FIGURES, CHR_AGENT, "1,680.10 / 1,700.00"),
+		];
+		const ratecons = {
+			[C.KEPT]: [cand(chrRateCon("$1,610.10", 2), "documents")],
+			// Two DVIR lines ($70.00) but a $35.00 drop: the lines don't account for it.
+			[C.HELD]: [cand(chrRateCon("$1,645.10", 2), "documents")],
+			// A $35.00 drop and no DVIR line on a readable rate con.
+			[C.NO_LINE]: [cand(chrRateCon("$1,645.10", 0), "documents")],
+			[C.OTHER]: [cand(chrRateCon("$1,610.10", 2), "documents")],
+			// A $100.00 drop: not a multiple of a DVIR line.
+			[C.NOT_DVIR]: [cand(chrRateCon("$1,580.10", 0), "documents")],
+			[C.RISE]: [cand(chrRateCon("$1,700.00", 0), "documents")],
+			[C.TWO_FIGURES]: [cand(chrRateCon("$1,610.10", 2), "documents")],
+		};
+		const pods = Object.values(C).map((id) => [id, `${id}_POD.pdf`]);
+		const chrWorld = (chrOn) => world({ sheet, ratecons, pods, chrOn });
+		// Read so a case of today's rule reads the same on the code before this rule.
+		const totals = (r) => (r.ok ? [r.ctx.totalAmount, r.ctx.totalSource, (r.ctx.chrRate && r.ctx.chrRate.verdict) || null, r.ctx.needsTotalConfirm === true] : [code(r)]);
+		const NUMBER = { invoiceId: "12102026-9", invoiceDate: "12/10/2026" };
+
+		// The fixture itself: the rate con's DVIR lines read as $70.00 over two lines.
+		eq(require(path.join(ROOT, "lib", "chr-invoice-original-rate.js")).readingOf(ratecons[C.KEPT][0].buffer), { readable: true, cents: 7000, count: 2 },
+			"§12 the made-up re-issue reads as two $35.00 DVIR lines");
+
+		const on = chrWorld(true);
+		const preview = await on.manual(C.KEPT, {}, true);
+		eq(totals(preview), [1680.1, "sheet-dvir", "kept", false],
+			"§12 FAILS ON THE OLD CODE: switch on, a CHR re-issue lower only by its DVIR lines previews at Payment, $1,680.10");
+		eq(preview.ok && preview.ctx.chrRate && [preview.ctx.total, preview.ctx.chrRate.originalCents, preview.ctx.chrRate.rateconCents, preview.ctx.chrRate.dvirCents, preview.ctx.chrRate.dvirCount],
+			["$1,680.10", 168010, 161010, 7000, 2], "§12 FAILS ON THE OLD CODE: ...naming the original rate, the rate con's total and its DVIR lines");
+		// The approve with no body (a caller that isn't the review) and as the review sends it (its total always).
+		const bare = await on.manual(C.KEPT, {}, false);
+		eq(totals(bare), [1680.1, "sheet-dvir", "kept", false], "§12 FAILS ON THE OLD CODE: the approve with no total bills $1,680.10");
+		const asReviewed = await on.manual(C.KEPT, { total: "1680.10" }, false);
+		eq(totals(asReviewed), [1680.1, "sheet-dvir", "kept", false], "§12 FAILS ON THE OLD CODE: the approve the review sends ($1,680.10) keeps the source sheet-dvir");
+		const typedLower = await on.manual(C.KEPT, { total: "1610.10" }, false);
+		eq(totals(typedLower), [1610.1, "manual", "kept", false], "§12 a typed different total still wins, as manual (invoice only)");
+		if (asReviewed.ok) {
+			const rendered = await on.engine.render(asReviewed.ctx, NUMBER);
+			on.engine.record(asReviewed.ctx, rendered, { via: "imap", actor: ADMIN, invoiceId: NUMBER.invoiceId, mintedInvoiceId: NUMBER.invoiceId, editDiffs: [] });
+			eq(on.db.prepare("SELECT total, total_source, sheet_total, ratecon_total FROM load_invoice_drafts").get(),
+				{ total: "$1,680.10", total_source: "sheet-dvir", sheet_total: "$1,680.10", ratecon_total: "$1,610.10" },
+				"§12 FAILS ON THE OLD CODE: the draft row records $1,680.10, source sheet-dvir, with both figures");
+			eq(on.db.prepare("SELECT action FROM audit_trail ORDER BY id").all().map((r) => r.action), ["invoice_draft_created"], "§12 ...and the one created audit row, as before");
+		}
+
+		// Off: today's rule, whichever way the switch is missing.
+		for (const [label, chrOn] of [["off", false], ["not given", undefined], ["throwing", () => { throw new Error("made-up read failure"); }]]) {
+			const w = chrWorld(chrOn);
+			eq(totals(await w.manual(C.KEPT, {}, true)), [1610.1, "ratecon", null, false], `§12 switch ${label}: the same load previews at the rate con's $1,610.10`);
+			eq(totals(await w.manual(C.HELD, {}, false)), [1645.1, "ratecon", null, false], `§12 switch ${label}: a held drop approves at the rate con's total, as today`);
+		}
+
+		// Held: Payment by default, and the approve waits for a typed total.
+		for (const [id, reason] of [[C.HELD, "disagrees"], [C.NO_LINE, "no_dvir_line"]]) {
+			const p = await on.manual(id, {}, true);
+			eq([...totals(p), p.ok && p.ctx.chrRate && p.ctx.chrRate.reason], [1680.1, "sheet-dvir", "held", true, reason], `§12 FAILS ON THE OLD CODE: held (${reason}) previews at Payment and asks for the total`);
+			const refused = await on.manual(id, {}, false);
+			eq([code(refused), refused.http, /Type the total/.test(String(refused.json && refused.json.error))], ["INVOICE_TOTAL_CONFIRM_REQUIRED", 422, true],
+				`§12 FAILS ON THE OLD CODE: held (${reason}): the approve with no typed total is refused before any number`);
+			eq(totals(await on.manual(id, { total: "1680.10" }, false)), [1680.1, "manual", "held", false], `§12 held (${reason}): a typed total approves, as manual`);
+		}
+
+		// Today's rule on everything else, switch on.
+		eq(totals(await on.manual(C.OTHER, {}, true)), [1610.1, "ratecon", null, false], "§12 a non-CHR load with the same figures and DVIR lines is unchanged");
+		eq(totals(await on.manual(C.NOT_DVIR, {}, true)), [1580.1, "ratecon", null, false], "§12 a CHR drop that isn't DVIR-sized is unchanged");
+		eq(totals(await on.manual(C.RISE, {}, true)), [1700, "ratecon", null, false], "§12 a CHR rate con above Payment is unchanged");
+		eq(totals(await on.manual(C.TWO_FIGURES, {}, true)), [1610.1, "ratecon", null, false], "§12 a Payment cell that isn't one amount is unchanged");
+
+		// The automatic path: unchanged, and it never reads the switch.
+		let asked = 0;
+		const autoWorld = chrWorld(() => { asked++; return true; });
+		eq(code(await autoWorld.auto(C.KEPT)), "TOTAL_MISMATCH", "§12 the automatic path still refuses the difference (TOTAL_MISMATCH)");
+		eq(asked, 0, "§12 ...and never asks the switch");
 	}
 })().catch((e) => failures.push(`threw: ${e && e.stack}`)).then(() => {
 	console.log(`\n${"=".repeat(64)}`);

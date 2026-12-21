@@ -48,6 +48,8 @@ POST /api/admin/investor-invites/:id/preview/:docKey · requireRole("Super Admin
 POST /api/admin/investor-invites/:id/reissue · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@318a55d974ec
 POST /api/admin/investor-invites/:id/revoke · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@640a4f21c4f5
 POST /api/admin/investor-onboarding/:id/documents/:docKey/regenerate · requireRole("Super Admin")=anon@12b84c4b0134 · onboardingSignLimiter=limiter · inline@de2c4b7d7d2b
+GET /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · chrOriginalRateSwitchRead@74a7c70ec21b · (lib mount)
+PUT /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrOriginalRateSwitchWrite@802dbbccf642 · (lib mount)
 GET /api/admin/job-tracking-stray-rows · requireRole("Super Admin")=anon@12b84c4b0134 · strayRowsLimiter=limiter · inline@f5348459ddbc
 GET /api/admin/kpis · requireRole("Super Admin")=anon@12b84c4b0134 · inline@84275ac66a4a
 PUT /api/admin/kpis/approvals/:key · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@54717d10e1de
@@ -392,7 +394,7 @@ USE /uploads · requireAuth@2f5c61384511 · inline@2f3241547ecf | after: USE /up
 USE /uploads · requireAuth@2f5c61384511 · uploadMissLimiter@8f0251d68f52 · uploadsPathGuard@f27a7636ef08 | after: USE /uploads/rate-cons
 USE /uploads/rate-cons · requireRole("Super Admin")=anon@12b84c4b0134
 GET ["/api/driver/position","/api/driver/me/position"] · requireRole("Driver", "Super Admin")=anon@12b84c4b0134 · driverPositionLimiter=limiter · inline@a2ed5cbac701
-POST ["/api/loads/:loadId/draft-invoice","/api/loads/:loadId/draft-bison-invoice"] · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · draftInvoiceLimiter=limiter · inline@1ce42fa36686
+POST ["/api/loads/:loadId/draft-invoice","/api/loads/:loadId/draft-bison-invoice"] · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · draftInvoiceLimiter=limiter · inline@a028e88cefe8
 
 [middleware]
 USE / · inline@0b6a9c7a9ce3 | first
