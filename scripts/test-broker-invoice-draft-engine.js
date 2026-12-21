@@ -48,7 +48,7 @@
  *      automatic invoice with that advance prints Triumph's block, the advance and the
  *      balance due, and the batch built from its render carries INVAMT 1650.00, the
  *      balance it prints.
- *  §12 C.H. Robinson's original rate (lib/chr-invoice-original-rate.js): a CHR load with Payment
+ *  §12 C.H. Robinson's original rate (lib/invoice-chr-original-rate.js): a CHR load with Payment
  *      $1,680.10 and a re-issued rate con at $1,610.10 with two $35.00 DVIR lines drafts
  *      $1,680.10 with the switch on ("sheet-dvir", recorded on the row) and $1,610.10 with it
  *      off, with no switch or a switch that throws; a drop the DVIR lines don't confirm, or one
@@ -1051,7 +1051,7 @@ const code = (r) => (r.ok ? "ok" : r.code || `${r.http}`);
 		const NUMBER = { invoiceId: "12102026-9", invoiceDate: "12/10/2026" };
 
 		// The fixture itself: the rate con's DVIR lines read as $70.00 over two lines.
-		eq(require(path.join(ROOT, "lib", "chr-invoice-original-rate.js")).readingOf(ratecons[C.KEPT][0].buffer), { readable: true, cents: 7000, count: 2 },
+		eq(require(path.join(ROOT, "lib", "invoice-chr-original-rate.js")).readingOf(ratecons[C.KEPT][0].buffer), { readable: true, cents: 7000, count: 2 },
 			"§12 the made-up re-issue reads as two $35.00 DVIR lines");
 
 		const on = chrWorld(true);

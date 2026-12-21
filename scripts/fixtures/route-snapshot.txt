@@ -49,7 +49,7 @@ POST /api/admin/investor-invites/:id/reissue · requireRole("Super Admin")=anon@
 POST /api/admin/investor-invites/:id/revoke · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@640a4f21c4f5
 POST /api/admin/investor-onboarding/:id/documents/:docKey/regenerate · requireRole("Super Admin")=anon@12b84c4b0134 · onboardingSignLimiter=limiter · inline@de2c4b7d7d2b
 GET /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · chrOriginalRateSwitchRead@74a7c70ec21b · (lib mount)
-PUT /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrOriginalRateSwitchWrite@802dbbccf642 · (lib mount)
+PUT /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrOriginalRateSwitchWrite@15c07e369123 · (lib mount)
 GET /api/admin/job-tracking-stray-rows · requireRole("Super Admin")=anon@12b84c4b0134 · strayRowsLimiter=limiter · inline@f5348459ddbc
 GET /api/admin/kpis · requireRole("Super Admin")=anon@12b84c4b0134 · inline@84275ac66a4a
 PUT /api/admin/kpis/approvals/:key · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@54717d10e1de

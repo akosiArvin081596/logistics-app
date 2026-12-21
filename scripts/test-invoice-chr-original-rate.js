@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tests for lib/chr-invoice-original-rate.js: C.H. Robinson invoices bill the original rate when a
+ * Tests for lib/invoice-chr-original-rate.js: C.H. Robinson invoices bill the original rate when a
  * re-issued rate con is lower only by its DVIR lines (the engine's own cases are in
  * scripts/test-broker-invoice-draft-engine.js §12).
  *
@@ -16,7 +16,7 @@
  *      word; the modal and Data issues use them.
  *
  * In-memory SQLite and made-up figures only.
- * Run: node scripts/test-chr-invoice-original-rate.js   # exits 1 on failure
+ * Run: node scripts/test-invoice-chr-original-rate.js   # exits 1 on failure
  */
 "use strict";
 
@@ -27,9 +27,9 @@ const { pathToFileURL } = require("url");
 const Database = require("better-sqlite3");
 
 const ROOT = path.join(__dirname, "..");
-const MODULE = path.join(ROOT, "lib", "chr-invoice-original-rate.js");
+const MODULE = path.join(ROOT, "lib", "invoice-chr-original-rate.js");
 if (!fs.existsSync(MODULE)) {
-	console.log("FAIL  lib/chr-invoice-original-rate.js does not exist");
+	console.log("FAIL  lib/invoice-chr-original-rate.js does not exist");
 	process.exit(1);
 }
 const M = require(MODULE);
@@ -143,13 +143,13 @@ const READ = (cents, count) => ({ readable: true, cents, count });
 	// ===================================================================== §3
 	section("3. server.js");
 	{
-		const block = SRC.match(/\/\/ <chr-invoice-original-rate-wiring>[\s\S]*?\/\/ <\/chr-invoice-original-rate-wiring>/g) || [];
+		const block = SRC.match(/\/\/ <invoice-chr-original-rate-wiring>[\s\S]*?\/\/ <\/invoice-chr-original-rate-wiring>/g) || [];
 		eq(block.length, 1, "§3 one wiring block");
-		ok(block[0] && block[0].includes('require("./lib/chr-invoice-original-rate").create({ db, logAudit, notifyChange })')
+		ok(block[0] && block[0].includes('require("./lib/invoice-chr-original-rate").create({ db, logAudit, notifyChange })')
 			&& block[0].includes("chrInvoiceOriginalRate.mount(app, { requireRole, refuseCrossOrigin })"), "§3 ...creating the switch and mounting its routes");
 		const engineAt = SRC.indexOf('const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({');
 		const engineArgs = SRC.slice(engineAt, SRC.indexOf("\n});", engineAt));
-		ok(engineAt > SRC.indexOf("<chr-invoice-original-rate-wiring>") && engineArgs.includes('chrOriginalRateOn: () => require("./lib/chr-invoice-original-rate").isOnIn(db),'),
+		ok(engineAt > SRC.indexOf("<invoice-chr-original-rate-wiring>") && engineArgs.includes('chrOriginalRateOn: () => require("./lib/invoice-chr-original-rate").isOnIn(db),'),
 			"§3 the button's engine is handed the switch's own read of app_settings");
 		const db3 = new Database(":memory:");
 		db3.exec((SRC.match(/CREATE TABLE IF NOT EXISTS app_settings \([\s\S]*?\n\t\)/) || [""])[0]);

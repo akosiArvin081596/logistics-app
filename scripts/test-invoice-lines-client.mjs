@@ -231,7 +231,7 @@ guard('§4', () => {
   ok('…disabled while approving', mounts.length === 1 && /:disabled="approving"/.test(mounts[0]))
 
   // The total is the line haul while a line is ticked, unless a held C.H. Robinson original rate
-  // waits for a typed total (scripts/test-chr-invoice-original-rate.js).
+  // waits for a typed total (scripts/test-invoice-chr-original-rate.js).
   ok('linesLockTotal: a line ticked under the flag',
     MODAL.includes('const linesLockTotal = computed(() => !!linesState.value && form.lineIds.length > 0 && !totalConfirmNeeded.value)'))
   const totalTag = (MODAL.match(/<input\s[^>]*id="idp-total"[^>]*>/) || [''])[0]

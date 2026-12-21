@@ -57842,10 +57842,10 @@ const draftInvoiceLimiter = rateLimit({
 });
 
 // The in-app switch for C.H. Robinson invoices at the original rate (Super Admin, Data issues).
-// <chr-invoice-original-rate-wiring>
-const chrInvoiceOriginalRate = require("./lib/chr-invoice-original-rate").create({ db, logAudit, notifyChange });
+// <invoice-chr-original-rate-wiring>
+const chrInvoiceOriginalRate = require("./lib/invoice-chr-original-rate").create({ db, logAudit, notifyChange });
 chrInvoiceOriginalRate.mount(app, { requireRole, refuseCrossOrigin });
-// </chr-invoice-original-rate-wiring>
+// </invoice-chr-original-rate-wiring>
 
 // The draft route's steps (prepare, render, record) live in
 // lib/broker-invoice-draft.js, so the automatic drafts run the same code.
@@ -57876,7 +57876,7 @@ const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
 		return deny.count > 0 ? deny.hits : null;
 	})(),
 	// Read straight from app_settings on each draft (the switch's routes are mounted above).
-	chrOriginalRateOn: () => require("./lib/chr-invoice-original-rate").isOnIn(db),
+	chrOriginalRateOn: () => require("./lib/invoice-chr-original-rate").isOnIn(db),
 	env: process.env,
 });
 
@@ -58041,7 +58041,7 @@ app.post(
 					// Blanked too while a held C.H. Robinson original rate waits for a typed total.
 					totalAmount: needsTotal || needsTotalConfirm ? null : totalAmount,
 					// Only when a C.H. Robinson original rate applies, so every other answer is as before:
-					// the figures the review's line names (lib/chr-invoice-original-rate.js).
+					// the figures the review's line names (lib/invoice-chr-original-rate.js).
 					...(chrRate ? {
 						needsTotalConfirm,
 						chrOriginalRate: {

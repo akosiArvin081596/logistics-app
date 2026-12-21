@@ -1,6 +1,6 @@
-// C.H. Robinson invoices at the original rate (lib/chr-invoice-original-rate.js on the server):
+// C.H. Robinson invoices at the original rate (lib/invoice-chr-original-rate.js on the server):
 // the switch's panel on Data issues and the line the invoice review shows. Pure, so
-// scripts/test-chr-invoice-original-rate.js reads it as the browser does.
+// scripts/test-invoice-chr-original-rate.js reads it as the browser does.
 
 export const SETTINGS_URL = '/api/admin/invoice-chr-original-rate/settings'
 // The server announces a change on its own event (NOTIFY_DOMAIN there).
