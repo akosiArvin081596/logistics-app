@@ -876,6 +876,15 @@
         <ChrPlanEmailPanel />
       </section>
 
+      <!-- ================= C.H. Robinson invoices: the original rate ================= -->
+      <section v-if="!focus" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-blue">&#128176;</div>
+          C.H. Robinson invoices at the original rate
+        </div>
+        <ChrOriginalRateSwitchPanel />
+      </section>
+
       <!-- ================= Needs a decision ================= -->
       <section v-if="!focus" class="section decisions">
         <div class="section-title">
@@ -1024,6 +1033,7 @@ import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitch
 import RateConStopDetailsSwitchPanel from '../components/shared/RateConStopDetailsSwitchPanel.vue'
 import RateConStopDetailsRereadPanel from '../components/shared/RateConStopDetailsRereadPanel.vue'
 import ChrPlanEmailPanel from '../components/shared/ChrPlanEmailPanel.vue'
+import ChrOriginalRateSwitchPanel from '../components/shared/ChrOriginalRateSwitchPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,
   emptyQueueState, queueAnswered, queueErrorText,

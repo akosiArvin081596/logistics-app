@@ -57869,6 +57869,12 @@ const draftInvoiceLimiter = rateLimit({
 	standardHeaders: true,
 });
 
+// The in-app switch for C.H. Robinson invoices at the original rate (Super Admin, Data issues).
+// <invoice-chr-original-rate-wiring>
+const chrInvoiceOriginalRate = require("./lib/invoice-chr-original-rate").create({ db, logAudit, notifyChange });
+chrInvoiceOriginalRate.mount(app, { requireRole, refuseCrossOrigin });
+// </invoice-chr-original-rate-wiring>
+
 // The draft route's steps (prepare, render, record) live in
 // lib/broker-invoice-draft.js, so the automatic drafts run the same code.
 const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
@@ -57897,6 +57903,8 @@ const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
 		const deny = require("./lib/chr-events").createRedactor({ denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "" });
 		return deny.count > 0 ? deny.hits : null;
 	})(),
+	// Read straight from app_settings on each draft (the switch's routes are mounted above).
+	chrOriginalRateOn: () => require("./lib/invoice-chr-original-rate").isOnIn(db),
 	env: process.env,
 });
 
@@ -57974,7 +57982,7 @@ app.post(
 				isBison, brokerName, effBrokerName, invoiceTo, resolvedEmail, resolvedInvoiceToName, recipientSource,
 				podAttachments, podMissing, podBuffer, rateconBuffer, rateconCandidates, rcFields, sheetTrailer, rcTrailerUsable, normTrailer,
 				orderNumber, derivedOrderNumber, orderNumberSource, needsOrderNumber, needsPoNumber,
-				derivedTotal, totalAmount, totalSource, needsTotal, total,
+				derivedTotal, totalAmount, totalSource, needsTotal, total, chrRate, needsTotalConfirm,
 				lineResolved, lineSummary, deliveryDate, derivedDeliveryDate, poNumber, derivedPoNumber, moveNumber, derivedMoveNumber,
 				notes, derivedNotes,
 			} = draft;
@@ -58058,7 +58066,21 @@ app.post(
 					// RAW number, not the formatted `total`, so the input starts as
 					// "3000" and not "$3,000.00". null when there is nothing to seed —
 					// an empty field the dispatcher must fill, which is the point.
-					totalAmount: needsTotal ? null : totalAmount,
+					// Blanked too while a held C.H. Robinson original rate waits for a typed total.
+					totalAmount: needsTotal || needsTotalConfirm ? null : totalAmount,
+					// Only when a C.H. Robinson original rate applies, so every other answer is as before:
+					// the figures the review's line names (lib/invoice-chr-original-rate.js).
+					...(chrRate ? {
+						needsTotalConfirm,
+						chrOriginalRate: {
+							verdict: chrRate.verdict,
+							originalTotal: brokerInvoice.formatMoney(chrRate.originalCents / 100),
+							rateconTotal: brokerInvoice.formatMoney(chrRate.rateconCents / 100),
+							dropTotal: brokerInvoice.formatMoney(chrRate.dropCents / 100),
+							dvirTotal: brokerInvoice.formatMoney(chrRate.dvirCents / 100),
+							dvirCount: chrRate.dvirCount,
+						},
+					} : {}),
 					invoiceDate,
 					invoiceDateIso: mdyToIso(invoiceDate),
 					deliveryDate,
