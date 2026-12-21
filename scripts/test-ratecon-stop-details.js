@@ -148,6 +148,8 @@ function numbersSection() {
 	const cutList = sd.splitNumbers(`PU12, ${items.join(", ")}`, 200);
 	eq("a list cut at 1,000 characters: every kept value whole, the one cut through left off",
 		[cutList.every((v) => v === "PU12" || items.includes(v)), cutList[cutList.length - 1]], [true, "N0000098"]);
+	eq("...a value padded with a long run of spaces is still kept (spaces count once before the cut)",
+		sd.splitNumbers(`PU12${" ".repeat(1200)}, Z1111`), ["PU12", "Z1111"]);
 }
 
 // ------------------------------------------------------------------ §2
@@ -334,8 +336,27 @@ function denySection() {
 			"Each missing hard hat is a deduction of", "[amount withheld].",
 			"Lumper fee is [amount withheld].", "A [amount withheld], deduction applies.",
 			"Keep the trailer at 34F.", "Dock 12 opens at 06:00."].join("\n"));
-	eq("...a stop instruction whose money word is on the next line is left out whole, as a one-line one is, and counted",
+	eq("...a stop instruction whose figure's money word is on the next line is left out whole (as one with its own money word is), and counted",
 		[wv.stops[0].instructions.map((l) => l.text), wv.withheld], [["Back in at door 4."], 2]);
+	// A pay word ending one line, the figure starting the next.
+	const paid = sd.driverView(sd.normalizeStopDetails({
+		stops: [{ type: "pickup", instructions: ["Lumper cost", "85 at the dock", "Layover pays", "150 each day", "Back in at door 4."] }],
+		customerRequirements: "Detention is paid at\n50 an hour after 2 hours free.",
+	}), ctx);
+	eq("driver, a pay word on the line before the figure: the figure withheld in the block, the instruction left out",
+		[paid.customerRequirements, paid.stops[0].instructions.map((l) => l.text)],
+		["[amount withheld] an hour after 2 hours free.", ["Back in at door 4."]]);
+	// Only the line break itself is read: a count, a dock or a time beside an unrelated fee line stays.
+	const gearLines = ["Driver must have 2 load locks", "Lumper fee paid by receiver", "Arrive by 0600", "Late fee applies", "Bring 4 straps", "Dock 7", "Wear hard hat", "Fees posted at the gate."];
+	const gv = sd.driverView(sd.normalizeStopDetails({ stops: [{ type: "pickup", instructions: gearLines }], customerRequirements: gearLines.join("\n") }), ctx);
+	eq("...a count, a time or a dock number beside a fee line is kept, in the instructions and in the block",
+		[gv.stops[0].instructions.map((l) => l.text), gv.customerRequirements],
+		[["Driver must have 2 load locks", "Arrive by 0600", "Bring 4 straps", "Dock 7", "Wear hard hat"],
+			"Driver must have 2 load locks\nArrive by 0600\nLate fee applies\nBring 4 straps\nDock 7\nWear hard hat\nFees posted at the gate."]);
+	// The break reads the same as "a 100" / "deduction", so a bare figure ending a line before a line that starts
+	// with a money word is withheld whatever it counted (the 10-21 rule: no amount reaches a driver).
+	eq("...a bare figure ending a line right before a money word is withheld, whatever it counted",
+		di.driverBlock("Dock 7\nFees posted at the gate.", ctx).text, "Dock [amount withheld]\nFees posted at the gate.");
 	ok("...no figure of the money lines anywhere in the driver's view", !/\b(?:100|250|85|150|60|45)\b/.test(JSON.stringify(wv)), JSON.stringify(wv));
 	eq("...a figure past a sentence end or with a unit kept (34F, dock 12, 06:00)",
 		di.driverBlock("Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.", ctx).text,
