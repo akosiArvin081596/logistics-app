@@ -143,6 +143,11 @@ function numbersSection() {
 	eq("a value over 40 characters is dropped, never cut", sd.splitNumbers(["X".repeat(41), "OK1234"]), ["OK1234"]);
 	eq("at most 15 per kind", sd.splitNumbers(Array.from({ length: 30 }, (_, i) => `N${1000 + i}`)).length, 15);
 	eq("numbers given as numbers", sd.splitNumbers([700000001]), ["700000001"]);
+	// A list past 1,000 characters is cut there; the number the cut falls inside is left off, never kept part.
+	const items = Array.from({ length: 120 }, (_, i) => `N${String(i).padStart(7, "0")}`);
+	const cutList = sd.splitNumbers(`PU12, ${items.join(", ")}`, 200);
+	eq("a list cut at 1,000 characters: every kept value whole, the one cut through left off",
+		[cutList.every((v) => v === "PU12" || items.includes(v)), cutList[cutList.length - 1]], [true, "N0000098"]);
 }
 
 // ------------------------------------------------------------------ §2
@@ -306,6 +311,35 @@ function denySection() {
 	eq("driver, a block printed as one paragraph: only the redirect sentence hidden and counted, the gear sentences kept, the banner filled",
 		[pv.customerRequirements, pv.withheld, pv.gear.length > 0 && /Hard hats/.test(pv.gear[0].text)],
 		["Hard hats, safety vests and closed-toe shoes are required. Drivers without PPE are turned away.", 1, true]);
+
+	// A rate con's text wraps mid-sentence: the figure on one line, its money word on the next or the line
+	// before; and a figure that ends its sentence ("of 250.", "$60.", "45,").
+	const wrapped = sd.normalizeStopDetails({
+		stops: [{ type: "pickup", instructions: ["Unloading 100", "deduction if late.", "Back in at door 4."] }],
+		customerRequirements: [
+			"Tandem rule: a 100", "deduction applies to every violation.",
+			"Missing straps: 250", "fine per strap.",
+			"Unloading $", "85 at the dock.",
+			"Each missing hard hat is a deduction of", "150.",
+			"Lumper fee is $60.", "A 45, deduction applies.",
+			"Keep the trailer at 34F.", "Dock 12 opens at 06:00.",
+		].join("\n"),
+	});
+	const wv = sd.driverView(wrapped, ctx);
+	eq("driver, a figure and its money word on two lines: the figure withheld in place, both lines kept",
+		wv.customerRequirements,
+		["Tandem rule: a [amount withheld]", "deduction applies to every violation.",
+			"Missing straps: [amount withheld]", "fine per strap.",
+			"Unloading $", "[amount withheld] at the dock.",
+			"Each missing hard hat is a deduction of", "[amount withheld].",
+			"Lumper fee is [amount withheld].", "A [amount withheld], deduction applies.",
+			"Keep the trailer at 34F.", "Dock 12 opens at 06:00."].join("\n"));
+	eq("...a stop instruction whose money word is on the next line is left out whole, as a one-line one is, and counted",
+		[wv.stops[0].instructions.map((l) => l.text), wv.withheld], [["Back in at door 4."], 2]);
+	ok("...no figure of the money lines anywhere in the driver's view", !/\b(?:100|250|85|150|60|45)\b/.test(JSON.stringify(wv)), JSON.stringify(wv));
+	eq("...a figure past a sentence end or with a unit kept (34F, dock 12, 06:00)",
+		di.driverBlock("Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.", ctx).text,
+		"Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.");
 	let threw = "";
 	try { sd.driverView(stored, di.buildContext({ denyList: "" })); } catch (e) { threw = e.code; }
 	eq("no deny list loaded: a view refuses to run (fails closed)", threw, "DRIVER_INSTRUCTIONS_CONTEXT");
