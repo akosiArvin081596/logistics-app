@@ -6,8 +6,8 @@
  *   §2  a good answer: the contract's read shape, cents from dollars, the request (model, key in a
  *       header, the category enum is the contract's list, the data clause in the system prompt)
  *   §3  a 403 billing answer: unavailable, one call (no retry)
- *   §4  failures: malformed text, no candidates, a 500 (retried), a 400 defect (not retried), a thrown
- *       fetch, a timeout; none of them throws
+ *   §4  failures: malformed text, no candidates, a 500 (retried), a 400 defect (not retried); a thrown
+ *       fetch, a timeout and a 503 on every try are transient, not failed; none of them throws
  *   §5  a 60-line answer: 40 lines kept, the read marked low, long text cut
  *   §6  an injected "ignore your rules" line stays data: category only from the enum
  *   §7  PDF and image data URIs; a bad data URI makes no call
@@ -155,14 +155,20 @@ async function main() {
 		const f4 = fakeFetch(errAnswer(400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "Invalid JSON payload (made-up)." } }));
 		eq("§4 a 400 defect: failed", await read(PNG, f4), { ok: false, error: "failed" });
 		eq("§4 a defect is not retried", f4.calls.length, 1);
+		// A short outage is "transient" (the pass waits), never "failed" (recorded as unreadable).
 		const f5 = fakeFetch(async () => { throw new Error("made-up network down"); });
-		eq("§4 a thrown fetch: failed", await read(PNG, f5), { ok: false, error: "failed" });
+		eq("§4 a thrown fetch (network): transient", await read(PNG, f5), { ok: false, error: "transient" });
 		eq("§4 a thrown fetch is retried", f5.calls.length, 3);
 		const hang = fakeFetch((init) => new Promise((resolve, reject) => {
 			init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
 		}));
-		eq("§4 a timeout: failed", await read(PNG, hang, { timeoutMs: 10 }), { ok: false, error: "failed" });
+		eq("§4 a timeout: transient", await read(PNG, hang, { timeoutMs: 10 }), { ok: false, error: "transient" });
 		eq("§4 a timeout is retried", hang.calls.length, 3);
+		const f503 = fakeFetch(errAnswer(503, { error: { code: 503, status: "UNAVAILABLE", message: "The model is overloaded (made-up)." } }));
+		eq("§4 a 503 on every try: transient", await read(PNG, f503), { ok: false, error: "transient" });
+		eq("§4 a 503 is retried", f503.calls.length, 3);
+		const f503bad = fakeFetch([errAnswer(503, { error: { code: 503, status: "UNAVAILABLE", message: "made-up" } }), okAnswer("{not json at all")]);
+		eq("§4 a 503, then answers that fail the shape check: failed", await read(PNG, f503bad), { ok: false, error: "failed" });
 		const f6 = fakeFetch(okAnswer(["made-up", "array"]));
 		eq("§4 an answer that is not an object: failed", await read(PNG, f6), { ok: false, error: "failed" });
 		const f7 = fakeFetch(okAnswer({ ...GOOD, lines: "made-up" }));
