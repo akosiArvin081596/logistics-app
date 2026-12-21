@@ -53,7 +53,8 @@
  *      $1,680.10 with the switch on ("sheet-dvir", recorded on the row) and $1,610.10 with it
  *      off, with no switch or a switch that throws; a drop the DVIR lines don't confirm, or one
  *      with no DVIR line, is held: Payment by default, and the approve refuses
- *      (INVOICE_TOTAL_CONFIRM_REQUIRED) until a total is typed; a non-CHR load, a drop that isn't
+ *      (INVOICE_TOTAL_CONFIRM_REQUIRED) until a total is typed, which is then the line haul an
+ *      advance line comes off (kept: Payment is); a non-CHR load, a drop that isn't
  *      DVIR-sized, a rise and a Payment that isn't one amount keep today's rule; the automatic
  *      path is unchanged (TOTAL_MISMATCH) and never asks the switch.
  *
@@ -1090,6 +1091,32 @@ const code = (r) => (r.ok ? "ok" : r.code || `${r.http}`);
 			eq([code(refused), refused.http, /Type the total/.test(String(refused.json && refused.json.error))], ["INVOICE_TOTAL_CONFIRM_REQUIRED", 422, true],
 				`§12 FAILS ON THE OLD CODE: held (${reason}): the approve with no typed total is refused before any number`);
 			eq(totals(await on.manual(id, { total: "1680.10" }, false)), [1680.1, "manual", "held", false], `§12 held (${reason}): a typed total approves, as manual`);
+		}
+
+		// Held with an advance line (B20 lines on): the typed total is the line haul the advance comes off.
+		{
+			const lw = world({ env: { BROKER_INVOICE_LINES_ENABLED: "true" }, sheet, ratecons, pods, chrOn: true });
+			brokerInvoice.invoiceLines.addLine(lw.db, {
+				loadId: C.HELD,
+				values: { kind: "advance", label: "Fuel advance", amountCents: 50000, receivedOn: "2026-12-08", reference: "", note: "" },
+				actor: "super_admin", closedMonths: [],
+			}, { audit: () => {} });
+			const lines = (r) => (r.ok && r.ctx.lineSummary ? [r.ctx.lineSummary.lineHaulCents, r.ctx.lineSummary.balanceCents, r.ctx.lineSummary.lineHaulSource, r.ctx.billedTotal] : [code(r)]);
+			eq(lines(await lw.manual(C.HELD, { total: "1645.10" }, false)), [164510, 114510, "manual", "$1,145.10"],
+				"§12 FAILS ON THE OLD CODE: held with an advance line, a typed $1,645.10 is the line haul: $1,145.10 due, not a line-haul conflict");
+			eq(lines(await lw.manual(C.HELD, { total: "1680.10" }, false)), [168010, 118010, "manual", "$1,180.10"],
+				"§12 ...and a typed $1,680.10 bills $1,180.10 due");
+			eq(code(await lw.manual(C.HELD, {}, false)), "INVOICE_TOTAL_CONFIRM_REQUIRED", "§12 ...and with no typed total the approve still waits");
+			const keptLines = world({ env: { BROKER_INVOICE_LINES_ENABLED: "true" }, sheet, ratecons, pods, chrOn: true });
+			brokerInvoice.invoiceLines.addLine(keptLines.db, {
+				loadId: C.KEPT,
+				values: { kind: "advance", label: "Fuel advance", amountCents: 50000, receivedOn: "2026-12-08", reference: "", note: "" },
+				actor: "super_admin", closedMonths: [],
+			}, { audit: () => {} });
+			eq(lines(await keptLines.manual(C.KEPT, { total: "1680.10" }, false)), [168010, 118010, "sheet", "$1,180.10"],
+				"§12 FAILS ON THE OLD CODE: kept with an advance line, the line haul is Payment: $1,180.10 due");
+			eq(code(await keptLines.manual(C.KEPT, { total: "1610.10" }, false)), "INVOICE_LINE_HAUL_CONFLICT",
+				"§12 ...and a typed total that isn't that line haul is refused beside a line (the lines' own rule)");
 		}
 
 		// Today's rule on everything else, switch on.
