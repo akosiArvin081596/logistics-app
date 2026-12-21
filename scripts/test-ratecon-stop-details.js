@@ -361,6 +361,19 @@ function denySection() {
 	eq("...a figure past a sentence end or with a unit kept (34F, dock 12, 06:00)",
 		di.driverBlock("Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.", ctx).text,
 		"Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.");
+	// A sentence holding a money or penalty word: every bare figure withheld (Arvin, 2026-12-21), but a date, a
+	// time, the load's own reference number and a figure with a measurement unit are kept.
+	eq("a money sentence: every figure of a list and a figure per unit withheld",
+		di.driverBlock("Fines: 50, 100 or 150 depending on the violation.\nLumper: 100 per pallet.\nFees 25,50 apply.", ctx).text,
+		"Fines: [amount withheld], [amount withheld] or [amount withheld] depending on the violation.\nLumper: [amount withheld] per pallet.\nFees [amount withheld] apply.");
+	eq("...dates, times and figures with a unit kept; a count beside the fee withheld",
+		di.driverBlock("A late fee applies after 1800, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for 26 pallets.", ctx).text,
+		"A late fee applies after 1800, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for [amount withheld] pallets.");
+	eq("...the load's own reference number kept, any other bare figure withheld",
+		[di.driverBlock("A fee applies if PO 55501 is missing.", ctx, { protect: ["55501"] }).text, di.driverBlock("A fee applies if PO 55501 is missing.", ctx).text],
+		["A fee applies if PO 55501 is missing.", "A fee applies if PO [amount withheld] is missing."]);
+	eq("...a sentence with no money word keeps its figures",
+		di.driverBlock("Bring 4 straps and 2 load locks to door 12 by 0600.", ctx).text, "Bring 4 straps and 2 load locks to door 12 by 0600.");
 	let threw = "";
 	try { sd.driverView(stored, di.buildContext({ denyList: "" })); } catch (e) { threw = e.code; }
 	eq("no deny list loaded: a view refuses to run (fails closed)", threw, "DRIVER_INSTRUCTIONS_CONTEXT");
