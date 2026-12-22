@@ -132,9 +132,10 @@ async function withWorld(env, fn) {
 		for (const value of ["{not json", "null", '{"enabled":"true"}', '{"enabled":1}', "true"]) {
 			w.store(value);
 			const r = await w.call("GET", SA);
-			eq([r.status, r.json && r.json.enabled, w.isOn()], [200, false, null], `§1 a damaged row, ${value}: the panel shows off, isOn() can't tell`);
+			eq([r.status, r.json && r.json.enabled, w.isOn()], [200, null, null], `§1 a damaged row, ${value}: the answer is neither on nor off, and isOn() can't tell`);
 		}
 		eq([w.logged.length, /^\[investor-document-privacy\] /.test(w.logged[0] || "")], [1, true], "§1 ...one log line for all of them");
+		eq(w.audits(), [], "§1 ...and reading it repairs nothing by itself");
 		const repaired = await w.call("PUT", SA, { enabled: false });
 		eq([repaired.json && repaired.json.changed, w.stored(), w.isOn(), w.audits().length], [true, '{"enabled":false}', false, 1], "§1 saving off over a damaged row stores it, audited");
 		w.db.exec("ALTER TABLE app_settings RENAME TO app_settings_gone");
@@ -206,14 +207,20 @@ async function withWorld(env, fn) {
 		const SW = require(path.join(ROOT, "lib", "investor-document-privacy-switch.js"));
 		const C = await import(pathToFileURL(path.join(ROOT, "client/src/lib/investorPrivacy.js")).href);
 		eq([C.SETTINGS_URL, C.CHANGED_EVENT], [PATHNAME, `${SW.NOTIFY_DOMAIN}:changed`], "§5 the panel asks the server's path and hears its event");
-		eq([C.readSettings(null), C.readSettings({ enabled: "true", envOff: "true" })], [NEVER, NEVER], "§5 anything but true reads as off, and as no emergency off");
+		const FINE = { ...NEVER, damaged: false };
+		eq([C.readSettings(null), C.readSettings({ enabled: "true", envOff: "true" })], [FINE, FINE], "§5 anything but true reads as off, and as no emergency off");
+		eq(C.readSettings({ ...NEVER, enabled: null }), { ...NEVER, damaged: true }, "§5 neither on nor off reads as damaged");
+		eq([{ enabled: true }, { enabled: false }, { enabled: null }].map((a) => C.stateWord(C.readSettings(a))), ["On", "Off", "Damaged"], "§5 ...and shows as Damaged, never as Off");
+		ok(/can't tell/i.test(C.DAMAGED_NOTE) && C.DAMAGED_NOTE.includes(C.REPAIR_LABEL) && /can't open/i.test(C.DAMAGED_EFFECT), "§5 ...the note says what that means for investors and names the repair");
 		eq(C.readSettings({ enabled: true, envOff: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", changed: true }),
-			{ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", envOff: true }, "§5 it keeps the switch, who, when and the emergency off");
+			{ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", envOff: true, damaged: false }, "§5 it keeps the switch, who, when and the emergency off");
 		ok(C.ENV_OFF_NOTE.includes(ENV_OFF), "§5 the emergency-off note names the setting");
 		ok(/only the load documents of their own loads/i.test(C.BLURB) && /Arvin approves/.test(C.BLURB) && !/nothing uses/i.test(C.BLURB), "§5 the panel says what turning it on does, and that Arvin approves it");
 		const panel = read("client/src/components/investors/InvestorPrivacyPanel.vue");
-		ok(panel.includes("api.put(SETTINGS_URL, { enabled: want })") && panel.includes("useSocketRefresh(CHANGED_EVENT, load)") && /v-if="state\.envOff"/.test(panel),
+		ok(panel.includes("api.put(SETTINGS_URL, { enabled })") && panel.includes("useSocketRefresh(CHANGED_EVENT, load)") && /v-if="state\.envOff"/.test(panel),
 			"§5 the panel sends exactly { enabled }, follows a change and shows the emergency off");
+		ok(/v-if="loaded && state\.damaged"/.test(panel) && /@click="save\(false\)"/.test(panel) && /:disabled="busy \|\| !loaded \|\| state\.damaged"/.test(panel) && panel.includes("stateWord(state)"),
+			"§5 a damaged setting gets its own note and a button that saves it as off; the switch waits for that");
 		eq(read("client/src/views/InvestorPortalsView.vue").split("<InvestorPrivacyPanel />").length, 2, "§5 Investor Portals shows it once");
 		ok(/path: '\/investor-portals',[^}]*roles: \['Super Admin'\]/.test(read("client/src/router/index.js")), "§5 ...a Super Admin page");
 	});

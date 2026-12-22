@@ -14240,18 +14240,34 @@ async function investorDocumentScope(userId) {
 
 // The normalized IDs of the loads on Job Tracking that are this investor's
 // (lib/investor-document-scope.js): the Owner ID, else the dated rule
-// (blankOwnerRowResolver()). null when that can't be worked out; it never rejects.
+// (blankOwnerRowResolver()), read over every row a load number has. null when that
+// can't be worked out; it never rejects.
 async function investorDocumentLoadKeys(userId) {
 	try {
 		const jt = await getJobTrackingCached();
-		return investorDocumentRule.investorLoadKeys(jt, userId, {
+		return investorDocumentRule.investorLoadKeys({ headers: jt.headers, data: everyJobTrackingRow(jt) }, userId, {
 			findCol, normalizeLoadId,
-			ownerOfBlankRow: blankOwnerRowResolver(jt.headers || [], buildHeldTruckIndex()),
+			ownerOfBlankRow: blankOwnerRowResolver(jt.headers || [], documentHeldTruckIndex()),
 		});
 	} catch (err) {
 		console.error("[investor-documents] the investor's loads could not be read:", err && err.message);
 		return null;
 	}
+}
+
+// buildHeldTruckIndex() for the documents alone. trucks.owner_id is the owner now, so a truck
+// whose owner was changed on or after the day gives no owner for it. An owner change that
+// left no audit row can't be seen. The payout ledger keeps ownerAt() as it is.
+function documentHeldTruckIndex() {
+	const held = buildHeldTruckIndex();
+	const changedSince = investorDocumentRule.truckOwnerChanges(
+		db.prepare("SELECT entity_id, timestamp FROM audit_trail WHERE entity = 'truck' AND action = 'update_truck_owner'").all(), appStampDay);
+	return {
+		ownerAt(driver, day) {
+			const truck = held.truckAt(driver, day);
+			return truck && changedSince(truck.id, day) ? investorDocumentRule.HELD.OWNER_CHANGED : held.ownerAt(driver, day);
+		},
+	};
 }
 
 // ⚠️ ASYNC, AND IT MUST NEVER REJECT: Express 4 ignores the promise a middleware

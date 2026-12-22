@@ -4,18 +4,24 @@
 // documents his Document Portal keeps, stops listing and newly lists once the
 // documents follow the load's owner, and how many of the legal documents his
 // portal lists today stay his under the legal rule (his trucks and his profile) or
-// stop. Then how many documents sit on no investor's load.
+// stop. Then how many documents sit on no investor's load, how many loads are held
+// back for the office and why, and how many go to an investor by their truck's owner
+// alone: those rest on trucks.owner_id, so an owner change that left no audit record
+// would not show.
 //
 //   node scripts/investor-document-scope-report.js --db=<app.db> --sheets-json=<replica sheets.json> [--json]
 //   node scripts/investor-document-scope-report.js --db=<app.db> --values-json=<saved values.get> [--json]
 //   node scripts/investor-document-scope-report.js --db=<app.db> --sheet-id=<id> [--key=<service-account key file>] [--json]
 //
-// --db is opened read-only; a missing file is refused, never created. --sheet-id
+// --db is a finished copy (scripts/backup-db.js makes one). It is read into memory and
+// never opened in place: SQLite leaves -wal and -shm files beside a WAL database it
+// opens, even read-only. One with such a file beside it is in use or half copied, and
+// is refused; so is a missing file, never created. --sheet-id
 // reads Job Tracking with the spreadsheets.readonly scope (scripts/lib/ledger-world.js
 // sheetFor()), the only form that reads a key file or the network. The rules are
 // server.js's own, lifted at run time (scripts/lib/server-lift.js): the switch-off
 // scope (getInvestorDriverSet()), the switch-on load rule (lib/investor-document-scope.js
-// with blankOwnerRowResolver()). The two legal queries are below.
+// with blankOwnerRowResolver() and documentHeldTruckIndex()). The two legal queries are below.
 // Prints counts and investor ids only: no name, load, file, truck or company.
 // Writes nothing. Exit 0; 2 on a refused argument or input; 1 on any other failure.
 
@@ -36,8 +42,8 @@ const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,200}$/;
 // The server code the report reads with. Nothing that reaches Google, the mailer,
 // the HTTP server or the sheet cache may come along.
 const LIFT_ROOTS = [
-	"parseSheet", "deduplicateLoads", "findCol", "getInvestorDriverSet", "getCarrierDBFromSQLite", "RATECON_DOCUMENT_SQL",
-	"LOAD_PANEL_DOCUMENT_FILTER", "buildHeldTruckIndex", "blankOwnerRowResolver",
+	"parseSheet", "findCol", "getInvestorDriverSet", "getCarrierDBFromSQLite", "RATECON_DOCUMENT_SQL",
+	"LOAD_PANEL_DOCUMENT_FILTER", "documentHeldTruckIndex", "blankOwnerRowResolver",
 ];
 // What GET /api/legal-documents lists for an Investor, and the rule for the switch on: a
 // document of one of his trucks or of his profile, never one with neither.
@@ -47,7 +53,7 @@ const LEGAL_HIS_SQL = `SELECT id FROM legal_documents WHERE file_url LIKE '/uplo
 	AND ((truck_id > 0 AND truck_id IN (SELECT id FROM trucks WHERE owner_id = ?))
 	OR (investor_id > 0 AND investor_id IN (SELECT id FROM investors WHERE user_id = ?)))`;
 const LIFT_DENIED = ["app", "io", "server", "getSheets", "sheets", "SPREADSHEET_ID", "KEY_FILE", "sendEmail", "transporter", "getDrive", "jtCacheInvalidate", "getJobTrackingCached"];
-const LIFT_MODULES = new Set(["./lib/app-time", "./lib/financials-calc", "./lib/load-haul", "./lib/ratecon-load"]);
+const LIFT_MODULES = new Set(["./lib/app-time", "./lib/financials-calc", "./lib/investor-document-scope", "./lib/load-haul", "./lib/ratecon-load"]);
 
 function refused(msg) {
 	const e = new Error(msg);
@@ -78,19 +84,30 @@ function checkArgs(args) {
 	if (args.key !== undefined && args["sheet-id"] === undefined) throw refused("--key is for --sheet-id only");
 }
 
-function openReadOnly(file) {
-	const Database = require(path.join(ROOT, "node_modules", "better-sqlite3"));
-	let db;
+// The copy at --db, held in memory: nothing is written beside it or anywhere else.
+function openCopy(file) {
+	let bytes;
 	try {
-		db = new Database(file, { readonly: true, fileMustExist: true });
+		const real = fs.realpathSync(file);
+		for (const suffix of ["-wal", "-shm", "-journal"]) {
+			if (fs.existsSync(real + suffix)) throw refused(`the database has a ${suffix} file beside it, so it may be in use: give a finished copy (scripts/backup-db.js makes one)`);
+		}
+		bytes = fs.readFileSync(real);
 	} catch (e) {
-		throw refused(`cannot open the database read-only: ${String(e.message).slice(0, 120)}`);
+		if (e.refused) throw e;
+		throw refused(`cannot read the database: ${e && e.code ? e.code : "it could not be read"}`);
 	}
-	if (!db.readonly) {
-		db.close();
-		throw refused("the database did not open read-only");
+	// Bytes 18 and 19 of the header say WAL (2), which a database in memory can't be; 1 is the
+	// rollback journal. With no -wal beside it the file holds every page either way.
+	if (bytes.length > 100 && bytes[18] === 2 && bytes[19] === 2) bytes[18] = bytes[19] = 1;
+	const Database = require(path.join(ROOT, "node_modules", "better-sqlite3"));
+	try {
+		const db = new Database(bytes, { readonly: true });
+		db.prepare("SELECT COUNT(*) FROM sqlite_master").get();
+		return db;
+	} catch (e) {
+		throw refused(`cannot open the database: ${String(e.message).slice(0, 120)}`);
 	}
-	return db;
 }
 
 function valuesOf(doc, flag) {
@@ -133,7 +150,7 @@ async function readValues(args) {
 	return tab.values;
 }
 
-// The rules as server.js has them, bound to the read-only database.
+// The rules as server.js has them, bound to the copy.
 function liftServer(db, root = ROOT) {
 	const src = serverSource({ root });
 	const lifted = closure(src, { roots: LIFT_ROOTS, provided: ["require", "db", "console"], denied: LIFT_DENIED });
@@ -150,9 +167,10 @@ function buildReport({ values, db, helpers = liftServer(db) }) {
 	const headers = parsed.headers;
 	const loadIdCol = helpers.findCol(headers, /load.?id|job.?id/i);
 	if (!loadIdCol) throw refused("the Job Tracking values have no Load ID column");
-	const jt = { headers, data: helpers.deduplicateLoads(parsed.data, headers) };
-	const ownerOfBlankRow = helpers.blankOwnerRowResolver(headers, helpers.buildHeldTruckIndex());
-	const deps = { findCol: helpers.findCol, normalizeLoadId, ownerOfBlankRow };
+	// Every row, as the server reads them: a load number on several rows is only an owner's when all agree.
+	const jt = { headers, data: parsed.data };
+	const deps = { findCol: helpers.findCol, normalizeLoadId, ownerOfBlankRow: helpers.blankOwnerRowResolver(headers, helpers.documentHeldTruckIndex()) };
+	const owners = scopeRule.loadOwners(jt, deps);
 
 	const investors = db.prepare("SELECT id FROM users WHERE role = 'Investor' ORDER BY id").all().map((r) => Number(r.id)).filter((id) => id > 0);
 	const isInvestor = new Set(investors);
@@ -184,21 +202,22 @@ function buildReport({ values, db, helpers = liftServer(db) }) {
 	}
 
 	// Documents on no investor's load, by why.
-	const ownerOf = scopeRule.loadOwnerResolver(headers, deps);
-	const rowByKey = new Map();
-	for (const r of jt.data) {
-		const k = normalizeLoadId(r[loadIdCol]);
-		if (k) rowByKey.set(k, r);
-	}
-	const noInvestor = { company: 0, noDatedTruck: 0, notOnJobTracking: 0 };
+	const HELD = scopeRule.HELD;
+	const isHeld = new Set(Object.values(HELD));
+	const noInvestor = { company: 0, noDatedTruck: 0, heldBack: 0, notOnJobTracking: 0 };
 	for (const d of docs) {
-		const row = rowByKey.get(normalizeLoadId(d.load_id));
-		if (!row) { noInvestor.notOnJobTracking++; continue; }
-		const owner = ownerOf(row);
-		if (owner === null) noInvestor.noDatedTruck++;
+		const owner = owners.get(normalizeLoadId(d.load_id));
+		if (owner === undefined) noInvestor.notOnJobTracking++;
+		else if (isHeld.has(owner)) noInvestor.heldBack++;
+		else if (owner === null) noInvestor.noDatedTruck++;
 		else if (!isInvestor.has(owner)) noInvestor.company++;
 	}
-	return { investors: rows, noInvestor };
+	const count = (why) => [...owners.values()].filter((o) => o === why).length;
+	const heldLoads = { rowsDiffer: count(HELD.ROWS_DIFFER), truckOwnerChanged: count(HELD.OWNER_CHANGED), ownerIdUnreadable: count(HELD.OWNER_ID_UNREADABLE) };
+	// The loads that would name no investor if a blank Owner ID gave no owner.
+	const byOwnerId = scopeRule.loadOwners(jt, { ...deps, ownerOfBlankRow: () => null });
+	const loadsByTruckOwner = [...owners].filter(([key, owner]) => isInvestor.has(owner) && byOwnerId.get(key) !== owner).length;
+	return { investors: rows, noInvestor, heldLoads, loadsByTruckOwner };
 }
 
 function printText(r) {
@@ -206,14 +225,16 @@ function printText(r) {
 	for (const x of r.investors) {
 		out.push(`investor ${x.investor}: list keeps ${x.listKeeps}, list stops ${x.listStops}, list gains ${x.listGains}; legal keeps ${x.legalKeeps}, legal stops ${x.legalStops}`);
 	}
-	out.push(`documents on no investor's load: company ${r.noInvestor.company}, no dated truck ${r.noInvestor.noDatedTruck}, not on Job Tracking ${r.noInvestor.notOnJobTracking}`);
+	out.push(`documents on no investor's load: company ${r.noInvestor.company}, no dated truck ${r.noInvestor.noDatedTruck}, held back ${r.noInvestor.heldBack}, not on Job Tracking ${r.noInvestor.notOnJobTracking}`);
+	out.push(`loads held back for the office: rows that disagree ${r.heldLoads.rowsDiffer}, truck owner changed on or after the day ${r.heldLoads.truckOwnerChanged}, Owner ID not a whole number ${r.heldLoads.ownerIdUnreadable}`);
+	out.push(`loads given to an investor by their truck's owner (an owner change with no audit record would not show): ${r.loadsByTruckOwner}`);
 	return out.join("\n");
 }
 
 async function main(argv) {
 	const args = parseArgs(argv);
 	checkArgs(args);
-	const db = openReadOnly(String(args.db));
+	const db = openCopy(String(args.db));
 	try {
 		const values = await readValues(args);
 		const report = buildReport({ values, db });
