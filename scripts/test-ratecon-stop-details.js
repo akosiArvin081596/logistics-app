@@ -367,8 +367,50 @@ function denySection() {
 		di.driverBlock("Fines: 50, 100 or 150 depending on the violation.\nLumper: 100 per pallet.\nFees 25,50 apply.", ctx).text,
 		"Fines: [amount withheld], [amount withheld] or [amount withheld] depending on the violation.\nLumper: [amount withheld] per pallet.\nFees [amount withheld] apply.");
 	eq("...dates, times and figures with a unit kept; a count beside the fee withheld",
-		di.driverBlock("A late fee applies after 1800, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for 26 pallets.", ctx).text,
-		"A late fee applies after 1800, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for [amount withheld] pallets.");
+		di.driverBlock("A late fee applies after 1800 hours, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for 26 pallets.", ctx).text,
+		"A late fee applies after [amount withheld] hours, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for [amount withheld] pallets.");
+	const W = "[amount withheld]";
+	const shown = (text) => di.driverBlock(text, ctx).text;
+	// A 4-digit fine reads like a 24-hour time, so the words around it never make it one.
+	for (const [text, want] of [
+		["A fine of up to 1500 applies.", `A fine of up to ${W} applies.`],
+		["Fines up to 2000 per violation.", `Fines up to ${W} per violation.`],
+		["Drivers are charged at 1500 per violation.", `Drivers are charged at ${W} per violation.`],
+		["Fines between 1000 and 2000 per violation.", `Fines between ${W} and ${W} per violation.`],
+		["Fines from 1000 to 1500 per violation.", `Fines from ${W} to ${W} per violation.`],
+		["Fines from 1000-1500 depending on the violation.", `Fines from ${W} depending on the violation.`],
+		["Fines 1000 - 1500", `Fines ${W} - ${W}`],
+		["Fines apply to every missed appointment, 1000/1500 each.", `Fines apply to every missed appointment, ${W} each.`],
+		["A late fee applies after 1800.", `A late fee applies after ${W}.`],
+	]) eq(`a 4-digit figure with no time signal withheld: "${text}"`, shown(text), want);
+	// A month makes a date only as a whole word, with a day right after it or a year after "Mon DD,".
+	for (const [text, want] of [
+		["A fine may 250 apply.", `A fine may ${W} apply.`],
+		["A fine may 25 apply.", `A fine may ${W} apply.`],
+		["Fines: see separate 250 notice.", `Fines: see separate ${W} notice.`],
+		["Fines for each trailer marked 20 or more.", `Fines for each trailer marked ${W} or more.`],
+		["Fines after Dec 24, 500 per day apply.", `Fines after Dec 24, ${W} per day apply.`],
+	]) eq(`a figure after a month-like word, or no day or year after a month, withheld: "${text}"`, shown(text), want);
+	// A figure joined to a withheld one goes with it: part of a range or a list of amounts is still an amount.
+	for (const [text, want] of [
+		["Lumper is $100-200 at the dock.", `Lumper is ${W} at the dock.`],
+		["Fines: 100-200 per violation.", `Fines: ${W} per violation.`],
+		["Fines: 100/200 per violation.", `Fines: ${W} per violation.`],
+		["Fines: 5/10/15 per incident.", `Fines: ${W} per incident.`],
+		["A 5/10/15 fine per incident.", `A ${W} fine per incident.`],
+		["Fines: 50:100.", `Fines: ${W}.`],
+		["Fines: 100 -200 per violation.", `Fines: ${W} -${W} per violation.`],
+		["Fines for a missed appointment run 50/75/100/125/150/175.", `Fines for a missed appointment run ${W}.`],
+		["Unloading $\n100-200 at the dock.", `Unloading $\n${W} at the dock.`],
+	]) eq(`every figure of a joined range or list withheld: "${text.replace("\n", " / ")}"`, shown(text), want);
+	// What does say "time" or "date" is kept.
+	for (const text of [
+		"A late fee applies to any arrival after 18:00.", "A late fee applies to any arrival between 10:00-15:00.",
+		"A late fee applies to any arrival after 0700 hrs.", "A late fee applies to any arrival after 1800 hrs.",
+		"A late fee applies to any arrival after 6 pm.", "A late fee applies after 0700.",
+		"A late fee applies to any arrival after Dec 24, 2026.", "A late fee applies to any arrival after Jan. 5",
+		"A late fee applies to any arrival after January 5 or May 6.", "A late fee applies to any arrival after 10-24-2026.",
+	]) eq(`an explicit time or date kept: "${text}"`, shown(text), text);
 	eq("...the load's own reference number kept, any other bare figure withheld",
 		[di.driverBlock("A fee applies if PO 55501 is missing.", ctx, { protect: ["55501"] }).text, di.driverBlock("A fee applies if PO 55501 is missing.", ctx).text],
 		["A fee applies if PO 55501 is missing.", "A fee applies if PO [amount withheld] is missing."]);
