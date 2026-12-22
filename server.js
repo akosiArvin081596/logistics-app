@@ -47436,6 +47436,19 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 	}
 });
 
+// <investor-document-privacy-switch-wiring>
+// The in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js), set by a
+// Super Admin on Investor Portals. INVESTOR_DOCUMENT_PRIVACY_OFF forces it off and never on.
+// Nothing reads it yet.
+const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch").create({
+	db,
+	logAudit,
+	notifyChange,
+	envOff: /^(true|1|yes|on)$/i.test(String(process.env.INVESTOR_DOCUMENT_PRIVACY_OFF ?? "").trim()),
+});
+investorDocumentPrivacy.mount(app, { requireRole, refuseCrossOrigin });
+// </investor-document-privacy-switch-wiring>
+
 // GET /api/admin/cancelled-loads: the loads whose status is cancelled, for the
 // Super Admin "Cancelled loads" page, with when, who and why from the app's own
 // records (lib/cancelled-loads-view.js). A list only; it writes nothing.

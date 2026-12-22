@@ -11,6 +11,9 @@
 //   SC6 a file that fails after the user has moved on to another page leaves them where they are
 //   SC7 a page whose file loads opens with no full load, as before
 //   SC8 the notice at 1280 x 800 and 390 x 844: on screen, uncovered, no sideways scroll
+//   SC9 no internet, at both sizes: the notice at once, still in the app, no automatic reload used up
+//   SC9b Reload while offline stays in the app: the text blinks off and back, the button keeps its focus
+//   SC9c back online, Reload opens the page that was asked for
 //   SCy no write from any page
 //
 // Like payroll-check-screen.mjs: no server.js process, database, settings file, key or real sign-in.
@@ -40,6 +43,7 @@ const STEPS = (process.env.STEPS || '').split(',').map((s) => s.trim()).filter(B
 const DESKTOP = { width: 1280, height: 800 }
 const PHONE = { width: 390, height: 844 }
 const NOTICE = '[data-testid="chunk-load-notice"]'
+const NOTICE_TEXT = 'Couldn\'t load this page. Reload'
 const SETTLE_MS = 2500
 
 function die(msg) {
@@ -171,7 +175,7 @@ const RUN = {
     await page.waitForTimeout(SETTLE_MS)
     const text = shown ? (await page.locator(NOTICE).innerText()).replace(/\s+/g, ' ').trim() : ''
     record('SC3', 'The file is missing for good: one full load, then the notice', 'one full load of /drivers, then "Couldn\'t load this page. Reload", and no second load',
-      describe(page, `notice "${text}"`), shown && text === 'Couldn\'t load this page. Reload' && world.pageLoads.join() === '/drivers')
+      describe(page, `notice "${text}"`), shown && text === NOTICE_TEXT && world.pageLoads.join() === '/drivers')
     world.gone = null
     if (shown) await page.locator(`${NOTICE} button`).click()
     const opened = shown && await heading(page, 'Driver Database')
@@ -258,6 +262,55 @@ const RUN = {
       }, NOTICE) : null
       record(`SC8-${size.width}`, `The notice at ${size.width} x ${size.height}`, 'wholly on screen, its button at least 40 px tall and uncovered, no sideways scroll',
         JSON.stringify(fit), !!fit && fit.left >= 0 && fit.top >= 0 && fit.right <= size.width && fit.bottom <= size.height && fit.button >= 40 && fit.uncovered && !fit.sideways)
+      await ctx.close()
+    }
+  },
+
+  SC9: async (browser) => {
+    for (const size of [DESKTOP, PHONE]) {
+      world = newWorld()
+      const { ctx, page } = await openTab(browser, '/dashboard', size)
+      world.pageLoads = []
+      await page.evaluate(() => { window.__sameTab = true })
+      // Read in the page: after a full load with no connection the tab is the browser's own error page.
+      const state = () => page.evaluate((sel) => ({
+        inApp: window.__sameTab === true && !!document.querySelector('.sidebar'),
+        notice: (document.querySelector(sel)?.innerText || '').replace(/\s+/g, ' ').trim(),
+        focused: document.activeElement === document.querySelector(`${sel} button`),
+        claims: (() => { try { return Object.keys(sessionStorage).filter((k) => /chunkReload/.test(k)).length } catch { return -1 } })(),
+      }), NOTICE).catch((e) => ({ inApp: false, notice: '', focused: false, claims: -1, error: String(e.message).split('\n')[0] }))
+      const tell = (s, extra = '') => `tab at ${page.url().replace(base, '')}; ${JSON.stringify(s)}${extra}`
+
+      await ctx.setOffline(true)
+      if (size === PHONE) await page.locator('.mobile-menu-btn').click()
+      await clickNav(page, '/drivers')
+      await noticeShown(page, 5000)
+      await page.waitForTimeout(SETTLE_MS)
+      const first = await state()
+      await shot(page, `sc9-offline-${size.width}`)
+      record(`SC9-${size.width}`, `No internet at ${size.width} x ${size.height}: the app's own notice`, 'the app still on screen in the same document, the notice, no automatic reload used up',
+        tell(first), first.inApp && first.notice === NOTICE_TEXT && first.claims === 0)
+
+      const button = page.locator(`${NOTICE} button`)
+      const usable = first.inApp && first.notice === NOTICE_TEXT
+      let blinked = false
+      if (usable) {
+        const watch = page.waitForFunction((sel) => getComputedStyle(document.querySelector(`${sel} span`)).visibility === 'hidden', NOTICE, { timeout: 3000 }).then(() => true, () => false)
+        await button.focus()
+        await page.keyboard.press('Enter')
+        blinked = await watch
+        await page.waitForTimeout(1000)
+      }
+      const second = await state()
+      record(`SC9b-${size.width}`, 'Reload while still offline', 'the app and the notice still on screen, the text gone for a moment and back, focus still on Reload',
+        tell(second, `; blinked ${blinked}`), usable && second.inApp && second.notice === NOTICE_TEXT && second.focused && second.claims === 0 && blinked)
+
+      await ctx.setOffline(false)
+      if (second.inApp && second.notice) await button.click()
+      const opened = await heading(page, 'Driver Database')
+      const third = await state()
+      record(`SC9c-${size.width}`, 'Back online: Reload', 'at /drivers with the Driver Database heading after one full load, no notice',
+        tell(third, `; heading ${opened}; full loads ${JSON.stringify(world.pageLoads)}`), opened && pathOf(page) === '/drivers' && third.notice === '' && world.pageLoads.join() === '/drivers')
       await ctx.close()
     }
   },

@@ -53,14 +53,21 @@ export function claimReload(path, now = Date.now(), storage = tabStorage()) {
   }
 }
 
+// Only a false is trusted: a browser also says true on a network that has no internet.
+const isOffline = () => navigator.onLine === false
+
+// False, with nothing loaded, when offline: a full load would put the browser's error page over the app.
 // Assigning the address the tab already shows only scrolls when it has a #, so that case reloads.
-export function loadPage(fullPath, loc = window.location) {
+export function loadPage(fullPath, loc = window.location, offline = isOffline) {
+  if (offline()) return false
   if (new URL(fullPath, loc.href).href === loc.href) loc.reload()
   else loc.assign(fullPath)
+  return true
 }
 
 // Claims are kept by path alone: a query or # can hold a link's private key, which must not be stored.
-export function recoverPage(to, { claim = claimReload, load = loadPage } = {}) {
-  if (claim(to.path)) load(to.fullPath)
+// Offline is asked first, so the page keeps its one automatic load for when the connection is back.
+export function recoverPage(to, { claim = claimReload, load = loadPage, offline = isOffline } = {}) {
+  if (!offline() && claim(to.path)) load(to.fullPath)
   else failedPage.value = to.fullPath
 }
