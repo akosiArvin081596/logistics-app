@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // § A page whose file can't be loaded (client/src/lib/chunkLoadRecovery.js): which errors count, at most one
-//   full load per page in 30 seconds, then the notice, and a tripwire on the files that wire it in. The whole
-//   flow in a browser: scripts/e2e/stale-chunk-reload.mjs. Exit 1 on any failure.
+//   full load per page in 30 seconds, then the notice; with no connection the notice at once and no load; and a
+//   tripwire on the files that wire it in. The whole flow in a browser: scripts/e2e/stale-chunk-reload.mjs.
+//   Exit 1 on any failure.
 import fs from 'node:fs'
 import { RELOAD_WINDOW_MS, claimReload, failedPage, isChunkLoadError, loadPage, noteChunkLoadError, recoverPage } from '../client/src/lib/chunkLoadRecovery.js'
 
@@ -85,6 +86,28 @@ function fakeLocation(href) {
   recoverPage(to, deps(T + 1_000))
   eq('second failure: the notice, no load', [loads.length, failedPage.value], [1, to.fullPath])
   ok('no query or # is ever stored', !/made-up-key|x=1/.test(JSON.stringify(s.data)))
+}
+{
+  failedPage.value = ''
+  const s = memoryStorage()
+  const loads = []
+  let offline = true
+  const to = { path: '/drivers', fullPath: '/drivers?tab=1' }
+  const deps = (now) => ({ claim: (p) => claimReload(p, now, s), load: (p) => loads.push(p), offline: () => offline })
+  recoverPage(to, deps(T))
+  eq('offline: the notice at once, no load', [loads, failedPage.value], [[], to.fullPath])
+  eq('...and the page\'s one automatic load isn\'t used up', s.data, {})
+  const from = fakeLocation('https://app.example.test/dashboard')
+  eq('Reload while offline does nothing, and says so', [loadPage(failedPage.value, from, () => offline), from.calls], [false, []])
+  const same = fakeLocation('https://app.example.test/drivers?tab=1')
+  eq('...nor does it reload the address already shown', [loadPage(failedPage.value, same, () => offline), same.calls], [false, []])
+  offline = false
+  eq('back online, Reload opens the page asked for', [loadPage(failedPage.value, from, () => offline), from.calls], [true, ['assign /drivers?tab=1']])
+  failedPage.value = ''
+  recoverPage(to, deps(T + 1_000))
+  eq('back online, a failure still gets its one automatic load', [loads, failedPage.value], [[to.fullPath], ''])
+  recoverPage(to, deps(T + 2_000))
+  eq('...and only one', [loads.length, failedPage.value], [1, to.fullPath])
 }
 
 // ---------------------------------------------------------------- the wiring
