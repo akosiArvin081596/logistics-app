@@ -15,9 +15,10 @@
  *
  * "Staging never reached the VPS" is the one "no" that is not a verdict at
  * all: the runner could not open an ssh connection, so staging neither
- * deployed nor rejected the commit. That Deploy run is re-run ONCE instead
- * (action `rerun`), and staging still decides: the re-run deploys and
- * smoke-checks staging first, and production follows only if it passes.
+ * deployed nor rejected the commit. That Deploy run is re-run on new runners
+ * instead (action `rerun`), up to MAX_RERUN_ATTEMPT times, and staging still
+ * decides: the re-run deploys and smoke-checks staging first, and production
+ * follows only if it passes.
  *
  * It also owns the state → action table, so the workflow YAML only branches
  * on one value (`action`) and the table is unit-tested
@@ -57,10 +58,16 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 // deploy-rerun.yml's classifier matches the same title and prefix, pinned to
 // these two by scripts/test-drift-gate.js §10.
 // An annotation is a hint, not proof; that is enough here because acting on
-// it only ever re-runs the Deploy run once, and the re-run still goes through
-// staging before production.
+// it only ever re-runs the Deploy run, a bounded number of times, and every
+// re-run still goes through staging before production.
 const UNREACHED_TITLE = "VPS unreachable";
 const UNREACHED_MESSAGE_PREFIX = "ssh failed to connect after ";
+
+// The last attempt of a Deploy run that may be re-run, so a run has at most 4.
+// Whether a runner reaches the VPS depends on the runner, so one re-run can
+// land on another that cannot. deploy-rerun.yml and deploy-drift.yml hold the
+// same number; scripts/test-drift-gate.js §10 pins them equal.
+const MAX_RERUN_ATTEMPT = 3;
 
 // What the workflow does with each state. Anything not listed (an unknown or
 // empty state, e.g. unparseable ssh output) must ALARM, never heal.
@@ -105,9 +112,9 @@ const HINTS = Object.freeze({
 	"behind-staging-unverified":
 		"no staging verdict exists for main's commit (no push-triggered Deploy run, e.g. [skip ci], or the GitHub API lookup failed). Not healing without one.",
 	"behind-staging-unreached":
-		"production is behind main because main's staging job never reached the VPS: every ssh attempt exited 255 and ssh-retry.sh gave up, so staging produced no verdict at all. Re-running that Deploy run's failed jobs once. Staging deploys and smoke-checks the same commit again, and production follows only if staging passes.",
+		"production is behind main because main's staging job never reached the VPS: every ssh attempt exited 255 and ssh-retry.sh gave up, so staging produced no verdict at all. Re-running that Deploy run's failed jobs on new runners. Staging deploys and smoke-checks the same commit again, and production follows only if staging passes.",
 	"behind-staging-unreached-retried":
-		"main's staging job never reached the VPS (every ssh attempt exited 255), and its Deploy run is already past its first attempt (a re-run, automatic or by hand, already happened) or reports no attempt number. Not re-running it again. 255 is not only the network: a refused deploy key, a changed host key and a dropped session end the same way. Check those, then re-run it by hand: gh run rerun <run-id> --failed.",
+		"main's staging job never reached the VPS (every ssh attempt exited 255), and its Deploy run has already been re-run 3 times (automatically or by hand) or reports no attempt number. Not re-running it again. 255 is not only the network: a refused deploy key, a changed host key and a dropped session end the same way. Check those, then re-run it by hand: gh run rerun <run-id> --failed.",
 	"deploy-in-progress":
 		"a deploy of production is running right now: either the box's deploy lock was held (a deploy, rollback or record step), so the drift check read nothing, or main's commit is checked out but not answering while its Deploy run is still running (the app restarting). The next tick reads the box once it is done.",
 	"remote-unreadable":
@@ -128,6 +135,10 @@ function hintFor(state) {
 	return HINTS[state] || `unrecognised drift state '${state}' — treated as an alarm.`;
 }
 
+function mayRerun(runAttempt) {
+	return Number.isSafeInteger(runAttempt) && runAttempt >= 1 && runAttempt <= MAX_RERUN_ATTEMPT;
+}
+
 /**
  * The box's verdict (remote-drift-check.sh) refined by the staging verdict.
  * Only `behind-healable` can change. The box's own alarms always win, and an
@@ -135,11 +146,11 @@ function hintFor(state) {
  *
  * `runAttempt` (the Deploy run's own `run_attempt`) matters only for
  * `unreached`. It is GitHub's count of how many times that run has been run,
- * automatic or by hand, so exactly 1 means nobody has re-run it yet and one
- * re-run is allowed. That counter is the "once": unlike the heal, the re-run
- * needs no marker on the box. Anything else alarms, including a missing or
- * non-numeric value, because a re-run that has already failed to reach the VPS
- * needs a human, not a loop.
+ * automatic or by hand, and attempts 1 to MAX_RERUN_ATTEMPT may be re-run.
+ * That counter is the limit: unlike the heal, the re-run needs no marker on the
+ * box. Anything else alarms, including a missing or non-numeric value, because
+ * a run that several new runners could not connect for needs a human, not a
+ * loop.
  */
 function refineState(boxState, verdict, runAttempt) {
 	if (boxState !== "behind-healable") return boxState;
@@ -151,7 +162,7 @@ function refineState(boxState, verdict, runAttempt) {
 		case "failed":
 			return "behind-staging-failed";
 		case "unreached":
-			return runAttempt === 1 ? "behind-staging-unreached" : "behind-staging-unreached-retried";
+			return mayRerun(runAttempt) ? "behind-staging-unreached" : "behind-staging-unreached-retried";
 		default:
 			return "behind-staging-unverified";
 	}
@@ -507,6 +518,7 @@ module.exports = {
 	STAGING_JOB_NAME,
 	UNREACHED_TITLE,
 	UNREACHED_MESSAGE_PREFIX,
+	MAX_RERUN_ATTEMPT,
 	actionFor,
 	hintFor,
 	refineState,

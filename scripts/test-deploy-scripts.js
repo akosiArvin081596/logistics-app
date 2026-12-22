@@ -33,8 +33,9 @@
  *   §6 ssh-retry.sh retries ONLY transport failures (255); a remote failure
  *      and the lock's 75 pass straight through. Its give-up line is pinned
  *      exactly, and drift-gate.js must read it back as "never reached the
- *      VPS" (deploy-drift.yml re-runs such a staging job once). ssh-setup.sh
- *      refuses an empty pinned host key (a file-size test cannot see one).
+ *      VPS" (such a staging job is re-run, up to 3 times). With no override
+ *      it gives up after 2 attempts, 15 s apart. ssh-setup.sh refuses an
+ *      empty pinned host key (a file-size test cannot see one).
  *   §7 source pins: the three lock copies are byte-identical, the four scripts
  *      that take the lock compute the same lock file, the lock is
  *      taken before anything is touched (and SHA/PREV validated before it),
@@ -806,13 +807,23 @@ async function installPins() {
 
 // ───────────────────────────────────────── §6 runner-side ssh helpers
 const RETRY = path.join(DEPLOY_DIR, "ssh-retry.sh");
-function runRetry(codes, backoff, script = RETRY) {
+// A sleep that logs what it was asked to wait and returns at once, first on
+// PATH, so ssh-retry.sh's own budget runs without its waits.
+let sleepLogBin = null;
+function sleepLogBinDir() {
+	if (sleepLogBin) return sleepLogBin;
+	sleepLogBin = path.join(T, "sleep-log-bin");
+	fs.mkdirSync(sleepLogBin, { recursive: true });
+	writeExec(path.join(sleepLogBin, "sleep"), '#!/bin/bash\necho "$1" >> "$STUB_SLEEP_LOG"\n');
+	return sleepLogBin;
+}
+function runRetry(codes, backoff, script = RETRY, extraEnv = {}) {
 	for (const f of fs.readdirSync(D.logs)) fs.rmSync(path.join(D.logs, f), { force: true });
 	const codesFile = path.join(T, "ssh-codes");
 	const countFile = path.join(T, "ssh-count");
 	fs.writeFileSync(codesFile, codes.join("\n") + "\n");
 	fs.rmSync(countFile, { force: true });
-	const env = { ...ENV, STUB_SSH_CODES: codesFile, STUB_SSH_COUNT: countFile };
+	const env = { ...ENV, STUB_SSH_CODES: codesFile, STUB_SSH_COUNT: countFile, ...extraEnv };
 	if (backoff !== undefined) env.SSH_RETRY_BACKOFF = backoff;
 	const r = spawnSync("bash", [script, "root@203.0.113.9", "DIR='/x' bash -s"], { input: "echo payload\nexit 0", env, encoding: "utf8", timeout: 30000 });
 	const n = Number((fs.existsSync(countFile) && fs.readFileSync(countFile, "utf8").trim()) || 0);
@@ -835,7 +846,7 @@ function annotationsFrom(out) {
 
 // ⚠️ ssh-retry.sh's give-up line is a contract with scripts/deploy/drift-gate.js,
 // which reads it back as an annotation to tell a staging job that never reached
-// the VPS (deploy-drift.yml re-runs it once) from one that failed (alarm).
+// the VPS (re-run on a new runner) from one that failed (alarm).
 // Title and message are both pinned: the gate matches either, and Deploy runs
 // from before the title carry only the message.
 const GIVE_UP = "::error title=VPS unreachable::ssh failed to connect after 3 attempts — runner→VPS network, not the deploy";
@@ -866,7 +877,14 @@ function sshScenarios() {
 	x = runRetry([255, 255, 255], "0 0");
 	ok(x.code === 255 && x.n === 3 && /after 3 attempts/.test(x.out), `§6 ssh-retry: gives up after backoff+1 attempts with exit 255 (code ${x.code}, n ${x.n})`);
 	record(giveUpPins(x));
-	ok(/SSH_RETRY_BACKOFF-15 30 60 90\}/.test(fs.readFileSync(RETRY, "utf8")), "§6 ssh-retry: the production budget is still 5 attempts over 15/30/60/90 s (sized from a measured outage)");
+	// The budget every workflow gets: no SSH_RETRY_BACKOFF set.
+	const sleepLog = path.join(T, "ssh-retry-sleeps");
+	fs.rmSync(sleepLog, { force: true });
+	x = runRetry(Array(8).fill(255), undefined, RETRY, { STUB_SLEEP_LOG: sleepLog, PATH: `${sleepLogBinDir()}:${ENV.PATH}` });
+	const waits = fs.existsSync(sleepLog) ? fs.readFileSync(sleepLog, "utf8").split("\n").filter(Boolean) : [];
+	ok(x.code === 255 && x.n === 2, `§6 ssh-retry: with no SSH_RETRY_BACKOFF, a host that never answers is tried exactly 2 times, then exit 255 (code ${x.code}, n ${x.n})`);
+	ok(x.out.split("\n").includes(GIVE_UP.replace("after 3 attempts", "after 2 attempts")), `§6 ssh-retry: …and the give-up line says "after 2 attempts" (got ${JSON.stringify(x.out.split("\n").filter((l) => /^::error/.test(l)))})`);
+	ok(waits.join() === "15", `§6 ssh-retry: …after one 15 s wait, so a runner that cannot connect gives up in about a minute (waits: ${waits.join(", ") || "none"})`);
 
 	const setup = path.join(DEPLOY_DIR, "ssh-setup.sh");
 	const home2 = fs.mkdtempSync(path.join(T, "home-"));
