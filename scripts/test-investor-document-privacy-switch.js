@@ -9,8 +9,11 @@
  *   §2 changing it: Super Admin only, with X-Requested-With, same origin, exactly { enabled: boolean };
  *      no refusal stores, audits or announces anything; a change is stored, audited once, announced.
  *   §3 the emergency off (INVESTOR_DOCUMENT_PRIVACY_OFF): forces off, never on, and keeps what is stored.
- *   §4 its only readers: the investor's load documents (investorDocumentScope) and the legal files (guardLegalDocument).
+ *   §4 its only readers: the investor's load documents (investorDocumentScope), the legal files
+ *      (guardLegalDocument) and the truck list (GET /api/trucks).
  *   §5 the "Investor privacy" panel on Investor Portals asks the server's path and hears its event.
+ *   §6 GET /api/trucks: on, or can't tell, an Investor's list and a Super Admin's preview of one have
+ *      no Notes key and nothing else changes; staff lists, and every list while it is off, keep it.
  *
  * Made-up data and an in-memory database only.
  * Run: node scripts/test-investor-document-privacy-switch.js   # exits 1 on failure
@@ -25,6 +28,7 @@ const express = require("express");
 const Database = require("better-sqlite3");
 const { serverSource } = require("./lib/server-source");
 const { closure, indexDeclarations } = require("./lib/server-lift");
+const availability = require("./lib/availability-world");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = serverSource();
@@ -198,7 +202,10 @@ async function withWorld(env, fn) {
 		const outside = BLOCK ? SRC.replace(BLOCK, "") : "investorDocumentPrivacy (no block)";
 		const body = (name) => (indexDeclarations(SRC).decls.get(name) || { text: "" }).text;
 		const reads = (text) => (text.replace(/\/\/[^\n]*/g, "").match(/investorDocumentPrivacy|INVESTOR_DOCUMENT_PRIVACY|investorDocuments\.privacy/g) || []).length;
-		eq([reads(outside), reads(body("investorDocumentScope")), reads(body("guardLegalDocument"))], [2, 1, 1], "§4 outside the block two places read the switch: investorDocumentScope() and guardLegalDocument()");
+		const truckListAt = SRC.indexOf('\napp.get("/api/trucks", ');
+		const truckList = SRC.slice(truckListAt, SRC.indexOf("\n});\n", truckListAt));
+		eq([reads(outside), reads(body("investorDocumentScope")), reads(body("guardLegalDocument")), reads(truckList)], [3, 1, 1, 1],
+			"§4 outside the block three places read the switch: investorDocumentScope(), guardLegalDocument() and GET /api/trucks");
 		eq((outside.replace(/\/\/[^\n]*/g, "").match(/\binvestorDocumentScope\(/g) || []).length, 3, "§4 ...asked by the documents list and the root-file guard only");
 		ok(BLOCK && !/nothing reads it/i.test(BLOCK), "§4 ...and the wiring comment says so");
 	});
@@ -225,6 +232,68 @@ async function withWorld(env, fn) {
 			"§5 a damaged setting gets its own note and a button that saves it as off; the switch waits for that");
 		eq(read("client/src/views/InvestorPortalsView.vue").split("<InvestorPrivacyPanel />").length, 2, "§5 Investor Portals shows it once");
 		ok(/path: '\/investor-portals',[^}]*roles: \['Super Admin'\]/.test(read("client/src/router/index.js")), "§5 ...a Super Admin page");
+	});
+
+	await section("§6 the truck list", async () => {
+		const { sa, disp, inv } = availability.USERS;
+		const PREVIEW = `/api/trucks?as_user_id=${inv.id}`;
+		const NOTE = "Made-up internal note";
+		// Two trucks of the investor's: #91 with notes, #33 with none.
+		const withTrucks = async (env, fn) => {
+			const world = await availability.startWorld({ routes: ["trucks"], env });
+			try {
+				world.db.prepare("UPDATE trucks SET notes = ? WHERE id = ?").run(NOTE, availability.TRUCK.t91);
+				const get = async (user, url = "/api/trucks") => {
+					const r = await world.call("GET", url, { user });
+					return { status: r.status, trucks: (r.body || {}).trucks || [], text: r.text };
+				};
+				await fn({
+					world, get,
+					store: (value, key = KEY) => world.db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, '', '')").run(key, value),
+					lists: async () => ({ sa: await get(sa), disp: await get(disp), inv: await get(inv), preview: await get(sa, PREVIEW) }),
+				});
+			} finally {
+				await world.close();
+			}
+		};
+		const notes = (r) => [r.status, ...r.trucks.map((t) => [t.UnitNumber, "Notes" in t ? t.Notes : "(no key)"])];
+		const KEPT = [200, ["LogisX-#33", ""], ["LogisX-#91", NOTE]];
+		const LEFT_OUT = [200, ["LogisX-#33", "(no key)"], ["LogisX-#91", "(no key)"]];
+		// A list as sent, but for the Notes keys: every other field, its value and its place.
+		const without = (r) => JSON.stringify(r.trucks.map(({ Notes, ...rest }) => rest));
+
+		await withTrucks({}, async (w) => {
+			const off = await w.lists();
+			for (const [who, r] of Object.entries(off)) eq(notes(r), KEPT, `§6 never set, ${who}: Notes on every truck, blank where there are none`);
+			const fields = Object.keys(off.inv.trucks[0] || {});
+			eq(fields.slice(fields.indexOf("Notes") - 1, fields.indexOf("Notes") + 2), ["OwnerId", "Notes", "CreatedAt"], "§6 ...in its usual place in the row");
+			w.store('{"enabled":false}');
+			const texts = (l) => Object.values(l).map((r) => r.text);
+			eq(texts(await w.lists()), texts(off), "§6 stored off: the same bytes as never set");
+			w.store('{"enabled":true}', FIRST_KEY);
+			w.store('{"enabled":true}', "investors.readOnly");
+			eq(notes(await w.get(inv)), KEPT, "§6 the read-only switch and the first key don't decide it");
+			w.world.db.prepare("DELETE FROM app_settings WHERE key = 'investors.readOnly'").run();
+
+			for (const [label, spoil] of [
+				["on", () => w.store('{"enabled":true}')],
+				["can't tell, a damaged row", () => w.store("{not json")],
+				["can't tell, no table", () => w.world.db.exec("ALTER TABLE app_settings RENAME TO app_settings_gone")],
+			]) {
+				spoil();
+				const now = await w.lists();
+				for (const who of ["inv", "preview"]) {
+					eq(notes(now[who]), LEFT_OUT, `§6 ${label}, ${who}: 200 with both trucks and no Notes key on either`);
+					ok(!now[who].text.includes(NOTE), `§6 ...${label}, ${who}: the note is nowhere in the answer`);
+					eq(without(now[who]), without(off[who]), `§6 ...${label}, ${who}: every other field as before`);
+				}
+				eq([now.sa.text, now.disp.text], [off.sa.text, off.disp.text], `§6 ${label}: a Super Admin's and a Dispatcher's lists are the same bytes as off`);
+			}
+		});
+		await withTrucks({ [ENV_OFF]: "true" }, async (w) => {
+			w.store('{"enabled":true}');
+			eq([notes(await w.get(inv)), notes(await w.get(sa, PREVIEW))], [KEPT, KEPT], "§6 the emergency off keeps Notes even with the switch stored on");
+		});
 	});
 
 	console.log(`\n${"=".repeat(64)}`);
