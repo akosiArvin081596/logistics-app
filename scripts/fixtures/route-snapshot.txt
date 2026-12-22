@@ -27,6 +27,8 @@ PUT /api/admin/customer-track-links/drivers · anon@12b84c4b0134 · crossSiteGua
 GET /api/admin/customer-track-links/preview · anon@12b84c4b0134 · limiter · customerTrackLinkPreview@056bae55eca2 · (lib mount)
 PUT /api/admin/customer-track-links/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkSettings@056f6874d283 · (lib mount)
 GET /api/admin/deleted-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@813744b05504
+GET /api/admin/dispatcher-revenue/settings · anon@12b84c4b0134 · dispatcherRevenueSwitchRead@dffc1168eea8 · (lib mount)
+PUT /api/admin/dispatcher-revenue/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · dispatcherRevenueSwitchWrite@3a4a97653755 · (lib mount)
 GET /api/admin/driver-day-overrides · requireRole("Super Admin")=anon@12b84c4b0134 · inline@d9dcec3b11da
 GET /api/admin/driver-performance · driverPerformanceFlagGate@f2c3d9ee6fd3 · anon@12b84c4b0134 · limiter · anon@55ea26ec64dc · (lib mount)
 GET /api/admin/driver-performance/weeks · driverPerformanceFlagGate@f2c3d9ee6fd3 · anon@12b84c4b0134 · limiter · anon@af5e748d46c6 · (lib mount)
@@ -123,7 +125,7 @@ GET /api/compliance/ifta · requireRole("Super Admin", "Dispatcher")=anon@12b84c
 GET /api/compliance/ifta/state-detail · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@d4cf881b8db6
 GET /api/config/maintenance · inline@52e452699466
 GET /api/config/maps-key · mapsKeyLimiter=limiter · inline@65cbbd301ebe
-GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@ddd2c2c5af8c
+GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@295058f65968
 GET /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@7ba9d8e49ad5
 POST /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@86e8f301287f
 DELETE /api/data/:rowIndex · requireRole("Super Admin")=anon@12b84c4b0134 · inline@03f454e90331
@@ -351,7 +353,7 @@ POST /api/periods/:period/finalize · requireRole("Super Admin")=anon@12b84c4b01
 POST /api/periods/:period/reopen · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@d263c86e2a5b
 GET /api/poi/fuel-stops · requireRole("Super Admin", "Dispatcher", "Driver")=anon@12b84c4b0134 · poiLimiter=limiter · inline@11a96f7acab9
 POST /api/public/apply · publicFormLimiter=limiter · inline@0e5c9abc3339
-GET /api/public/fleet-track · limiter · customerFleetTrack@ab8d9b8107bc · (lib mount)
+GET /api/public/fleet-track · limiter · limiter · customerFleetTrack@ab8d9b8107bc · (lib mount)
 POST /api/public/investor-apply · publicFormLimiter=limiter · inline@20d2d9d04ebb
 GET /api/public/investor-invite · investorInviteLookupLimiter=limiter · inline@17d7299f0d24
 POST /api/public/investor-preview-pdf/:docKey · pdfPreviewLimiter=limiter · inline@8fe0db92dc7a

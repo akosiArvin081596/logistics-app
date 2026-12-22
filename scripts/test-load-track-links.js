@@ -254,7 +254,7 @@ async function world({ publicLimiter = passThrough, sheetFails = false, names = 
 	};
 	w.H = new Function(...PROVIDED, `${LIFT.text}\nreturn { ${LIFT.names.join(", ")} };`)(...PROVIDED.map((k) => deps[k]));
 	w.ctl = CTL ? CTL.create({ db: w.db, enabled: linkEnabled, digest: w.digest, logAudit: w.H.logAudit, log: w.log }) : null;
-	if (w.ctl) w.ctl.mount(w.app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough, previewLimiter: passThrough });
+	if (w.ctl) w.ctl.mount(w.app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough, answerLimiter: passThrough, previewLimiter: passThrough });
 	if (CTL && names) CTL.writeSettings(w.db, { showDriverAndHours: true, showIdleTrucks: false }, "made_up_admin", Date.now());
 	w.jt = { headers: HEADERS.slice(), data: SHEET.map((r) => Object.fromEntries(HEADERS.map((h, i) => [h, r[i]]))) };
 	if (BLOCK) {

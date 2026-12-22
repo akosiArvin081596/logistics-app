@@ -48562,6 +48562,12 @@ function annotatePickupArrival(headers, rows) {
 	});
 }
 
+// "Dispatchers don't receive revenue totals", set by a Super Admin on Data issues; off by default.
+// <dispatcher-revenue-switch-wiring>
+const dispatcherRevenueSwitch = require("./lib/dispatcher-revenue-switch").create({ db, logAudit, notifyChange });
+dispatcherRevenueSwitch.mount(app, { requireRole, refuseCrossOrigin });
+// </dispatcher-revenue-switch-wiring>
+
 app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		// Use shared 60s Job Tracking cache (invalidated by mutations) instead of
@@ -48680,10 +48686,12 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// uncategorized rows (status matches none of the four regexes) are
 		// excluded from all three totals so the cards match the breakdown
 		// modal content exactly.
+		// With the switch on, only a Super Admin's totals are computed and sent.
+		const sendRevenue = req.session.user.role === "Super Admin" || !dispatcherRevenueSwitch.isOn();
 		let revTotal = 0,
 			revPaid = 0,
 			revPending = 0;
-		jobTracking.data.filter(hasLoadId).forEach((r) => {
+		if (sendRevenue) jobTracking.data.filter(hasLoadId).forEach((r) => {
 			const amt = parseAmount(jtPayCol ? r[jtPayCol] : 0);
 			if (!amt) return;
 			const status = statusCol ? (r[statusCol] || "").trim() : "";
@@ -48876,11 +48884,13 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 				completedThisWeek,
 				completedThisMonth,
 				fleetUtilization: { assigned: assignedTrucks, total: totalTrucks },
-				revenue: {
-					total: Math.round(revTotal * 100) / 100,
-					paid: Math.round(revPaid * 100) / 100,
-					pending: Math.round(revPending * 100) / 100,
-				},
+				...(sendRevenue ? {
+					revenue: {
+						total: Math.round(revTotal * 100) / 100,
+						paid: Math.round(revPaid * 100) / 100,
+						pending: Math.round(revPending * 100) / 100,
+					},
+				} : {}),
 			},
 			unassignedJobs: respUnassigned,
 			jobTrackingHeaders: jobTracking.headers,
@@ -75415,6 +75425,8 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// Per address too, every request: room for about 40 open pages behind one office address.
+	answerLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: { error: "rate_limited" }, standardHeaders: true }),
 	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
 	previewLimiter: rateLimit({
 		windowMs: 60 * 1000,
