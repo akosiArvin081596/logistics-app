@@ -689,11 +689,11 @@ async function legalFiles() {
 	const one = await (await build()).get(`/api/legal-documents?truck_id=${TRUCK.a1}`, U.a);
 	ok("§12 one truck's view lists that truck's documents, newest first", legalListed(one).join() === [...LEGAL_NAMES.slice(0, 2)].reverse().join(), legalListed(one).join());
 
-	section("§12 the switch off: a legal file opens as before, for every signed-in role");
+	section("§12 the switch off: the legal answers are the ones before this change");
 	const O = await build({ stored: null });
 	const before = [];
 	for (const u of [...Object.values(U), NO_RECORD]) before.push((await opened(O, u)).size === ALL.length && refused(await O.legal(LEGAL_MISSING, u)) && (await O.legal(LEGAL_NESTED, u)).status === 200);
-	ok("§12 every role opens every legal file, nested ones too; a missing one is 404 (today's answer, kept while off)", before.every(Boolean), before.join());
+	ok("§12 with the switch off the guard changes no answer, for any role or file", before.every(Boolean), before.join());
 	ok("§12 ...and signed out it is still 401", (await O.legal(LEGAL_A, null)).status === 401);
 	ok("§12 ...with nothing logged", O.logs.length === 0, JSON.stringify(O.logs));
 
