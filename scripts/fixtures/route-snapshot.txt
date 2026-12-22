@@ -41,6 +41,8 @@ GET /api/admin/fuel-events · requireRole("Super Admin")=anon@12b84c4b0134 · fu
 POST /api/admin/fuel-events/run · requireRole("Super Admin")=anon@12b84c4b0134 · fuelEventsLimiter=limiter · inline@7b3a20be90cf
 GET /api/admin/fuel-gallons-recovery · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · fuelGallonsLimiter=limiter · inline@6f54655f98d8
 POST /api/admin/fuel-gallons-recovery/apply · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · fuelGallonsLimiter=limiter · inline@87566f0ca859
+GET /api/admin/investor-document-privacy/settings · anon@12b84c4b0134 · investorDocumentPrivacyRead@aa6b08488ce7 · (lib mount)
+PUT /api/admin/investor-document-privacy/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · investorDocumentPrivacyWrite@77d29dde131e · (lib mount)
 GET /api/admin/investor-invites · requireRole("Super Admin")=anon@12b84c4b0134 · inline@bc112fcb1baf
 POST /api/admin/investor-invites · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@aa2b6fb9736d
 PUT /api/admin/investor-invites/:id · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@58582492dce3
