@@ -29,7 +29,8 @@
 //      password is hidden again when Sign In (or Enter) sends it
 //   §8 Users › Disable and Enable. The row rule (src/lib/accountSwitch.js):
 //      Disable on an enabled Dispatcher that isn't you, Enable on any disabled
-//      account. The table, MOUNTED: who gets which button, the "Disabled"
+//      account, and the same answer as the server's own rules for every role.
+//      The table, MOUNTED: who gets which button, the "Disabled"
 //      label with when, by whom and why, both dialogs, the reason's limit (the
 //      server's own), a refusal kept on screen, one request per answer. The
 //      page and the store, MOUNTED: the two requests, the "unchanged" answer,
@@ -44,6 +45,7 @@ import fs from 'fs'
 import path from 'path'
 import { createRequire } from 'module'
 import { fileURLToPath, pathToFileURL } from 'url'
+import { serverSource } from './lib/server-source.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const HERE = path.join(__dirname, '..')
@@ -487,7 +489,9 @@ ok('§6 login: the password field is autocomplete="current-password"', /v-model=
 
 // ══ §8 Disable and Enable ════════════════════════════════════════════════════
 {
-  const { REASON_MAX: SERVER_MAX, disableDecision, UNREAD_LIST } = createRequire(import.meta.url)(path.join(ROOT, 'lib', 'account-disable.js'))
+  const serverRequire = createRequire(import.meta.url)
+  const SERVER_RULES = serverRequire(path.join(ROOT, 'lib', 'account-disable.js'))
+  const { REASON_MAX: SERVER_MAX, DISABLEABLE_ROLES, disableDecision, enableDecision } = SERVER_RULES
   const ME = { id: 1, username: 'boss_one', role: 'Super Admin' }
   const person = (id, Username, Role, more = {}) => ({ id, Username, Role, FullName: '', Email: '', Disabled: false, DisabledAt: null, DisabledBy: null, DisabledReason: null, ...more })
   const off = (more = {}) => ({ Disabled: true, DisabledAt: '2026-12-01T15:30:00.000Z', DisabledBy: { id: 1, username: 'boss_one' }, DisabledReason: 'left the company', ...more })
@@ -512,13 +516,37 @@ ok('§6 login: the password field is autocomplete="current-password"', /v-model=
       accountSwitch(person(1, 'renamed', 'Dispatcher'), ME) === '' && accountSwitch(person(44, ' Boss_One ', 'Dispatcher'), ME) === '')
     ok('§8 rule: with nobody known to be signed in, no Disable', accountSwitch(PEOPLE[2], null) === '')
     ok('§8 rule: the limit is the server\'s', REASON_MAX === SERVER_MAX)
-    // Every role the server refuses outright is one the page offers no Disable for.
-    const refused = ['Super Admin', 'Dispatcher', 'Driver', 'Investor'].filter((role) => disableDecision({
-      flagOn: true, actor: ME, actorLive: true, actorRow: { id: 1, role: 'Super Admin', disabled_at: null },
-      target: { id: 50, username: 'someone', role, disabled_at: null }, otherEnabled: 5, listed: UNREAD_LIST,
-    }).refusal)
-    ok(`§8 rule: no Disable for a role the server always refuses (${refused.join(', ')})`,
-      refused.length === 3 && refused.every((role) => accountSwitch(person(50, 'someone', role), ME) === ''))
+
+    // The buttons against the server's own decisions, role by role and both ways. The roles
+    // and the protected list come from server.js, so a change there reaches these cases.
+    const serverSrc = serverSource({ root: ROOT })
+    const checked = /CREATE TABLE IF NOT EXISTS users \([^;]*?CHECK\(role IN \(([^)]*)\)\)/.exec(serverSrc)
+    const roles = [...new Set([
+      ...(checked ? [...checked[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : []),
+      ...DISABLEABLE_ROLES,
+      serverRequire(path.join(ROOT, 'lib', 'users-role-migration.js')).KPI_VIEWER_ROLE,
+    ])]
+    const listName = (/^const ACCOUNT_DISABLE_LIST = accountDisable\.(\w+);$/m.exec(serverSrc) || [])[1]
+    const listed = SERVER_RULES[listName]
+    ok(`§8 agreement: the account roles (${roles.join(', ')}) and the protected list (${listName}) are read from the server`,
+      roles.length >= 5 && roles.every(Boolean) && !!listed && typeof listed.state === 'string')
+    if (listed) {
+      const facts = (role, disabledAt) => ({
+        flagOn: true, actor: ME, actorLive: true, actorRow: { id: 1, role: 'Super Admin', disabled_at: null },
+        target: { id: 50, username: 'someone', role, disabled_at: disabledAt }, otherEnabled: 5, listed,
+      })
+      const said = (d) => (d.refusal ? d.refusal.code : d.ok ? 'accepted' : 'unchanged')
+      for (const role of roles) {
+        const answer = said(disableDecision(facts(role, null)))
+        const button = accountSwitch(person(50, 'someone', role), ME)
+        ok(`§8 agreement: ${role}, enabled: the button (${button || 'none'}) matches the server (${answer})`,
+          button === (answer === 'accepted' ? 'disable' : ''))
+        const back = said(enableDecision(facts(role, '2026-12-01T15:30:00.000Z')))
+        const backButton = accountSwitch(person(50, 'someone', role, off()), ME)
+        ok(`§8 agreement: ${role}, disabled: the button (${backButton || 'none'}) matches the server (${back})`,
+          backButton === (back === 'accepted' ? 'enable' : ''))
+      }
+    }
   }
 
   const ConfirmModal = await compileComponent('client/src/components/shared/ConfirmModal.vue')
