@@ -66,6 +66,7 @@
         :can-edit="authStore.user?.role === 'Super Admin' || authStore.user?.role === 'Dispatcher'"
         :can-edit-pay="authStore.user?.role === 'Super Admin'"
         :daily-rate-rule="store.dailyRateRule"
+        :read-only="store.readOnly"
         :save-handler="handleUpdateTruck"
         @delete="handleDeleteTruck"
         @linkage-changed="handleLinkageChanged"

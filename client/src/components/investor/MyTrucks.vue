@@ -5,8 +5,8 @@
       <span class="section-count">{{ trucks.length }}</span>
     </div>
 
-    <!-- Add Truck Accordion — hidden in admin "view as investor" preview mode -->
-    <details v-if="!isPreview" class="form-accordion" style="margin-bottom:1rem;">
+    <!-- Add Truck Accordion — hidden in admin "view as investor" preview mode and for a view-only investor -->
+    <details v-if="!isPreview && !readOnly" class="form-accordion" style="margin-bottom:1rem;">
       <summary class="form-toggle">+ Add Truck</summary>
       <div style="padding:1rem;">
         <div class="form-grid">
@@ -200,6 +200,8 @@ const props = defineProps({
   // When true the admin is previewing this investor's portal — hide
   // the Add Truck affordance so it can't be triggered by accident.
   isPreview: { type: Boolean, default: false },
+  // The investor's account is view-only: no "+ Add Truck".
+  readOnly: { type: Boolean, default: false },
 })
 const emit = defineEmits(['reload'])
 

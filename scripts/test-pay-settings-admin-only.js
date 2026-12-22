@@ -392,6 +392,7 @@ function mountAll(db, { routes = {}, moduleSrc = {}, locked = false, duringActiv
 		db,
 		...m,
 		...PHOTO_CHECK,
+		investorReadOnly: { refuseWrite: () => false }, // off: test-investor-read-only-switch.js
 		directoryEditLockBlockers: (rowBefore, changed) => blocked(changed),
 		directoryCreateLockBlockers: (row) => blocked(m.directoryChangedColumns(m.directoryDefaultRow(row.driver_name), row)),
 		truckEditLockBlockers: (truck, changed) => blocked(changed),

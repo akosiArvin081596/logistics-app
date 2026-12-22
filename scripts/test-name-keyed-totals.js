@@ -495,6 +495,7 @@ function buildWorld(variant, { src = SHIPPED, twins = false } = {}) {
 		TRUCK_CHARGE_APP_DAY_RULE: null,
 		// The rate-con driver-instructions runtime (its own runner covers it): inert here.
 		driverInstructions: { annotateDashboardRows() {}, afterDropzone() { return null; } },
+		investorReadOnly: { viewOnly: () => false },
 		// The automatic invoice drafts (test-auto-invoice-wiring.js covers them): off here.
 		autoInvoice: { mode: "off", annotateCompletedRows: ({ rows }) => rows },
 		// The invoice status (scripts/test-invoice-evidence.js covers it): off here.

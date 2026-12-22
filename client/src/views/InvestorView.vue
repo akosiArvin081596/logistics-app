@@ -93,7 +93,7 @@
       </div>
       <MyLoadsSection :my-loads="store.myLoads" />
       <AssetSection v-if="store.asset?.totalMiles > 0" :asset="store.asset" :config="store.config" :payout-basis="store.production?.payoutBasis || null" />
-      <MyTrucks :trucks="trucks" :trucks-error="trucksError" :production="store.production" :is-preview="store.isPreview" @reload="loadData" />
+      <MyTrucks :trucks="trucks" :trucks-error="trucksError" :production="store.production" :is-preview="store.isPreview" :read-only="readOnly" @reload="loadData" />
       <FleetBreakdownSection :trucks="trucks" :trucks-error="trucksError" :production="store.production" />
       <CashFlowSection :production="store.production" :asset="store.asset" :config="store.config" />
       <LoadReportsSection :production="store.production" :config="store.config" :preview-user-id="store.previewUserId" />
@@ -104,7 +104,7 @@
       <LegalDocumentPortal
         :trucks="trucks"
         :investor-id="store.isPreview ? (store.data?.investor?.id || null) : null"
-        :read-only="store.isPreview"
+        :read-only="store.isPreview || readOnly"
       />
       <!-- Business Configuration hidden from investor view; admin manages via Admin Tools -->
       <!--
@@ -161,6 +161,8 @@ const trucks = ref([])
 // Why GET /api/trucks failed, or '' when it answered. The truck tables show it in
 // place of their empty state: an empty list means "no trucks", a failure does not.
 const trucksError = ref('')
+// GET /api/trucks says this investor's account is view-only; a failed load keeps the last answer.
+const readOnly = ref(false)
 const reportLoading = ref(false)
 const reportStart = ref('')
 const reportEnd = ref('')
@@ -297,6 +299,7 @@ async function loadData() {
         : '/api/trucks'
       const data = await api.get(trucksUrl)
       trucks.value = data.trucks || []
+      readOnly.value = data.readOnly === true
       trucksError.value = ''
     } catch (err) {
       trucks.value = []

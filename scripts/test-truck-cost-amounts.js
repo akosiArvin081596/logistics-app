@@ -71,6 +71,9 @@
  *      while a junk purchase price is refused; the create lock and the INSERT
  *      given the parsed values; the create_truck line naming the tank and MPG
  *      when set.
+ *   §4b POST while investors are read-only — an Investor's is 403
+ *      INVESTOR_READ_ONLY, or a retryable 503 when the switch can't be read,
+ *      before anything is parsed, locked or written; staff add trucks as before.
  *   §5 source pins — both routes parse (the admin fee included) before their
  *      lock, their first await and their first write; no sent amount goes
  *      through parseFloat; each row held to its own ceiling; exactly one
@@ -368,6 +371,7 @@ function addForm(over = {}) {
 // A JSON number too large for a double arrives as Infinity.
 const WIRE_1E999 = JSON.parse('{"v":1e999}').v;
 
+const READ_ONLY = (() => { try { return require("../lib/investor-read-only-switch"); } catch { return null; } })();
 // One app: registers each lifted route and answers one request at a time.
 function mountRoute(routeSrc, env) {
 	let handler = null;
@@ -404,14 +408,17 @@ async function quiet(fn) {
 // the row production writes.
 // `activeLoad`, when given, answers the active-load check in place of the
 // default (a yield, then "free"); § 8 hands in one that waits until released.
-function mountAll(db, { activeLoad = null } = {}) {
+// `readOnly` is what the "Investors are read-only" switch holds (none: off).
+function mountAll(db, { activeLoad = null, readOnly = null } = {}) {
 	const m = buildModule(db);
 	const seen = { editLockSeen: [], createLockSeen: [], activeLoad: 0, synced: [] };
 	const refuse = (req, res) => res.status(409).json({ code: "PERIOD_STUB" });
+	const settings = { prepare: () => ({ get: () => (readOnly === null ? undefined : { value: readOnly }) }) };
 	const env = {
 		db,
 		...m,
 		...PHOTO_CHECK,
+		investorReadOnly: READ_ONLY && READ_ONLY.create({ db: settings, logAudit() {}, notifyChange() {}, log: { error() {} } }),
 		syncDriverToCarrierSheet: (name, opts = {}) => {
 			seen.synced.push({ name, action: opts.action });
 			return m.syncDriverToCarrierSheet(name, opts);
@@ -963,6 +970,32 @@ async function postSection() {
 		ok(r.status === 200 && JSON.stringify([...fiveOf(t), t.purchase_price, t.maintenance_fund_monthly, t.fuel_tank_gallons, t.avg_mpg]) === JSON.stringify([0, 0, 0, 0, 0, 0, 0, 0, 0]),
 			`§4 POST with every amount left out: 200, each 0 (got ${r.status} ${JSON.stringify(r.body)})`);
 	}
+}
+
+// ═══════════════════════════════════════════════════════════════ §4b
+async function readOnlySection() {
+	section("§4b POST /api/trucks while investors are read-only");
+	for (const [label, readOnly, status, code] of [
+		["on", '{"enabled":true}', 403, "INVESTOR_READ_ONLY"],
+		["unreadable", "{not json", 503, "INVESTOR_READ_ONLY_UNVERIFIED"],
+	]) {
+		for (const [what, over] of [["a good truck", {}], ["a bad amount", { purchasePrice: "Infinity" }]]) {
+			const db = makeDb();
+			const app = mountAll(db, { readOnly });
+			const before = snapshot(db);
+			const r = await app.post(INVESTOR, addForm({ ...over, driverPayDaily: undefined }));
+			ok(r.status === status && r.body && r.body.code === code, `§4b ${label}, an Investor, ${what}: ${status} ${code} (got ${r.status} ${JSON.stringify(r.body)})`);
+			ok(snapshot(db) === before && app.seen.createLockSeen.length === 0 && app.seen.synced.length === 0, `§4b ${label}, an Investor, ${what}: nothing written, no lock asked`);
+		}
+		for (const who of [SUPER, DISPATCHER]) {
+			const db = makeDb();
+			const r = await mountAll(db, { readOnly }).post(who, addForm());
+			ok(r.status === 200 && !!truckByUnit(db, "500"), `§4b ${label}: a ${who.role}'s truck is added (got ${r.status} ${JSON.stringify(r.body)})`);
+		}
+	}
+	const db = makeDb();
+	const r = await mountAll(db, { readOnly: '{"enabled":false}' }).post(INVESTOR, addForm({ driverPayDaily: undefined }));
+	ok(r.status === 200 && (truckByUnit(db, "500") || {}).owner_id === 9, `§4b off: an Investor's truck is added as theirs (got ${r.status} ${JSON.stringify(r.body)})`);
 }
 
 // ═══════════════════════════════════════════════════════════════ §5
@@ -1617,7 +1650,7 @@ async function photoChangeSection() {
 // asserted to occur exactly once, so a refactor that moves one fails here
 // loudly instead of leaving its mutant a no-op.
 const BEHAVIOUR = [parserSection, plainDecimalSection, putRefusalSection, strictAmountRoutesSection, putSuccessSection,
-	putRenameSyncSection, postSection, unitNumberSection, renameRaceSection, photoChangeSection];
+	putRenameSyncSection, postSection, readOnlySection, unitNumberSection, renameRaceSection, photoChangeSection];
 const AWAIT_IF = "if (nextAssignedDriver && normalizeDriverName(nextAssignedDriver) !== normalizeDriverName(truck.assigned_driver)) {";
 const UNSAFE_CLASS = String.raw`/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/`;
 const UNIT_CLASS = String.raw`/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/`;
@@ -1659,6 +1692,7 @@ const MUTANTS = [
 		"if (payEditAllowed && driverPayParsed && driverPayParsed.value !== (truck.driver_pay_daily || 0)) {",
 		"if (driverPayParsed && driverPayParsed.value !== (truck.driver_pay_daily || 0)) {"]]],
 	["M18 the lock asked about a rate the save does not write", [["put", "if (!payEditAllowed) delete changed.driver_pay_daily;", ""]]],
+	["M26 POST's read-only gate dropped", [["post", "if (investorReadOnly.refuseWrite(req, res)) return;", ""]]],
 	["M23 POST's INSERT and driver assignment written outside one transaction", [["post", "result = db.transaction(() => {", "result = (() => {"]]],
 ];
 async function mutantSection() {
@@ -1705,6 +1739,7 @@ async function mutantSection() {
 	await putSuccessSection();
 	await putRenameSyncSection();
 	await postSection();
+	await readOnlySection();
 	await unitNumberSection();
 	await renameRaceSection();
 	await photoChangeSection();

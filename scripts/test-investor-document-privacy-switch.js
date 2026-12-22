@@ -216,8 +216,10 @@ async function withWorld(env, fn) {
 			{ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", envOff: true, damaged: false }, "§5 it keeps the switch, who, when and the emergency off");
 		ok(C.ENV_OFF_NOTE.includes(ENV_OFF), "§5 the emergency-off note names the setting");
 		ok(/only the load documents of their own loads/i.test(C.BLURB) && /Arvin approves/.test(C.BLURB) && !/nothing uses/i.test(C.BLURB), "§5 the panel says what turning it on does, and that Arvin approves it");
-		const panel = read("client/src/components/investors/InvestorPrivacyPanel.vue");
-		ok(panel.includes("api.put(SETTINGS_URL, { enabled })") && panel.includes("useSocketRefresh(CHANGED_EVENT, load)") && /v-if="state\.envOff"/.test(panel),
+		const panel = read("client/src/components/investors/InvestorSwitchRow.vue");
+		ok(/<InvestorSwitchRow v-for="s in SWITCHES"/.test(read("client/src/components/investors/InvestorPrivacyPanel.vue")) && (C.SWITCHES || []).filter((s) => s.url === PATHNAME && s.title === C.TITLE && s.blurb === C.BLURB && s.envOffNote === C.ENV_OFF_NOTE && s.damagedEffect === C.DAMAGED_EFFECT).length === 1,
+			"§5 the panel shows this switch once, with these words");
+		ok(panel.includes("api.put(props.setting.url, { enabled })") && panel.includes("useSocketRefresh(CHANGED_EVENT, load)") && /v-if="state\.envOff"/.test(panel),
 			"§5 the panel sends exactly { enabled }, follows a change and shows the emergency off");
 		ok(/v-if="loaded && state\.damaged"/.test(panel) && /@click="save\(false\)"/.test(panel) && /:disabled="busy \|\| !loaded \|\| state\.damaged"/.test(panel) && panel.includes("stateWord(state)"),
 			"§5 a damaged setting gets its own note and a button that saves it as off; the switch waits for that");
