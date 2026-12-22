@@ -288,7 +288,7 @@ GET /api/invoices/payees · requireRole("Super Admin")=anon@12b84c4b0134 · inli
 POST /api/invoices/personal-corrections · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · personalRouteLimiter=limiter · inline@f1feebac333f
 GET /api/invoices/report · requireRole("Super Admin")=anon@12b84c4b0134 · inline@72b71ad36e68
 GET /api/invoices/report/pdf · requireRole("Super Admin")=anon@12b84c4b0134 · inline@381930f04ac6
-GET /api/legal-documents · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@33abba640276
+GET /api/legal-documents · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@8f2ed76a0925
 DELETE /api/legal-documents/:id · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@518011e0e502
 PATCH /api/legal-documents/:id/visibility · requireRole("Super Admin")=anon@12b84c4b0134 · inline@6145f0979c9a
 POST /api/legal-documents/upload · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@097cac94dbf2
@@ -399,7 +399,7 @@ POST /api/webhook/new-load · inline@c8aa6d356f3e
 GET /track-fleet · fleetTrackPageHeaders@b3a1c7fb4f8d · (lib mount)
 USE /uploads · requireAuth@2f5c61384511 · express.static(path.join(DATA_DIR, "uploads"), { setHeaders: (res, filePath) => { res.setHeader("X-Content-Type-Options", "nosniff"); if (!INLINE_SAFE_UPLOAD_EXTS.has(path.extname(filePath).toLowerCase())) { res.setHeader("Content-Disposition", "attachment"); } }, })=serveStatic | after: USE /uploads, USE /uploads/rate-cons
 USE /uploads · requireAuth@2f5c61384511 · inline@2f3241547ecf | after: USE /uploads, USE /uploads, USE /uploads/rate-cons
-USE /uploads · requireAuth@2f5c61384511 · uploadMissLimiter@8f0251d68f52 · uploadsPathGuard@f27a7636ef08 | after: USE /uploads/rate-cons
+USE /uploads · requireAuth@2f5c61384511 · uploadMissLimiter@8f0251d68f52 · uploadsPathGuard@efcfd7766430 | after: USE /uploads/rate-cons
 USE /uploads/rate-cons · requireRole("Super Admin")=anon@12b84c4b0134
 GET ["/api/driver/position","/api/driver/me/position"] · requireRole("Driver", "Super Admin")=anon@12b84c4b0134 · driverPositionLimiter=limiter · inline@a2ed5cbac701
 POST ["/api/loads/:loadId/draft-invoice","/api/loads/:loadId/draft-bison-invoice"] · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · draftInvoiceLimiter=limiter · inline@a028e88cefe8

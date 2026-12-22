@@ -14022,17 +14022,17 @@ function guardInvoicePdf(req, res, next, url, file) {
 //   rule had a second door standing open to every authenticated session.
 //   See guardInvoicePdf above.
 //
-//   Swept at the same time and deliberately left (all timestamped, so the URL is
-//   a weak secret rather than a free enumeration):
-//     uploads/legal/        `${scope}_${DocType}_${Date.now()}.pdf`
-//   uploads/expense-receipts/ was on that list too, and is guarded since
-//   2026-10-15 (owner's rule: the receipt's driver, Super Admin and the roles
-//   that review receipts). See guardExpenseReceipt.
+//   uploads/legal/ is guarded while the in-app switch "Investor document privacy"
+//   is on: an Investor opens the files filed on their own trucks or profile, and no
+//   other role but Super Admin and Dispatcher opens any. See guardLegalDocument.
+//   uploads/expense-receipts/ is guarded since 2026-10-15 (owner's rule: the
+//   receipt's driver, Super Admin and the roles that review receipts). See
+//   guardExpenseReceipt.
 //   uploads/chat/ is guarded since 2026-10-22 (owner's rule: only the people
 //   who can read the conversation; photos served without location data). See
 //   guardChatAttachment.
-//   The uploads ROOT was on that list too — `${loadId}_${docType}_${Date.now()}`
-//   PODs, BOLs and receipts — and is now guarded by guardRootLoadDocument (see
+//   The uploads ROOT — `${loadId}_${docType}_${Date.now()}` PODs, BOLs and
+//   receipts — is guarded by guardRootLoadDocument (see
 //   there). It is not a GUARDED_UPLOAD_DIRS entry because it is not a directory
 //   prefix: uploadsPathGuard sends it every single-segment path.
 //   uploads/onboarding-templates/ holds blank forms — no PII, nothing to guard.
@@ -14440,12 +14440,61 @@ function guardChatAttachment(req, res, next, url, file) {
 	return chatAttachmentGuard(req, res, next, url, file);
 }
 
+// Which legal documents are an Investor's: those of the trucks they own and of their investor
+// record. ONE copy, read by GET /api/legal-documents and by guardLegalDocument, so a file the list
+// shows always opens and no other does. null: they have neither. `sql` is a condition on
+// legal_documents ld, holding only `?` placeholders and constant text.
+function investorLegalDocumentScope(userId) {
+	const inv = db.prepare("SELECT id FROM investors WHERE user_id = ?").get(userId);
+	const investorId = inv ? inv.id : 0;
+	const truckIds = db.prepare("SELECT id FROM trucks WHERE owner_id = ?").all(userId).map((t) => t.id);
+	const conditions = [];
+	const params = [];
+	if (truckIds.length) {
+		conditions.push(`ld.truck_id IN (${truckIds.map(() => "?").join(",")})`);
+		params.push(...truckIds);
+	}
+	// 0 is "no investor" on a truck's or a driver's document, so it must never be matched.
+	if (investorId) {
+		conditions.push("ld.investor_id = ?");
+		params.push(investorId);
+	}
+	return conditions.length ? { sql: `(${conditions.join(" OR ")})`, params, truckIds } : null;
+}
+
+// uploads/legal/, behind the in-app switch "Investor document privacy"; off, this changes nothing.
+// Every refusal is a 404 with no body, the answer for a file that isn't there. "Couldn't check" (the
+// switch or the rows can't be read) is a retryable 503, the same for every name, so the switch is
+// asked before any row. A Driver opens their documents through the routes in routes/driver-app.js.
+function guardLegalDocument(req, res, next, url, file, norm) {
+	const user = req.session.user;
+	if (user.role === "Super Admin" || user.role === "Dispatcher") return next();
+	const on = investorDocumentPrivacy.isOn();
+	if (sentIfLoadOwnershipUnverified(res, on)) return;
+	if (!on) return next();
+	if (user.role !== "Investor") return res.status(404).end();
+	// The folder is flat, and its name is matched here exactly as file_url stores it.
+	if (!file || file.includes("/") || `/uploads${norm}` !== url) return res.status(404).end();
+	let theirs = null;
+	try {
+		const scope = investorLegalDocumentScope(user.id);
+		theirs = !!scope && !!db.prepare(`SELECT ld.id FROM legal_documents ld WHERE ld.file_url = ? AND ${scope.sql}`).get(url, ...scope.params);
+	} catch (err) {
+		console.error("[uploads] legal document guard failed:", err && err.message);
+	}
+	if (sentIfLoadOwnershipUnverified(res, theirs)) return;
+	if (!theirs) return res.status(404).end();
+	next();
+}
+
 const GUARDED_UPLOAD_DIRS = [
 	{ dir: "/onboarding-signed/", guard: guardDriverSignedDoc },
 	{ dir: "/investor-onboarding-signed/", guard: guardInvestorSignedDoc },
 	{ dir: "/invoices/", guard: guardInvoicePdf },
 	{ dir: "/expense-receipts/", guard: guardExpenseReceipt },
 	{ dir: "/chat/", guard: guardChatAttachment },
+	// nested: the guard judges a nested path itself, so that with its switch off nothing changes.
+	{ dir: "/legal/", guard: guardLegalDocument, nested: true },
 	// ⚠️ THE TRAILING SLASH IS LOAD-BEARING. The match is a startsWith, so
 	// "/onboarding" without it would also swallow /onboarding-signed/ and
 	// /onboarding-templates/, routing signed W-9s to the drug-test guard. With
@@ -14560,7 +14609,7 @@ function uploadsPathGuard(req, res, next) {
 		return next();
 	}
 
-	for (const { dir, guard } of GUARDED_UPLOAD_DIRS) {
+	for (const { dir, guard, nested } of GUARDED_UPLOAD_DIRS) {
 		if (!probe.startsWith(dir)) continue;
 		// Sliced from `norm`, not `probe`: the directory is matched loosely but
 		// the FILENAME keeps its original case, so the lookup below is an exact
@@ -14569,14 +14618,14 @@ function uploadsPathGuard(req, res, next) {
 		// for a request that only resolves on a case-insensitive filesystem.
 		const file = norm.slice(dir.length);
 		// These directories are flat. A nested path is not a legitimate shape.
-		if (!file || file.includes("/")) return res.status(404).end();
+		if (!nested && (!file || file.includes("/"))) return res.status(404).end();
 		// `file` (the bare name) is passed alongside the full URL because the two
 		// guard families resolve DIFFERENT columns: the signed-doc guards look up a
 		// stored `signed_pdf_url`, which is a whole /uploads/… path, while the
 		// invoice guard looks up `invoices.pdf_file_name`, which is a bare filename.
 		// Handing over both keeps each guard querying its own column instead of
 		// re-deriving one from the other and drifting when a prefix changes.
-		return guard(req, res, next, "/uploads" + dir + file, file);
+		return guard(req, res, next, "/uploads" + dir + file, file, norm);
 	}
 
 	// A single segment — `/name` or `/name/` — is a file in the uploads ROOT, or a
@@ -47492,7 +47541,8 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 // <investor-document-privacy-switch-wiring>
 // The in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js), set by a
 // Super Admin on Investor Portals. INVESTOR_DOCUMENT_PRIVACY_OFF forces it off and never on.
-// Read by investorDocumentScope() only: GET /api/investor/documents and the uploads root-file guard.
+// Read by investorDocumentScope() (GET /api/investor/documents and the uploads root-file guard) and
+// guardLegalDocument() (the files under uploads/legal/), and nowhere else.
 // Arvin approves turning it on.
 const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch").create({
 	db,
@@ -58825,32 +58875,19 @@ app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, re
 				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id ORDER BY ld.uploaded_at DESC`).all();
 			}
 		} else {
-			const inv = db.prepare("SELECT id FROM investors WHERE user_id = ?").get(user.id);
-			const invId = inv ? inv.id : 0;
-			const owned = db.prepare("SELECT id FROM trucks WHERE owner_id = ?").all(user.id).map(t => t.id);
-			if (owned.length === 0 && !invId) return res.json({ documents: [] });
+			const scope = investorLegalDocumentScope(user.id);
+			if (!scope) return res.json({ documents: [] });
 
 			// Per-truck scope: when the investor requests a specific truck, only
 			// return docs for THAT truck (after verifying they own it). Previously
 			// this branch always returned every doc across every truck the
 			// investor owned, even when viewing a single-truck modal.
 			if (truckId) {
-				if (!owned.includes(truckId)) return res.json({ documents: [] });
+				if (!scope.truckIds.includes(truckId)) return res.json({ documents: [] });
 				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id WHERE ld.truck_id = ? ORDER BY ld.uploaded_at DESC`).all(truckId);
 			} else {
 				// Fleet-wide view: all owned-truck docs + investor-profile docs.
-				const conditions = [];
-				const params = [];
-				if (owned.length > 0) {
-					conditions.push(`ld.truck_id IN (${owned.map(() => '?').join(',')})`);
-					params.push(...owned);
-				}
-				if (invId) {
-					conditions.push(`ld.investor_id = ?`);
-					params.push(invId);
-				}
-				const where = conditions.length > 0 ? `WHERE (${conditions.join(' OR ')})` : '';
-				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id ${where} ORDER BY ld.uploaded_at DESC`).all(...params);
+				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id WHERE ${scope.sql} ORDER BY ld.uploaded_at DESC`).all(...scope.params);
 			}
 		}
 		res.json({ documents: docs });
