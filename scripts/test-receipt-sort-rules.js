@@ -3,7 +3,7 @@
  * AI receipt sorting, rules sort-v1 (lib/receipt-sort-rules.js): the pure judge.
  * Every category alone, every reason alone and together, mixed tickets (ticket tax,
  * per-line tax, the remainder), the 1-cent tolerance, caps at the edge, fuel and DEF,
- * bad reads, frozen inputs, and the module's purity. Every receipt, driver, truck and
+ * bad reads, frozen inputs, a suspected duplicate, and the module's purity. Every receipt, driver, truck and
  * amount here is made up.
  *
  * Run: node scripts/test-receipt-sort-rules.js    # exits 1 on failure
@@ -50,14 +50,17 @@ function read(lines, over = {}) {
 	return { ok: true, isReceipt: true, confidence: "high", date: DAY, totalCents: total, taxCents: null, lines, ...over };
 }
 // The receipt as filed matches the read's total unless a case says otherwise.
-// A fuelVerdict passed as undefined stays undefined: only a missing key takes the default.
+// A fuelVerdict or duplicateSuspected passed as undefined stays undefined: only a missing key takes
+// the default (the fuel rules approve; the duplicate check found none).
 function input(opts = {}) {
 	const { lines = [], readOver = {}, receiptOver = {}, dieselGallonsThatDay = 100, settings } = opts;
-	const fuelVerdict = Object.prototype.hasOwnProperty.call(opts, "fuelVerdict") ? opts.fuelVerdict : "approve";
+	const own = (k) => Object.prototype.hasOwnProperty.call(opts, k);
+	const fuelVerdict = own("fuelVerdict") ? opts.fuelVerdict : "approve";
+	const duplicateSuspected = own("duplicateSuspected") ? opts.duplicateSuspected : false;
 	const r = read(lines, readOver);
 	const receipt = { id: 601, type: "Other", status: "Pending", driver: "Sample Driver A", truck_unit: "T-101",
 		amount: r.totalCents / 100, date: DAY, ...receiptOver };
-	return { read: r, receipt, fuelVerdict, dieselGallonsThatDay, settings };
+	return { read: r, receipt, fuelVerdict, dieselGallonsThatDay, settings, duplicateSuspected };
 }
 const judged = (opts) => call("judge", input(opts));
 const v3 = (opts) => pick(judged(opts), ["verdict", "personalCents", "reasons"]);
@@ -104,7 +107,7 @@ check("clothing: the whole receipt personal", v3({ lines: [line("clothing", 2400
 check("other (a toll): D looks", v3({ lines: [line("other", 1100)] }), lookFor("OTHER_LINE"));
 
 section("§3 each reason alone");
-check("UNREAD: no read", pick(call("judge", { read: null, receipt: { amount: 12, date: DAY } }), ["verdict", "personalCents", "reasons"]), lookFor("UNREAD"));
+check("UNREAD: no read", pick(call("judge", { read: null, receipt: { amount: 12, date: DAY }, duplicateSuspected: false }), ["verdict", "personalCents", "reasons"]), lookFor("UNREAD"));
 check("LOW_CONFIDENCE: the receipt read at medium", v3({ lines: [line("food", 1249)], readOver: { confidence: "medium" } }), lookFor("LOW_CONFIDENCE"));
 check("LOW_CONFIDENCE: one line of three at low", v3({ lines: [line("truck_wash", 9500), line("showers", 1500, { confidence: "low" }), line("repairs", 1000)] }),
 	lookFor("LOW_CONFIDENCE"));
@@ -249,7 +252,7 @@ check("a DEF share that can't be read holds", ["10", -1, 101, NaN].map((defShare
 
 section("§10 a read that can't be trusted is UNREAD");
 {
-	const unread = (r) => pick(call("judge", { read: r, receipt: { amount: 15, date: DAY }, fuelVerdict: "approve" }), ["verdict", "reasons"]);
+	const unread = (r) => pick(call("judge", { read: r, receipt: { amount: 15, date: DAY }, fuelVerdict: "approve", duplicateSuspected: false }), ["verdict", "reasons"]);
 	const good = read([line("showers", 1500)]);
 	const U = { verdict: "look", reasons: ["UNREAD"] };
 	check("the good read approves (the baseline)", unread(good), { verdict: "approve", reasons: [] });
@@ -262,14 +265,17 @@ section("§10 a read that can't be trusted is UNREAD");
 	check("a total, a tax or a line's tax as text; gallons as text; isReceipt missing",
 		[unread({ ...good, totalCents: "1500" }), unread({ ...good, taxCents: 1.5 }), unread(read([line("showers", 1500, { taxCents: "0" })])),
 			unread(read([line("def", 1500, { gallons: "4" })])), unread({ ...good, isReceipt: undefined })], [U, U, U, U, U]);
-	check("no input at all", [pick(call("judge"), ["verdict", "reasons"]), pick(call("judge", "receipt"), ["verdict", "reasons"])], [U, U]);
-	check("a non-receipt read says so, before anything else", pick(call("judge", { read: { ...good, isReceipt: false, confidence: "low" } }), ["verdict", "reasons"]),
+	// No input carries no duplicate answer either, so DUPLICATE comes with UNREAD.
+	check("no input at all", [pick(call("judge"), ["verdict", "reasons"]), pick(call("judge", "receipt"), ["verdict", "reasons"])],
+		Array(2).fill({ verdict: "look", reasons: ["UNREAD", "DUPLICATE"] }));
+	check("a non-receipt read says so, before anything else",
+		pick(call("judge", { read: { ...good, isReceipt: false, confidence: "low" }, duplicateSuspected: false }), ["verdict", "reasons"]),
 		{ verdict: "look", reasons: ["NOT_A_RECEIPT"] });
 }
 {
 	// 40 lines of $0.10 against a $4.00 filing: a full read is judged, not refused.
 	const forty = read(Array.from({ length: 40 }, () => line("showers", 10)));
-	check("a 40-line read is judged on its lines", pick(call("judge", { read: forty, receipt: { amount: 4, date: DAY } }), ["verdict", "reasons"]),
+	check("a 40-line read is judged on its lines", pick(call("judge", { read: forty, receipt: { amount: 4, date: DAY }, duplicateSuspected: false }), ["verdict", "reasons"]),
 		{ verdict: "approve", reasons: [] });
 }
 
@@ -286,6 +292,28 @@ section("§11 frozen inputs are left as they came");
 		[{ verdict: "approve_personal", personalCents: 1003 }, true]);
 	check("the inputs are unchanged", JSON.stringify(i), before);
 	check("the contract's defaults are unchanged", [C.DEFAULT_SETTINGS.capsCents.truck_wash, C.DEFAULT_SETTINGS.defSharePct], [15000, 10]);
+}
+
+section("§12 a suspected duplicate: D looks; only an explicit false clears it");
+{
+	const food = [line("food", 1425)];
+	check("the contract lists DUPLICATE after TOTAL_MISMATCH", C.REASONS.indexOf("DUPLICATE"), C.REASONS.indexOf("TOTAL_MISMATCH") + 1);
+	check("suspected: a $14.25 food receipt looks, nothing personal", v3({ lines: food, duplicateSuspected: true }), lookFor("DUPLICATE"));
+	check("suspected: a $420.00 repair looks", v3({ lines: [line("repairs", 42000)], duplicateSuspected: true }), lookFor("DUPLICATE"));
+	check("not suspected: the food receipt is personal as before", v3({ lines: food, duplicateSuspected: false }),
+		{ verdict: "personal", personalCents: 1425, reasons: [] });
+	const noFact = input({ lines: food });
+	delete noFact.duplicateSuspected;
+	check("no duplicate answer at all: looks", pick(call("judge", noFact), ["verdict", "personalCents", "reasons"]), lookFor("DUPLICATE"));
+	check("anything but false looks: undefined, null, 0, \"false\", an object",
+		[undefined, null, 0, "false", {}].map((d) => reasonsOf({ lines: food, duplicateSuspected: d })), Array(5).fill(["DUPLICATE"]));
+	check("with other reasons, in the contract's order",
+		reasonsOf({ lines: [line("truck_wash", 9500)], receiptOver: { amount: 95.02, date: "2026-11-05" }, duplicateSuspected: true }),
+		["TOTAL_MISMATCH", "DUPLICATE", "DATE_MISMATCH"]);
+	check("an unread or non-receipt read keeps its reason and adds DUPLICATE",
+		[pick(call("judge", { read: null, receipt: { amount: 12, date: DAY }, duplicateSuspected: true }), ["verdict", "reasons"]),
+			reasonsOf({ lines: food, readOver: { isReceipt: false }, duplicateSuspected: true })],
+		[{ verdict: "look", reasons: ["UNREAD", "DUPLICATE"] }, ["DUPLICATE", "NOT_A_RECEIPT"]]);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
