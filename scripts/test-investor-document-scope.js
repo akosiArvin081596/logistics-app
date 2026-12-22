@@ -25,7 +25,7 @@
  *   §9 mutants: each protective clause removed flips its section
  *   §10 the count report: read-only, counts by investor id only
  *   §11 a load number on several rows; a truck that changed owner; an Owner ID that is no number;
- *       a cancelled load
+ *       a cancelled or deleted load
  *
  * Run:      node scripts/test-investor-document-scope.js              (exits 1 on any failure)
  * Base:     SERVER_JS=<a copy of the base server.js> node scripts/test-investor-document-scope.js
@@ -147,6 +147,7 @@ const LOADS = [
 	["L-N5", MIRA, "Delivered", "2026-10-20", "2026-10-19", "none", null],
 	["L-K1", MIRA, "Cancelled", "2026-10-20", "2026-10-19", "501", A],         // cancelled, still on the sheet
 	["L-K2", MIRA, "Cancelled", "2026-10-20", "2026-10-19", "", A],
+	["L-K3", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501", A],         // deleted in the app, still on the sheet
 ];
 const ABOVE = [
 	["L-T2", MIRA, "Delivered", "2026-10-20", "2026-10-19", "502"],
@@ -214,6 +215,7 @@ const DDL = [
 		drive_url TEXT DEFAULT '', uploaded_at DATETIME, deleted_at DATETIME DEFAULT NULL)`,
 	`CREATE TABLE audit_trail (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, user_id INTEGER NOT NULL, username TEXT NOT NULL, role TEXT NOT NULL,
 		action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT DEFAULT '', details TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, via TEXT DEFAULT '')`,
+	"CREATE TABLE deleted_loads (id INTEGER PRIMARY KEY AUTOINCREMENT, load_id TEXT NOT NULL, row_index INTEGER DEFAULT 0, deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP, deleted_by TEXT DEFAULT '')",
 	"CREATE TABLE legal_documents (id INTEGER PRIMARY KEY, truck_id INTEGER DEFAULT 0, investor_id INTEGER DEFAULT 0, driver_id INTEGER DEFAULT 0, file_url TEXT)",
 ];
 const INVESTOR_ROW = { [A]: 61, [B]: 62, [C]: 63 };
@@ -230,6 +232,7 @@ function seed(db) {
 	run("INSERT INTO investors (id, user_id) VALUES (?, ?)", ...[A, B, C].map((id) => [INVESTOR_ROW[id], id]));
 	run("INSERT INTO trucks (id, unit_number, owner_id, assigned_driver) VALUES (?, ?, ?, ?)", [TRUCK.a1, "TEST-A1", A, MIRA], [TRUCK.b1, "TEST-B1", B, OTTO],
 		[TRUCK.sold, "TEST-S1", A, NOLA], [TRUCK.soldNoTime, "TEST-S2", B, PELL]);
+	run("INSERT INTO deleted_loads (load_id, deleted_by) VALUES (?, ?)", ["L-K3", "super_admin_test"]);
 	audit(db, SOLD_AT, TRUCK.sold);
 	audit(db, "2026-09-02T15:00:00.000Z", TRUCK.sold);
 	audit(db, "sometime in October", TRUCK.soldNoTime);
@@ -547,7 +550,7 @@ async function main() {
 
 // Loads that can't be given to one investor for certain are office only (switch on).
 async function heldBack() {
-	section("§11 a load number on several rows, a sold truck, an Owner ID that is no number, a cancelled load (switch on)");
+	section("§11 a load number on several rows, a sold truck, an Owner ID that is no number, a cancelled or deleted load (switch on)");
 	const T = await build();
 	const lists = { A: (await listed(T, U.a)).loads, B: (await listed(T, U.b)).loads };
 	const none = (keys) => keys.filter((k) => lists.A.has(k) || lists.B.has(k));
@@ -571,7 +574,7 @@ async function heldBack() {
 	}
 	await nobody("an Owner ID that is not a whole number (\"501 / 502\", \"501x\", \"502.7\", \"none\")", ...HELD_NUMBER);
 	ok("§11 ...one with spaces around it is read", lists.A.has("l-n4"), show(lists.A));
-	ok("§11 a cancelled load still on Job Tracking stays with its own investor, and no other", ["l-k1", "l-k2"].every((k) => lists.A.has(k) && !lists.B.has(k)) && (await opens(T, U.a, fileOn("L-K1"))), show(lists.A));
+	ok("§11 a cancelled or deleted load still on Job Tracking stays with its own investor, and no other", ["l-k1", "l-k2", "l-k3"].every((k) => lists.A.has(k) && !lists.B.has(k)) && (await opens(T, U.a, fileOn("L-K1"))) && (await opens(T, U.a, fileOn("L-K3"))), show(lists.A));
 	ok("§11 only the documents read owner changes: the payout ledger's index is as it was",
 		SRC.split("documentHeldTruckIndex(").length === 3 && !/audit_trail/.test((decls.get("buildHeldTruckIndex") || { text: "audit_trail" }).text));
 }
