@@ -2,14 +2,25 @@
   <!-- The toast's own place on screen, which already clears the driver app's bottom bar. -->
   <div v-if="failedPage" class="toast-container">
     <div class="chunk-load-notice" role="alert" data-testid="chunk-load-notice">
-      <span>Couldn't load this page.</span>
-      <button type="button" @click="loadPage(failedPage)">Reload</button>
+      <span :class="{ 'text-hidden': textHidden }">Couldn't load this page.</span>
+      <button type="button" @click="reload">Reload</button>
     </div>
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { failedPage, loadPage } from '../../lib/chunkLoadRecovery'
+
+const textHidden = ref(false)
+
+// Still offline: the text goes and comes back, which shows the press was taken and makes a screen reader
+// say the alert again. The button stays as it is, so the keyboard focus does too.
+function reload() {
+  if (loadPage(failedPage.value)) return
+  textHidden.value = true
+  setTimeout(() => { textHidden.value = false }, 300)
+}
 </script>
 
 <style scoped>
@@ -27,6 +38,10 @@ import { failedPage, loadPage } from '../../lib/chunkLoadRecovery'
   white-space: nowrap;
   box-shadow: var(--shadow-elevated);
   pointer-events: auto;
+}
+/* visibility, not display: the notice keeps its width while the text is gone. */
+.chunk-load-notice .text-hidden {
+  visibility: hidden;
 }
 .chunk-load-notice button {
   min-height: 44px;
