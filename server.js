@@ -75351,6 +75351,8 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// Per address too, every request: room for about 40 open pages behind one office address.
+	answerLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: { error: "rate_limited" }, standardHeaders: true }),
 	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
 	previewLimiter: rateLimit({
 		windowMs: 60 * 1000,
