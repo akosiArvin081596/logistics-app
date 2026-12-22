@@ -4,11 +4,12 @@
  * server.js wires it: its wiring block over HTTP, with server.js's own requireRole,
  * refuseCrossOrigin and logAudit.
  *
- *   §1 reading it: Super Admin only; off with no row, a row that doesn't parse, or no table.
+ *   §1 reading it: Super Admin only; off with no row; a damaged row or no table is "can't tell"
+ *      (isOn() is null), logged at most once a minute; a value stored under the first key is not read.
  *   §2 changing it: Super Admin only, with X-Requested-With, same origin, exactly { enabled: boolean };
  *      no refusal stores, audits or announces anything; a change is stored, audited once, announced.
  *   §3 the emergency off (INVESTOR_DOCUMENT_PRIVACY_OFF): forces off, never on, and keeps what is stored.
- *   §4 nothing else in the app reads the switch.
+ *   §4 the investor's load documents (investorDocumentScope) are the switch's only reader.
  *   §5 the "Investor privacy" panel on Investor Portals asks the server's path and hears its event.
  *
  * Made-up data and an in-memory database only.
@@ -23,7 +24,7 @@ const { pathToFileURL } = require("url");
 const express = require("express");
 const Database = require("better-sqlite3");
 const { serverSource } = require("./lib/server-source");
-const { closure } = require("./lib/server-lift");
+const { closure, indexDeclarations } = require("./lib/server-lift");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = serverSource();
@@ -32,7 +33,8 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const QUIET = { log() {}, info() {}, warn() {}, error() {} };
 
 const PATHNAME = "/api/admin/investor-document-privacy/settings";
-const KEY = "investorDocuments.privacy";
+const KEY = "investorDocuments.privacy.v2";
+const FIRST_KEY = "investorDocuments.privacy";
 const ENV_OFF = "INVESTOR_DOCUMENT_PRIVACY_OFF";
 const START = "// <investor-document-privacy-switch-wiring>";
 const END = "// </investor-document-privacy-switch-wiring>";
@@ -78,6 +80,7 @@ async function withWorld(env, fn) {
 	const lift = closure(SRC, { roots: ["requireRole", "refuseCrossOrigin", "logAudit"], provided, denied: ["app", "server", "io", "REPLICA"] });
 	const guards = new Function(...provided, `${lift.text}\nreturn { requireRole, refuseCrossOrigin, logAudit };`)(db, QUIET, { env: {} }, serverRequire);
 	const notified = [];
+	const logged = [];
 	const app = express();
 	app.use(express.json());
 	app.use((req, res, next) => {
@@ -86,6 +89,7 @@ async function withWorld(env, fn) {
 		next();
 	});
 	const scope = { app, db, require: serverRequire, process: { env }, console: QUIET, notifyChange: (d) => notified.push(d), ...guards };
+	const realError = console.error; // the module logs to the process console
 	const sw = new Function(...Object.keys(scope), `${BLOCK}\nreturn typeof investorDocumentPrivacy === "undefined" ? null : investorDocumentPrivacy;`)(...Object.values(scope));
 	const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
 	const call = async (method, user, body, headers = {}) => {
@@ -95,15 +99,17 @@ async function withWorld(env, fn) {
 		return { status: r.status, json: await r.json().catch(() => null) };
 	};
 	const w = {
-		db, notified, call,
+		db, notified, logged, call,
 		isOn: () => (sw ? sw.isOn() : "(no switch)"),
-		store: (value) => db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, '', '')").run(KEY, value),
+		store: (value, key = KEY) => db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, '', '')").run(key, value),
 		stored: () => (db.prepare("SELECT value FROM app_settings WHERE key = ?").get(KEY) || {}).value || null,
 		audits: () => db.prepare("SELECT username, role, action, entity, entity_id, details FROM audit_trail ORDER BY id").all(),
 	};
 	try {
+		console.error = (...a) => logged.push(a.join(" "));
 		await fn(w);
 	} finally {
+		console.error = realError;
 		server.closeAllConnections();
 		await new Promise((resolve) => server.close(resolve));
 		db.close();
@@ -117,18 +123,26 @@ async function withWorld(env, fn) {
 		eq(statuses, [200, 403, 403, 403, 401], "§1 GET: a Super Admin 200; Dispatcher, Driver and Investor 403; signed out 401");
 		eq((await w.call("GET", SA)).json, NEVER, "§1 off by default, never changed");
 		eq(w.isOn(), false, "§1 ...and isOn() is off");
+		w.store('{"enabled":true}', FIRST_KEY);
+		eq([(await w.call("GET", SA)).json, w.isOn(), w.logged], [NEVER, false, []], "§1 an on stored under the first key reads as off, never changed");
+		w.store('{"enabled":true}');
+		eq([w.isOn(), (await w.call("GET", SA)).json.enabled], [true, true], "§1 a stored enabled: true is on");
+		w.store('{"enabled":false}');
+		eq([w.isOn(), w.logged], [false, []], "§1 a stored enabled: false is off");
 		for (const value of ["{not json", "null", '{"enabled":"true"}', '{"enabled":1}', "true"]) {
 			w.store(value);
 			const r = await w.call("GET", SA);
-			eq([r.status, r.json && r.json.enabled, w.isOn()], [200, false, false], `§1 a stored ${value} reads as off`);
+			eq([r.status, r.json && r.json.enabled, w.isOn()], [200, null, null], `§1 a damaged row, ${value}: the answer is neither on nor off, and isOn() can't tell`);
 		}
-		w.store('{"enabled":true}');
-		eq(w.isOn(), true, "§1 only a stored enabled: true is on");
+		eq([w.logged.length, /^\[investor-document-privacy\] /.test(w.logged[0] || "")], [1, true], "§1 ...one log line for all of them");
+		eq(w.audits(), [], "§1 ...and reading it repairs nothing by itself");
+		const repaired = await w.call("PUT", SA, { enabled: false });
+		eq([repaired.json && repaired.json.changed, w.stored(), w.isOn(), w.audits().length], [true, '{"enabled":false}', false, 1], "§1 saving off over a damaged row stores it, audited");
 		w.db.exec("ALTER TABLE app_settings RENAME TO app_settings_gone");
 		const get = await w.call("GET", SA);
 		const put = await w.call("PUT", SA, { enabled: true });
 		eq([w.isOn(), get.status, get.json && get.json.code, put.status, put.json && put.json.code, w.audits().length],
-			[false, 500, "SETTINGS_READ_FAILED", 500, "SETTINGS_READ_FAILED", 0], "§1 a setting that can't be read is off; GET and PUT say so and change nothing");
+			[null, 500, "SETTINGS_READ_FAILED", 500, "SETTINGS_READ_FAILED", 1], "§1 with no table isOn() can't tell; GET and PUT say so and change nothing");
 	}));
 
 	await section("§2 changing the switch", () => withWorld({}, async (w) => {
@@ -161,6 +175,9 @@ async function withWorld(env, fn) {
 	await section("§3 the emergency off", async () => {
 		for (const value of ["true", "1", "yes", "on", " TRUE "]) {
 			await withWorld({ [ENV_OFF]: value }, async (w) => {
+				w.store("{not json");
+				eq([w.isOn(), w.logged], [false, []], `§3 ..."${value}": off without reading the stored row`);
+				w.db.exec("DELETE FROM app_settings");
 				eq((await w.call("GET", SA)).json, { ...NEVER, envOff: true }, `§3 ${ENV_OFF}="${value}": the answer says so`);
 				const put = await w.call("PUT", SA, { enabled: true });
 				eq([put.status, put.json && put.json.envOff, w.stored(), w.isOn()], [200, true, '{"enabled":true}', false], `§3 ..."${value}": off even with the in-app switch stored on`);
@@ -179,20 +196,31 @@ async function withWorld(env, fn) {
 		eq([SRC.split(START).length, SRC.split(END).length], [2, 2], "§4 one wiring block");
 		ok(BLOCK && SRC.indexOf(END) < SRC.indexOf('\napp.get("*", '), "§4 ...above the SPA catch-all");
 		const outside = BLOCK ? SRC.replace(BLOCK, "") : "investorDocumentPrivacy (no block)";
-		eq((outside.match(/investorDocumentPrivacy|INVESTOR_DOCUMENT_PRIVACY|investorDocuments\.privacy/g) || []).length, 0, "§4 nothing outside the block reads the switch");
+		const scope = (indexDeclarations(SRC).decls.get("investorDocumentScope") || { text: "" }).text;
+		const reads = (text) => (text.replace(/\/\/[^\n]*/g, "").match(/investorDocumentPrivacy|INVESTOR_DOCUMENT_PRIVACY|investorDocuments\.privacy/g) || []).length;
+		eq([reads(outside), reads(scope)], [1, 1], "§4 outside the block one place reads the switch: investorDocumentScope()");
+		eq((outside.replace(/\/\/[^\n]*/g, "").match(/\binvestorDocumentScope\(/g) || []).length, 3, "§4 ...asked by the documents list and the root-file guard only");
+		ok(BLOCK && !/nothing reads it/i.test(BLOCK), "§4 ...and the wiring comment says so");
 	});
 
 	await section("§5 the panel", async () => {
 		const SW = require(path.join(ROOT, "lib", "investor-document-privacy-switch.js"));
 		const C = await import(pathToFileURL(path.join(ROOT, "client/src/lib/investorPrivacy.js")).href);
 		eq([C.SETTINGS_URL, C.CHANGED_EVENT], [PATHNAME, `${SW.NOTIFY_DOMAIN}:changed`], "§5 the panel asks the server's path and hears its event");
-		eq([C.readSettings(null), C.readSettings({ enabled: "true", envOff: "true" })], [NEVER, NEVER], "§5 anything but true reads as off, and as no emergency off");
+		const FINE = { ...NEVER, damaged: false };
+		eq([C.readSettings(null), C.readSettings({ enabled: "true", envOff: "true" })], [FINE, FINE], "§5 anything but true reads as off, and as no emergency off");
+		eq(C.readSettings({ ...NEVER, enabled: null }), { ...NEVER, damaged: true }, "§5 neither on nor off reads as damaged");
+		eq([{ enabled: true }, { enabled: false }, { enabled: null }].map((a) => C.stateWord(C.readSettings(a))), ["On", "Off", "Damaged"], "§5 ...and shows as Damaged, never as Off");
+		ok(/can't tell/i.test(C.DAMAGED_NOTE) && C.DAMAGED_NOTE.includes(C.REPAIR_LABEL) && /can't open/i.test(C.DAMAGED_EFFECT), "§5 ...the note says what that means for investors and names the repair");
 		eq(C.readSettings({ enabled: true, envOff: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", changed: true }),
-			{ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", envOff: true }, "§5 it keeps the switch, who, when and the emergency off");
+			{ enabled: true, updatedAt: "2026-12-01T15:00:00.000Z", updatedBy: "made-up-admin", envOff: true, damaged: false }, "§5 it keeps the switch, who, when and the emergency off");
 		ok(C.ENV_OFF_NOTE.includes(ENV_OFF), "§5 the emergency-off note names the setting");
+		ok(/only the load documents of their own loads/i.test(C.BLURB) && /Arvin approves/.test(C.BLURB) && !/nothing uses/i.test(C.BLURB), "§5 the panel says what turning it on does, and that Arvin approves it");
 		const panel = read("client/src/components/investors/InvestorPrivacyPanel.vue");
-		ok(panel.includes("api.put(SETTINGS_URL, { enabled: want })") && panel.includes("useSocketRefresh(CHANGED_EVENT, load)") && /v-if="state\.envOff"/.test(panel),
+		ok(panel.includes("api.put(SETTINGS_URL, { enabled })") && panel.includes("useSocketRefresh(CHANGED_EVENT, load)") && /v-if="state\.envOff"/.test(panel),
 			"§5 the panel sends exactly { enabled }, follows a change and shows the emergency off");
+		ok(/v-if="loaded && state\.damaged"/.test(panel) && /@click="save\(false\)"/.test(panel) && /:disabled="busy \|\| !loaded \|\| state\.damaged"/.test(panel) && panel.includes("stateWord(state)"),
+			"§5 a damaged setting gets its own note and a button that saves it as off; the switch waits for that");
 		eq(read("client/src/views/InvestorPortalsView.vue").split("<InvestorPrivacyPanel />").length, 2, "§5 Investor Portals shows it once");
 		ok(/path: '\/investor-portals',[^}]*roles: \['Super Admin'\]/.test(read("client/src/router/index.js")), "§5 ...a Super Admin page");
 	});
