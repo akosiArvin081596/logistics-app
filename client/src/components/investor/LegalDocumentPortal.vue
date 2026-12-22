@@ -265,11 +265,13 @@ async function upload() {
 
 async function remove(doc) {
   if (!confirm(`Delete "${doc.file_name}"?`)) return
+  errorMsg.value = ''
   try {
     await api.del(`/api/legal-documents/${doc.id}`)
     docs.value = docs.value.filter(d => d.id !== doc.id)
-  } catch {
-    errorMsg.value = 'Delete failed.'
+  } catch (err) {
+    // A view-only refusal says why, and whether to try again.
+    errorMsg.value = err?.code?.startsWith('INVESTOR_READ_ONLY') ? err.message : 'Delete failed.'
   }
 }
 

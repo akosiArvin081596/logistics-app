@@ -27,6 +27,9 @@
  *      no longer own, and a missing id: 404 DOCUMENT_NOT_FOUND with one body,
  *      the row and the file left in place.
  *   §4 Super Admin deletes anything, and a missing id is still 404.
+ *   §1b/§3b the "Investors are read-only" switch: on, an Investor's upload and
+ *      delete are 403 INVESTOR_READ_ONLY; unreadable, a retryable 503; nothing
+ *      stored, written or removed. A Super Admin's go on. (§1-§4 run with it off.)
  *   §5 source pins: each check precedes its route's first write.
  *   §6 MUTANTS: either ownership check dropped is caught.
  *
@@ -41,6 +44,7 @@ const os = require("os");
 const path = require("path");
 
 const SRC = require("./lib/server-source").serverSource();
+const READ_ONLY = (() => { try { return require("../lib/investor-read-only-switch"); } catch { return null; } })();
 
 let pass = 0;
 const failures = [];
@@ -118,6 +122,7 @@ function makeWorld() {
 	for (const sql of legalDdl()) db.exec(sql);
 	db.exec("CREATE TABLE investors (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER UNIQUE, full_name TEXT)");
 	db.exec("CREATE TABLE trucks (id INTEGER PRIMARY KEY AUTOINCREMENT, unit_number TEXT UNIQUE, owner_id INTEGER DEFAULT 0)");
+	db.exec("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT, updated_by TEXT)");
 	db.prepare("INSERT INTO investors (id, user_id, full_name) VALUES (16, 2, 'Investor A')").run();
 	db.prepare("INSERT INTO investors (id, user_id, full_name) VALUES (17, 3, 'Investor B')").run();
 	db.prepare("INSERT INTO trucks (id, unit_number, owner_id) VALUES (19, 'TA-1', 2)").run();
@@ -137,7 +142,7 @@ function mountRoute(routeSrc, env) {
 	if (typeof handler !== "function") die("a lifted route did not register a handler");
 	return async (req) => {
 		const out = { status: 200, body: null };
-		const res = { status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; } };
+		const res = { status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; }, setHeader() {} };
 		const e = console.error;
 		console.error = () => {};
 		try { await handler({ params: {}, query: {}, body: {}, ...req }, res); } finally { console.error = e; }
@@ -145,7 +150,9 @@ function mountRoute(routeSrc, env) {
 	};
 }
 function mount(w, routes = ROUTES) {
-	const env = { db: w.db, fs, path, __dirname: w.root, DATA_DIR: w.root, ...HELPERS };
+	// The shipped switch, off until a case stores it.
+	const investorReadOnly = READ_ONLY && READ_ONLY.create({ db: w.db, logAudit() {}, notifyChange() {}, log: { error() {} } });
+	const env = { db: w.db, fs, path, __dirname: w.root, DATA_DIR: w.root, investorReadOnly, ...HELPERS };
 	const up = mountRoute(routes.upload, env);
 	const del = mountRoute(routes.del, env);
 	return {
@@ -270,6 +277,39 @@ async function deleteSection(routes) {
 	return r;
 }
 
+// ─────────────────────────────────────────── §1b / §3b investors are read-only
+async function readOnlySection(routes) {
+	const r = [];
+	const t = (cond, name) => r.push({ ok: !!cond, name });
+	const w = makeWorld();
+	const app = mount(w, routes);
+	const mine = Number((await app.upload(INV_A, portalBody("a-kept.pdf"))).body.id);
+	const state = () => JSON.stringify([rows(w), fs.readdirSync(legalDir(w)).sort()]);
+	const store = (value) => w.db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").run(READ_ONLY ? READ_ONLY.SETTINGS_KEY : "none", value);
+	for (const [label, value, status, code] of [
+		["on", '{"enabled":true}', 403, "INVESTOR_READ_ONLY"],
+		["unreadable", "{not json", 503, "INVESTOR_READ_ONLY_UNVERIFIED"],
+	]) {
+		store(value);
+		const before = state();
+		const up = await app.upload(INV_A, portalBody("a-new.pdf"));
+		t(up.status === status && up.body && up.body.code === code, `§1b ${label}: an Investor's own upload is ${status} ${code} (got ${up.status} ${JSON.stringify(up.body)})`);
+		const del = await app.del(INV_A, mine);
+		t(del.status === status && del.body && del.body.code === code, `§3b ${label}: an Investor's delete of their own upload is ${status} ${code} (got ${del.status} ${JSON.stringify(del.body)})`);
+		const gone = await app.del(INV_A, 99999);
+		t(gone.status === status && JSON.stringify(gone.body) === JSON.stringify(del.body), `§3b ${label}: ...and a missing id gets the same answer (got ${gone.status})`);
+		t(state() === before, `§1b/§3b ${label}: no row and no file was added or removed`);
+		const sa = await app.upload(SUPER, portalBody(`sa-${label}.pdf`, { investorId: 16 }));
+		const saDel = await app.del(SUPER, Number(sa.body && sa.body.id));
+		t(sa.status === 200 && saDel.status === 200, `§1b/§3b ${label}: a Super Admin still uploads and deletes (got ${sa.status}, ${saDel.status})`);
+	}
+	store('{"enabled":false}');
+	const off = await app.del(INV_A, mine);
+	t(off.status === 200, `§3b off again: the Investor's delete goes through (got ${off.status})`);
+	fs.rmSync(w.root, { recursive: true, force: true });
+	return r;
+}
+
 // ─────────────────────────────────────────────────────── §5 source pins
 function pinSection() {
 	const r = [];
@@ -298,6 +338,11 @@ async function mutantSection() {
 	t(failed(await deleteSection(noDeleteCheck)), "MUTANT the delete's ownership check dropped: caught by §3");
 	const scopeOnly = { ...ROUTES, del: swap(ROUTES.del, "if (!inScope || !uploadedByThem)", "if (!inScope)") };
 	t(failed(await deleteSection(scopeOnly)), "MUTANT the delete's uploader test dropped: caught by §3");
+	const GATE = "if (investorReadOnly.refuseWrite(req, res)) return;";
+	for (const [key, name] of [["upload", "upload"], ["del", "delete"]]) {
+		if (!ROUTES[key].includes(GATE)) { t(false, `MUTANT the ${name}'s read-only gate: anchor not found`); continue; }
+		t(failed(await readOnlySection({ ...ROUTES, [key]: ROUTES[key].replace(GATE, "") })), `MUTANT the ${name}'s read-only gate dropped: caught by §1b/§3b`);
+	}
 	return r;
 }
 
@@ -313,6 +358,8 @@ function record(results) {
 	record(await adminUploadSection());
 	section("§3/§4 deletes");
 	record(await deleteSection());
+	section("§1b/§3b investors are read-only");
+	record(await readOnlySection());
 	section("§5 source pins");
 	record(pinSection());
 	section("§6 mutants");

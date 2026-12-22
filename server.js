@@ -38002,7 +38002,8 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 	});
 	// dailyRateRule: while the daily-rate rule is on, the Driver Pay field is
 	// shown read-only (a truck's rate no longer prices a driver's day).
-	res.json({ trucks, dailyRateRule: driverRateOnlyInfo() });
+	// readOnly only when true, and only to an Investor: their screens then drop the controls the server refuses.
+	res.json({ trucks, dailyRateRule: driverRateOnlyInfo(), ...(investorReadOnly.viewOnly(user) ? { readOnly: true } : {}) });
 });
 
 // GET /api/truck-assignments — current active truck↔driver assignments
@@ -40827,6 +40828,7 @@ function truckCreateLockBlockers(truck, history) {
 
 // Truck Database: add a new truck
 app.post("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), async (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		// The nine amounts are read through parseTruckAmounts() below, not from here.
 		const { unitNumber, make, model, year, vin, licensePlate, status, assignedDriver, notes, ownerId, driverPayDaily, titleStatus,
@@ -47552,6 +47554,21 @@ const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch"
 });
 investorDocumentPrivacy.mount(app, { requireRole, refuseCrossOrigin });
 // </investor-document-privacy-switch-wiring>
+
+// <investor-read-only-switch-wiring>
+// The in-app switch "Investors are read-only" (lib/investor-read-only-switch.js), set by a Super Admin
+// on Investor Portals. INVESTOR_READ_ONLY_OFF forces it off and never on. Read by POST /api/trucks and
+// the legal document upload and delete (an Investor's are refused), and by GET /api/trucks (an
+// Investor's screens drop those controls), and nowhere else.
+// Arvin approves turning it on.
+const investorReadOnly = require("./lib/investor-read-only-switch").create({
+	db,
+	logAudit,
+	notifyChange,
+	envOff: /^(true|1|yes|on)$/i.test(String(process.env.INVESTOR_READ_ONLY_OFF ?? "").trim()),
+});
+investorReadOnly.mount(app, { requireRole, refuseCrossOrigin });
+// </investor-read-only-switch-wiring>
 
 // GET /api/admin/cancelled-loads: the loads whose status is cancelled, for the
 // Super Admin "Cancelled loads" page, with when, who and why from the app's own
@@ -58906,6 +58923,7 @@ app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, re
 // the admin's driver screens do. Anything else is 403 NOT_OWNER and nothing is
 // stored. A Super Admin files against any of the three.
 app.post("/api/legal-documents/upload", requireRole("Super Admin", "Investor"), async (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		const { truckId, unitNumber, docType, fileData, fileName, notes, investorId, driverId, visibleToDriver } = req.body;
 		if (req.session.user.role === "Investor") {
@@ -58996,6 +59014,7 @@ app.patch("/api/legal-documents/:id/visibility", requireRole("Super Admin"), (re
 // is). Any other document answers 404 DOCUMENT_NOT_FOUND, the same body as a
 // missing id, and nothing is deleted.
 app.delete("/api/legal-documents/:id", requireRole("Super Admin", "Investor"), (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		const id = parseInt(req.params.id);
 		const doc = db.prepare("SELECT * FROM legal_documents WHERE id = ?").get(id);

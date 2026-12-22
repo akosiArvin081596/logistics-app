@@ -19,6 +19,8 @@
 //      the reason replaces the empty state; with no error, the empty state is
 //      unchanged
 //   §4 PayoutsSection and LoadReportsSection read payoutsNoOwner
+//   §5 "Investors are read-only": GET /api/trucks says so, and My Trucks loses
+//      "+ Add Truck", Legal Documents its upload and delete; the lists stay
 //
 // No DOM, no server; Vue and Pinia come from client/node_modules.
 //   node scripts/test-investor-view-load-errors.mjs
@@ -138,15 +140,25 @@ if (unmapped) {
   if (m) {
     const trucks = Vue.ref([{ id: 'old' }])
     const trucksError = Vue.ref('')
+    // The page's own starting value, for an Investor.
+    const start = (src.match(/^const readOnly = ref\((.+)\)$/m) || [])[1] || 'undefined'
+    const startsAs = (role) => new Function('authStore', `return ${start}`)({ user: role ? { role } : null })
+    const readOnly = Vue.ref(startsAs('Investor'))
+    ok('§5 before the first truck list an Investor has no edit controls; a Super Admin keeps them',
+      startsAs('Investor') === true && startsAs('Super Admin') === false && startsAs('') === false)
     let trucksAnswer
     const api = { get: async (url) => { if (url.startsWith('/api/trucks')) return trucksAnswer(); return {} } }
     const store = { load: async () => {}, loadPayouts() {}, isPreview: false, previewUserId: null }
     const toasts = []
-    const loadData = new Function('store', 'api', 'trucks', 'trucksError', 'toast', `${m[0]}\nreturn loadData`)(
-      store, api, trucks, trucksError, (msg) => toasts.push(msg))
+    const loadData = new Function('store', 'api', 'trucks', 'trucksError', 'readOnly', 'toast', `${m[0]}\nreturn loadData`)(
+      store, api, trucks, trucksError, readOnly, (msg) => toasts.push(msg))
     trucksAnswer = async () => { throw Object.assign(new Error('Gateway timeout'), { status: 504 }) }
     await loadData()
     ok('§2 a failed /api/trucks leaves its reason in trucksError, as a sentence', trucksError.value === 'Gateway timeout.')
+    ok('§5 a failed first load still shows no edit controls', readOnly.value === true)
+    trucksAnswer = async () => ({})
+    await loadData()
+    ok('§5 …nor does an answer with no truck list in it', readOnly.value === true)
     ok('§2 …and no stale trucks behind it', Array.isArray(trucks.value) && trucks.value.length === 0)
     ok('§2 …and does not raise the whole-page toast', toasts.length === 0)
     trucksAnswer = async () => { throw Object.assign(new Error('Request timed out.'), { code: 'TIMEOUT' }) }
@@ -158,6 +170,18 @@ if (unmapped) {
     trucksAnswer = async () => ({ trucks: [{ id: 1 }] })
     await loadData()
     ok('§2 the next successful load clears the error and fills the list', trucksError.value === '' && trucks.value.length === 1)
+    ok('§5 an answer without readOnly leaves the controls', readOnly.value === false)
+    trucksAnswer = async () => ({ trucks: [{ id: 1 }], readOnly: true })
+    await loadData()
+    ok('§5 readOnly: true in the truck list reaches the page', readOnly.value === true)
+    trucksAnswer = async () => { throw new Error('Gateway timeout') }
+    await loadData()
+    ok('§5 …and a failed reload keeps it', readOnly.value === true)
+    trucksAnswer = async () => ({ trucks: [{ id: 1 }] })
+    await loadData()
+    ok('§5 …until an answer without it', readOnly.value === false)
+    ok('§5 InvestorView hands it to My Trucks and Legal Documents, a preview still view-only',
+      /<MyTrucks [^>]*:read-only="readOnly"/.test(src) && /<LegalDocumentPortal\s[^>]*:read-only="store\.isPreview \|\| readOnly"/.test(src))
     ok('§2 InvestorView hands trucksError to both truck tables',
       /<MyTrucks [^>]*:trucks-error="trucksError"/.test(src) && /<FleetBreakdownSection [^>]*:trucks-error="trucksError"/.test(src))
   }
@@ -185,7 +209,7 @@ async function compileComponent(rel, overrides = {}) {
   body = body.replace(/^export default\s*/m, 'return ')
   if (/^\s*(import|export)\s/m.test(body)) throw new Error(`${rel}: an import/export this harness cannot map`)
   const stub = (name) => Vue.defineComponent({ name, inheritAttrs: false, setup: () => () => Vue.h('div', { 'data-stub': name }) })
-  const deps = { vue: { ...Vue, onMounted() {} } }
+  const deps = { vue: { ...Vue, onMounted: overrides.onMounted || (() => {}) } }
   for (const spec of specs) {
     if (spec === 'vue') continue
     if (spec in overrides) deps[spec] = overrides[spec]
@@ -224,6 +248,63 @@ for (const [rel, empty] of [
   const lr = read('client', 'src', 'components', 'investor', 'LoadReportsSection.vue')
   ok('§4 Load Reports falls back to "Earned to date" when no ledger was asked for',
     /const ledgerFailed = computed\(\(\) => investorStore\.payoutsFailed \|\| investorStore\.payoutsNoOwner\)/.test(lr))
+}
+
+// ══ §5 — the controls a view-only investor no longer sees ════════════════════
+{
+  const render = async (Comp, props) => text(await renderToString(Vue.createSSRApp(Comp, props)))
+  const MyTrucks = await compileComponent('client/src/components/investor/MyTrucks.vue', IO_STUBS)
+  const fleet = { trucks: [{ id: 1, UnitNumber: 'TEST-A1' }], production: {} }
+  const open = await render(MyTrucks, fleet)
+  const shut = await render(MyTrucks, { ...fleet, readOnly: true })
+  ok('§5 My Trucks: "+ Add Truck" shows by default', open.includes('+ Add Truck'))
+  ok('§5 My Trucks: …and is gone when view-only, with the trucks still listed', !shut.includes('Add Truck') && shut.includes('TEST-A1'))
+
+  // The investor's own upload, so the delete button is theirs to see; loaded before the render.
+  const doc = { id: 1, doc_type: 'Insurance', file_name: 'made-up.pdf', notes: '', uploaded_by: 'made-up-investor', uploaded_at: '2026-12-01 12:00:00' }
+  const Legal = await compileComponent('client/src/components/investor/LegalDocumentPortal.vue', {
+    ...IO_STUBS,
+    onMounted: (cb) => Vue.onServerPrefetch(async () => { cb(); await new Promise((r) => setTimeout(r, 20)) }),
+    '../../composables/useApi': { useApi: () => ({ get: async () => ({ documents: [doc], onboardingDocs: [] }) }) },
+    '../../stores/auth': { useAuthStore: () => ({ user: { role: 'Investor', username: 'made-up-investor' } }) },
+  })
+  const legalHtml = async (props) => renderToString(Vue.createSSRApp(Legal, props))
+  const canEdit = await legalHtml({})
+  const viewOnly = await legalHtml({ readOnly: true })
+  ok('§5 Legal Documents: upload and delete show by default', canEdit.includes('upload-row') && canEdit.includes('btn-del') && canEdit.includes('made-up.pdf'))
+  ok('§5 Legal Documents: …and are gone when view-only, with the document still listed', !viewOnly.includes('upload-row') && !viewOnly.includes('btn-del') && viewOnly.includes('made-up.pdf'))
+}
+// ══ §5 — a write refused while the switch can't be read says "try again" ═════
+{
+  const AGAIN = "Couldn't check whether your account can make changes right now. Please try again."
+  const unread = async () => { throw Object.assign(new Error(AGAIN), { status: 503, code: 'INVESTOR_READ_ONLY_UNVERIFIED' }) }
+  const handler = (rel, name, deps) => {
+    const m = read(rel).match(new RegExp(`^async function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm'))
+    return new Function(...Object.keys(deps), `${m[0]}\nreturn ${name}`)(...Object.values(deps))
+  }
+  const said = []
+  await handler('client/src/components/investor/MyTrucks.vue', 'addTruck', {
+    adding: { value: false }, form: { unitNumber: 'TEST-A9' }, api: { post: unread }, toast: (msg) => said.push(msg), emit() {} })()
+  ok('§5 adding a truck shows the 503 as "Please try again."', said.join() === AGAIN)
+
+  const LEGAL = 'client/src/components/investor/LegalDocumentPortal.vue'
+  const errorMsg = { value: '' }
+  await handler(LEGAL, 'upload', {
+    uploadForm: { file: { name: 'made-up.pdf' }, docType: 'Other' }, props: { trucks: [] }, uploading: {}, errorMsg, api: { post: unread },
+    auth: { user: null }, canShareWithDriver: { value: false }, load() {} })()
+  ok('§5 a legal upload shows it too', errorMsg.value === AGAIN)
+
+  const docs = { value: [{ id: 1 }] }
+  const removeWith = async (del, was) => {
+    errorMsg.value = was
+    await handler(LEGAL, 'remove', { confirm: () => true, api: { del }, docs, errorMsg })({ id: 1, file_name: 'made-up.pdf' })
+    return [errorMsg.value, docs.value.length].join('|')
+  }
+  ok('§5 a legal delete shows it too, with the document still listed', (await removeWith(unread, '')) === `${AGAIN}|1`)
+  const fail = (code) => async () => { throw Object.assign(new Error('The reason'), { code }) }
+  ok('§5 …and the view-only refusal', (await removeWith(fail('INVESTOR_READ_ONLY'), '')) === 'The reason|1')
+  ok('§5 …while any other failed delete reads as before', (await removeWith(fail(''), '')) === 'Delete failed.|1')
+  ok('§5 …and a retry that works clears the old message', (await removeWith(async () => ({}), AGAIN)) === '|0')
 }
 
 console.log(`\ninvestor-view-load-errors: ${pass} passed, ${failures.length} failed`)

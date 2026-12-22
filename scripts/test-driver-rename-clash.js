@@ -463,6 +463,7 @@ function mountTrucks(db, { putSrc = ROUTES.truckPut, postSrc = ROUTES.truckPost,
 		db,
 		...truckParse,
 		...PHOTO_CHECK,
+		investorReadOnly: { refuseWrite: () => false }, // off: test-investor-read-only-switch.js
 		truckChargeFromMonth: () => "",
 		truckChargeUntilMonth: () => "",
 		truckEditLockBlockers: () => ({ unreadable: false, blockers: [] }),

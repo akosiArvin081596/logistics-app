@@ -82,6 +82,8 @@ export const useTrucksStore = defineStore('trucks', {
     // The server's daily-rate rule ({ from } while it is on, else null): the
     // Driver Pay field is read-only while it is on.
     dailyRateRule: null,
+    // True for an investor whose account is view-only: a truck's legal documents show no upload or delete.
+    readOnly: false,
   }),
 
   getters: {
@@ -111,6 +113,7 @@ export const useTrucksStore = defineStore('trucks', {
       this.hasLoaded = false
       this.loadError = ''
       this.dailyRateRule = null
+      this.readOnly = false
     },
 
     // Rejects when the list could not be read, and keeps the reason in
@@ -124,6 +127,7 @@ export const useTrucksStore = defineStore('trucks', {
         if (truckLoads.claim(ticket)) {
           this.trucks = data.trucks || []
           this.dailyRateRule = data.dailyRateRule || null
+          this.readOnly = data.readOnly === true
           this.hasLoaded = true
           this.loadError = ''
         }
