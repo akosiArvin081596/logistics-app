@@ -6,7 +6,7 @@ export const SETTINGS_URL = '/api/admin/investor-document-privacy/settings'
 export const CHANGED_EVENT = 'investors:changed'
 export const PANEL_TITLE = 'Investor privacy'
 export const TITLE = 'Investor document privacy'
-export const BLURB = 'When on, an investor’s portal lists and opens only the load documents of their own loads. Arvin approves turning it on.'
+export const BLURB = 'When on, an investor can list and open only the load documents of their own loads. Arvin approves turning it on.'
 export const ENV_OFF_NOTE = 'Switched off on the server (INVESTOR_DOCUMENT_PRIVACY_OFF). The switch below has no effect until that is removed.'
 
 // The answer as the panel keeps it: the switch, who changed it last, and the server's emergency off.

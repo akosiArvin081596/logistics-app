@@ -693,7 +693,7 @@ When a Super Admin marks part or all of a receipt as the driver's own purchase, 
 
 | Flag | Exact text | Where / when | Status |
 |---|---|---|---|
-| ⚪ | `Couldn't load your documents. Try again.` | In place of the table when the document list fails to load. It used to read `No documents found.`, as if the investor had none. | **New 2026-12-22, approved by Arvin as a draft; the words may change** |
+| ⚪ | `Couldn't load your documents. Try again.` | In place of the table when the document list fails to load. It used to read `No documents found.`, as if the investor had none. No page shows the Document Portal today, so investors see this only once it is back on one. | **New 2026-12-22, approved by Arvin as a draft; the words may change** |
 
 ---
 
