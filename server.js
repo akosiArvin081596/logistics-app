@@ -48495,6 +48495,12 @@ function annotatePickupArrival(headers, rows) {
 	});
 }
 
+// "Dispatchers don't receive revenue totals", set by a Super Admin on Data issues; off by default.
+// <dispatcher-revenue-switch-wiring>
+const dispatcherRevenueSwitch = require("./lib/dispatcher-revenue-switch").create({ db, logAudit, notifyChange });
+dispatcherRevenueSwitch.mount(app, { requireRole, refuseCrossOrigin });
+// </dispatcher-revenue-switch-wiring>
+
 app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		// Use shared 60s Job Tracking cache (invalidated by mutations) instead of
@@ -48613,10 +48619,12 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// uncategorized rows (status matches none of the four regexes) are
 		// excluded from all three totals so the cards match the breakdown
 		// modal content exactly.
+		// With the switch on, only a Super Admin's totals are computed and sent.
+		const sendRevenue = req.session.user.role === "Super Admin" || !dispatcherRevenueSwitch.isOn();
 		let revTotal = 0,
 			revPaid = 0,
 			revPending = 0;
-		jobTracking.data.filter(hasLoadId).forEach((r) => {
+		if (sendRevenue) jobTracking.data.filter(hasLoadId).forEach((r) => {
 			const amt = parseAmount(jtPayCol ? r[jtPayCol] : 0);
 			if (!amt) return;
 			const status = statusCol ? (r[statusCol] || "").trim() : "";
@@ -48809,11 +48817,13 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 				completedThisWeek,
 				completedThisMonth,
 				fleetUtilization: { assigned: assignedTrucks, total: totalTrucks },
-				revenue: {
-					total: Math.round(revTotal * 100) / 100,
-					paid: Math.round(revPaid * 100) / 100,
-					pending: Math.round(revPending * 100) / 100,
-				},
+				...(sendRevenue ? {
+					revenue: {
+						total: Math.round(revTotal * 100) / 100,
+						paid: Math.round(revPaid * 100) / 100,
+						pending: Math.round(revPending * 100) / 100,
+					},
+				} : {}),
 			},
 			unassignedJobs: respUnassigned,
 			jobTrackingHeaders: jobTracking.headers,

@@ -234,10 +234,12 @@ function lift(head, stubs) {
 	const invoiceEvidence = { annotateCompletedRows: ({ rows }) => rows, exportColumns: () => null };
 	// Factored loads (scripts/test-factoring-store.js covers them): nothing marked here.
 	const factoringRoutes = { annotateDashboard() {} };
+	// The revenue totals' switch (§1b covers it): off here.
+	const dispatcherRevenueSwitch = { isOn: () => false };
 	// The forward-only ELD link rule (scripts/test-eld-link-forward.js covers it): server.js's two lets as a boot with
 	// the switch off leaves them, decided by the shipped lib, so every ELD reader takes today's path.
 	const eldLinkForwardDecided = ELD_LINK_FORWARD_OFF, eldLinkForwardReportFromMs = null;
-	const scope = makeScope({ app: { get: register, put: register, post: register }, require: realRequire, driverInstructions, rateconStopDetails, autoInvoice, invoiceEvidence, factoringRoutes,
+	const scope = makeScope({ app: { get: register, put: register, post: register }, require: realRequire, driverInstructions, rateconStopDetails, autoInvoice, invoiceEvidence, factoringRoutes, dispatcherRevenueSwitch,
 		eldLinkForwardDecided, eldLinkForwardReportFromMs, ...kept });
 	new Function("__scope", `with (__scope) { ${src} }`)(scope);
 	if (typeof handler !== "function") throw new Error(`no handler registered by ${head}`);
@@ -640,6 +642,21 @@ section("§1b the revenue switch: wired in server.js", async () => {
 		realRequire, emptyDb(), () => {}, () => {}, app, () => () => {}, () => {});
 	check("switch: the block mounts its GET and PUT, and is off with nothing stored", [routes, made.isOn()],
 		[[`GET ${REVENUE_SWITCH.path}`, `PUT ${REVENUE_SWITCH.path}`], false]);
+});
+
+section("§1b the revenue switch: its panel on Data issues", async () => {
+	const S = require(path.join(ROOT, "lib", `${REVENUE_SWITCH.file}.js`));
+	const C = await import(require("url").pathToFileURL(path.join(ROOT, "client/src/lib/dispatcherRevenueSwitch.js")).href);
+	const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+	check("panel: it asks the server's own path and hears the event the switch sends", [C.SETTINGS_URL, C.CHANGED_EVENT], [S.SETTINGS_PATH, `${S.NOTIFY_DOMAIN}:changed`]);
+	check("panel: its title is the switch's name", C.TITLE, "Dispatchers don't receive revenue totals");
+	check("panel: never changed reads as off", [C.lastChangedText(null), C.readSettings({ enabled: "true" }).enabled], ["Never changed (off)", false]);
+	const panel = read("client/src/components/shared/DispatcherRevenueSwitchPanel.vue");
+	check("panel: reads with GET, sends exactly { enabled } with PUT through useApi, and reads again on the event",
+		[/api\.get\(SETTINGS_URL\)/, /api\.put\(SETTINGS_URL, \{ enabled: want \}\)/, /useSocketRefresh\(CHANGED_EVENT, load\)/].map((re) => re.test(panel)), [true, true, true]);
+	const view = read("client/src/views/DataIssuesView.vue");
+	check("panel: Data issues imports it and renders it once",
+		[view.includes("import DispatcherRevenueSwitchPanel from '../components/shared/DispatcherRevenueSwitchPanel.vue'"), view.split("<DispatcherRevenueSwitchPanel />").length], [true, 2]);
 });
 
 section("§1 GET /api/load/:loadId", async () => {
