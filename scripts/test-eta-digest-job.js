@@ -28,7 +28,8 @@
  *       (RouteMate's fix, the newest the device has): its town, and reported
  *       stopped, its ETA; past 3 hours a fix must postdate the open link row
  *   §11 the traffic-aware route ({ alternatives: true }), the recommended
- *       route, only the legs a row needs
+ *       route, only the legs a row needs; the tracking page's legs 4 at a time
+ *       at most, the email's one at a time
  *   §12 zero loads: the internal note only
  *   §13 the preview: Super Admin 200, other roles 403, signed out 401; it writes
  *       and sends nothing
@@ -839,6 +840,23 @@ async function followChecks() {
 	const ahead = await byStatus("In Transit", -6);
 	eq([ahead.legs, ahead.cells.location, ahead.cells.eta], [[], D.UPDATE_TO_FOLLOW, D.UPDATE_TO_FOLLOW], "§11 a fix stamped ahead of the clock: no leg from the truck, location and ETA to follow");
 	eq((await byStatus("At Receiver")).legs, [], "§11 a status not listed: no leg at all");
+	// The most route calls in flight at once, over eight loads with one leg each.
+	const mostInFlight = async (opts) => {
+		const ids = Array.from({ length: 8 }, (_, i) => `62345678${i}`);
+		let inFlight = 0;
+		let most = 0;
+		const route = async (from, to) => {
+			most = Math.max(most, ++inFlight);
+			await settle(3);
+			inFlight--;
+			return routeAnswer(from, to);
+		};
+		const w = world({ env: ENV_SHADOW, sheet: ids.map((id) => row(id, "Dispatched", NAMES.a)), route });
+		for (const id of ids) w.db.prepare("INSERT INTO load_coordinates (load_id, origin_lat, origin_lng, dest_lat, dest_lng) VALUES (?, ?, ?, ?, ?)").run(id, PICKUP.lat, PICKUP.lng, DROP.lat, DROP.lng);
+		await w.job.build(NOW, opts);
+		return [w.routeCalls.length, most];
+	};
+	eq([await mostInFlight({ page: true }), await mostInFlight({})], [[8, 4], [8, 1]], "§11 eight legs: the tracking page's build asks 4 at a time at most, the email's exactly 1");
 	// The legs the job asks for give the same row as every leg would, for every listed status.
 	for (const status of ["In Transit", "Heading to Shipper", "At Shipper", "Loading", "Dispatched", "Assigned"]) {
 		for (const [label, ageMin, speed] of [["fresh", 5, 20], ["31 minutes old", 31, 20], ["moving, 2 h 5 min old", 125, 20], ["stopped, 5 hours old", 300, 0], ["stopped, 73 hours old", 73 * 60, 0]]) {
