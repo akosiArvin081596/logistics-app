@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+// Read-only "what would change" count for the in-app switch "Investor document privacy", step 0 of
+// its switch-on: for each Investor account, by numeric id only, how many load
+// documents his Document Portal keeps, stops listing and newly lists once the
+// documents follow the load's owner, and how many of the legal documents his
+// portal lists today stay his under the legal rule (his trucks and his profile) or
+// stop. Then how many documents sit on no investor's load.
+//
+//   node scripts/investor-document-scope-report.js --db=<app.db> --sheets-json=<replica sheets.json> [--json]
+//   node scripts/investor-document-scope-report.js --db=<app.db> --values-json=<saved values.get> [--json]
+//   node scripts/investor-document-scope-report.js --db=<app.db> --sheet-id=<id> [--key=<service-account key file>] [--json]
+//
+// --db is opened read-only; a missing file is refused, never created. --sheet-id
+// reads Job Tracking with the spreadsheets.readonly scope (scripts/lib/ledger-world.js
+// sheetFor()), the only form that reads a key file or the network. The rules are
+// server.js's own, lifted at run time (scripts/lib/server-lift.js): the switch-off
+// scope (getInvestorDriverSet()), the switch-on load rule (lib/investor-document-scope.js
+// with blankOwnerRowResolver()). The two legal queries are below.
+// Prints counts and investor ids only: no name, load, file, truck or company.
+// Writes nothing. Exit 0; 2 on a refused argument or input; 1 on any other failure.
+
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const ratecon = require("../lib/ratecon-load");
+const scopeRule = require("../lib/investor-document-scope");
+const { closure } = require("./lib/server-lift");
+const { serverSource } = require("./lib/server-source");
+
+const { normalizeLoadId } = ratecon;
+const ROOT = path.join(__dirname, "..");
+const KNOWN_ARGS = new Set(["db", "sheets-json", "values-json", "sheet-id", "key", "json"]);
+const SHEET_ARGS = ["sheets-json", "values-json", "sheet-id"];
+const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,200}$/;
+// The server code the report reads with. Nothing that reaches Google, the mailer,
+// the HTTP server or the sheet cache may come along.
+const LIFT_ROOTS = [
+	"parseSheet", "deduplicateLoads", "findCol", "getInvestorDriverSet", "getCarrierDBFromSQLite", "RATECON_DOCUMENT_SQL",
+	"LOAD_PANEL_DOCUMENT_FILTER", "buildHeldTruckIndex", "blankOwnerRowResolver",
+];
+// What GET /api/legal-documents lists for an Investor, and the rule for the switch on: a
+// document of one of his trucks or of his profile, never one with neither.
+const LEGAL_LISTED_SQL = `SELECT id FROM legal_documents WHERE file_url LIKE '/uploads/legal/%'
+	AND (truck_id IN (SELECT id FROM trucks WHERE owner_id = ?) OR investor_id = (SELECT id FROM investors WHERE user_id = ?))`;
+const LEGAL_HIS_SQL = `SELECT id FROM legal_documents WHERE file_url LIKE '/uploads/legal/%'
+	AND ((truck_id > 0 AND truck_id IN (SELECT id FROM trucks WHERE owner_id = ?))
+	OR (investor_id > 0 AND investor_id IN (SELECT id FROM investors WHERE user_id = ?)))`;
+const LIFT_DENIED = ["app", "io", "server", "getSheets", "sheets", "SPREADSHEET_ID", "KEY_FILE", "sendEmail", "transporter", "getDrive", "jtCacheInvalidate", "getJobTrackingCached"];
+const LIFT_MODULES = new Set(["./lib/app-time", "./lib/financials-calc", "./lib/load-haul", "./lib/ratecon-load"]);
+
+function refused(msg) {
+	const e = new Error(msg);
+	e.refused = true;
+	return e;
+}
+
+function parseArgs(argv) {
+	const out = {};
+	for (const a of argv) {
+		const m = /^--([a-z-]{1,20})(?:=(.*))?$/.exec(a);
+		if (!m) throw refused(`unknown argument ${JSON.stringify(String(a).slice(0, 40))}`);
+		if (!KNOWN_ARGS.has(m[1])) throw refused(`unknown argument --${m[1]}`);
+		out[m[1]] = m[2] === undefined ? true : m[2];
+	}
+	return out;
+}
+
+// Every refusal that needs no file, before anything is opened.
+function checkArgs(args) {
+	if (typeof args.db !== "string" || !args.db) throw refused("--db=<app.db> is required");
+	for (const k of [...SHEET_ARGS, "key"]) {
+		if (args[k] === true || args[k] === "") throw refused(`--${k} needs a value`);
+	}
+	if (args.json !== undefined && args.json !== true) throw refused("--json takes no value");
+	if (SHEET_ARGS.filter((k) => args[k] !== undefined).length !== 1) throw refused("give exactly one of --sheets-json, --values-json or --sheet-id");
+	if (args["sheet-id"] !== undefined && !SHEET_ID_RE.test(args["sheet-id"])) throw refused("--sheet-id: name the sheet by its ID; there is no default sheet");
+	if (args.key !== undefined && args["sheet-id"] === undefined) throw refused("--key is for --sheet-id only");
+}
+
+function openReadOnly(file) {
+	const Database = require(path.join(ROOT, "node_modules", "better-sqlite3"));
+	let db;
+	try {
+		db = new Database(file, { readonly: true, fileMustExist: true });
+	} catch (e) {
+		throw refused(`cannot open the database read-only: ${String(e.message).slice(0, 120)}`);
+	}
+	if (!db.readonly) {
+		db.close();
+		throw refused("the database did not open read-only");
+	}
+	return db;
+}
+
+function valuesOf(doc, flag) {
+	const values = (doc && doc.values) || (doc && doc.data && doc.data.values);
+	if (!Array.isArray(values)) throw refused(`${flag} holds no values.get answer ({ values: [...] })`);
+	return values;
+}
+
+// The Job Tracking values from the one sheet argument given.
+async function readValues(args) {
+	if (args["sheet-id"] !== undefined) {
+		// The only path that reads a key file or the network (spreadsheets.readonly).
+		const { sheetFor } = require("./lib/ledger-world");
+		return valuesOf(await sheetFor({ "sheet-id": args["sheet-id"], key: args.key }, ROOT), "--sheet-id");
+	}
+	const file = String(args["values-json"] !== undefined ? args["values-json"] : args["sheets-json"]);
+	// A refusal names the file and the reason only: a parse error would quote the file's text.
+	let raw;
+	try {
+		raw = fs.readFileSync(file, "utf8");
+	} catch (e) {
+		throw refused(`cannot read ${path.basename(file)}: ${e && e.code ? e.code : "it could not be read"}`);
+	}
+	let doc;
+	try {
+		doc = JSON.parse(raw);
+	} catch {
+		throw refused(`cannot read ${path.basename(file)}: it is not valid JSON`);
+	}
+	if (args["values-json"] !== undefined) return valuesOf(doc, "--values-json");
+	if (!doc || doc.format !== 1 || !doc.spreadsheets || typeof doc.spreadsheets !== "object") {
+		throw refused("--sheets-json is not a replica Sheets working copy (format 1)");
+	}
+	const mains = Object.values(doc.spreadsheets).filter((b) => b && b.role === "main");
+	if (mains.length !== 1) throw refused(`--sheets-json must hold exactly one main spreadsheet, found ${mains.length}`);
+	const tabs = Array.isArray(mains[0].sheets) ? mains[0].sheets : [];
+	const title = (t) => String((t && t.properties && t.properties.title) || "");
+	const tab = tabs.find((t) => title(t) === "Job Tracking") || tabs.find((t) => title(t).toLowerCase() === "job tracking");
+	if (!tab || !Array.isArray(tab.values)) throw refused("the main spreadsheet has no Job Tracking tab");
+	return tab.values;
+}
+
+// The rules as server.js has them, bound to the read-only database.
+function liftServer(db, root = ROOT) {
+	const src = serverSource({ root });
+	const lifted = closure(src, { roots: LIFT_ROOTS, provided: ["require", "db", "console"], denied: LIFT_DENIED });
+	const liftedRequire = (m) => {
+		if (!LIFT_MODULES.has(m)) throw new Error(`lifted code required ${m}, which the report does not load`);
+		return require(path.join(root, m));
+	};
+	const silent = { log() {}, info() {}, warn() {}, error() {} };
+	return new Function("require", "db", "console", `"use strict";\n${lifted.text}\nreturn { ${LIFT_ROOTS.join(", ")} };`)(liftedRequire, db, silent);
+}
+
+function buildReport({ values, db, helpers = liftServer(db) }) {
+	const parsed = helpers.parseSheet({ values });
+	const headers = parsed.headers;
+	const loadIdCol = helpers.findCol(headers, /load.?id|job.?id/i);
+	if (!loadIdCol) throw refused("the Job Tracking values have no Load ID column");
+	const jt = { headers, data: helpers.deduplicateLoads(parsed.data, headers) };
+	const ownerOfBlankRow = helpers.blankOwnerRowResolver(headers, helpers.buildHeldTruckIndex());
+	const deps = { findCol: helpers.findCol, normalizeLoadId, ownerOfBlankRow };
+
+	const investors = db.prepare("SELECT id FROM users WHERE role = 'Investor' ORDER BY id").all().map((r) => Number(r.id)).filter((id) => id > 0);
+	const isInvestor = new Set(investors);
+	const docs = db.prepare(`SELECT id, load_id FROM documents WHERE ${helpers.LOAD_PANEL_DOCUMENT_FILTER}`).all();
+	const cdb = helpers.getCarrierDBFromSQLite();
+	const cDriverCol = helpers.findCol(cdb.headers, /driver/i) || cdb.headers[0];
+	const cCarrierCol = helpers.findCol(cdb.headers, /carrier/i);
+
+	const rows = [];
+	for (const id of investors) {
+		// Switch off: today's scope, the driver set (investorDocumentScope()'s off branch).
+		const drivers = [...helpers.getInvestorDriverSet(id, cdb.data, cDriverCol, cCarrierCol)];
+		const before = new Set(drivers.length
+			? db.prepare(`SELECT id FROM documents WHERE LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${helpers.RATECON_DOCUMENT_SQL})`).all(...drivers).map((r) => r.id)
+			: []);
+		// Switch on: the documents on his loads.
+		const keys = scopeRule.investorLoadKeys(jt, id, deps) || new Set();
+		const after = new Set(docs.filter((d) => keys.has(normalizeLoadId(d.load_id))).map((d) => d.id));
+		const legalListed = db.prepare(LEGAL_LISTED_SQL).all(id, id).map((r) => r.id);
+		const legalHis = new Set(db.prepare(LEGAL_HIS_SQL).all(id, id).map((r) => r.id));
+		rows.push({
+			investor: id,
+			listKeeps: [...before].filter((x) => after.has(x)).length,
+			listStops: [...before].filter((x) => !after.has(x)).length,
+			listGains: [...after].filter((x) => !before.has(x)).length,
+			legalKeeps: legalListed.filter((x) => legalHis.has(x)).length,
+			legalStops: legalListed.filter((x) => !legalHis.has(x)).length,
+		});
+	}
+
+	// Documents on no investor's load, by why.
+	const ownerOf = scopeRule.loadOwnerResolver(headers, deps);
+	const rowByKey = new Map();
+	for (const r of jt.data) {
+		const k = normalizeLoadId(r[loadIdCol]);
+		if (k) rowByKey.set(k, r);
+	}
+	const noInvestor = { company: 0, noDatedTruck: 0, notOnJobTracking: 0 };
+	for (const d of docs) {
+		const row = rowByKey.get(normalizeLoadId(d.load_id));
+		if (!row) { noInvestor.notOnJobTracking++; continue; }
+		const owner = ownerOf(row);
+		if (owner === null) noInvestor.noDatedTruck++;
+		else if (!isInvestor.has(owner)) noInvestor.company++;
+	}
+	return { investors: rows, noInvestor };
+}
+
+function printText(r) {
+	const out = ["investor document scope report (read only; counts by investor id)"];
+	for (const x of r.investors) {
+		out.push(`investor ${x.investor}: list keeps ${x.listKeeps}, list stops ${x.listStops}, list gains ${x.listGains}; legal keeps ${x.legalKeeps}, legal stops ${x.legalStops}`);
+	}
+	out.push(`documents on no investor's load: company ${r.noInvestor.company}, no dated truck ${r.noInvestor.noDatedTruck}, not on Job Tracking ${r.noInvestor.notOnJobTracking}`);
+	return out.join("\n");
+}
+
+async function main(argv) {
+	const args = parseArgs(argv);
+	checkArgs(args);
+	const db = openReadOnly(String(args.db));
+	try {
+		const values = await readValues(args);
+		const report = buildReport({ values, db });
+		process.stdout.write(`${args.json ? JSON.stringify(report) : printText(report)}\n`);
+	} finally {
+		db.close();
+	}
+}
+
+if (require.main === module) {
+	main(process.argv.slice(2)).then(() => process.exit(0), (e) => {
+		process.stderr.write(`investor-document-scope-report: ${e && e.refused ? e.message : "failed (nothing was written)"}\n`);
+		process.exit(e && e.refused ? 2 : 1);
+	});
+}
+
+module.exports = { buildReport, printText, parseArgs, checkArgs };

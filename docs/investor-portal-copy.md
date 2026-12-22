@@ -689,6 +689,14 @@ When a Super Admin marks part or all of a receipt as the driver's own purchase, 
 
 ---
 
+## 21. Documents (the Document Portal)
+
+| Flag | Exact text | Where / when | Status |
+|---|---|---|---|
+| ⚪ | `Couldn't load your documents. Try again.` | In place of the table when the document list fails to load. It used to read `No documents found.`, as if the investor had none. | **New 2026-12-22, approved by Arvin as a draft; the words may change** |
+
+---
+
 ## The ones I'd raise first
 
 0. **§2 / §12, the loss carry-forward** — the line you actually asked about. Two things to settle: (a) **one wording**, since the same deduction is currently called three different things across the PDF, the Earnings screen and the Payouts table; and (b) whether `Payable` / `Projected payout` is the right name for the figure that lands under it. Everything else in this file can wait — this one is live in August.

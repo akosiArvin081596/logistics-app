@@ -154,6 +154,8 @@ const receiptFiles = require("./lib/receipt-files");
 // Chat attachment files: who may open one (the conversation's participants),
 // and the copy (photos without metadata).
 const chatFiles = require("./lib/chat-files");
+// Whose load a Job Tracking row is, for an investor's load documents.
+const investorDocumentRule = require("./lib/investor-document-scope");
 const fuelModel = require("./lib/fuel-model");
 // The fuel trip plan's "picked up": the ELD or the geofence put the truck at the shipper.
 const fuelPickupArrival = require("./lib/fuel-pickup-arrival");
@@ -14125,7 +14127,9 @@ function guardDrugTestFile(req, res, next, url) {
 //     a refusal.
 //   Investor — a row in the scope GET /api/investor/documents lists
 //     (investorDocumentScope(), shared, which leaves rate cons out), so every
-//     file the Document Portal lists opens and nothing else does.
+//     file the Document Portal lists opens and nothing else does. "Could not
+//     verify" answers the retryable 503 before any row is read, so the answer
+//     is the same whether the name exists or not.
 //   Anyone else, and every refusal — 404, never 403: a 403 would confirm that
 //     a name exists.
 //
@@ -14200,22 +14204,54 @@ function documentFiledUnder(row, driverName) {
 	return normalizeDriverName(row && row.driver != null ? String(row.driver) : "") === want;
 }
 
-// The documents an Investor's Document Portal lists: live, not a rate con, and
-// on a driver of theirs. ONE copy, read by GET /api/investor/documents and by
-// guardRootLoadDocument, so a file the portal lists always opens and a file it
-// does not list never does. null when the investor has no drivers (the portal
-// then lists nothing). `sql` holds only `?` placeholders and constant fragments;
-// the driver names travel as bound parameters.
-function investorDocumentScope(userId) {
-	const cdb = getCarrierDBFromSQLite();
-	const cDriverCol = findCol(cdb.headers, /driver/i) || cdb.headers[0];
-	const cCarrierCol = findCol(cdb.headers, /carrier/i);
-	const drivers = [...getInvestorDriverSet(userId, cdb.data, cDriverCol, cCarrierCol)];
-	if (!drivers.length) return null;
+// The documents an Investor's Document Portal lists: live, not a rate con, and,
+// with the in-app switch "Investor document privacy" on, on a load of theirs
+// (investorDocumentLoadKeys()); with it off, on a driver of theirs. ONE copy,
+// read by GET /api/investor/documents and by guardRootLoadDocument, so a file the
+// portal lists always opens and a file it does not list never does.
+//   null                 off, and the investor has no drivers: nothing is listed
+//   { unverified: true } the switch or the loads could not be read: a retryable
+//                        503, never a guess
+//   { sql, params, keep } `sql` holds only `?` placeholders and constant
+//                        fragments; `keep`, when set, is a test every row read
+//                        with it must also pass
+async function investorDocumentScope(userId) {
+	const on = investorDocumentPrivacy.isOn();
+	if (on === null) return { unverified: true };
+	if (!on) {
+		const cdb = getCarrierDBFromSQLite();
+		const cDriverCol = findCol(cdb.headers, /driver/i) || cdb.headers[0];
+		const cCarrierCol = findCol(cdb.headers, /carrier/i);
+		const drivers = [...getInvestorDriverSet(userId, cdb.data, cDriverCol, cCarrierCol)];
+		if (!drivers.length) return null;
+		return {
+			sql: `LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${RATECON_DOCUMENT_SQL})`,
+			params: drivers,
+		};
+	}
+	const keys = await investorDocumentLoadKeys(userId);
+	if (!keys) return { unverified: true };
 	return {
-		sql: `LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${RATECON_DOCUMENT_SQL})`,
-		params: drivers,
+		sql: LOAD_PANEL_DOCUMENT_FILTER,
+		params: [],
+		keep: (row) => keys.has(normalizeLoadId(row.load_id)),
 	};
+}
+
+// The normalized IDs of the loads on Job Tracking that are this investor's
+// (lib/investor-document-scope.js): the Owner ID, else the dated rule
+// (blankOwnerRowResolver()). null when that can't be worked out; it never rejects.
+async function investorDocumentLoadKeys(userId) {
+	try {
+		const jt = await getJobTrackingCached();
+		return investorDocumentRule.investorLoadKeys(jt, userId, {
+			findCol, normalizeLoadId,
+			ownerOfBlankRow: blankOwnerRowResolver(jt.headers || [], buildHeldTruckIndex()),
+		});
+	} catch (err) {
+		console.error("[investor-documents] the investor's loads could not be read:", err && err.message);
+		return null;
+	}
 }
 
 // ⚠️ ASYNC, AND IT MUST NEVER REJECT: Express 4 ignores the promise a middleware
@@ -14270,12 +14306,13 @@ async function guardRootLoadDocument(req, res, next, file) {
 		}
 
 		if (user.role === "Investor") {
-			const scope = investorDocumentScope(user.id);
+			const scope = await investorDocumentScope(user.id);
 			if (!scope) return res.status(404).end();
+			if (scope.unverified) return void sentIfLoadOwnershipUnverified(res, null);
 			const rows = db.prepare(
-				`SELECT id FROM documents WHERE file_name = ? AND ${scope.sql}`
+				`SELECT id, load_id FROM documents WHERE file_name = ? AND ${scope.sql}`
 			).all(file, ...scope.params);
-			if (!rows.length) return res.status(404).end();
+			if (!rows.some((r) => !scope.keep || scope.keep(r))) return res.status(404).end();
 			return next();
 		}
 
@@ -47439,7 +47476,8 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 // <investor-document-privacy-switch-wiring>
 // The in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js), set by a
 // Super Admin on Investor Portals. INVESTOR_DOCUMENT_PRIVACY_OFF forces it off and never on.
-// Nothing reads it yet.
+// Read by investorDocumentScope() only: GET /api/investor/documents and the uploads root-file guard.
+// Arvin approves turning it on.
 const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch").create({
 	db,
 	logAudit,
@@ -59118,7 +59156,7 @@ app.get("/api/investor/onboarding-documents", requireRole("Super Admin", "Invest
 	}
 });
 
-// GET /api/investor/documents — All documents for the investor's drivers
+// GET /api/investor/documents — the investor's load documents (investorDocumentScope())
 app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async (req, res) => {
 	try {
 		const preview = resolvePreviewUser(req);
@@ -59138,13 +59176,17 @@ app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async
 		} else {
 			// investorDocumentScope() is shared with the /uploads root-file guard,
 			// so every file listed here opens for this investor and no other does.
-			const scope = investorDocumentScope(user.id);
+			const scope = await investorDocumentScope(user.id);
 			if (!scope) return res.json({ documents: [] });
+			if (scope.unverified) return void sentIfLoadOwnershipUnverified(res, null);
+			// With a `keep` test the cap comes after it, so 500 rows of other loads
+			// never hide his own.
 			docs = db.prepare(
 				`SELECT id, load_id, driver, type, file_name, drive_url, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at
 				 FROM documents WHERE ${scope.sql}
-				 ORDER BY uploaded_at DESC LIMIT 500`
+				 ORDER BY uploaded_at DESC ${scope.keep ? "" : "LIMIT 500"}`
 			).all(...scope.params);
+			if (scope.keep) docs = docs.filter(scope.keep).slice(0, 500);
 		}
 		res.json({ documents: docs });
 	} catch (err) {
@@ -62992,6 +63034,22 @@ function buildHeldTruckIndex() {
 	return {
 		truckAt,
 		ownerAt(driver, day) { const t = truckAt(driver, day); return t ? (Number(t.owner_id) || 0) : null; },
+	};
+}
+
+// The owner of the truck a Job Tracking row's driver held on the load's day: the
+// dated rule for a row with a blank Owner ID. `held` is buildHeldTruckIndex(); null
+// when no dated assignment covers the day. The day is the one the payout ledger
+// uses (gatherLedgerScopeFacts() keeps its own copy; a runner pins the two equal).
+function blankOwnerRowResolver(headers, held) {
+	const driverCol = findCol(headers, /^driver$/i);
+	const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);
+	const dateCol = findCol(headers, /status.*update.*date|completion.*date|assigned.*date/i) || findCol(headers, /date/i);
+	const dayOf = (d) => (d && !isNaN(d) ? financialsCalc.fmtDate(d) : "");
+	return (r) => {
+		const driver = driverCol ? normalizeDriverName(driverNameForTotals(r[driverCol])) : "";
+		const day = dayOf(moneySheetDate(pickupCol ? r[pickupCol] : null)) || dayOf(moneySheetDate(dateCol ? r[dateCol] : null));
+		return held.ownerAt(driver, day);
 	};
 }
 

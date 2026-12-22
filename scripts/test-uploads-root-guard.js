@@ -302,11 +302,12 @@ async function build(L = LIFTED, { db = makeDb(), viewers } = {}) {
 	const mod = new Function(
 		"app", "express", "path", "__dirname", "DATA_DIR", "db", "requireAuth", "requireRole", "loadBelongsToDriver",
 		"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardExpenseReceipt", "guardChatAttachment", "console", "Date",
-		"rateconViewGate", "loadIdFor",
+		"rateconViewGate", "loadIdFor", "investorDocumentPrivacy",
 		compose(L),
 	)(app, express, path, TMP, TMP, db, requireAuth, requireRole, loadBelongsToDriver,
 		stub("guardDriverSignedDoc"), stub("guardInvestorSignedDoc"), stub("guardInvoicePdf"), stub("guardDrugTestFile"), stub("guardExpenseReceipt"),
-		stub("guardChatAttachment"), fakeConsole, FakeDate, viewerGateFor(viewers), KEY_HELPERS.loadIdFor);
+		stub("guardChatAttachment"), fakeConsole, FakeDate, viewerGateFor(viewers), KEY_HELPERS.loadIdFor,
+		{ isOn: () => false }); // the in-app switch as shipped; on: scripts/test-investor-document-scope.js
 	app.get("*", (req, res) => res.status(200).send("<html>SPA-CATCH-ALL</html>"));
 	const server = http.createServer(app);
 	await new Promise((r) => server.listen(0, "127.0.0.1", r));
