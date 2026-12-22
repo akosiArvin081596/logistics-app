@@ -161,8 +161,9 @@ const trucks = ref([])
 // Why GET /api/trucks failed, or '' when it answered. The truck tables show it in
 // place of their empty state: an empty list means "no trucks", a failure does not.
 const trucksError = ref('')
-// GET /api/trucks says this investor's account is view-only; a failed load keeps the last answer.
-const readOnly = ref(false)
+// GET /api/trucks says whether this investor's account is view-only. Until it has, an investor sees no
+// edit controls, since the server may refuse them; a failed load keeps the last answer.
+const readOnly = ref(authStore.user?.role === 'Investor')
 const reportLoading = ref(false)
 const reportStart = ref('')
 const reportEnd = ref('')
@@ -299,7 +300,7 @@ async function loadData() {
         : '/api/trucks'
       const data = await api.get(trucksUrl)
       trucks.value = data.trucks || []
-      readOnly.value = data.readOnly === true
+      if (Array.isArray(data.trucks)) readOnly.value = data.readOnly === true
       trucksError.value = ''
     } catch (err) {
       trucks.value = []
