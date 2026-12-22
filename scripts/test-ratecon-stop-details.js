@@ -402,7 +402,7 @@ function denySection() {
 		["Fines: 100 -200 per violation.", `Fines: ${W} -${W} per violation.`],
 		["Fines for a missed appointment run 50/75/100/125/150/175.", `Fines for a missed appointment run ${W}.`],
 		["Unloading $\n100-200 at the dock.", `Unloading $\n${W} at the dock.`],
-	]) eq(`every figure of a joined range or list withheld: "${text.replace("\n", " / ")}"`, shown(text), want);
+	]) eq(`every figure of a joined range or list withheld: ${JSON.stringify(text)}`, shown(text), want);
 	// What does say "time" or "date" is kept.
 	for (const text of [
 		"A late fee applies to any arrival after 18:00.", "A late fee applies to any arrival between 10:00-15:00.",
