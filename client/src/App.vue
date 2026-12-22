@@ -23,6 +23,7 @@
     <router-view />
   </main>
   <AppToast />
+  <ChunkLoadNotice />
   <!-- Teleports to <body>, so its position in this tree is cosmetic. Kept
        outside <main> to make it obvious it is not part of the page flow. -->
   <MaintenanceModal />
@@ -38,6 +39,7 @@ import { useAppShellStore } from './stores/appShell'
 import { useMaintenanceStore } from './stores/maintenance'
 import AppSidebar from './components/layout/AppSidebar.vue'
 import AppToast from './components/layout/AppToast.vue'
+import ChunkLoadNotice from './components/layout/ChunkLoadNotice.vue'
 import MaintenanceBanner from './components/shared/MaintenanceBanner.vue'
 import RateConStallBanner from './components/shared/RateConStallBanner.vue'
 import MaintenanceModal from './components/shared/MaintenanceModal.vue'
