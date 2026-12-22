@@ -46525,10 +46525,10 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 //      load_status_history window 2026-06-15 .. 2026-08-06: of 199 real manual
 //      status changes, 195 (98.0%) bind cleanly, 0 hit LOAD_ID_REQUIRED, 0 hit
 //      LOAD_NOT_ON_SHEET — and 4 hit AMBIGUOUS_LOAD. Those 4 are not stray
-//      traffic: they are Hobart Rawley advancing load 9900123 through Heading
+//      traffic: they are one driver advancing one load through Heading
 //      to Shipper → In Transit → At Receiver → Delivered on 2026-07-11..14. The
-//      id is duplicated because row 383 holds the live load and row 388 holds a
-//      "#9900123" copy that was CANCELLED. A blanket rung 4 would have refused
+//      id is duplicated because one row holds the live load and a later row holds
+//      a "#"-prefixed copy that was CANCELLED. A blanket rung 4 would have refused
 //      a driver in the cab, four times, on his own load, with the only remedy
 //      (delete the stale row) being Super-Admin-only — the exact shape of guard
 //      #211 warns gets switched off, after which it protects nothing.
@@ -49807,8 +49807,8 @@ async function driverOwnsAnyLoad(loadIds, driverName) {
 // a driver (or a stale driver app) moving a cancelled load to Delivered — back
 // into revenue, driver pay and the investor payout — or declining it back onto
 // the board as Unassigned. It is a rule now, judged on the BOUND row the write
-// lands on and never on the deduplicated view: load 9900123 has a live row
-// above a cancelled "#9900123" copy, and its driver must keep advancing the
+// lands on and never on the deduplicated view: a load can have a live row
+// above a cancelled "#"-prefixed copy, and its driver must keep advancing the
 // live one. Driver role only. Returns true when it has answered.
 function sentIfDriverWriteOnCancelledRow(req, res, headers, row, action, loadId) {
 	if (req.session?.user?.role !== "Driver") return false;
@@ -49831,7 +49831,7 @@ function sentIfDriverWriteOnCancelledRow(req, res, headers, row, action, loadId)
 // cache no longer filtered in place, a cancelled bottom copy naming driver B
 // makes B the "owner" of the id every time — and B could then rewrite driver
 // A's earlier copy (Delivered → Dispatched in an open month moves A's weekly
-// pay). Load 9900123 is unaffected: its live row names its own driver. Driver
+// pay). The duplicated load above is unaffected: its live row names its own driver. Driver
 // role only. Returns true when it has answered.
 function sentIfDriverWriteOnOthersRow(req, res, headers, row, driverName, action, loadId) {
 	if (req.session?.user?.role !== "Driver") return false;
