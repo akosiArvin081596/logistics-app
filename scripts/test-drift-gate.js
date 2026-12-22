@@ -11,7 +11,7 @@
  *      ssh output) ALARMS rather than heals; every state has its own hint
  *   §2 refineState(): the staging verdict can only narrow a heal, never create
  *      one, and never override the box's own alarms; a staging job that never
- *      reached the VPS is re-run only on its Deploy run's FIRST attempt
+ *      reached the VPS is re-run only on its Deploy run's attempts 1 to 3
  *   §3 stagingVerdict(): success is the ONLY passing verdict; the newest run
  *      wins; a run for some OTHER commit can never approve this one; only a
  *      failed staging job carrying ssh-retry.sh's give-up annotation (the REAL
@@ -45,14 +45,16 @@
  *   §9 the rerun job's own script, run against a stub `gh`: one re-run
  *      request, and none when the run moved since the check or the id is
  *      not a number
- *   §10 deploy-rerun.yml, the automatic re-run: a failed first attempt of a
- *      push to main only; actions: write and checks: read, and no checkout,
+ *   §10 deploy-rerun.yml, the automatic re-run: a failed attempt 1, 2 or 3 of
+ *      a push to main only, the limit the gate and the rerun job share;
+ *      actions: write and checks: read, and no checkout,
  *      action, secret or environment; the queue it shares with the rerun job;
  *      its classifier pinned to the gate's give-up title and prefix. Its own
  *      script runs against a stub `gh` that answers in the API's shapes
  *      through real jq: one re-run when every failed job carries ssh-retry.sh's
- *      give-up line and no other failure, none for anything else, once, for
- *      main's newest run, and one line naming the run and why. ssh-retry.sh's
+ *      give-up line and no other failure, none for anything else, once per
+ *      failed attempt, for main's newest run, and one line naming the run and
+ *      why. ssh-retry.sh's
  *      real give-up output is what it re-runs on.
  *   §11 the drift check, the heal prep and the backup check, each its REAL
  *      step run with the real ssh-retry.sh and a stub ssh: a give-up's lines
@@ -181,14 +183,16 @@ function checkRefine(g, tag = "") {
 			r.push([g.refineState(box, v, 1) === box, `${tag}§2 box state '${box}' must not be changed by verdict '${v}'`]);
 		}
 	}
-	// Staging never reached the VPS. GitHub's run_attempt is the "once".
-	r.push([g.refineState("behind-healable", "unreached", 1) === "behind-staging-unreached",
-		`${tag}§2 healable + unreached on the Deploy run's FIRST attempt → re-run it`]);
-	for (const a of [2, 3, 17]) {
-		r.push([g.refineState("behind-healable", "unreached", a) === "behind-staging-unreached-retried",
-			`${tag}§2 healable + unreached on attempt ${a} → alarm: it was re-run already and staging still did not get through`]);
+	// Staging never reached the VPS. GitHub's run_attempt counts the re-runs.
+	for (const a of [1, 2, 3]) {
+		r.push([g.refineState("behind-healable", "unreached", a) === "behind-staging-unreached",
+			`${tag}§2 healable + unreached on the Deploy run's attempt ${a} → re-run it on a new runner`]);
 	}
-	for (const a of [undefined, null, 0, -1, 1.5, NaN, "1", "", "one"]) {
+	for (const a of [4, 5, 17]) {
+		r.push([g.refineState("behind-healable", "unreached", a) === "behind-staging-unreached-retried",
+			`${tag}§2 healable + unreached on attempt ${a} → alarm: 3 re-runs are spent and staging still did not get through`]);
+	}
+	for (const a of [undefined, null, 0, -1, 1.5, NaN, Infinity, "1", "", "one"]) {
 		r.push([g.refineState("behind-healable", "unreached", a) === "behind-staging-unreached-retried",
 			`${tag}§2 healable + unreached with a missing or unusable attempt (${typeof a} ${String(a)}) → alarm, never a re-run`]);
 	}
@@ -507,7 +511,7 @@ async function checkAnnotationLookup(g, tag = "") {
 
 	// ──────────────────────────────────────────────────── §5 decide(): fail-closed
 	{
-		// Staging never reached the VPS: re-run on the first attempt, alarm after.
+		// Staging never reached the VPS: re-run on attempts 1 to 3, alarm after.
 		const serve = (attempt, annotations) => fakeFetch([
 			[/\/runs\?/, { body: { workflow_runs: [run(71, { conclusion: "failure", run_attempt: attempt })] } }],
 			[/\/runs\/71\/jobs\?/, { body: { jobs: failedStaging() } }],
@@ -520,8 +524,12 @@ async function checkAnnotationLookup(g, tag = "") {
 			`§5 unreached on attempt 1 → rerun, naming run 71 attempt 1 (got ${JSON.stringify({ state: first.state, action: first.action, runId: first.runId, runAttempt: first.runAttempt })})`);
 		const historical = await d(1, { body: REAL_UNREACHED_UNTITLED });
 		ok(historical.action === "rerun", "§5 …the untitled annotation of a run from before the title re-runs too");
-		const again = await d(2);
-		ok(again.state === "behind-staging-unreached-retried" && again.action === "alarm", `§5 unreached on attempt 2 → alarm, never a second re-run (got ${again.state})`);
+		for (const a of [2, 3]) {
+			const again = await d(a);
+			ok(again.state === "behind-staging-unreached" && again.action === "rerun" && again.runAttempt === a, `§5 unreached on attempt ${a} → rerun, naming attempt ${a} (got ${again.state}, attempt ${again.runAttempt})`);
+		}
+		const spent = await d(4);
+		ok(spent.state === "behind-staging-unreached-retried" && spent.action === "alarm", `§5 unreached on attempt 4 → alarm, never a fourth re-run (got ${spent.state})`);
 		const unknown = await d(undefined);
 		ok(unknown.action === "alarm", "§5 unreached with no attempt number → alarm");
 		const unreadable = await d(1, { status: 403, body: {} });
@@ -624,7 +632,12 @@ async function cliScenarios() {
 			annotations: { 9014: REAL_UNREACHED_TITLED },
 		},
 		unreachedAgain: {
-			runs: [run(15, { conclusion: "failure", run_attempt: 2 })],
+			runs: [run(15, { conclusion: "failure", run_attempt: 3 })],
+			jobs: { 15: [job("staging", "completed", "failure", { id: 9016 }), job("production", "completed", "skipped", { id: 9017 })] },
+			annotations: { 9016: REAL_UNREACHED_UNTITLED },
+		},
+		unreachedSpent: {
+			runs: [run(15, { conclusion: "failure", run_attempt: 4 })],
 			jobs: { 15: [job("staging", "completed", "failure", { id: 9016 }), job("production", "completed", "skipped", { id: 9017 })] },
 			annotations: { 9016: REAL_UNREACHED_UNTITLED },
 		},
@@ -699,8 +712,11 @@ async function cliScenarios() {
 		ok(r.outputs.run_id === "14" && r.outputs.run_attempt === "1", "§6 CLI: …and hands the rerun job run_id=14, run_attempt=1");
 		ok(/^GATE_RUN_ID=14$/m.test(r.out) && /^GATE_RUN_ATTEMPT=1$/m.test(r.out), `§6 CLI prints GATE_RUN_ID and GATE_RUN_ATTEMPT (got: ${r.out.trim().split("\n").join(" | ")})`);
 		r = await cli("behind-healable", SHA, "unreachedAgain");
-		ok(r.code === 0 && r.outputs.action === "alarm" && r.outputs.state === "behind-staging-unreached-retried" && r.outputs.run_attempt === "2",
-			`§6 CLI: still unreached on attempt 2 → alarm (got ${JSON.stringify(r.outputs)})`);
+		ok(r.code === 0 && r.outputs.action === "rerun" && r.outputs.state === "behind-staging-unreached" && r.outputs.run_id === "15" && r.outputs.run_attempt === "3",
+			`§6 CLI: still unreached on attempt 3 → rerun, handing over run_attempt=3 (got ${JSON.stringify(r.outputs)})`);
+		r = await cli("behind-healable", SHA, "unreachedSpent");
+		ok(r.code === 0 && r.outputs.action === "alarm" && r.outputs.state === "behind-staging-unreached-retried" && r.outputs.run_attempt === "4",
+			`§6 CLI: still unreached on attempt 4 → alarm (got ${JSON.stringify(r.outputs)})`);
 		r = await cli("behind-healable", SHA, "oddId");
 		ok(r.code === 0 && r.outputs.verdict === "unreached" && Object.prototype.hasOwnProperty.call(r.outputs, "run_id") && r.outputs.run_id === "" && r.outputs.run_attempt === "1",
 			`§6 CLI: a run id that is not all digits ('14; x') leaves run_id EMPTY in $GITHUB_OUTPUT, and the rerun job refuses an empty id (§9) (got ${JSON.stringify(r.outputs)})`);
@@ -1196,7 +1212,9 @@ async function mutants() {
 		["oldest run wins", src.replace(".sort((a, b) => Number(b.id || 0) - Number(a.id || 0));\n\tif (candidates", ".sort((a, b) => Number(a.id || 0) - Number(b.id || 0));\n\tif (candidates"), checkVerdicts],
 		// The two this gate's re-run rests on.
 		["every staging failure reads as never reaching the VPS", src.replace("if (Array.isArray(notes) && neverReachedVps(notes)) {", "if (true) {"), checkVerdicts],
-		["the attempt count is ignored (re-runs a Deploy run forever)", src.replace('return runAttempt === 1 ? "behind-staging-unreached"', 'return true ? "behind-staging-unreached"'), checkRefine],
+		["the attempt count is ignored (re-runs a Deploy run forever)", src.replace("return mayRerun(runAttempt) ?", "return true ?"), checkRefine],
+		["a fourth re-run is allowed", src.replace("runAttempt <= MAX_RERUN_ATTEMPT", "runAttempt <= MAX_RERUN_ATTEMPT + 1"), checkRefine],
+		["only the first attempt is re-run", src.replace("runAttempt <= MAX_RERUN_ATTEMPT", "runAttempt === 1"), checkRefine],
 		["a warning counts as the give-up line", src.replace('a.annotation_level === "failure" &&', ""), checkVerdicts],
 		["the title rule is dropped", src.replace("(a.title === UNREACHED_TITLE || ", "(false || "), checkVerdicts],
 		["the message-prefix rule is dropped (older runs stop classifying)", src.replace(' || String(a.message || "").startsWith(UNREACHED_MESSAGE_PREFIX))', ")"), checkVerdicts],
@@ -1274,10 +1292,12 @@ async function mutants() {
 	// The rerun job's own guards (§9).
 	const script = rerunScript();
 	for (const [name, from, to] of [
-		["the rerun job skips its compare-and-swap", 'if [ "$run_attempt $run_status" != "1 completed" ]; then', "if false; then"],
+		["the rerun job skips its compare-and-swap", 'if [ "$run_attempt $run_status" != "$ATTEMPT completed" ]; then', "if false; then"],
+		["the rerun job compares with attempt 1, not the attempt the gate read", '!= "$ATTEMPT completed"', '!= "1 completed"'],
+		["the rerun job allows a fourth re-run", "MAX_RERUN_ATTEMPT=3", "MAX_RERUN_ATTEMPT=4"],
 		["the rerun job skips the identity check", 'if [ "$run_event $run_branch $run_path $run_sha" != "push main .github/workflows/deploy.yml $MAIN" ]; then', "if false; then"],
 		["the rerun job skips the newest-run check (re-runs after main moved on)", 'if [ "$newest" != "$RUN_ID" ]; then', "if false; then"],
-		["the rerun job trusts its inputs", 'if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" == "1" && "$MAIN" =~ ^[0-9a-f]{40}$ ]]; then', "if false; then"],
+		["the rerun job trusts its inputs", 'if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[1-$MAX_RERUN_ATTEMPT]$ && "$MAIN" =~ ^[0-9a-f]{40}$ ]]; then', "if false; then"],
 		["the rerun job re-runs the whole run, not its failed jobs", "/rerun-failed-jobs\"", "/rerun\""],
 	]) {
 		const m = script.split(from).join(to);
@@ -1296,12 +1316,15 @@ async function mutants() {
 		["a cancelled or timed-out job counts as failed", "failure) ;;", "failure|cancelled|timed_out|action_required|null) ;;", ["concluded cancelled"]],
 		["the title rule is dropped", '(.title // "") == "VPS unreachable" or ', "", ["title only"]],
 		["the message-prefix rule is dropped (older runs stop matching)", ' or ((.message // "") | startswith("ssh failed to connect after "))', "", ["untitled give-up"]],
-		["the attempt is not read back before asking", '[ "$run_attempt $run_status" = "1 completed" ] ||', "true ||", ["attempt 2 completed"]],
+		["the attempt is not read back before asking", '[ "$run_attempt $run_status" = "$ATTEMPT completed" ] ||', "true ||", ["attempt 2 completed"]],
+		["the read-back is compared with attempt 1, not the attempt that failed", '= "$ATTEMPT completed"', '= "1 completed"', ["attempt 2 give-up"]],
+		["a fourth re-run is allowed", "MAX_RERUN_ATTEMPT=3", "MAX_RERUN_ATTEMPT=4", ['input attempt "4"']],
 		["the identity check is skipped", 'if [ "$run_event $run_branch $run_path $run_sha" != "push main .github/workflows/deploy.yml $SHA" ]; then', "if false; then", ["dispatch run"]],
 		["the newest-run check is skipped (re-runs after main moved on)", '[ "$newest" = "$RUN_ID" ] ||', "true ||", ["newer run"]],
-		["the event's values are trusted", 'if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" == "1" && "$SHA" =~ ^[0-9a-f]{40}$ ]]; then', "if false; then", ['input run id "12a"']],
+		["the event's values are trusted", 'if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[1-$MAX_RERUN_ATTEMPT]$ && "$SHA" =~ ^[0-9a-f]{40}$ ]]; then', "if false; then", ['input run id "12a"']],
 		["the whole run is re-run, not its failed jobs", '/rerun-failed-jobs"', '/rerun"', ["staging give-up"]],
-		["the latest attempt's jobs are read, not attempt 1's", "/attempts/1/jobs?", "/jobs?", ["staging give-up"]],
+		["the latest attempt's jobs are read, not the failed attempt's", "/attempts/$ATTEMPT/jobs?", "/jobs?", ["staging give-up"]],
+		["attempt 1's jobs are read whatever attempt failed", "/attempts/$ATTEMPT/jobs?", "/attempts/1/jobs?", ["attempt 2 real failure"]],
 	]) {
 		const m = autoScript.split(from).join(to);
 		ok(m !== autoScript, `§8 mutant '${name}' must actually differ from deploy-rerun.yml's script (update it if the step moved)`);
@@ -1313,7 +1336,9 @@ async function mutants() {
 		["the trigger takes every branch", "    branches: [main]\n", ""],
 		["a manual dispatch triggers it too", "    branches: [main]\n", "    branches: [main]\n  workflow_dispatch:\n"],
 		["it follows another workflow", "workflows: [Deploy]", "workflows: [CI]"],
-		["any attempt is re-run", "head_branch == 'main' &&\n      github.event.workflow_run.run_attempt == 1", "head_branch == 'main'"],
+		["attempt 4 is re-run", "github.event.workflow_run.run_attempt <= 3", "github.event.workflow_run.run_attempt <= 4"],
+		["any attempt is re-run", "head_branch == 'main' &&\n      github.event.workflow_run.run_attempt <= 3", "head_branch == 'main'"],
+		["the script's limit drifts from the gate's", "MAX_RERUN_ATTEMPT=3", "MAX_RERUN_ATTEMPT=2"],
 		["a dispatched Deploy run is re-run too", "      github.event.workflow_run.event == 'push' &&\n", ""],
 		["the job's token may write the repo", "      checks: read\n", "      checks: read\n      contents: write\n"],
 		["the workflow grants read-all", "permissions: {}", "permissions: read-all"],
@@ -1451,11 +1476,18 @@ function checkRerunScript(script, tag = "") {
 			`${tag}§9 the run reads back as ${what} → error, ZERO re-runs (code ${x.code}, posts ${posts(x).length})`]);
 	}
 
-	// Re-run since the check: that was its one re-run. Notice, no failure.
-	for (const [attempt, status] of [["2", "completed"], ["2", "in_progress"], ["2", "queued"], ["1", "in_progress"]]) {
-		x = runRerun(script, { ghRun: runAnswer({ attempt, status }) });
+	// Attempts 2 and 3 re-run too, each once, while the run is still on them.
+	for (const attempt of ["2", "3"]) {
+		x = runRerun(script, { attempt, ghRun: runAnswer({ attempt }) });
+		r.push([x.code === 0 && posts(x).length === 1 && posts(x)[0] === "api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs|token=set",
+			`${tag}§9 attempt ${attempt}, completed, still newest → exactly one POST (code ${x.code}, calls ${JSON.stringify(x.calls)})`]);
+	}
+
+	// Re-run since the check read it. Notice, no failure.
+	for (const [read, attempt, status] of [["1", "2", "completed"], ["1", "2", "in_progress"], ["1", "2", "queued"], ["1", "1", "in_progress"], ["2", "3", "completed"], ["3", "4", "queued"]]) {
+		x = runRerun(script, { attempt: read, ghRun: runAnswer({ attempt, status }) });
 		r.push([x.code === 0 && posts(x).length === 0 && x.calls.length === 1,
-			`${tag}§9 the run reads attempt ${attempt} '${status}' now: re-run since the check → ZERO re-runs, no failure (code ${x.code}, calls ${x.calls.length})`]);
+			`${tag}§9 the gate read attempt ${read}, the run reads attempt ${attempt} '${status}' now: re-run since the check → ZERO re-runs, no failure (code ${x.code}, calls ${x.calls.length})`]);
 	}
 	x = runRerun(script, { ghRun: runAnswer({ attempt: "2" }) });
 	r.push([/^::notice::.*re-run since the check/m.test(x.out) && /re-run since the check/.test(x.summary), `${tag}§9 …it says so, in the log and the summary`]);
@@ -1480,9 +1512,9 @@ function checkRerunScript(script, tag = "") {
 		x = runRerun(script, { runId: bad });
 		r.push([x.code !== 0 && x.calls.length === 0, `${tag}§9 run id ${JSON.stringify(bad)} → refused before any gh call (code ${x.code}, calls ${x.calls.length})`]);
 	}
-	for (const bad of ["", "2", "0", "01", "1 "]) {
+	for (const bad of ["", "4", "0", "01", "1 ", "12"]) {
 		x = runRerun(script, { attempt: bad });
-		r.push([x.code !== 0 && x.calls.length === 0, `${tag}§9 attempt ${JSON.stringify(bad)} → refused: the gate only ever re-runs attempt 1 (code ${x.code})`]);
+		r.push([x.code !== 0 && x.calls.length === 0, `${tag}§9 attempt ${JSON.stringify(bad)} → refused: the gate only ever re-runs attempts 1 to 3 (code ${x.code})`]);
 	}
 	for (const bad of ["", "abc", SHA.slice(0, 7), SHA.toUpperCase(), `${SHA}0`, `${SHA} `]) {
 		x = runRerun(script, { main: bad });
@@ -1518,7 +1550,7 @@ const AUTO_RERUN_IF = [
 	"github.event.workflow_run.conclusion == 'failure'",
 	"github.event.workflow_run.event == 'push'",
 	"github.event.workflow_run.head_branch == 'main'",
-	"github.event.workflow_run.run_attempt == 1",
+	"github.event.workflow_run.run_attempt <= 3",
 ].join(" && ");
 // The two reads deploy-drift.yml's rerun job makes right before it asks (§7
 // pins them there): the run itself, and main's newest push-triggered run.
@@ -1563,7 +1595,7 @@ function checkAutoRerunWorkflow(text, deployText, driftText, tag = "") {
 	const job = jobs.rerun || "";
 	const cond = yamlScalar(job, "if", 4);
 	r.push([cond === AUTO_RERUN_IF,
-		`${tag}§10 the job runs only for a failed FIRST attempt of a PUSH to MAIN: its if: is exactly "${AUTO_RERUN_IF}" (got ${JSON.stringify(cond)})`]);
+		`${tag}§10 the job runs only for a failed attempt 1, 2 or 3 of a PUSH to MAIN (attempt 4 is skipped): its if: is exactly "${AUTO_RERUN_IF}" (got ${JSON.stringify(cond)})`]);
 	const top = permissionsAt(text, 0);
 	r.push([!!top && Object.keys(top).length === 0, `${tag}§10 the workflow grants nothing at its own level, permissions: {} (got ${JSON.stringify(top)})`]);
 	const perms = permissionsAt(job, 4);
@@ -1586,9 +1618,13 @@ function checkAutoRerunWorkflow(text, deployText, driftText, tag = "") {
 	r.push([script.includes(`(.title // "") == ${JSON.stringify(gate.UNREACHED_TITLE)}`) && script.includes(`startswith(${JSON.stringify(gate.UNREACHED_MESSAGE_PREFIX)})`),
 		`${tag}§10 its classifier matches drift-gate.js's give-up title and message prefix exactly, so the two never read ssh-retry.sh's line differently`]);
 	r.push([script.includes('select(.annotation_level == "failure")'), `${tag}§10 …at failure level only`]);
-	r.push([script.includes("/actions/runs/$RUN_ID/attempts/1/jobs?"), `${tag}§10 it classifies attempt 1's jobs, whatever attempt the run is on by then`]);
+	r.push([script.includes("/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?"), `${tag}§10 it classifies the jobs of the attempt that failed, whatever attempt the run is on by then`]);
 	const driftScripts = runScripts(jobBlocks(driftText).rerun || "");
 	const driftScript = driftScripts.length === 1 ? scriptOf(driftScripts[0]) : "";
+	// An if: cannot read a script's variable, so its number is a second copy.
+	const limits = [/run_attempt <= (\d+)$/.exec(cond || ""), ...[script, driftScript].map((s) => /^\s*MAX_RERUN_ATTEMPT=(\d+)$/m.exec(s))].map((m) => (m ? Number(m[1]) : null));
+	r.push([gate.MAX_RERUN_ATTEMPT === 3 && limits.every((n) => n === gate.MAX_RERUN_ATTEMPT),
+		`${tag}§10 one limit, 3 re-runs: drift-gate.js's MAX_RERUN_ATTEMPT (${gate.MAX_RERUN_ATTEMPT}), this workflow's if: and script, and deploy-drift.yml's rerun job (got ${JSON.stringify(limits)})`]);
 	for (const read of RERUN_READS) {
 		r.push([script.includes(read) && driftScript.includes(read),
 			`${tag}§10 it reads back with the very call deploy-drift.yml's rerun job makes: ${read.slice(0, 70)}…`]);
@@ -1621,7 +1657,7 @@ function ghJqStubDir() {
 		"printf '%s %s|token=%s\\n' \"$method\" \"$path\" \"${GH_TOKEN:+set}\" >> \"$STUB_GH_LOG\"",
 		"case \"$path\" in",
 		"\t*/rerun-failed-jobs) key=post ;;",
-		"\t*/attempts/1/jobs\\?*) key=jobs ;;",
+		"\t*/attempts/*/jobs\\?*) key=${path#*/attempts/}; key=jobs-${key%%/*} ;;",
 		"\t*/check-runs/*/annotations\\?*) key=${path#*/check-runs/}; key=ann-${key%%/*} ;;",
 		"\t*/actions/workflows/deploy.yml/runs\\?*) key=newest ;;",
 		"\t*/actions/runs/*) key=run ;;",
@@ -1642,14 +1678,16 @@ function ghJqStubDir() {
 const autoJob = (id, name, conclusion) => ({ id, run_id: 123, run_attempt: 1, name, status: "completed", conclusion, html_url: `https://x/jobs/${id}` });
 // The step, run as the runner runs it, for Deploy run 123 of commit SHA. `s`
 // overrides the run, its jobs, their annotations, main's newest run, an HTTP
-// failure per call (`codes`) or the event's values.
+// failure per call (`codes`) or the event's values. `jobs` belong to the
+// attempt that failed; `earlierJobs` ({ attempt: jobs }) to those before it.
 function runAuto(script, s = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-rerun-"));
 	try {
 		const body = (name, v) => fs.writeFileSync(path.join(dir, name), JSON.stringify(v));
-		body("run.json", { id: 123, run_attempt: 1, status: "completed", conclusion: "failure", event: "push", head_branch: "main", path: ".github/workflows/deploy.yml", head_sha: SHA, ...(s.run || {}) });
+		const failedAttempt = /^[1-9]\d*$/.test(s.attempt || "") ? Number(s.attempt) : 1;
+		body("run.json", { id: 123, run_attempt: failedAttempt, status: "completed", conclusion: "failure", event: "push", head_branch: "main", path: ".github/workflows/deploy.yml", head_sha: SHA, ...(s.run || {}) });
 		const jobs = s.jobs || [autoJob(501, "staging", "failure"), autoJob(502, "production", "skipped")];
-		body("jobs.json", { total_count: jobs.length, jobs });
+		for (const [n, list] of Object.entries({ ...(s.earlierJobs || {}), [failedAttempt]: jobs })) body(`jobs-${n}.json`, { total_count: list.length, jobs: list });
 		for (const [id, notes] of Object.entries(s.annotations || { 501: REAL_UNREACHED_TITLED })) body(`ann-${id}.json`, notes);
 		body("newest.json", s.newestBody || { total_count: 1, workflow_runs: [{ id: s.newest || 123 }] });
 		for (const [key, code] of Object.entries(s.codes || {})) fs.writeFileSync(path.join(dir, `${key}.code`), String(code));
@@ -1701,7 +1739,7 @@ const ADDRESS_NOTICE = ann("notice", "ssh: connect to host 203.0.113.9 port 22: 
 const AUTO_CASES = {};
 const autoCase = (name, fn) => { AUTO_CASES[name] = fn; };
 
-// ── Re-runs: once, and only on ssh-retry.sh's give-up.
+// ── Re-runs: once per failed attempt, and only on ssh-retry.sh's give-up.
 autoCase("staging give-up", (script, tag) => {
 	const x = runAuto(script, { annotations: { 501: [...REAL_UNREACHED_TITLED, ADDRESS_NOTICE] } });
 	const order = x.calls.map((c) => c.split("|")[0]).join(" > ");
@@ -1714,15 +1752,42 @@ autoCase("staging give-up", (script, tag) => {
 			"GET repos/o/r/actions/runs/123",
 			"GET repos/o/r/actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=1",
 			"POST repos/o/r/actions/runs/123/rerun-failed-jobs",
-		].join(" > "), `${tag}§10 …after attempt 1's jobs, the failed job's annotations, then the run read back and main's newest run right before asking (got ${order})`],
+		].join(" > "), `${tag}§10 …after the failed attempt's jobs, the failed job's annotations, then the run read back and main's newest run right before asking (got ${order})`],
 		[x.lines.length === 1 && x.out.trim() === x.lines[0]
 			&& /^::warning title=Deploy re-run::Deploy run 123 \(commit aaaaaaa\) failed only because its runners never reached the box over ssh \(staging\)\./.test(x.lines[0]),
 		`${tag}§10 …printing one line, which names the run and why (got ${JSON.stringify(x.out.trim())})`],
 		[!/203\.0\.113\./.test(x.out + x.summary), `${tag}§10 …and no host or address, not even one an annotation carries`],
-		[/\[123\]\(https:\/\/github\.example\/o\/r\/actions\/runs\/123\)/.test(x.summary) && /\| re-run \| yes, once: staging \|/.test(x.summary),
+		[/\[123\]\(https:\/\/github\.example\/o\/r\/actions\/runs\/123\)/.test(x.summary) && /\| re-run \| yes, as attempt 2 of at most 4: staging \|/.test(x.summary),
 			`${tag}§10 …and a step-summary row linking the run`],
 	];
 });
+// The re-run landed on a runner that could not connect either. Attempt 1's
+// job ids differ from the later attempt's, so reading the wrong ones shows.
+for (const n of [2, 3]) {
+	const earlierJobs = Object.fromEntries(Array.from({ length: n - 1 }, (_, i) => [i + 1, [autoJob(301 + i, "staging", "failure"), autoJob(401 + i, "production", "skipped")]]));
+	const earlierNotes = Object.fromEntries(Array.from({ length: n - 1 }, (_, i) => [301 + i, REAL_UNREACHED_TITLED]));
+	autoCase(`attempt ${n} give-up`, (script, tag) => {
+		const x = runAuto(script, { attempt: String(n), earlierJobs, annotations: { ...earlierNotes, 501: REAL_UNREACHED_TITLED } });
+		const order = x.calls.map((c) => c.split("|")[0]);
+		return [
+			[x.code === 0 && x.posts.length === 1 && x.posts[0] === "POST repos/o/r/actions/runs/123/rerun-failed-jobs|token=set",
+				`${tag}§10 attempt ${n} gave up on ssh too → exactly one POST to rerun-failed-jobs (code ${x.code}, ${JSON.stringify(x.lines)})`],
+			[order[0] === `GET repos/o/r/actions/runs/123/attempts/${n}/jobs?per_page=100` && order[1] === "GET repos/o/r/check-runs/501/annotations?per_page=100" && order.length === 5,
+				`${tag}§10 …read from attempt ${n}'s own jobs (got ${order.join(" > ")})`],
+			[(x.lines[0] || "").includes(`as attempt ${n + 1} of at most 4`), `${tag}§10 …naming the attempt it starts (got ${JSON.stringify(x.lines)})`],
+		];
+	});
+	autoCase(`attempt ${n} real failure`, (script, tag) => {
+		const x = runAuto(script, { attempt: String(n), earlierJobs, annotations: { ...earlierNotes, 501: REAL_FAILURE } });
+		return [[x.code === 0 && x.posts.length === 0 && x.lines.length === 1 && /^::notice title=Deploy re-run::.*for a reason other than ssh never connecting/.test(x.lines[0]),
+			`${tag}§10 attempt ${n} got through and failed for real, after give-ups → ZERO re-runs, one notice (code ${x.code}, posts ${x.posts.length}, ${JSON.stringify(x.lines)})`]];
+	});
+	autoCase(`attempt ${n} re-run since`, (script, tag) => {
+		const x = runAuto(script, { attempt: String(n), run: { run_attempt: n + 1 } });
+		return [[x.code === 0 && x.posts.length === 0 && x.lines.length === 1 && /re-run already/.test(x.lines[0]),
+			`${tag}§10 attempt ${n} failed but the run reads back as attempt ${n + 1} → ZERO re-runs, a notice (code ${x.code}, posts ${x.posts.length})`]];
+	});
+}
 autoCase("untitled give-up", (script, tag) => {
 	const x = runAuto(script, { annotations: { 501: REAL_UNREACHED_UNTITLED } });
 	return [[x.code === 0 && x.posts.length === 1, `${tag}§10 the UNTITLED give-up of a Deploy run from before the title → one re-run (code ${x.code}, posts ${x.posts.length})`]];
@@ -1801,7 +1866,7 @@ for (const newestBody of [{ total_count: 0, workflow_runs: [] }, { workflow_runs
 // ── The event's values, refused before any gh call.
 for (const [label, over] of [
 	...["", "12a", "123 ", "1;rm -rf /", "../123", "$(id)"].map((v) => [`run id ${JSON.stringify(v)}`, { runId: v }]),
-	...["", "2", "0", "01", "1 "].map((v) => [`attempt ${JSON.stringify(v)}`, { attempt: v }]),
+	...["", "4", "0", "01", "1 ", "12"].map((v) => [`attempt ${JSON.stringify(v)}`, { attempt: v }]),
 	...["", "abc", SHA.slice(0, 7), SHA.toUpperCase(), `${SHA}0`, `${SHA} `].map((v) => [`commit ${JSON.stringify(v.length > 12 ? `${v.slice(0, 8)}…(${v.length})` : v)}`, { sha: v }]),
 ]) {
 	autoCase(`input ${label}`, (script, tag) => {
@@ -1812,7 +1877,7 @@ for (const [label, over] of [
 
 // ── An API call that fails fails the job, re-running nothing on half an answer.
 for (const [what, codes, wantPosts] of [
-	["attempt 1's jobs cannot be read", { jobs: 403 }, 0],
+	["the failed attempt's jobs cannot be read", { "jobs-1": 403 }, 0],
 	["the failed job's annotations cannot be read", { "ann-501": 403 }, 0],
 	["the run cannot be read back", { run: 502 }, 0],
 	["main's newest Deploy run cannot be read", { newest: 502 }, 0],
