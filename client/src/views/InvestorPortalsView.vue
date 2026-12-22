@@ -7,6 +7,8 @@
       </p>
     </div>
 
+    <InvestorPrivacyPanel />
+
     <div class="toolbar">
       <input
         v-model="search"
@@ -85,6 +87,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useApi } from '../composables/useApi'
 import { useToast } from '../composables/useToast'
 import SkeletonLoader from '../components/shared/SkeletonLoader.vue'
+import InvestorPrivacyPanel from '../components/investors/InvestorPrivacyPanel.vue'
 
 const api = useApi()
 const { show: toast } = useToast()
