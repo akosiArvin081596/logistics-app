@@ -5,7 +5,7 @@
     <p :id="blurbId" class="ip-blurb">{{ BLURB }}</p>
     <p v-if="state.envOff" class="ip-note">{{ ENV_OFF_NOTE }}</p>
     <div v-if="loaded && state.damaged" class="ip-damaged" role="alert">
-      <p>{{ DAMAGED_NOTE }}<template v-if="!state.envOff"> {{ DAMAGED_EFFECT }}</template></p>
+      <p>{{ state.envOff ? DAMAGED_NOTE : `${DAMAGED_NOTE} ${DAMAGED_EFFECT}` }}</p>
       <button type="button" class="btn btn-secondary" :disabled="busy" @click="save(false)">{{ REPAIR_LABEL }}</button>
     </div>
     <div class="ip-row">
