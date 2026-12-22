@@ -26,7 +26,7 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="user in users" :key="user.id">
+        <tr v-for="user in users" :key="user.id" :class="{ 'row-disabled': user.Disabled }">
           <td>
             <span :class="['user-avatar', avatarClass(user.Role)]">{{ initials(user.FullName || user.Username) }}</span>
             {{ user.FullName || user.Username || '' }}
@@ -39,6 +39,7 @@
           <td>
             <span :class="['role-badge', roleClass(user.Role)]">{{ user.Role || '' }}</span>
             <span v-if="user.OnboardingStatus && user.OnboardingStatus !== 'fully_onboarded'" class="onboarding-badge">Onboarding</span>
+            <span v-if="user.Disabled" class="account-chip chip-disabled" :title="disabledNote(user, fmtTimestamp)">Disabled</span>
           </td>
           <td :style="{ color: user.FullName ? 'var(--text)' : 'var(--text-dim)' }">
             {{ user.FullName || '\u2014' }}
@@ -59,6 +60,8 @@
           <td style="text-align: right;">
             <div class="action-btns">
               <button class="btn-edit" @click="openEdit(user)">Edit</button>
+              <!-- One button whose word changes, so the focus stays on it after the switch. -->
+              <button v-if="switchVerb(user)" type="button" class="btn-edit btn-switch" :aria-label="`${switchVerb(user)} ${user.Username}`" @click="openSwitch(user)">{{ switchVerb(user) }}</button>
               <button class="btn-remove" @click="confirmDelete(user)">Remove</button>
             </div>
           </td>
@@ -154,6 +157,27 @@
       @confirm="handleConfirmDelete"
       @cancel="showConfirm = false"
     />
+
+    <!-- Disable and Enable. The confirm button is not disabled while the request
+         runs: that would drop the keyboard focus out of the dialog. A repeat press
+         is stopped in handleSwitch instead. -->
+    <ConfirmModal
+      :open="switchForm.open"
+      :title="`${SWITCH_WORDS[switchForm.action].verb} account`"
+      :message="switchMessage"
+      :confirm-text="switching ? SWITCH_WORDS[switchForm.action].busy : SWITCH_WORDS[switchForm.action].verb"
+      :danger="switchForm.action === 'disable'"
+      @confirm="handleSwitch"
+      @cancel="closeSwitch"
+    >
+      <div v-if="switchForm.action === 'disable'" class="edit-field">
+        <label for="disable-reason">Reason <span class="hint">(optional)</span></label>
+        <input id="disable-reason" v-model="switchForm.reason" type="text" name="disable-reason" :maxlength="REASON_MAX" autocomplete="off" aria-describedby="disable-reason-help" />
+        <p id="disable-reason-help" class="field-help">Shown on this page and in the audit trail. No personal details. {{ switchForm.reason.length }} of {{ REASON_MAX }} characters.</p>
+      </div>
+      <p v-else class="switch-note">{{ switchForm.note }}</p>
+      <p v-if="switchError" class="switch-error" role="alert">{{ switchError }}</p>
+    </ConfirmModal>
   </div>
 </template>
 
@@ -163,6 +187,7 @@ import { Eye, EyeOff } from 'lucide-vue-next'
 import EmptyState from '../shared/EmptyState.vue'
 import ConfirmModal from '../shared/ConfirmModal.vue'
 import { passwordChange, passwordChangeHint } from '../../lib/passwordFields.js'
+import { accountSwitch, disabledNote, REASON_MAX } from '../../lib/accountSwitch.js'
 // Shared app-zone formatters — they pin output to APP_TIMEZONE (a time with its
 // zone label, a date without one) and guard against bare wall-clock input, so
 // these columns do not hand-roll their own copies of that option bag.
@@ -175,6 +200,11 @@ const props = defineProps({
   // rejects with the server's error otherwise (UsersView.vue). The Edit User
   // dialog waits for it: it closes on success and shows a refusal inline.
   saveUser: { type: Function, required: true },
+  // The signed-in account ({ id, username }): its own row gets no Disable.
+  currentUser: { type: Object, default: null },
+  // Disables or enables an account ({ id, action, reason }), with saveUser's contract:
+  // resolves once the server accepted it, rejects with the server's error otherwise.
+  switchAccount: { type: Function, required: true },
 })
 
 const emit = defineEmits(['delete', 'rate'])
@@ -253,6 +283,49 @@ async function handleSaveEdit() {
     if (err && err.code === 'PASSWORD_IS_YOURS') clearPasswords()
   } finally {
     saving.value = false
+  }
+}
+
+const SWITCH_WORDS = {
+  disable: { verb: 'Disable', busy: 'Disabling...' },
+  enable: { verb: 'Enable', busy: 'Enabling...' },
+}
+const switchForm = reactive({ open: false, action: 'disable', id: null, username: '', note: '', reason: '' })
+const switching = ref(false)
+const switchError = ref('')
+const switchMessage = computed(() => (switchForm.action === 'disable'
+  ? `Disable ${switchForm.username}?\n\nThey are signed out everywhere at once and can't sign in until a Super Admin enables the account again. Their records are kept.`
+  : `Enable ${switchForm.username}?\n\nThey can sign in again with their password.`))
+
+function switchVerb(user) {
+  return SWITCH_WORDS[accountSwitch(user, props.currentUser)]?.verb || ''
+}
+
+function openSwitch(user) {
+  const action = accountSwitch(user, props.currentUser)
+  Object.assign(switchForm, {
+    open: true, action, id: user.id, username: user.Username,
+    note: action === 'enable' ? disabledNote(user, fmtTimestamp) : '', reason: '',
+  })
+  switchError.value = ''
+}
+
+// Ignored while a request runs: the dialog is where its answer shows.
+function closeSwitch() {
+  if (!switching.value) switchForm.open = false
+}
+
+async function handleSwitch() {
+  if (switching.value) return
+  switching.value = true
+  switchError.value = ''
+  try {
+    await props.switchAccount({ id: switchForm.id, action: switchForm.action, reason: switchForm.reason.trim() })
+    switchForm.open = false
+  } catch (err) {
+    switchError.value = (err && err.message) || `This account could not be ${switchForm.action}d. Try again.`
+  } finally {
+    switching.value = false
   }
 }
 
@@ -469,6 +542,15 @@ function handleConfirmDelete() {
   margin-left: 0.3rem;
   white-space: nowrap;
 }
+/* Greyed through the text colours, not opacity, so the row stays readable. */
+.row-disabled {
+  --text: var(--text-dim);
+  color: var(--text-dim);
+}
+.chip-disabled {
+  background: #e5e7eb;
+  color: #374151;
+}
 .role-badge {
   display: inline-flex;
   align-items: center;
@@ -557,6 +639,29 @@ function handleConfirmDelete() {
   background: var(--blue-dim);
   color: var(--blue);
   border-color: var(--blue-dim);
+}
+
+.btn-switch:focus-visible {
+  outline: 2px solid var(--text-dim);
+  outline-offset: 1px;
+}
+
+/* A reason can be 200 characters with no space in it. */
+.switch-note {
+  margin: 0 0 0.75rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+/* Darker than --danger, which is under 4.5:1 on white at this size. */
+.switch-error {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #b91c1c;
 }
 
 /* Edit modal */

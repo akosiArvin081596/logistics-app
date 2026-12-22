@@ -27,6 +27,13 @@
 //      (aria-label, aria-pressed), names the field (aria-controls), keeps the
 //      value and puts the caret back, doesn't take focus on a press, and the
 //      password is hidden again when Sign In (or Enter) sends it
+//   §8 Users › Disable and Enable. The row rule (src/lib/accountSwitch.js):
+//      Disable on an enabled Dispatcher that isn't you, Enable on any disabled
+//      account. The table, MOUNTED: who gets which button, the "Disabled"
+//      label with when, by whom and why, both dialogs, the reason's limit (the
+//      server's own), a refusal kept on screen, one request per answer. The
+//      page and the store, MOUNTED: the two requests, the "unchanged" answer,
+//      and a failed list reload that is not a failed disable
 //
 // No DOM, no server: the component is compiled from its .vue file and mounted
 // on an in-memory renderer. Vue comes from client/node_modules; the component
@@ -57,7 +64,7 @@ const { parse, compileScript } = clientRequire('vue/compiler-sfc')
 // vModelText asks whether a mounted input has focus when the model changes
 // under it (el.getRootNode(), then instanceof Document / ShadowRoot); there is
 // no DOM here, so nothing ever has focus.
-globalThis.document = globalThis.document || { activeElement: null }
+globalThis.document = globalThis.document || { activeElement: null, addEventListener() {}, removeEventListener() {} }
 globalThis.Document = globalThis.Document || class Document {}
 globalThis.ShadowRoot = globalThis.ShadowRoot || class ShadowRoot {}
 
@@ -123,6 +130,7 @@ function mountInMemory(Comp, props) {
     addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn) },
     removeEventListener(ev, fn) { this.listeners[ev] = (this.listeners[ev] || []).filter((f) => f !== fn) },
     getRootNode() { return {} },
+    focus() {},
     get options() { return this.children.filter((c) => c.tag === 'option') },
   })
   const ops = {
@@ -221,7 +229,7 @@ if (UserTable) {
   let answer = () => Promise.resolve()
   const saveUser = (p) => { updates.push(p); return answer(p) }
   const USERS = [{ id: 7, Username: 'second.admin', Role: 'Super Admin', DriverName: '', Email: 'second@example.test', FullName: 'Second Admin' }]
-  const m = mountInMemory(UserTable, { users: USERS, driverNames: ['Driver A'], saveUser })
+  const m = mountInMemory(UserTable, { users: USERS, driverNames: ['Driver A'], saveUser, switchAccount: async () => {} })
   await drain()
   const edit = m.find((n) => n.tag === 'button' && n.props.class === 'btn-edit')
   ok('§2 setup: the Edit button renders', !!edit)
@@ -475,6 +483,213 @@ ok('§6 login: the password field is autocomplete="current-password"', /v-model=
   const loginSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'views', 'LoginView.vue'), 'utf8')
   ok('§7 phone width: the field may shrink, so the eye button is never pushed out of its box',
     /\.input-wrap input \{[^}]*min-width: 0;/.test(loginSrc) && /\.pw-toggle \{[^}]*flex-shrink: 0;/.test(loginSrc))
+}
+
+// ══ §8 Disable and Enable ════════════════════════════════════════════════════
+{
+  const { REASON_MAX: SERVER_MAX, disableDecision, UNREAD_LIST } = createRequire(import.meta.url)(path.join(ROOT, 'lib', 'account-disable.js'))
+  const ME = { id: 1, username: 'boss_one', role: 'Super Admin' }
+  const person = (id, Username, Role, more = {}) => ({ id, Username, Role, FullName: '', Email: '', Disabled: false, DisabledAt: null, DisabledBy: null, DisabledReason: null, ...more })
+  const off = (more = {}) => ({ Disabled: true, DisabledAt: '2026-12-01T15:30:00.000Z', DisabledBy: { id: 1, username: 'boss_one' }, DisabledReason: 'left the company', ...more })
+  const PEOPLE = [
+    person(1, 'boss_one', 'Super Admin'),
+    person(2, 'boss_two', 'Super Admin'),
+    person(3, 'desk_one', 'Dispatcher'),
+    person(4, 'desk_two', 'Dispatcher', off()),
+    person(5, 'dan_driver', 'Driver'),
+    person(6, 'ivy_invest', 'Investor'),
+    person(7, 'boss_three', 'Super Admin', off({ DisabledBy: { id: 90, username: null }, DisabledReason: null })),
+  ]
+
+  // The row rule
+  let rule = null
+  try { rule = await import(pathToFileURL(path.join(ROOT, 'client', 'src', 'lib', 'accountSwitch.js')).href) } catch { rule = null }
+  ok('§8 src/lib/accountSwitch.js exists', !!rule)
+  if (rule) {
+    const { accountSwitch, REASON_MAX } = rule
+    ok('§8 rule: each row\'s button', PEOPLE.map((u) => accountSwitch(u, ME)).join('|') === '||disable|enable|||enable')
+    ok('§8 rule: a Dispatcher row that is your own gets none, by id or by username as the server matches',
+      accountSwitch(person(1, 'renamed', 'Dispatcher'), ME) === '' && accountSwitch(person(44, ' Boss_One ', 'Dispatcher'), ME) === '')
+    ok('§8 rule: with nobody known to be signed in, no Disable', accountSwitch(PEOPLE[2], null) === '')
+    ok('§8 rule: the limit is the server\'s', REASON_MAX === SERVER_MAX)
+    // Every role the server refuses outright is one the page offers no Disable for.
+    const refused = ['Super Admin', 'Dispatcher', 'Driver', 'Investor'].filter((role) => disableDecision({
+      flagOn: true, actor: ME, actorLive: true, actorRow: { id: 1, role: 'Super Admin', disabled_at: null },
+      target: { id: 50, username: 'someone', role, disabled_at: null }, otherEnabled: 5, listed: UNREAD_LIST,
+    }).refusal)
+    ok(`§8 rule: no Disable for a role the server always refuses (${refused.join(', ')})`,
+      refused.length === 3 && refused.every((role) => accountSwitch(person(50, 'someone', role), ME) === ''))
+  }
+
+  const ConfirmModal = await compileComponent('client/src/components/shared/ConfirmModal.vue')
+  const Table = await compileComponent('client/src/components/users/UserTable.vue', {
+    ...OVERRIDES,
+    '@/utils/datetime': { fmtAppDate: (v) => String(v), fmtTimestamp: (v) => `<${v}>` },
+    '../shared/ConfirmModal.vue': { default: ConfirmModal },
+  })
+  const buttons = (m, text) => m.findAll((n) => n.tag === 'button' && m.textOf(n) === text)
+  const rowOf = (m, username) => m.find((n) => n.tag === 'tr' && m.textOf(n).includes(username))
+  const inRow = (m, username, text) => { const row = rowOf(m, username); return buttons(m, text).find((b) => { let p = b; while (p && p !== row) p = p.parent; return !!p }) || null }
+  const dialog = (m) => m.find((n) => n.props && n.props.role === 'dialog')
+  const inDialog = (m, text) => buttons(m, text).find((b) => { let p = b; while (p && p !== dialog(m)) p = p.parent; return !!p }) || null
+  const reasonBox = (m) => m.find((n) => n.tag === 'input' && n.props.id === 'disable-reason')
+  const alertText = (m) => { const p = m.find((n) => n.props && n.props.role === 'alert'); return p ? m.textOf(p) : '' }
+  const refusal = (status, code, message) => Object.assign(new Error(message), { status, code, data: { code, error: message } })
+  const OFF_SENTENCE = disableDecision({ flagOn: false }).refusal.error
+
+  // The table
+  const sent = []
+  let reply = () => Promise.resolve()
+  const m = mountInMemory(Table, { users: PEOPLE, driverNames: [], saveUser: async () => {}, currentUser: ME, switchAccount: (p) => { sent.push(p); return reply(p) } })
+  await drain()
+  const who = (text) => PEOPLE.filter((u) => inRow(m, u.Username, text)).map((u) => u.Username).join('|')
+  ok(`§8 table: Disable shows on the enabled Dispatcher only (${who('Disable') || 'none'})`, who('Disable') === 'desk_one')
+  ok(`§8 table: Enable shows on every disabled account (${who('Enable') || 'none'})`, who('Enable') === 'desk_two|boss_three')
+  const chips = m.findAll((n) => n.tag === 'span' && m.textOf(n) === 'Disabled' && /\baccount-chip\b/.test(String(n.props.class)))
+  ok('§8 table: only the disabled rows carry the "Disabled" label', chips.length === 2)
+  ok('§8 table: the label says when, by whom and why, in the app zone\'s format',
+    chips.length === 2 && chips[0].props.title === 'Disabled <2026-12-01T15:30:00.000Z> by boss_one: left the company')
+  ok('§8 table: ...and leaves out what the server doesn\'t hold (a removed account, no reason)',
+    chips.length === 2 && chips[1].props.title === 'Disabled <2026-12-01T15:30:00.000Z> by account #90')
+
+  const disableBtn = inRow(m, 'desk_one', 'Disable')
+  const enableBtn = inRow(m, 'desk_two', 'Enable')
+  ok('§8 setup: a Disable and an Enable button to press', !!disableBtn && !!enableBtn)
+  if (disableBtn && enableBtn) {
+    ok('§8 each button\'s name says which account', disableBtn.props['aria-label'] === 'Disable desk_one' && enableBtn.props['aria-label'] === 'Enable desk_two')
+
+    // The Disable dialog
+    await click(disableBtn)
+    const text = dialog(m) ? m.textOf(dialog(m)) : ''
+    ok('§8 disable: a dialog opens and nothing is sent yet', !!dialog(m) && sent.length === 0)
+    ok(`§8 disable: it names the account and says what happens (${text})`,
+      text.includes('Disable desk_one?') && /signed out everywhere at once/.test(text) && /can't sign in until a Super Admin enables/.test(text) && /records are kept/.test(text))
+    const label = m.find((n) => n.tag === 'label' && n.props.for === 'disable-reason')
+    ok('§8 disable: the reason box has a label that says it is optional', !!reasonBox(m) && !!label && /Reason/.test(m.textOf(label)) && /optional/.test(m.textOf(label)))
+    ok('§8 disable: the box stops at the server\'s limit', !!reasonBox(m) && Number(reasonBox(m).props.maxlength) === SERVER_MAX)
+    await type(reasonBox(m), 'x'.repeat(SERVER_MAX))
+    ok('§8 disable: ...and counts what is typed', m.textOf(dialog(m)).includes(`${SERVER_MAX} of ${SERVER_MAX} characters`))
+    await click(inDialog(m, 'Cancel'))
+    ok('§8 disable: Cancel closes it and sends nothing', !dialog(m) && sent.length === 0)
+    await click(disableBtn)
+    ok('§8 disable: the next open starts with an empty reason', !!reasonBox(m) && reasonBox(m).value === '')
+
+    // One request per answer
+    let settle = null
+    reply = () => new Promise((resolve, reject) => { settle = { resolve, reject } })
+    await type(reasonBox(m), 'left the company')
+    const go = inDialog(m, 'Disable')
+    go.props.onClick(evt())
+    go.props.onClick(evt())
+    await drain()
+    ok('§8 disable: a double click sends one request, with the account and the reason',
+      sent.length === 1 && JSON.stringify(sent[0]) === JSON.stringify({ id: 3, action: 'disable', reason: 'left the company' }))
+    ok('§8 disable: while it waits the button says so', !!inDialog(m, 'Disabling...'))
+    if (inDialog(m, 'Disabling...')) await click(inDialog(m, 'Disabling...'))
+    await click(inDialog(m, 'Cancel'))
+    ok('§8 disable: ...a third click sends nothing, and the dialog stays until the answer', sent.length === 1 && !!dialog(m))
+
+    // A refusal
+    settle.reject(refusal(403, 'ACCOUNT_DISABLE_OFF', OFF_SENTENCE))
+    await drain()
+    ok(`§8 refusal: the switch being off is shown in the server's words, as an alert (${alertText(m)})`, alertText(m) === OFF_SENTENCE && OFF_SENTENCE.length > 0)
+    ok('§8 refusal: the dialog stays open with the reason kept', !!dialog(m) && reasonBox(m).value === 'left the company')
+    reply = () => Promise.reject(refusal(409, 'CANNOT_DISABLE_SELF', 'You cannot disable your own account. Ask another Super Admin to do it.'))
+    await click(inDialog(m, 'Disable'))
+    ok('§8 refusal: it can be sent again, and the new answer replaces the old', sent.length === 2 && alertText(m).startsWith('You cannot disable your own account.'))
+    reply = () => Promise.reject(new Error(''))
+    await click(inDialog(m, 'Disable'))
+    ok('§8 refusal: a failure with no message still says something', !!dialog(m) && alertText(m).length > 0)
+    reply = () => Promise.resolve()
+    await click(inDialog(m, 'Disable'))
+    ok('§8 disable: a success closes the dialog', !dialog(m))
+    await click(disableBtn)
+    ok('§8 disable: the next open shows no old refusal and no old reason', alertText(m) === '' && reasonBox(m).value === '')
+    await click(inDialog(m, 'Disable'))
+    ok('§8 disable: the reason stays optional', sent[sent.length - 1].action === 'disable' && sent[sent.length - 1].reason === '' && !dialog(m))
+
+    // The Enable dialog
+    const before = sent.length
+    await click(enableBtn)
+    const enableText = dialog(m) ? m.textOf(dialog(m)) : ''
+    ok(`§8 enable: it asks first, naming the account (${enableText})`, enableText.includes('Enable desk_two?') && sent.length === before)
+    ok('§8 enable: it repeats when, by whom and why, for touch and keyboard', enableText.includes('Disabled <2026-12-01T15:30:00.000Z> by boss_one: left the company'))
+    ok('§8 enable: it asks for no reason', !reasonBox(m))
+    reply = () => Promise.reject(refusal(401, 'SESSION_ENDED', 'Your session has ended. Sign in again.'))
+    await click(inDialog(m, 'Enable'))
+    ok('§8 enable: a refusal is kept on screen too', !!dialog(m) && alertText(m) === 'Your session has ended. Sign in again.')
+    reply = () => Promise.resolve()
+    await click(inDialog(m, 'Enable'))
+    ok('§8 enable: a success closes the dialog', !dialog(m) && sent[sent.length - 1].id === 4 && sent[sent.length - 1].action === 'enable')
+  }
+  m.unmount()
+
+  // The page and the store
+  const calls = []
+  const toasts = []
+  let listFails = false
+  let switchAnswer = { success: true }
+  const api = {
+    get: async (url) => {
+      calls.push(`GET ${url}`)
+      if (url === '/api/users' && listFails) throw new Error('Request failed (502)')
+      return url === '/api/users' ? { users: PEOPLE } : { headers: [], data: [] }
+    },
+    post: async (url, body) => { calls.push(`POST ${url} ${JSON.stringify(body)}`); return switchAnswer },
+  }
+  const pinia = clientRequire('pinia')
+  pinia.setActivePinia(pinia.createPinia())
+  const storeSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'stores', 'users.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace('export const useUsersStore =', 'return')
+  const useUsersStore = new Function('defineStore', 'useApi', storeSrc)(pinia.defineStore, () => api)
+  const slot = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => (slots.default ? slots.default() : null) })
+  const Page = await compileComponent('client/src/views/UsersView.vue', {
+    '../stores/users': { useUsersStore },
+    '../stores/auth': { useAuthStore: () => ({ user: ME }) },
+    '../composables/useToast': { useToast: () => ({ show: (msg, kind = 'success') => toasts.push(`${kind}: ${msg}`) }) },
+    '../composables/useSocketRefresh': { useSocketRefresh() {} },
+    '../components/users/UserTable.vue': { default: Table },
+    '@/components/ui/card': { Card: slot, CardContent: slot },
+  })
+  const page = mountInMemory(Page, {})
+  await drain()
+  const store = useUsersStore()
+  const listLoads = () => calls.filter((c) => c === 'GET /api/users').length
+  const run = async (username, action) => { await click(inRow(page, username, action)); if (inDialog(page, action)) await click(inDialog(page, action)) }
+  const ready = !!inRow(page, 'desk_one', 'Disable') && !!inRow(page, 'desk_two', 'Enable')
+  ok('§8 page: it hands the table the signed-in person, so the buttons show', ready)
+  if (ready) {
+    let skeleton = false
+    const stop = Vue.watch(() => store.isLoading, (v) => { if (v) skeleton = true }, { flush: 'sync' })
+    let loads = listLoads()
+    await click(inRow(page, 'desk_one', 'Disable'))
+    await type(reasonBox(page), '  left the company ')
+    await click(inDialog(page, 'Disable'))
+    ok('§8 page: Disable posts the reason to the disable route', calls.includes('POST /api/users/3/disable {"reason":"left the company"}'))
+    ok('§8 page: ...says so, closes the dialog and reloads the list once', toasts.join('|') === 'success: Account disabled' && !dialog(page) && listLoads() === loads + 1)
+    toasts.length = 0
+    await run('desk_two', 'Enable')
+    ok('§8 page: Enable posts to the enable route and says so', calls.some((c) => c.startsWith('POST /api/users/4/enable')) && toasts.join('|') === 'success: Account enabled')
+
+    toasts.length = 0
+    loads = listLoads()
+    switchAnswer = { success: true, unchanged: true }
+    await run('desk_one', 'Disable')
+    ok(`§8 page: an account already disabled is said to be so, and the list reloads (${toasts.join('|')})`, toasts.join('|') === 'success: This account was already disabled' && !dialog(page) && listLoads() === loads + 1)
+    toasts.length = 0
+    await run('desk_two', 'Enable')
+    ok('§8 page: ...and one already enabled', toasts.join('|') === 'success: This account was already enabled')
+
+    toasts.length = 0
+    switchAnswer = { success: true }
+    listFails = true
+    await run('desk_one', 'Disable')
+    ok(`§8 page: a reload that fails after a disable still says the account was disabled (${toasts.join('|')})`,
+      toasts[toasts.length - 1] === 'error: Account disabled, but the list could not be reloaded. Refresh the page.' && !dialog(page) && alertText(page) === '')
+    ok('§8 page: every one of those reloads was quiet (the table never gave way to its skeleton)', !skeleton)
+    stop()
+  }
+  page.unmount()
 }
 
 console.log(`\n${pass} passed, ${failures.length} failed`)
