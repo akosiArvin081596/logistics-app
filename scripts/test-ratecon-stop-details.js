@@ -143,6 +143,13 @@ function numbersSection() {
 	eq("a value over 40 characters is dropped, never cut", sd.splitNumbers(["X".repeat(41), "OK1234"]), ["OK1234"]);
 	eq("at most 15 per kind", sd.splitNumbers(Array.from({ length: 30 }, (_, i) => `N${1000 + i}`)).length, 15);
 	eq("numbers given as numbers", sd.splitNumbers([700000001]), ["700000001"]);
+	// A list past 1,000 characters is cut there; the number the cut falls inside is left off, never kept part.
+	const items = Array.from({ length: 120 }, (_, i) => `N${String(i).padStart(7, "0")}`);
+	const cutList = sd.splitNumbers(`PU12, ${items.join(", ")}`, 200);
+	eq("a list cut at 1,000 characters: every kept value whole, the one cut through left off",
+		[cutList.every((v) => v === "PU12" || items.includes(v)), cutList[cutList.length - 1]], [true, "N0000098"]);
+	eq("...a value padded with a long run of spaces is still kept (spaces count once before the cut)",
+		sd.splitNumbers(`PU12${" ".repeat(1200)}, Z1111`), ["PU12", "Z1111"]);
 }
 
 // ------------------------------------------------------------------ §2
@@ -306,6 +313,109 @@ function denySection() {
 	eq("driver, a block printed as one paragraph: only the redirect sentence hidden and counted, the gear sentences kept, the banner filled",
 		[pv.customerRequirements, pv.withheld, pv.gear.length > 0 && /Hard hats/.test(pv.gear[0].text)],
 		["Hard hats, safety vests and closed-toe shoes are required. Drivers without PPE are turned away.", 1, true]);
+
+	// A rate con's text wraps mid-sentence: the figure on one line, its money word on the next or the line
+	// before; and a figure that ends its sentence ("of 250.", "$60.", "45,").
+	const wrapped = sd.normalizeStopDetails({
+		stops: [{ type: "pickup", instructions: ["Unloading 100", "deduction if late.", "Back in at door 4."] }],
+		customerRequirements: [
+			"Tandem rule: a 100", "deduction applies to every violation.",
+			"Missing straps: 250", "fine per strap.",
+			"Unloading $", "85 at the dock.",
+			"Each missing hard hat is a deduction of", "150.",
+			"Lumper fee is $60.", "A 45, deduction applies.",
+			"Keep the trailer at 34F.", "Dock 12 opens at 06:00.",
+		].join("\n"),
+	});
+	const wv = sd.driverView(wrapped, ctx);
+	eq("driver, a figure and its money word on two lines: the figure withheld in place, both lines kept",
+		wv.customerRequirements,
+		["Tandem rule: a [amount withheld]", "deduction applies to every violation.",
+			"Missing straps: [amount withheld]", "fine per strap.",
+			"Unloading $", "[amount withheld] at the dock.",
+			"Each missing hard hat is a deduction of", "[amount withheld].",
+			"Lumper fee is [amount withheld].", "A [amount withheld], deduction applies.",
+			"Keep the trailer at 34F.", "Dock 12 opens at 06:00."].join("\n"));
+	eq("...a stop instruction whose figure's money word is on the next line is left out whole (as one with its own money word is), and counted",
+		[wv.stops[0].instructions.map((l) => l.text), wv.withheld], [["Back in at door 4."], 2]);
+	// A pay word ending one line, the figure starting the next.
+	const paid = sd.driverView(sd.normalizeStopDetails({
+		stops: [{ type: "pickup", instructions: ["Lumper cost", "85 at the dock", "Layover pays", "150 each day", "Back in at door 4."] }],
+		customerRequirements: "Detention is paid at\n50 an hour after 2 hours free.",
+	}), ctx);
+	eq("driver, a pay word on the line before the figure: the figure withheld in the block, the instruction left out",
+		[paid.customerRequirements, paid.stops[0].instructions.map((l) => l.text)],
+		["[amount withheld] an hour after 2 hours free.", ["Back in at door 4."]]);
+	// Only the line break itself is read: a count, a dock or a time beside an unrelated fee line stays.
+	const gearLines = ["Driver must have 2 load locks", "Lumper fee paid by receiver", "Arrive by 0600", "Late fee applies", "Bring 4 straps", "Dock 7", "Wear hard hat", "Fees posted at the gate."];
+	const gv = sd.driverView(sd.normalizeStopDetails({ stops: [{ type: "pickup", instructions: gearLines }], customerRequirements: gearLines.join("\n") }), ctx);
+	eq("...a count, a time or a dock number beside a fee line is kept, in the instructions and in the block",
+		[gv.stops[0].instructions.map((l) => l.text), gv.customerRequirements],
+		[["Driver must have 2 load locks", "Arrive by 0600", "Bring 4 straps", "Dock 7", "Wear hard hat"],
+			"Driver must have 2 load locks\nArrive by 0600\nLate fee applies\nBring 4 straps\nDock 7\nWear hard hat\nFees posted at the gate."]);
+	// The break reads the same as "a 100" / "deduction", so a bare figure ending a line before a line that starts
+	// with a money word is withheld whatever it counted (the 10-21 rule: no amount reaches a driver).
+	eq("...a bare figure ending a line right before a money word is withheld, whatever it counted",
+		di.driverBlock("Dock 7\nFees posted at the gate.", ctx).text, "Dock [amount withheld]\nFees posted at the gate.");
+	ok("...no figure of the money lines anywhere in the driver's view", !/\b(?:100|250|85|150|60|45)\b/.test(JSON.stringify(wv)), JSON.stringify(wv));
+	eq("...a figure past a sentence end or with a unit kept (34F, dock 12, 06:00)",
+		di.driverBlock("Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.", ctx).text,
+		"Late fee applies.\nDock 12 opens at 06:00.\nFine for a warm load.\nKeep it at 34 F.");
+	// A sentence holding a money or penalty word: every bare figure withheld (Arvin, 2026-12-21), but a date, a
+	// time, the load's own reference number and a figure with a measurement unit are kept.
+	eq("a money sentence: every figure of a list and a figure per unit withheld",
+		di.driverBlock("Fines: 50, 100 or 150 depending on the violation.\nLumper: 100 per pallet.\nFees 25,50 apply.", ctx).text,
+		"Fines: [amount withheld], [amount withheld] or [amount withheld] depending on the violation.\nLumper: [amount withheld] per pallet.\nFees [amount withheld] apply.");
+	eq("...dates, times and figures with a unit kept; a count beside the fee withheld",
+		di.driverBlock("A late fee applies after 1800 hours, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for 26 pallets.", ctx).text,
+		"A late fee applies after [amount withheld] hours, before 6 AM, from 0700-1500 on 12/24 or Dec 24, 2026, at 34 F, after 2 hours, for [amount withheld] pallets.");
+	const W = "[amount withheld]";
+	const shown = (text) => di.driverBlock(text, ctx).text;
+	// A 4-digit fine reads like a 24-hour time, so the words around it never make it one.
+	for (const [text, want] of [
+		["A fine of up to 1500 applies.", `A fine of up to ${W} applies.`],
+		["Fines up to 2000 per violation.", `Fines up to ${W} per violation.`],
+		["Drivers are charged at 1500 per violation.", `Drivers are charged at ${W} per violation.`],
+		["Fines between 1000 and 2000 per violation.", `Fines between ${W} and ${W} per violation.`],
+		["Fines from 1000 to 1500 per violation.", `Fines from ${W} to ${W} per violation.`],
+		["Fines from 1000-1500 depending on the violation.", `Fines from ${W} depending on the violation.`],
+		["Fines 1000 - 1500", `Fines ${W} - ${W}`],
+		["Fines apply to every missed appointment, 1000/1500 each.", `Fines apply to every missed appointment, ${W} each.`],
+		["A late fee applies after 1800.", `A late fee applies after ${W}.`],
+	]) eq(`a 4-digit figure with no time signal withheld: "${text}"`, shown(text), want);
+	// A month makes a date only as a whole word, with a day right after it or a year after "Mon DD,".
+	for (const [text, want] of [
+		["A fine may 250 apply.", `A fine may ${W} apply.`],
+		["A fine may 25 apply.", `A fine may ${W} apply.`],
+		["Fines: see separate 250 notice.", `Fines: see separate ${W} notice.`],
+		["Fines for each trailer marked 20 or more.", `Fines for each trailer marked ${W} or more.`],
+		["Fines after Dec 24, 500 per day apply.", `Fines after Dec 24, ${W} per day apply.`],
+	]) eq(`a figure after a month-like word, or no day or year after a month, withheld: "${text}"`, shown(text), want);
+	// A figure joined to a withheld one goes with it: part of a range or a list of amounts is still an amount.
+	for (const [text, want] of [
+		["Lumper is $100-200 at the dock.", `Lumper is ${W} at the dock.`],
+		["Fines: 100-200 per violation.", `Fines: ${W} per violation.`],
+		["Fines: 100/200 per violation.", `Fines: ${W} per violation.`],
+		["Fines: 5/10/15 per incident.", `Fines: ${W} per incident.`],
+		["A 5/10/15 fine per incident.", `A ${W} fine per incident.`],
+		["Fines: 50:100.", `Fines: ${W}.`],
+		["Fines: 100 -200 per violation.", `Fines: ${W} -${W} per violation.`],
+		["Fines for a missed appointment run 50/75/100/125/150/175.", `Fines for a missed appointment run ${W}.`],
+		["Unloading $\n100-200 at the dock.", `Unloading $\n${W} at the dock.`],
+	]) eq(`every figure of a joined range or list withheld: ${JSON.stringify(text)}`, shown(text), want);
+	// What does say "time" or "date" is kept.
+	for (const text of [
+		"A late fee applies to any arrival after 18:00.", "A late fee applies to any arrival between 10:00-15:00.",
+		"A late fee applies to any arrival after 0700 hrs.", "A late fee applies to any arrival after 1800 hrs.",
+		"A late fee applies to any arrival after 6 pm.", "A late fee applies after 0700.",
+		"A late fee applies to any arrival after Dec 24, 2026.", "A late fee applies to any arrival after Jan. 5",
+		"A late fee applies to any arrival after January 5 or May 6.", "A late fee applies to any arrival after 10-24-2026.",
+	]) eq(`an explicit time or date kept: "${text}"`, shown(text), text);
+	eq("...the load's own reference number kept, any other bare figure withheld",
+		[di.driverBlock("A fee applies if PO 55501 is missing.", ctx, { protect: ["55501"] }).text, di.driverBlock("A fee applies if PO 55501 is missing.", ctx).text],
+		["A fee applies if PO 55501 is missing.", "A fee applies if PO [amount withheld] is missing."]);
+	eq("...a sentence with no money word keeps its figures",
+		di.driverBlock("Bring 4 straps and 2 load locks to door 12 by 0600.", ctx).text, "Bring 4 straps and 2 load locks to door 12 by 0600.");
 	let threw = "";
 	try { sd.driverView(stored, di.buildContext({ denyList: "" })); } catch (e) { threw = e.code; }
 	eq("no deny list loaded: a view refuses to run (fails closed)", threw, "DRIVER_INSTRUCTIONS_CONTEXT");
