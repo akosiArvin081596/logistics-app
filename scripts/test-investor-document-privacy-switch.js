@@ -9,7 +9,7 @@
  *   §2 changing it: Super Admin only, with X-Requested-With, same origin, exactly { enabled: boolean };
  *      no refusal stores, audits or announces anything; a change is stored, audited once, announced.
  *   §3 the emergency off (INVESTOR_DOCUMENT_PRIVACY_OFF): forces off, never on, and keeps what is stored.
- *   §4 the investor's load documents (investorDocumentScope) are the switch's only reader.
+ *   §4 its only readers: the investor's load documents (investorDocumentScope) and the legal files (guardLegalDocument).
  *   §5 the "Investor privacy" panel on Investor Portals asks the server's path and hears its event.
  *
  * Made-up data and an in-memory database only.
@@ -196,9 +196,9 @@ async function withWorld(env, fn) {
 		eq([SRC.split(START).length, SRC.split(END).length], [2, 2], "§4 one wiring block");
 		ok(BLOCK && SRC.indexOf(END) < SRC.indexOf('\napp.get("*", '), "§4 ...above the SPA catch-all");
 		const outside = BLOCK ? SRC.replace(BLOCK, "") : "investorDocumentPrivacy (no block)";
-		const scope = (indexDeclarations(SRC).decls.get("investorDocumentScope") || { text: "" }).text;
+		const body = (name) => (indexDeclarations(SRC).decls.get(name) || { text: "" }).text;
 		const reads = (text) => (text.replace(/\/\/[^\n]*/g, "").match(/investorDocumentPrivacy|INVESTOR_DOCUMENT_PRIVACY|investorDocuments\.privacy/g) || []).length;
-		eq([reads(outside), reads(scope)], [1, 1], "§4 outside the block one place reads the switch: investorDocumentScope()");
+		eq([reads(outside), reads(body("investorDocumentScope")), reads(body("guardLegalDocument"))], [2, 1, 1], "§4 outside the block two places read the switch: investorDocumentScope() and guardLegalDocument()");
 		eq((outside.replace(/\/\/[^\n]*/g, "").match(/\binvestorDocumentScope\(/g) || []).length, 3, "§4 ...asked by the documents list and the root-file guard only");
 		ok(BLOCK && !/nothing reads it/i.test(BLOCK), "§4 ...and the wiring comment says so");
 	});

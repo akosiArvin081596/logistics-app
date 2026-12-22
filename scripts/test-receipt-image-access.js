@@ -133,7 +133,7 @@ const PROVIDED = [
 	"UPLOAD_MISS_BURST_MAX", "UPLOAD_MISS_KEYS_MAX", "uploadMissCounts", "RECEIPT_IMAGE_EXTS", "MAX_IMAGE_RECEIPT_BYTES",
 	"RECEIPT_OCR_MAX_PIXELS", "expenseReceiptGuard", "guardExpenseReceipt", "GUARDED_UPLOAD_DIRS", "normalizeDriverName",
 	"sniffImageFormat", "normalizedUploadPath", "uploadMissLimiter", "uploadsPathGuard", "saveReceiptToDisk",
-	"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument",
+	"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardLegalDocument",
 ];
 const INVESTOR_LIST_HEAD = 'app.get("/api/investor/expenses", requireRole("Super Admin", "Investor"), async (req, res) => {';
 const INVESTOR_RULE_RE = /\nconst INVESTOR_RECEIPT_IMAGES = "([a-z-]+)";/;
@@ -268,12 +268,12 @@ async function build({ option = SHIPPED_OPTION, db = makeDb() } = {}) {
 	const mod = new Function(
 		"app", "express", "path", "fs", "crypto", "DATA_DIR", "RECEIPTS_DIR", "db", "requireAuth", "requireRole",
 		"imageLimits", "receiptFiles", "imageMetadata", "guardDriverSignedDoc", "guardInvestorSignedDoc",
-		"guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardChatAttachment", "console", "require", "windowCalls",
+		"guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardChatAttachment", "guardLegalDocument", "console", "require", "windowCalls",
 		body,
 	)(app, express, path, fs, crypto, TMP, RECEIPTS_DIR, db, requireAuth, requireRole,
 		require("../lib/image-size"), require("../lib/receipt-files"), require("../lib/image-metadata"),
 		stub("guardDriverSignedDoc"), stub("guardInvestorSignedDoc"), stub("guardInvoicePdf"), stub("guardDrugTestFile"),
-		stub("guardRootLoadDocument"), stub("guardChatAttachment"), fakeConsole, serverRequire, windowCalls);
+		stub("guardRootLoadDocument"), stub("guardChatAttachment"), stub("guardLegalDocument"), fakeConsole, serverRequire, windowCalls);
 	app.get("*", (req, res) => res.status(200).send("<html>SPA-CATCH-ALL</html>"));
 	const server = http.createServer(app);
 	await new Promise((r) => server.listen(0, "127.0.0.1", r));

@@ -887,8 +887,8 @@ app.get("/api/driver/me/truck-photo", requireAuth, (req, res) => {
 // GET /api/driver/shared-documents/:id/download — Proxy download for driver shared docs
 // Ownership check: the requesting user must be the driver the document was uploaded to (or Super Admin).
 // Matches the invoice/investor signed-PDF proxy pattern. This is the only path drivers use to access
-// their files — the raw /uploads/legal/* route is protected by requireAuth but not by ownership,
-// so we deliberately don't expose the raw file_url to the driver's frontend.
+// their files: the raw /uploads/legal/* path answers a Driver 404 while "Investor document privacy"
+// is on (guardLegalDocument in server.js), so the raw file_url never goes to the driver's frontend.
 app.get("/api/driver/shared-documents/:id/download", requireAuth, (req, res) => {
 	try {
 		const docId = parseInt(req.params.id);

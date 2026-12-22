@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * scripts/test-investor-document-scope.js: which load documents an Investor lists and opens.
+ * scripts/test-investor-document-scope.js: which load and legal documents an Investor lists and opens.
  *
  * Behind the in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js, off
  * until a Super Admin turns it on; off answers exactly as before). On, a load document (GET
@@ -9,8 +9,11 @@
  * one not on Job Tracking, is office only. So is a load whose Job Tracking rows don't all give one
  * investor, one whose truck changed owner on or after its day, and one whose Owner ID is not a whole
  * number. The document kinds do not change.
+ * On, a legal document's file (/uploads/legal/) opens for a Super Admin, a Dispatcher and the
+ * investor whose truck or profile it is filed on: exactly the files GET /api/legal-documents lists
+ * him. A driver opens his documents through the app's own document routes, not by this path.
  *
- * Real: the route, the uploads guards and every app.use("/uploads...") mount, lifted from server.js
+ * Real: the routes, the uploads guards and every app.use("/uploads...") mount, lifted from server.js
  * and run over HTTP in front of a real express.static; the switch module and the rule in lib/.
  * Fixture: an in-memory database and a Job Tracking read holding made-up people, trucks and loads.
  *
@@ -26,6 +29,7 @@
  *   §10 the count report: read-only, counts by investor id only
  *   §11 a load number on several rows; a truck that changed owner; an Owner ID that is no number;
  *       a cancelled or deleted load
+ *   §12 legal files: on, off, "could not check", and their mutants
  *
  * Run:      node scripts/test-investor-document-scope.js              (exits 1 on any failure)
  * Base:     SERVER_JS=<a copy of the base server.js> node scripts/test-investor-document-scope.js
@@ -67,6 +71,8 @@ const SRC = serverSource();
 const { decls } = lift.indexDeclarations(SRC);
 const LIST_HEAD = 'app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async (req, res) => {';
 if (SRC.split(`\n${LIST_HEAD}`).length !== 2) die("expected exactly one GET /api/investor/documents");
+const LEGAL_HEAD = 'app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, res) => {';
+if (SRC.split(`\n${LEGAL_HEAD}`).length !== 2) die("expected exactly one GET /api/legal-documents");
 // Every /uploads mount, in file order: the order is part of the guard.
 const MOUNTS = SRC.match(/^app\.use\("\/uploads(?:.*\);$|[\s\S]*?^\}.*;$)/gm) || [];
 if (MOUNTS.length !== 4) die(`found ${MOUNTS.length} /uploads mounts, expected 4`);
@@ -78,11 +84,11 @@ const PROVIDED = [
 // Nothing that serves, schedules, mails or reaches Google may come along.
 const DENIED = ["server", "io", "getSheets", "sendEmail", "transporter", "SPREADSHEET_ID", "KEY_FILE", "startsJob", "sessionMiddleware", "getDrive"];
 const ROOTS = ["requireAuth", "requireRole", "uploadsPathGuard", "uploadMissLimiter", "guardRootLoadDocument", "investorDocumentScope", "INLINE_SAFE_UPLOAD_EXTS"];
-const LIFTED = lift.closure(SRC, { roots: ROOTS, routes: [LIST_HEAD], provided: PROVIDED, denied: DENIED });
+const LIFTED = lift.closure(SRC, { roots: ROOTS, routes: [LIST_HEAD, LEGAL_HEAD], provided: PROVIDED, denied: DENIED });
 const LIB_FILE = path.join(ROOT, "lib", "investor-document-scope.js");
 const BASE_PARTS = {
 	decl: [...new Set(LIFTED.names.map((n) => decls.get(n)))].sort((a, b) => a.start - b.start).map((d) => d.text).join("\n"),
-	routes: `${MOUNTS.join("\n")}\n${lift.liftRoute(SRC, LIST_HEAD)}`,
+	routes: `${MOUNTS.join("\n")}\n${lift.liftRoute(SRC, LIST_HEAD)}\n${lift.liftRoute(SRC, LEGAL_HEAD)}`,
 	lib: fs.existsSync(LIB_FILE) ? fs.readFileSync(LIB_FILE, "utf8") : "",
 };
 
@@ -106,7 +112,7 @@ const U = {
 };
 const INVESTORS = [["A", U.a], ["B", U.b], ["C", U.c]];
 const COMPANY = { [A]: "Alder Test Haul LLC", [B]: "Birch Test Freight LLC", [C]: "" };
-const TRUCK = { a1: 21, b1: 22, sold: 23, soldNoTime: 24 };
+const TRUCK = { a1: 21, b1: 22, sold: 23, soldNoTime: 24, company: 25 };
 const SOLD_AT = "2026-10-05T03:30:00.000Z";   // 11:30 PM on October 4, the business day
 
 const JT_HEADERS = ["Load ID", "Driver", "Job Status", "Pickup Appointment", "Assigned Date", "Owner ID"];
@@ -206,7 +212,7 @@ const DDL = [
 	"CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT, updated_by TEXT)",
 	"CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, company_name TEXT DEFAULT '', full_name TEXT DEFAULT '')",
 	"CREATE TABLE investors (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE)",
-	"CREATE TABLE trucks (id INTEGER PRIMARY KEY, unit_number TEXT UNIQUE, owner_id INTEGER DEFAULT 0, assigned_driver TEXT DEFAULT '', driver_pay_daily REAL DEFAULT 0, routemate_vehicle_id TEXT DEFAULT '')",
+	"CREATE TABLE trucks (id INTEGER PRIMARY KEY, unit_number TEXT UNIQUE, make TEXT DEFAULT '', model TEXT DEFAULT '', owner_id INTEGER DEFAULT 0, assigned_driver TEXT DEFAULT '', driver_pay_daily REAL DEFAULT 0, routemate_vehicle_id TEXT DEFAULT '')",
 	"CREATE TABLE truck_assignments (id INTEGER PRIMARY KEY AUTOINCREMENT, truck_id INTEGER, driver_name TEXT DEFAULT '', start_date TEXT DEFAULT '', end_date TEXT DEFAULT '')",
 	"CREATE TABLE carrier_driver_history (id INTEGER PRIMARY KEY AUTOINCREMENT, carrier_name TEXT NOT NULL, driver_name TEXT NOT NULL, started_at TEXT, ended_at TEXT)",
 	`CREATE TABLE drivers_directory (id INTEGER PRIMARY KEY, driver_name TEXT NOT NULL, carrier_name TEXT DEFAULT '', state TEXT, city TEXT, zip TEXT, address TEXT,
@@ -216,11 +222,40 @@ const DDL = [
 	`CREATE TABLE audit_trail (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, user_id INTEGER NOT NULL, username TEXT NOT NULL, role TEXT NOT NULL,
 		action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT DEFAULT '', details TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, via TEXT DEFAULT '')`,
 	"CREATE TABLE deleted_loads (id INTEGER PRIMARY KEY AUTOINCREMENT, load_id TEXT NOT NULL, row_index INTEGER DEFAULT 0, deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP, deleted_by TEXT DEFAULT '')",
-	"CREATE TABLE legal_documents (id INTEGER PRIMARY KEY, truck_id INTEGER DEFAULT 0, investor_id INTEGER DEFAULT 0, driver_id INTEGER DEFAULT 0, file_url TEXT)",
+	`CREATE TABLE legal_documents (id INTEGER PRIMARY KEY, truck_id INTEGER DEFAULT 0, doc_type TEXT DEFAULT 'Other', file_url TEXT DEFAULT '', uploaded_at DATETIME,
+		investor_id INTEGER DEFAULT 0, driver_id INTEGER DEFAULT 0, visible_to_driver INTEGER NOT NULL DEFAULT 0)`,
 ];
 const INVESTOR_ROW = { [A]: 61, [B]: 62, [C]: 63 };
-// [truck, investor row, driver]: two for A (a truck's, his profile's), one for B, one shared with a driver.
-const LEGAL = [[TRUCK.a1, 0, 0], [0, INVESTOR_ROW[A], 0], [TRUCK.b1, 0, 0], [0, 0, 1]];
+// Legal documents: [name, type, truck, investor row, driver, visible to the driver, whose it is].
+const LEGAL = [
+	["truck_21_Registration_1.pdf", "Registration", TRUCK.a1, 0, 0, 0, A],
+	["truck_21_Driver_s_License_2.pdf", "Driver's License", TRUCK.a1, 0, 0, 0, A],
+	["truck_22_Registration_3.pdf", "Registration", TRUCK.b1, 0, 0, 0, B],
+	["truck_22_Medical_Card_4.pdf", "Medical Card", TRUCK.b1, 0, 0, 1, B],
+	["investor_61_Tax_5.pdf", "Tax", 0, INVESTOR_ROW[A], 0, 0, A],
+	["investor_62_Tax_6.pdf", "Tax", 0, INVESTOR_ROW[B], 0, 0, B],
+	["driver_1_Medical_Card_7.pdf", "Medical Card", 0, 0, 1, 1, null],        // shared with Mira, who drives A's truck
+	["truck_25_Registration_8.pdf", "Registration", TRUCK.company, 0, 0, 0, null],
+];
+const LEGAL_NAMES = LEGAL.map((l) => l[0]);
+const [LEGAL_A, , LEGAL_B] = LEGAL_NAMES;
+const LEGAL_NO_ROW = "truck_21_Other_9.pdf";       // on disk, with no row
+const LEGAL_MISSING = "truck_21_Other_10.pdf";     // neither
+const LEGAL_NESTED = "sub/truck_21_Registration_1.pdf";
+// On disk under these spellings only where the file system ignores letter case.
+const LEGAL_ODD = [`/uploads/LEGAL/${LEGAL_A}`, `/uploads/legal/${LEGAL_A.toUpperCase()}`, `/uploads/legal/${LEGAL_NESTED}`, `/uploads/legal/${LEGAL_A}/`,
+	`/uploads/legal/sub%2F${LEGAL_A}`, "/uploads/legal", "/uploads/legal/", "/uploads/legal/sub/"];
+const LEGAL_QUERIES = ["", `?truck_id=${TRUCK.a1}`, `?truck_id=${TRUCK.b1}`, `?truckId=${TRUCK.company}`, "?unit_number=test-b1", `?investor_id=${INVESTOR_ROW[B]}`, "?driver_id=1"];
+const NO_RECORD = { id: 504, role: "Investor", username: "inv_dogwood_test" };   // no trucks, no investor record
+const addLegalRow = (db, url) => db.prepare("INSERT INTO legal_documents (truck_id, file_url, uploaded_at) VALUES (?, ?, ?)").run(TRUCK.a1, url, stampOf(30));
+const legalNamesOf = (id) => LEGAL.filter((l) => l[6] === id).map((l) => l[0]);
+const legalListed = (r) => ((r.json && r.json.documents) || []).map((d) => d.file_url.replace("/uploads/legal/", ""));
+// Lines of guardLegalDocument() and investorLegalDocumentScope() the mutants remove.
+const LEGAL_CANT_TELL = "if (sentIfLoadOwnershipUnverified(res, on)) return;";
+const LEGAL_OFF = "if (!on) return next();";
+const LEGAL_FLAT = 'if (!file || file.includes("/") || `/uploads${norm}` !== url) return res.status(404).end();';
+const LEGAL_TRUCKS = "if (truckIds.length) {";
+const LEGAL_PROFILE = "if (investorId) {";
 
 const audit = (db, timestamp, truck, action = "update_truck_owner", entity = "truck") => db.prepare(
 	"INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES (?, 1, 'super_admin_test', 'Super Admin', ?, ?, ?, 'made up')").run(timestamp, action, entity, String(truck));
@@ -231,7 +266,7 @@ function seed(db) {
 	run("INSERT INTO users (id, username, role, company_name) VALUES (?, ?, ?, ?)", ...Object.values(U).map((u) => [u.id, u.username, u.role, COMPANY[u.id] || ""]));
 	run("INSERT INTO investors (id, user_id) VALUES (?, ?)", ...[A, B, C].map((id) => [INVESTOR_ROW[id], id]));
 	run("INSERT INTO trucks (id, unit_number, owner_id, assigned_driver) VALUES (?, ?, ?, ?)", [TRUCK.a1, "TEST-A1", A, MIRA], [TRUCK.b1, "TEST-B1", B, OTTO],
-		[TRUCK.sold, "TEST-S1", A, NOLA], [TRUCK.soldNoTime, "TEST-S2", B, PELL]);
+		[TRUCK.sold, "TEST-S1", A, NOLA], [TRUCK.soldNoTime, "TEST-S2", B, PELL], [TRUCK.company, "TEST-C1", 0, ""]);
 	run("INSERT INTO deleted_loads (load_id, deleted_by) VALUES (?, ?)", ["L-K3", "super_admin_test"]);
 	audit(db, SOLD_AT, TRUCK.sold);
 	audit(db, "2026-09-02T15:00:00.000Z", TRUCK.sold);
@@ -248,7 +283,8 @@ function seed(db) {
 	run("INSERT INTO drivers_directory (id, driver_name, carrier_name) VALUES (?, ?, ?)", [1, MIRA, COMPANY[A]], [2, OTTO, COMPANY[B]]);
 	run("INSERT INTO documents (load_id, driver, type, file_name, drive_url, uploaded_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		...DOCS.map((d, i) => [d[0], d[1], d[2], d[3], `/uploads/${d[3]}`, stampOf(i), d[4]]));
-	run("INSERT INTO legal_documents (truck_id, investor_id, driver_id, file_url) VALUES (?, ?, ?, ?)", ...LEGAL.map((r, i) => [...r, `/uploads/legal/test_${i}.pdf`]));
+	run("INSERT INTO legal_documents (doc_type, truck_id, investor_id, driver_id, visible_to_driver, file_url, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		...LEGAL.map((l, i) => [...l.slice(1, 6), `/uploads/legal/${l[0]}`, stampOf(i)]));
 	return db;
 }
 const setSwitch = (db, value, key = SWITCH.SETTINGS_KEY) =>
@@ -265,8 +301,9 @@ const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "investor
 const viewerGate = serverRequire("./lib/ratecon-pdf-route").viewerGate(serverRequire("./lib/listed-accounts").parseListedAccountIds(undefined));
 const body = (name) => `BODY:${name}`;
 const FILES_DIR = tmpDir();
-fs.mkdirSync(path.join(FILES_DIR, "uploads"));
+fs.mkdirSync(path.join(FILES_DIR, "uploads", "legal", "sub"), { recursive: true });
 for (const name of ALL_FILES) fs.writeFileSync(path.join(FILES_DIR, "uploads", name), body(name));
+for (const name of [...LEGAL_NAMES, LEGAL_NO_ROW, LEGAL_NESTED]) fs.writeFileSync(path.join(FILES_DIR, "uploads", "legal", name), body(name));
 
 // stored: the switch's app_settings value (null = no row). The switch is on unless a case says otherwise.
 async function build({ stored = ON, jtFails = false, parts = BASE_PARTS } = {}) {
@@ -315,8 +352,10 @@ async function build({ stored = ON, jtFails = false, parts = BASE_PARTS } = {}) 
 			});
 		}).on("error", reject);
 	});
-	const file = (name, user) => { mod.uploadMissCounts.clear(); return get(`/uploads/${encodeURIComponent(name)}`, user); };
-	return { get, file, db, logs, clock, state };
+	const raw = (urlPath, user) => { mod.uploadMissCounts.clear(); return get(urlPath, user); };
+	const file = (name, user) => raw(`/uploads/${encodeURIComponent(name)}`, user);
+	const legal = (name, user) => raw(`/uploads/legal/${name}`, user);
+	return { get, raw, file, legal, db, logs, clock, state };
 }
 
 async function listed(T, user, query = "") {
@@ -338,6 +377,8 @@ async function everyAnswer(T) {
 	for (const u of Object.values(U)) {
 		for (const q of ["", `?as_user_id=${A}`, "?as_user_id=999"]) out.push([u.username, `list${q}`, ...keep(await T.get(`/api/investor/documents${q}`, u))]);
 		for (const name of [...ALL_FILES, "L-A1_POD_1.pdf"]) out.push([u.username, name, ...keep(await T.file(name, u))]);
+		for (const q of LEGAL_QUERIES) out.push([u.username, `legal list${q}`, ...keep(await T.get(`/api/legal-documents${q}`, u))]);
+		for (const p of [...[...LEGAL_NAMES, LEGAL_NO_ROW, LEGAL_MISSING].map((n) => `/uploads/legal/${n}`), ...LEGAL_ODD]) out.push([u.username, p, ...keep(await T.raw(p, u))]);
 	}
 	return out;
 }
@@ -516,6 +557,7 @@ async function main() {
 	}
 
 	await heldBack();
+	await legalFiles();
 
 	section("§9 mutants: each protective clause removed flips its section");
 	const mutant = async (label, key, from, to, probe, opts = {}) => {
@@ -543,6 +585,23 @@ async function main() {
 	await mutant("a change on the load's day left out: §11 fails", "lib", "(d) => d >= day", "(d) => d > day", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s2") && !l.has("l-s1"); });
 	await mutant("an unreadable time taken as long ago: §11 fails", "lib", "dayOfStamp(r.timestamp) || ANY_DAY", 'dayOfStamp(r.timestamp) || ""', async (M) => (await listed(M, U.b)).loads.has("l-s5"));
 	await mutant("the first digits of an Owner ID taken: §11 fails", "lib", "/^\\d+$/.test(text) ? Number(text) : HELD.OWNER_ID_UNREADABLE", "parseInt(text) || 0", async (M) => (await listed(M, U.a)).loads.has("l-n1"));
+
+	const opensLegal = async (M, user, name) => (await M.legal(name, user)).status === 200;
+	await mutant("the legal folder left unguarded: §12 fails", "decl", '{ dir: "/legal/", guard: guardLegalDocument, nested: true },', "", async (M) => (await opensLegal(M, U.a, LEGAL_B)) && opensLegal(M, U.mira, LEGAL_B));
+	await mutant("the legal rule dropped, any filed document opens: §12 fails", "decl", "WHERE ld.file_url = ? AND ${scope.sql}`).get(url, ...scope.params)", "WHERE ld.file_url = ?`).get(url)", async (M) => opensLegal(M, U.a, LEGAL_B));
+	await mutant("the file name left out of the legal rule: §12 fails", "decl", "WHERE ld.file_url = ? AND ${scope.sql}`).get(url, ...scope.params)", "WHERE ${scope.sql}`).get(...scope.params)", async (M) => opensLegal(M, U.a, LEGAL_B));
+	await mutant("a Driver judged as an investor: §12 fails", "decl", 'if (user.role !== "Investor") return res.status(404).end();', 'if (user.role === "Driver") return next();\n\tif (user.role !== "Investor") return res.status(404).end();', async (M) => opensLegal(M, U.mira, LEGAL_A));
+	await mutant("\"can't tell\" taken as off: §12 fails", "decl", LEGAL_CANT_TELL, "", async (M) => opensLegal(M, U.a, LEGAL_B), { stored: "{not json" });
+	await mutant("the off answer dropped: §12 fails", "decl", LEGAL_OFF, "", async (M) => !(await opensLegal(M, U.a, LEGAL_B)), { stored: null });
+	await mutant("rows read before the switch: §12 fails (a missing name answers 404, not the 503)", "decl", LEGAL_CANT_TELL,
+		`if (!db.prepare("SELECT id FROM legal_documents WHERE file_url = ?").get(url)) return res.status(404).end();\n\t${LEGAL_CANT_TELL}`, async (M) => (await M.legal(LEGAL_MISSING, U.a)).status === 404, { stored: "{not json" });
+	await mutant("the flat-path check dropped: §12 fails", "decl", LEGAL_FLAT, "", async (M) => {
+		addLegalRow(M.db, `/uploads/legal/${LEGAL_NESTED}`);
+		return opensLegal(M, U.a, LEGAL_NESTED);
+	});
+	await mutant("the truck half of the legal rule dropped: §12 fails", "decl", LEGAL_TRUCKS, "if (false) {", async (M) => !(await opensLegal(M, U.a, LEGAL_A)));
+	await mutant("the profile half of the legal rule dropped: §12 fails", "decl", LEGAL_PROFILE, "if (false) {", async (M) => !(await opensLegal(M, U.a, "investor_61_Tax_5.pdf")));
+	await mutant("no investor record taken as record 0: §12 fails", "decl", LEGAL_PROFILE, "if (true) {", async (M) => opensLegal(M, NO_RECORD, "driver_1_Medical_Card_7.pdf"));
 
 	section("§10 the count report: read-only, counts by investor id only");
 	reportSection();
@@ -579,6 +638,92 @@ async function heldBack() {
 		SRC.split("documentHeldTruckIndex(").length === 3 && !/audit_trail/.test((decls.get("buildHeldTruckIndex") || { text: "audit_trail" }).text));
 }
 
+// The files under /uploads/legal/, and that they are exactly the ones the investor's legal list shows.
+async function legalFiles() {
+	section("§12 legal files: an investor opens those of his own trucks and profile, and no other (switch on)");
+	const ALL = [...LEGAL_NAMES, LEGAL_NO_ROW];
+	const opened = async (X, user) => {
+		const names = [];
+		for (const name of ALL) { const r = await X.legal(name, user); if (r.status === 200 && r.text === body(name)) names.push(name); }
+		return new Set(names);
+	};
+	const refused = (r) => r.status === 404 && r.text === "";
+	const T = await build();
+	for (const [who, u] of [...INVESTORS, ["one with no trucks and no record", NO_RECORD]]) {
+		const mine = new Set(legalNamesOf(u.id));
+		const list = await T.get("/api/legal-documents", u);
+		const got = await opened(T, u);
+		ok(`§12 investor ${who}: opens exactly his own legal files (${mine.size})`, setEq(got, mine), show(got));
+		ok(`§12 investor ${who}: ...the same files his list shows, no more and no fewer`, list.status === 200 && setEq(new Set(legalListed(list)), got), show(legalListed(list)));
+	}
+	for (const [what, name] of [["another investor's", LEGAL_B], ["one shared with a driver", "driver_1_Medical_Card_7.pdf"], ["a company truck's", "truck_25_Registration_8.pdf"],
+		["a file with no row", LEGAL_NO_ROW], ["a name with no file", LEGAL_MISSING]]) {
+		const r = await T.legal(name, U.a);
+		ok(`§12 ${what}: 404 with no body`, refused(r), `${r.status} ${r.text.slice(0, 40)}`);
+	}
+	addLegalRow(T.db, `/uploads/legal/${LEGAL_NESTED}`);
+	const odd = [];
+	for (const p of LEGAL_ODD) if (!refused(await T.raw(p, U.a))) odd.push(p);
+	ok("§12 a nested path (even one with a row of his), another letter case, a trailing slash and the folder itself: 404 with no body", odd.length === 0, odd.join(" "));
+	ok("§12 a Super Admin and a Dispatcher open every legal file, one with no row included", (await opened(T, U.sa)).size === ALL.length && (await opened(T, U.disp)).size === ALL.length);
+	ok("§12 ...and get 404 for a name with no file", refused(await T.legal(LEGAL_MISSING, U.sa)) && refused(await T.legal(LEGAL_MISSING, U.disp)));
+	for (const [who, u] of [["a Driver, for the file shared with him included,", U.mira], ["any other role", { id: 90, role: "Accountant", username: "odd_role_test" }], ["a session with no role", { id: 91, username: "no_role_test" }]]) {
+		const all = [];
+		for (const name of [...ALL, LEGAL_MISSING]) all.push(await T.legal(name, u));
+		ok(`§12 ${who} gets 404 with no body for every legal file`, all.every(refused), all.map((r) => r.status).join());
+	}
+	ok("§12 signed out: 401", (await T.legal(LEGAL_A, null)).status === 401);
+	T.db.prepare("UPDATE trucks SET owner_id = ? WHERE id = ?").run(B, TRUCK.a1);
+	ok("§12 a truck given to another investor takes its legal files along, in the list and in the folder",
+		!(await opened(T, U.a)).has(LEGAL_A) && (await opened(T, U.b)).has(LEGAL_A) && legalListed(await T.get("/api/legal-documents", U.b)).includes(LEGAL_A) && !legalListed(await T.get("/api/legal-documents", U.a)).includes(LEGAL_A));
+
+	section("§12 the legal list answers the same with the switch on, off and unreadable");
+	const answers = [];
+	for (const stored of [ON, null, "{not json"]) {
+		const X = await build({ stored });
+		const out = [];
+		for (const u of [...Object.values(U), NO_RECORD]) for (const q of LEGAL_QUERIES) { const r = await X.get(`/api/legal-documents${q}`, u); out.push([u.username, q, r.status, r.text]); }
+		answers.push(JSON.stringify(out));
+	}
+	ok("§12 byte for byte, for every role and query", answers[0] === answers[1] && answers[1] === answers[2]);
+	const one = await (await build()).get(`/api/legal-documents?truck_id=${TRUCK.a1}`, U.a);
+	ok("§12 one truck's view lists that truck's documents, newest first", legalListed(one).join() === [...LEGAL_NAMES.slice(0, 2)].reverse().join(), legalListed(one).join());
+
+	section("§12 the switch off: a legal file opens as before, for every signed-in role");
+	const O = await build({ stored: null });
+	const before = [];
+	for (const u of [...Object.values(U), NO_RECORD]) before.push((await opened(O, u)).size === ALL.length && refused(await O.legal(LEGAL_MISSING, u)) && (await O.legal(LEGAL_NESTED, u)).status === 200);
+	ok("§12 every role opens every legal file, nested ones too; a missing one is 404 (today's answer, kept while off)", before.every(Boolean), before.join());
+	ok("§12 ...and signed out it is still 401", (await O.legal(LEGAL_A, null)).status === 401);
+	ok("§12 ...with nothing logged", O.logs.length === 0, JSON.stringify(O.logs));
+
+	section("§12 what can't be checked is a retryable 503, the same for every legal path");
+	const alike = async (X, label, users) => {
+		for (const u of users) {
+			const all = [];
+			for (const p of [LEGAL_A, LEGAL_B, LEGAL_NO_ROW, LEGAL_MISSING].map((n) => `/uploads/legal/${n}`)) all.push(await X.raw(p, u));
+			ok(`§12 ${label}: ${u.username} gets that same 503 for his file, another's, one with no row and a missing name`, all.every((r) => UNVERIFIED(r) && r.text === all[0].text), all.map((r) => r.status).join());
+		}
+		ok(`§12 ${label}: a Super Admin and a Dispatcher still open it`, (await X.legal(LEGAL_A, U.sa)).status === 200 && (await X.legal(LEGAL_A, U.disp)).status === 200);
+		ok(`§12 ${label}: nothing logged names a file or a person`, !/truck_|inv_|Mira|\.pdf|Haul/.test(X.logs.join()), JSON.stringify(X.logs));
+	};
+	const damaged = await build({ stored: "{not json" });
+	await alike(damaged, "the switch's row is damaged", [U.a, U.c, U.mira]);
+	ok("§12 ...and for a nested path and another letter case", UNVERIFIED(await damaged.legal(LEGAL_NESTED, U.a)) && UNVERIFIED(await damaged.raw(LEGAL_ODD[0], U.a)));
+	const noTable = await build();
+	noTable.db.exec("ALTER TABLE app_settings RENAME TO app_settings_gone");
+	await alike(noTable, "the switch can't be read", [U.a, U.mira]);
+	const noRows = await build();
+	noRows.db.exec("ALTER TABLE legal_documents RENAME TO legal_documents_gone");
+	await alike(noRows, "on, and the legal documents can't be read", [U.a]);
+
+	section("§12 source pins");
+	const text = (n) => (decls.get(n) || { text: "" }).text;
+	const CALL = "investorLegalDocumentScope(user.id)";
+	ok("§12 the legal list and the legal guard ask one rule, and nothing else does",
+		lift.liftRoute(SRC, LEGAL_HEAD).includes(CALL) && text("guardLegalDocument").includes(CALL) && SRC.split("investorLegalDocumentScope(").length === 4);
+}
+
 function reportSection() {
 	const script = path.join(ROOT, "scripts", "investor-document-scope-report.js");
 	if (!fs.existsSync(script)) { ok("§10 scripts/investor-document-scope-report.js exists", false); return; }
@@ -601,7 +746,7 @@ function reportSection() {
 		const old = LIVE.filter((d) => drivers[id].includes(d[1]));
 		const now = LIVE.filter((d) => OWNER.get(keyOf(d[0])) === id);
 		return `investor ${id}: list keeps ${old.filter((d) => now.includes(d)).length}, list stops ${old.filter((d) => !now.includes(d)).length}, ` +
-			`list gains ${now.filter((d) => !old.includes(d)).length}; legal keeps ${{ [A]: 2, [B]: 1, [C]: 0 }[id]}, legal stops 0`;
+			`list gains ${now.filter((d) => !old.includes(d)).length}; legal keeps ${LEGAL.filter((l) => l[6] === id).length}, legal stops 0`;
 	});
 	const none = (pred) => LIVE.filter((d) => pred(OWNER.get(keyOf(d[0])), keyOf(d[0]))).length;
 	want.unshift("investor document scope report (read only; counts by investor id)");

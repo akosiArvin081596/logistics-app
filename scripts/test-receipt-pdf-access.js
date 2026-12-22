@@ -133,7 +133,7 @@ const PROVIDED = [
 	"receiptFiles", "console", "require", "INLINE_SAFE_UPLOAD_EXTS", "UPLOAD_MISS_WINDOW_MS", "UPLOAD_MISS_MAX",
 	"UPLOAD_MISS_BURST_MAX", "UPLOAD_MISS_KEYS_MAX", "uploadMissCounts", "expenseReceiptGuard", "guardExpenseReceipt",
 	"GUARDED_UPLOAD_DIRS", "normalizeDriverName", "normalizedUploadPath", "uploadMissLimiter", "uploadsPathGuard",
-	"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument",
+	"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardLegalDocument",
 	"guardChatAttachment",
 ];
 const INVESTOR_LIST_HEAD = 'app.get("/api/investor/expenses", requireRole("Super Admin", "Investor"), async (req, res) => {';
@@ -264,11 +264,11 @@ async function build({ pdfAccess = "", readFile = null } = {}) {
 	new Function(
 		"app", "express", "path", "fs", "crypto", "DATA_DIR", "RECEIPTS_DIR", "db", "requireAuth", "requireRole",
 		"receiptFiles", "guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile",
-		"guardRootLoadDocument", "guardChatAttachment", "console", "require",
+		"guardRootLoadDocument", "guardChatAttachment", "guardLegalDocument", "console", "require",
 		body,
 	)(app, express, path, fs, crypto, TMP, RECEIPTS_DIR, db, requireAuth, requireRole,
 		libUsed, stub("guardDriverSignedDoc"), stub("guardInvestorSignedDoc"), stub("guardInvoicePdf"),
-		stub("guardDrugTestFile"), stub("guardRootLoadDocument"), stub("guardChatAttachment"), fakeConsole, serverRequire);
+		stub("guardDrugTestFile"), stub("guardRootLoadDocument"), stub("guardChatAttachment"), stub("guardLegalDocument"), fakeConsole, serverRequire);
 	app.get("*", (req, res) => res.status(200).send("<html>SPA-CATCH-ALL</html>"));
 	const server = http.createServer(app);
 	await new Promise((r) => server.listen(0, "127.0.0.1", r));
