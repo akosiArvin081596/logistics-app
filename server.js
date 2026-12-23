@@ -47561,11 +47561,9 @@ investorDocumentPrivacy.mount(app, { requireRole, refuseCrossOrigin });
 // </investor-document-privacy-switch-wiring>
 
 // <investor-read-only-switch-wiring>
-// The in-app switch "Investors are read-only" (lib/investor-read-only-switch.js), set by a Super Admin
-// on Investor Portals. INVESTOR_READ_ONLY_OFF forces it off and never on. Read by POST /api/trucks and
-// the legal document upload and delete (an Investor's are refused), and by GET /api/trucks (an
-// Investor's screens drop those controls), and nowhere else.
-// Arvin approves turning it on.
+// "Investors are read-only" (lib/investor-read-only-switch.js): a Super Admin sets it, Arvin approves
+// turning it on, and INVESTOR_READ_ONLY_OFF only forces it off. Read only by POST /api/trucks and the legal
+// upload and delete (refuse an Investor), and GET /api/trucks (their screens drop those controls).
 const investorReadOnly = require("./lib/investor-read-only-switch").create({
 	db,
 	logAudit,
