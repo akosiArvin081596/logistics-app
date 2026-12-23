@@ -37936,6 +37936,11 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 		}
 	}
 
+	// Notes are the office's own: with "Investor document privacy" on, an Investor's list, and a Super
+	// Admin's preview of one, has no Notes key. When the switch can't be read they are left out too,
+	// and the list still answers.
+	const leaveOutNotes = (preview.isPreview || user.role === "Investor") && investorDocumentPrivacy.isOn() !== false;
+
 	const trucks = rows.map((t) => {
 		const unitLower = (t.unit_number || "").toLowerCase();
 		const driverLower = normalizeDriverName(t.assigned_driver);
@@ -37957,7 +37962,7 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 			Status: t.status,
 			AssignedDriver: t.assigned_driver,
 			OwnerId: t.owner_id || 0,
-			Notes: t.notes,
+			...(leaveOutNotes ? {} : { Notes: t.notes }),
 			CreatedAt: t.created_at,
 			// Bare 'YYYY-MM-DD' (or "" when unknown) — deliberately NOT run through
 			// TRUCK_CREATED_AT's strftime. This is a calendar date, not a UTC
@@ -47543,8 +47548,8 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 // <investor-document-privacy-switch-wiring>
 // The in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js), set by a
 // Super Admin on Investor Portals. INVESTOR_DOCUMENT_PRIVACY_OFF forces it off and never on.
-// Read by investorDocumentScope() (GET /api/investor/documents and the uploads root-file guard) and
-// guardLegalDocument() (the files under uploads/legal/), and nowhere else.
+// Read by investorDocumentScope() (GET /api/investor/documents and the uploads root-file guard),
+// guardLegalDocument() (the files under uploads/legal/) and GET /api/trucks (its Notes), and nowhere else.
 // Arvin approves turning it on.
 const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch").create({
 	db,

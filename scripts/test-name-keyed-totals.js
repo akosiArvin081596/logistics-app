@@ -496,6 +496,7 @@ function buildWorld(variant, { src = SHIPPED, twins = false } = {}) {
 		// The rate-con driver-instructions runtime (its own runner covers it): inert here.
 		driverInstructions: { annotateDashboardRows() {}, afterDropzone() { return null; } },
 		investorReadOnly: { viewOnly: () => false },
+		investorDocumentPrivacy: { isOn: () => false }, // off: test-investor-document-privacy-switch.js
 		// The automatic invoice drafts (test-auto-invoice-wiring.js covers them): off here.
 		autoInvoice: { mode: "off", annotateCompletedRows: ({ rows }) => rows },
 		// The invoice status (scripts/test-invoice-evidence.js covers it): off here.
