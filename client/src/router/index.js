@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore, onSessionResolved, isLeavingPage } from '../stores/auth'
+import { failedPage, isChunkLoadError, recoverPage } from '../lib/chunkLoadRecovery'
 
 import LoginView from '../views/LoginView.vue'
 
@@ -274,6 +275,13 @@ const routes = [
     meta: { roles: ['Super Admin'], noSidebar: true },
   },
   {
+    // The assistant: its switch and tokens; Super Admin only, as on the server.
+    path: '/admin/assistant-access',
+    name: 'admin-assistant-access',
+    component: () => import('../views/AssistantAccessView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
     path: '/',
     redirect: '/login',
   },
@@ -332,6 +340,24 @@ router.beforeEach(async (to) => {
   }
 
   return true
+})
+
+// Runs after the guard above, so it holds the page the user is really being taken to.
+let latest = null
+router.beforeEach((to) => {
+  latest = to
+})
+
+// Registering a handler turns off the router's own console.error, so log here. A file that fails after the
+// user has moved on, or while stores/auth.js is loading a fresh page, must not move them again.
+router.onError((error, to) => {
+  console.error(error)
+  if (!isChunkLoadError(error) || to !== latest || isLeavingPage()) return
+  recoverPage(to)
+})
+
+router.afterEach((to, from, failure) => {
+  if (!failure) failedPage.value = ''
 })
 
 // When the first navigation could not reach the server, the session goes on being

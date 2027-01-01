@@ -857,6 +857,15 @@
         <CancelledLoadsSwitchPanel />
       </section>
 
+      <!-- ================= Dispatchers don't receive revenue totals: its switch ================= -->
+      <section v-if="!focus" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-blue">&#128274;</div>
+          Dispatchers don't receive revenue totals
+        </div>
+        <DispatcherRevenueSwitchPanel />
+      </section>
+
       <!-- ================= Rate-con stop details: its switch ================= -->
       <section v-if="!focus" class="section">
         <div class="section-title">
@@ -864,6 +873,7 @@
           Every rate-con detail, per stop
         </div>
         <RateConStopDetailsSwitchPanel />
+        <RateConStopDetailsRereadPanel />
       </section>
 
       <!-- ================= C.H. Robinson plan emails ================= -->
@@ -873,6 +883,15 @@
           C.H. Robinson plan emails
         </div>
         <ChrPlanEmailPanel />
+      </section>
+
+      <!-- ================= C.H. Robinson invoices: the original rate ================= -->
+      <section v-if="!focus" class="section">
+        <div class="section-title">
+          <div class="section-icon icon-blue">&#128176;</div>
+          C.H. Robinson invoices at the original rate
+        </div>
+        <ChrOriginalRateSwitchPanel />
       </section>
 
       <!-- ================= Needs a decision ================= -->
@@ -1020,8 +1039,11 @@ import { useToast } from '../composables/useToast'
 import ConfirmModal from '../components/shared/ConfirmModal.vue'
 import RateConStallWatchdogPanel from '../components/shared/RateConStallWatchdogPanel.vue'
 import CancelledLoadsSwitchPanel from '../components/shared/CancelledLoadsSwitchPanel.vue'
+import DispatcherRevenueSwitchPanel from '../components/shared/DispatcherRevenueSwitchPanel.vue'
 import RateConStopDetailsSwitchPanel from '../components/shared/RateConStopDetailsSwitchPanel.vue'
+import RateConStopDetailsRereadPanel from '../components/shared/RateConStopDetailsRereadPanel.vue'
 import ChrPlanEmailPanel from '../components/shared/ChrPlanEmailPanel.vue'
+import ChrOriginalRateSwitchPanel from '../components/shared/ChrOriginalRateSwitchPanel.vue'
 import {
   ISSUE_QUEUES, RATECON_COST_NOTE, VOID_STATUS,
   emptyQueueState, queueAnswered, queueErrorText,

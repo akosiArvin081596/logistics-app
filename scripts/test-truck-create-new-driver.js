@@ -606,6 +606,7 @@ function mountPost(db, { jt = makeJt(), jtFails = false, duringRead = null } = {
 		app: { post: grab }, requireRole: () => (req, res, next) => next(),
 		...m, db,
 		...PHOTO_CHECK,
+		investorReadOnly: { refuseWrite: () => false }, // off: test-investor-read-only-switch.js
 		truckCreateLockBlockers: (truck, history) => { calls.guard.push({ ...truck }); return m.truckCreateLockBlockers(truck, history); },
 		checkDriverActiveLoad: async () => { calls.activeLoad++; await tick(); return null; },
 		getJobTrackingCached: async () => {

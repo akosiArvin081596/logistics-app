@@ -95,7 +95,7 @@ const DRIVER_ANSWER = { v: 1, equipment: 'Van - Min L=53 W=102 H=110', stops: ST
 const HEADERS = ['Load ID', 'Driver', 'Job Status', 'Pickup Info', 'Pickup Address', 'Drop-off Info', 'Drop-off Address', 'Payment']
 const ROW = {
   'Load ID': LOAD_ID, Driver: DRIVER_NAME, 'Job Status': 'In Transit',
-  'Pickup Info': 'QA Paper Mill REF/PU#: 7000000001; SAMPLE12345, APPT#: 900000001, REF#: 10000001-00001', 'Pickup Address': '100 Test Mill Rd, Springfield, IL 62701',
+  'Pickup Info': 'QA Paper Mill REF/PU#: 7000000001, PU#: SAMPLE12345, APPT#: 900000001, REF#: 10000001-00001', 'Pickup Address': '100 Test Mill Rd, Springfield, IL 62701',
   'Drop-off Info': 'QA Box Plant DEL#: DEL-0000-42', 'Drop-off Address': '200 Sample Ave, Riverton, WY 82501', Payment: '$1,250.00', _rowIndex: 2, _id: 2,
 }
 const DASHBOARD = {

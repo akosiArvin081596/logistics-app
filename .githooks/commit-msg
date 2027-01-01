@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Commit-msg: refuses a commit whose message carries a tool attribution line
+# (a co-author trailer, a "generated with" line or a session link). This
+# project's commits name people only.
+#
+# Turn it on once per clone:   git config core.hooksPath .githooks
+set -euo pipefail
+
+msg_file="${1:?commit-msg: no message file}"
+
+# Comment lines are stripped by git before the commit is made, so skip them.
+if grep -v '^#' "$msg_file" | grep -qiE 'Co-Authored-By:[[:space:]]*Claude|Generated with[^[:alnum:]]*Claude|Claude-Session'; then
+	echo "commit-msg: the message carries a tool attribution line; remove it and commit again." >&2
+	exit 1
+fi

@@ -1702,7 +1702,7 @@ const sortedKeys = (o) => Object.keys(o || {}).sort();
 		eq([reads, real.everyJobTrackingRow(again).length], [2, 3], "and a new read keeps its own");
 		eq(real.everyJobTrackingRow({ data: [{ a: 1 }] }), [{ a: 1 }], "a read that kept none answers the rows it has");
 		eq(real.everyJobTrackingRow(null), [], "and nothing answers nothing");
-		eq((SRC.match(/\beveryJobTrackingRow\b/g) || []).length, 2, "server.js names the kept rows' reader twice: its import and this route's mount");
+		eq((SRC.match(/\beveryJobTrackingRow\b/g) || []).length, 3, "server.js names the kept rows' reader three times: its import, this route's mount and the investor documents (investorDocumentLoadKeys(), which pays nothing)");
 		eq((SRC.match(/\bkeepEveryRow\b/g) || []).length, 2, "and their keeper twice: its import and the one cached read");
 	});
 
@@ -3084,6 +3084,7 @@ const sortedKeys = (o) => Object.keys(o || {}).sort();
 		// Nothing that pays reads the kept rows. The office Delivered list reads them only to refuse: a load
 		// completed on any of its rows starts no office invoice (test-auto-invoice-driver-trigger.js §24 pins that).
 		// The all-trucks page's idle list reads them only to call a truck busy, so a doubt keeps it off the list.
+		// The investor documents (in server.js) read them only to hold back a load whose rows disagree.
 		const libFiles = fs.readdirSync(path.join(ROOT, "lib")).filter((f) => f.endsWith(".js"));
 		eq(libFiles.filter((f) => /everyJobTrackingRow/.test(fs.readFileSync(path.join(ROOT, "lib", f), "utf8"))).sort(), ["auto-invoice-office.js", "deleted-load-restore.js", "driver-performance-routes.js", "fleet-track-idle.js", "job-tracking-every-row.js"], "only this feature's routes, the deleted-load restore (its month check and row match), the office Delivered list (a refusal only) and the idle list (busy only) read the kept rows");
 		eq(libFiles.filter((f) => /driver-pickup-proof/.test(fs.readFileSync(path.join(ROOT, "lib", f), "utf8"))), ["driver-performance-routes.js"], "and only they read the proof");

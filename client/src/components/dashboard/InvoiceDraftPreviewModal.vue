@@ -334,6 +334,13 @@
               placeholder="3000.00"
               @input="onFieldInput"
             />
+            <!-- A C.H. Robinson re-issue lower by its DVIR lines: the server's figures, one line. -->
+            <p
+              v-if="chrRateLine"
+              class="idp-hint"
+              :class="{ 'idp-hint-warn': totalConfirmNeeded && !edited.total }"
+              data-testid="idp-chr-original-rate"
+            >{{ chrRateLine }}</p>
             <p v-if="linesLockTotal" class="idp-hint">
               With advance lines on the invoice, the line haul comes from the rate con or Job Tracking, and the
               balance due is that less the advances. Untick the lines to type a different total.
@@ -647,6 +654,7 @@ import { footnoteDefaultFor } from '../../lib/invoiceLines'
 import { RATECON_RESTRICTED_TEXT } from '../../lib/rateConView'
 import { isMaybeSaved } from '../../lib/factoringStatus'
 import { isReissueRefusal, reissuePrompt, reissueBody } from '../../lib/autoInvoiceStatus'
+import { originalRateLine } from '../../lib/chrOriginalRate.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -658,9 +666,8 @@ const props = defineProps({
   // True when an official draft already exists for this load (opened via
   // "Review"); re-approving mints a second draft, so gate it behind a confirm.
   alreadyDrafted: { type: Boolean, default: false },
-  // The page's check at Approve, before anything is made (while automatic drafts
-  // are on): resolves { go, asked }. go false stops; asked means it already put a
-  // question, so the confirm above isn't asked as well.
+  // The page's check at Approve (while automatic drafts are on), run after the
+  // questions and right before the save: resolves { go }, and go false stops.
   beforeApprove: { type: Function, default: null },
 })
 
@@ -935,10 +942,17 @@ const TOTAL_SOURCE_LABEL = {
   ratecon: 'from the rate-con',
   sheet: "from Job Tracking's Payment column",
   manual: 'entered manually',
+  'sheet-dvir': "from Job Tracking's Payment, the original rate",
 }
+// The server's C.H. Robinson original-rate line, and whether its total waits for a typed one
+// (the approve is refused until then; the dryRun leaves the box empty for it).
+const chrRateLine = computed(() => originalRateLine(pv.value.chrOriginalRate))
+const totalConfirmNeeded = computed(() => pv.value.needsTotalConfirm === true)
 const totalBadge = computed(() => {
   if (edited.value.total) return { text: 'manual', cls: 'idp-badge-blue' }
+  if (totalConfirmNeeded.value) return { text: 'type the total ⚠', cls: 'idp-badge-amber' }
   const src = pv.value.totalSource
+  if (src === 'sheet-dvir') return { text: 'original rate ✓', cls: 'idp-badge-green' }
   if (src === 'ratecon') return { text: 'from rate-con ✓', cls: 'idp-badge-green' }
   if (src === 'sheet') return { text: 'from Job Tracking', cls: 'idp-badge-blue' }
   return { text: 'not found — enter the amount ⚠', cls: 'idp-badge-amber' }
@@ -990,7 +1004,9 @@ const LINES_REFUSALS = new Set([
   'INVOICE_LINE_INVALID', 'INVOICE_LINE_HAUL_CONFLICT', 'INVOICE_BALANCE_INVALID',
   'INVOICE_LINE_IDS_INVALID', 'INVOICE_FOOTNOTE_INVALID', 'INVOICE_FOOTNOTE_TOO_LONG',
 ])
-const linesLockTotal = computed(() => !!linesState.value && form.lineIds.length > 0)
+// Not while a held original rate waits for a typed total: its seed is empty, so a lock would leave
+// nothing to approve (a typed total equal to the line haul is accepted beside the lines).
+const linesLockTotal = computed(() => !!linesState.value && form.lineIds.length > 0 && !totalConfirmNeeded.value)
 // The live preview's own gate. Flag off it is formValid, exactly as before. With
 // advance lines on, a recipient nobody has typed yet does not hold the preview
 // back (a replica or staging names no AP inbox, so its dryRun often has none,
@@ -1020,7 +1036,7 @@ function onLinesSelect(ids) {
   const picked = Array.isArray(ids) ? ids.slice() : []
   if (picked.join(',') !== form.lineIds.join(',')) linesSummary.value = null
   form.lineIds = picked
-  if (form.lineIds.length) form.total = str(seeded.value.total)
+  if (form.lineIds.length && !totalConfirmNeeded.value) form.total = str(seeded.value.total)
   if (!edited.value.footnote) {
     const ticked = form.lineIds.map((id) => linesAvailable.value.find((l) => l && l.id === id)).filter(Boolean)
     const footnote = footnoteDefaultFor(ticked)
@@ -1521,6 +1537,14 @@ const DUPLICATE_APPROVE_MSG =
 // be an invention on the one screen where a number is read as fact.
 function totalChangeConfirm() {
   const billed = fmtMoney(moneyValue(form.total))
+  // A held C.H. Robinson original rate has no seed, but the server named both figures.
+  const chr = pv.value.chrOriginalRate
+  if (totalConfirmNeeded.value && chr && chr.originalTotal && chr.rateconTotal) {
+    return `This invoice will bill ${billed}.\n\n`
+      + `Job Tracking's Payment (the original rate) is ${chr.originalTotal}; the revised rate con shows ${chr.rateconTotal}. `
+      + "Job Tracking's Payment column will NOT be changed — revenue, driver pay, investor payouts and the P&L "
+      + 'all keep reading the sheet.\n\nContinue?'
+  }
   const orig = seededTotalAmount.value != null && seededTotalAmount.value > 0
     ? fmtMoney(seededTotalAmount.value)
     : ''
@@ -1539,29 +1563,27 @@ function totalChangeConfirm() {
 
 async function approve() {
   if (approving.value || !canApprove.value) return
-  // The page's check first, when it gives one. Approve stays held while it reads,
-  // so a second click makes nothing.
-  let check = null
-  if (props.beforeApprove) {
-    approving.value = true
-    try {
-      check = await props.beforeApprove()
-    } catch {
-      approveError.value = "Could not check this load's drafts. Nothing was sent — try again."
-    } finally {
-      approving.value = false
-    }
-    if (!check || !check.go) return
-  }
   // Re-approving an already-drafted load mints a SECOND draft + invoice number
   // (the first is not removed), so require an explicit confirm first.
-  if (props.alreadyDrafted && !(check && check.asked) && !window.confirm(DUPLICATE_APPROVE_MSG)) return
+  if (props.alreadyDrafted && !window.confirm(DUPLICATE_APPROVE_MSG)) return
   // Second confirm, and only for the total: it is the one edit that makes the
   // invoice disagree with the books on purpose.
   if (edited.value.total && !window.confirm(totalChangeConfirm())) return
   approving.value = true
   approveError.value = ''
   try {
+    // The page's check last, right before the save, so a draft made while a
+    // question above was open is still seen. Approve stays held while it reads.
+    if (props.beforeApprove) {
+      let check = null
+      try {
+        check = await props.beforeApprove()
+      } catch {
+        approveError.value = "Could not check this load's drafts. Nothing was sent — try again."
+        return
+      }
+      if (!check || !check.go) return
+    }
     // The SAME body the preview rendered — one builder, so what was reviewed is
     // what is sent. The recipient is pinned for the reason it always was: approve
     // re-runs the whole extraction pipeline (fresh Gemini), so sending the exact

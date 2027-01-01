@@ -11,23 +11,15 @@
 #
 # Retry ONLY on ssh transport failure. ssh reserves exit 255 for its own
 # errors; any other status is the REMOTE script's and passes through. A deploy
-# that genuinely fails must fail once and loudly, not five times. That includes
+# that genuinely fails must fail once and loudly, not twice. That includes
 # 75, "another deploy holds the box lock": retrying it would queue this deploy
 # behind one whose outcome it cannot see.
 #
-# ⚠️ THE BUDGET IS SIZED FROM A MEASURED OUTAGE, not picked round.
-# Runner→VPS connectivity drops occasionally: 2 of 25 deploy runs on
-# 2026-08-25 (8%) hit "Connection timed out" — a network-level SYN
-# blackhole, not the host (fail2ban clear, no sshd drops, load 0.2).
-# The first budget was 3 attempts over ~70 s and it was EXHAUSTED at
-# 13:19:29 / 13:19:59 / 13:20:39. Five attempts with escalating backoff
-# spans ~5 min (5×20 s connect + 15+30+60+90 s waiting), which covers
-# that blip with room to spare and still sits inside the job timeouts.
-#
-# This matters because nobody watches a deploy finish (a reviewer
-# approves production's start, since 2026-09-25, not its end): a
-# transport failure means production silently stays behind main until
-# someone looks at the Actions tab.
+# ⚠️ THE BUDGET IS SHORT ON PURPOSE: 2 attempts, 15 s apart, about 55 s at most.
+# Whether a runner can reach the VPS depends on the runner: on 2026-12-21, 0 of 8
+# on one network connected and 6 of 6 on another did. Waiting on the same runner
+# does not help, a new one does, so this gives up fast and deploy-rerun.yml
+# re-runs the failed jobs on new runners. The second attempt covers a brief blip.
 #
 # SSH_RETRY_BACKOFF (space-separated seconds) overrides the waits. Tests only.
 set -uo pipefail
@@ -35,7 +27,7 @@ set -uo pipefail
 DEST=${1:?usage: ssh-retry.sh <user@host> <remote command>}
 REMOTE_CMD=${2:?usage: ssh-retry.sh <user@host> <remote command>}
 PAYLOAD=$(cat)
-BACKOFF=${SSH_RETRY_BACKOFF-15 30 60 90}
+BACKOFF=${SSH_RETRY_BACKOFF-15}
 
 total=1
 for _ in $BACKOFF; do total=$((total + 1)); done
@@ -54,7 +46,7 @@ for wait in $BACKOFF ""; do
 	fi
 done
 # ⚠️ This exact line is how deploy-drift.yml tells a staging job that never
-# reached the VPS (re-run it once) from one that failed (alarm):
+# reached the VPS (re-run it) from one that failed (alarm):
 # scripts/deploy/drift-gate.js reads it back as a check-run annotation, by the
 # title, or by the message prefix alone for Deploy runs from before the title.
 # deploy-rerun.yml reads it the same way (scripts/test-drift-gate.js §10).

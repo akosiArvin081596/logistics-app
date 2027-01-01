@@ -14,7 +14,7 @@ name: Deploy drift
 #
 # When the transport failure hit main's STAGING job instead, staging never
 # produced a verdict, so there is nothing to heal on. That Deploy run is re-run
-# ONCE instead (the rerun job), and its own staging job decides again.
+# instead (the rerun job, up to 3 times), and its own staging job decides again.
 #
 # Seen 2026-09-23: two Deploy runs lost staging exactly that way, and a re-run
 # by hand turned each green on its second attempt.
@@ -63,8 +63,8 @@ name: Deploy drift
 #      staging deploys and smoke-checks it first and production still runs only
 #      if staging succeeds (`needs: staging`). The staging gate is never
 #      skipped, and this workflow never deploys production itself for this
-#      case. Only a Deploy run still on its first attempt, and still main's
-#      newest, is re-run, so a commit gets one automatic re-run, counted by
+#      case. Only a Deploy run on attempt 1, 2 or 3, and still main's newest,
+#      is re-run, so a commit gets at most 3 automatic re-runs, counted by
 #      GitHub's run_attempt. deploy-rerun.yml re-runs such a run as soon as it
 #      fails, under the same count; this is the backstop when it did not.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -194,7 +194,7 @@ jobs:
         # Loud and never healed: already attempted, behind-and-unhealthy,
         # in-sync-unhealthy (on main but not serving the app, the 503 "being
         # updated" page included), staging failed, staging unverified,
-        # staging still unreached after a re-run,
+        # staging still unreached after 3 re-runs,
         # verified-record-inconsistent, or an unrecognised state. The ONLY
         # step that fails this job: `rerun` is not an alarm, the rerun job
         # below acts on it.
@@ -327,7 +327,7 @@ jobs:
   rerun:
     # main's staging job failed only because the runner never reached the VPS
     # (drift-gate.js read ssh-retry.sh's give-up annotation), and its Deploy run
-    # is still on its first attempt. A re-run replays that SAME run: staging
+    # is on attempt 1, 2 or 3. A re-run replays that SAME run: staging
     # deploys and smoke-checks the exact commit, and production runs only if
     # staging succeeds (`needs: staging`), with its own smoke, edge check and
     # rollback. So the staging gate is never skipped, and nothing here deploys
@@ -338,8 +338,8 @@ jobs:
     # still gave no verdict, and a re-run is still the right call.
     #
     # Right before asking, it reads the run back: still main's push-triggered
-    # Deploy run for the commit the check read, still on attempt 1, and still
-    # main's NEWEST Deploy run. A mismatch is an error; a re-run since the
+    # Deploy run for the commit the check read, still on the attempt the gate
+    # read, and still main's NEWEST Deploy run. A mismatch is an error; a re-run since the
     # check, or a newer push, is a notice and no re-run.
     #
     # Concurrency: the re-run is an attempt of a deploy.yml run, so its staging
@@ -375,12 +375,15 @@ jobs:
           MAIN: ${{ needs.check.outputs.remote }}
         run: |
           set -euo pipefail
-          # The gate hands over digits, attempt 1 (the only attempt it ever
-          # re-runs) and the full SHA the box reported for main. This job holds
-          # a write token, so it checks again rather than build an API path,
-          # or a decision, out of anything else.
-          if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" == "1" && "$MAIN" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::not re-running: the staging gate handed over run id '$RUN_ID', attempt '$ATTEMPT', main '$MAIN' (want digits, 1 and a full SHA)"
+          # The last attempt that may be re-run: drift-gate.js's own limit, which
+          # scripts/test-drift-gate.js pins equal to this one.
+          MAX_RERUN_ATTEMPT=3
+          # The gate hands over digits, an attempt it may re-run and the full SHA
+          # the box reported for main. This job holds a write token, so it checks
+          # again rather than build an API path, or a decision, out of anything
+          # else.
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[1-$MAX_RERUN_ATTEMPT]$ && "$MAIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::not re-running: the staging gate handed over run id '$RUN_ID', attempt '$ATTEMPT', main '$MAIN' (want digits, 1 to $MAX_RERUN_ATTEMPT and a full SHA)"
             exit 1
           fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
@@ -413,9 +416,9 @@ jobs:
             echo "::error::run $RUN_ID is not main's push-triggered Deploy run for $MAIN (it is $run_event on '$run_branch', $run_path, commit $run_sha). Not re-running it. $url"
             exit 1
           fi
-          # Re-run since the check? Then that was its one re-run, even if it
-          # has already finished and failed again.
-          if [ "$run_attempt $run_status" != "1 completed" ]; then
+          # Re-run since the check? Then that re-run answers for this attempt,
+          # even if it has already finished and failed again.
+          if [ "$run_attempt $run_status" != "$ATTEMPT completed" ]; then
             echo "::notice::Deploy run $RUN_ID is now attempt $run_attempt, '$run_status': it was re-run since the check. Not re-running it again. $url"
             summary "skipped: it is now attempt $run_attempt, \`$run_status\`, re-run since the check"
             exit 0
@@ -435,6 +438,6 @@ jobs:
             summary "skipped: main moved on, Deploy run $newest is newer and decides"
             exit 0
           fi
-          echo "::warning::the staging job of main's Deploy run ($MAIN) never reached the VPS, so staging gave no verdict. Re-running its failed jobs once: staging deploys and smoke-checks the same commit, and production follows only if staging passes. $url"
+          echo "::warning::the staging job of main's Deploy run ($MAIN) never reached the VPS, so staging gave no verdict. Re-running its failed jobs on new runners, as attempt $((ATTEMPT + 1)) of at most $((MAX_RERUN_ATTEMPT + 1)): staging deploys and smoke-checks the same commit, and production follows only if staging passes. $url"
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs"
           summary "requested: its failed jobs, staging first, production only if staging passes"

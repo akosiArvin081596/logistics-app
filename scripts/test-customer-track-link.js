@@ -25,17 +25,20 @@
  *      "Update to follow"
  *   §6 the rate limit: refusals count, the page's own successful polls don't;
  *      the 61st refusal in 15 minutes from one address is 429, before any token
- *      is read
+ *      is read; a second limit counts every request, the 601st in 15 minutes 429
  *   §7 the env kill switch, on unless set off: on with no link, every request
  *      gets the one 404; off, the public answer is that 404, a Super Admin can
  *      still list and revoke but not create; server.js's block
  *   §8 the deny list: none 503; the digest held 503; a Load ID holding it never
  *      listed; a hit anywhere in the answer 503
- *   §9 Google Routes: each leg reused for 10 minutes; at the day's cap, no call
+ *   §9 Google Routes: a leg from the truck reused for 10 minutes, one between
+ *      stops for 60; at the day's cap, no call; the day's count outlives a restart
  *  §10 a database fault answers 500
  *  §11 the in-app switch "Show driver names and hours of service": off, no
  *      driver or hours field anywhere; on, the driver and hours columns; the
- *      route is Super Admin and same-origin only, audited, and tells open screens
+ *      route is Super Admin and same-origin only, audited, and tells open screens;
+ *      changed while a page is being built, the answer follows the switch as it is
+ *      now and that build isn't kept; the deny list covers the names
  *  §12 hours of service (lib/fleet-track-hos.js): matched by name, vehicle link
  *      and unit; the break and reset flags at and below zero; "Hours not
  *      available" for no clock, the source off, failing, slow or too old
@@ -432,6 +435,7 @@ function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), uni
 		route: async (from, to, opts) => {
 			const c = legCall(from, to);
 			w.routeCalls.push({ ...c, opts });
+			if (w.routesDown) return null;
 			return LEG[c.leg] ? { routes: [{ durationMin: 999, distanceMiles: 999 }, { ...LEG[c.leg], points: routePoints(from, to) }], recommendedIdx: 1 } : null;
 		},
 		sendMail: async () => { w.mails++; throw new Error("no mail in this runner"); },
@@ -450,7 +454,9 @@ function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), uni
 		};
 		// Only the dependencies the module lists, so an older module still runs and its gaps show as failures.
 		const known = Array.isArray(CTL.DEP_NAMES) ? CTL.DEP_NAMES : Object.keys(deps);
-		w.page = CTL.create(Object.fromEntries(Object.entries(deps).filter(([k]) => known.includes(k))));
+		// Called again on the same database, as a restart of the server does.
+		w.start = () => { w.page = CTL.create(Object.fromEntries(Object.entries(deps).filter(([k]) => known.includes(k)))); };
+		w.start();
 	}
 	return w;
 }
@@ -458,7 +464,7 @@ function world({ denyList = DENY_NONE, denyExact = [EXACT], sheet = SHEET(), uni
 // A real Express app on 127.0.0.1: the session from a test header, server.js's
 // JSON body parser, `mountAll` registering through a spy, then an SPA catch-all.
 const passThrough = (req, res, next) => next();
-async function serve(w, mountAll = (app) => w.page.mount(app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough, previewLimiter: passThrough })) {
+async function serve(w, mountAll = (app) => w.page.mount(app, { requireRole: w.H.requireRole, refuseCrossOrigin: w.H.refuseCrossOrigin, publicLimiter: passThrough, answerLimiter: passThrough, previewLimiter: passThrough })) {
 	const app = express();
 	app.use(express.json());
 	app.use((req, res, next) => {
@@ -792,7 +798,7 @@ async function limitChecks() {
 	const w = await blockWorld();
 	const token = tokenOf(await createLink(w));
 	const stack = routeStack(w.app, "get", PUBLIC);
-	ok(stack.length === 2 && typeof stack[0].resetKey === "function", "§6 the public route: the rate limiter first, then the answer", stack.map((h) => h.name));
+	ok(stack.length === 3 && stack.slice(0, 2).every((h) => typeof h.resetKey === "function") && stack[2].name === "customerFleetTrack", "§6 the public route: both rate limiters first, then the answer", stack.map((h) => h.name));
 	const polls = [];
 	for (let i = 0; i < 70; i++) polls.push((await call(w, "GET", PUBLIC, { token })).status);
 	eq([...new Set(polls)], [200], "§6 an open page's own polls: 70 in a row are all answered (a successful answer doesn't count)");
@@ -809,9 +815,39 @@ async function limitChecks() {
 	eq(limited.policy, "60;w=900", "§6 ...60 requests a 900-second window");
 	eq([w.sheetReads - readsBefore, w.db.prepare("SELECT last_used_at FROM customer_track_links").get().last_used_at === usedBefore], [0, true],
 		"§6 ...the limited good token never reached the token check: nothing built, its last use not recorded");
+
+	// Every request counts against the second limit. The app reads each caller's address as server.js does.
+	const LIMITED = [429, JSON.stringify({ error: "rate_limited" }), "600;w=900"];
+	const e = await blockWorld();
+	e.app.set("trust proxy", 1);
+	const goodToken = tokenOf(await createLink(e));
+	const from = (address, t = goodToken) => call(e, "GET", PUBLIC, { token: t, headers: { "X-Forwarded-For": address } });
+	const many = async (n, address, t) => {
+		const seen = new Set();
+		for (let i = 0; i < n; i++) seen.add((await from(address, t)).status);
+		return [...seen];
+	};
+	eq(await many(600, "192.0.2.1"), [200], "§6 600 answers to one address in 15 minutes: all served");
+	// Old enough that a request reaching the token check would write it again.
+	const OLD_USE = "2026-01-01T00:00:00Z";
+	e.db.prepare("UPDATE customer_track_links SET last_used_at = ?").run(OLD_USE);
+	const over = await from("192.0.2.1");
+	eq([over.status, over.text, over.policy], LIMITED, "§6 ...the 601st: 429 rate_limited, 600 requests a 900-second window");
+	const lastUse = () => e.db.prepare("SELECT last_used_at FROM customer_track_links").get().last_used_at;
+	eq(lastUse(), OLD_USE, "§6 ...before the token is read: no use recorded");
+	const other = await from("192.0.2.2");
+	eq([other.status, other.policy, lastUse() === OLD_USE], [200, "60;w=900", false], "§6 ...another address is still answered, its use recorded; an answer's own header is the refusals' limit, as before");
+	eq([await many(40, "192.0.2.3", "not-a-token"), await many(560, "192.0.2.3")], [[404], [200]], "§6 40 refusals, then 560 answers to one address");
+	const mixed = await from("192.0.2.3");
+	eq([mixed.status, mixed.text, mixed.policy], LIMITED, "§6 ...the 601st request: 429, so a refusal counts toward the second limit too");
+	let refusedMount = "";
+	try {
+		e.out.customerTrackLinks.mount({}, { requireRole: e.H.requireRole, refuseCrossOrigin: e.H.refuseCrossOrigin, publicLimiter: passThrough, previewLimiter: passThrough });
+	} catch (err) { refusedMount = err.message; }
+	eq(refusedMount, "customer-track-links: mount needs answerLimiter", "§6 mount() without the second limiter: refused at start");
 	const fixture = fs.readFileSync(path.join(__dirname, "fixtures", "route-snapshot.txt"), "utf8").split("\n");
 	const pub = fixture.filter((l) => l.startsWith(`GET ${PUBLIC} `));
-	ok(pub.length === 1 && pub[0].startsWith(`GET ${PUBLIC} · limiter · `) && pub[0].includes("(lib mount)"), "§6 the route snapshot: the public route, the limiter first", pub);
+	ok(pub.length === 1 && pub[0].startsWith(`GET ${PUBLIC} · limiter · limiter · customerFleetTrack@`) && pub[0].includes("(lib mount)"), "§6 the route snapshot: the public route, both limiters first", pub);
 }
 
 // ------------------------------------------------------------------ §7
@@ -928,6 +964,16 @@ async function denyChecks() {
 	eq([a1.status, a1.text], [503, UNAVAILABLE_TEXT], "§8 a unit holding a protected number (the digest is held): 503");
 	ok(![a1.text, ...held.log.lines, JSON.stringify(audits(held))].join("\n").includes(DENY_HIT), "§8 ...the number in no answer, log line or audit row");
 
+	// The admin page's "since", from a page held by a unit until the unit is put right.
+	const sinceAt = async (ms) => {
+		held.clock = NOW + ms;
+		const status = (await call(held, "GET", PUBLIC, { token: t1 })).status;
+		return [status, (await call(held, "GET", ADMIN, { user: SA })).json?.heldSince];
+	};
+	eq([await sinceAt(0), await sinceAt(2 * MIN)], [[503, "2026-12-04T13:32:00.000Z"], [503, "2026-12-04T13:32:00.000Z"]], "§8 ...the admin page says since when: the first held answer, not the latest");
+	held.db.prepare("UPDATE trucks SET unit_number = '205' WHERE id = 2").run();
+	eq(await sinceAt(4 * MIN), [200, null], "§8 ...and nothing once the page is served again");
+
 	const byId = await serve(world({ denyList: DENY_HIT, sheet: SHEET([["170001112", "In Transit", 1]]) }));
 	const t2 = tokenOf(await createLink(byId));
 	const a2 = await call(byId, "GET", PUBLIC, { token: t2 });
@@ -944,7 +990,8 @@ async function denyChecks() {
 // ------------------------------------------------------------------ §9
 async function routesChecks() {
 	section("§9 Google Routes");
-	eq([CTL.LEG_REUSE_MS, CTL.ROUTES_PER_DAY, CTL.PAGE_CACHE_MS], [10 * MIN, 1000, MIN], "§9 a leg is reused for 10 minutes, 1,000 calls a business day at most, the page cached a minute");
+	eq([CTL.LEG_REUSE_MS, CTL.FIXED_LEG_REUSE_MS, CTL.ROUTES_PER_DAY, CTL.PAGE_CACHE_MS], [10 * MIN, 60 * MIN, 1000, MIN],
+		"§9 a leg from the truck is reused for 10 minutes, one between stops for 60, 1,000 calls a business day at most, the page cached a minute");
 	const w = await serve(world({ routesPerDay: FIRST_LEGS.length }));
 	const token = tokenOf(await createLink(w));
 	const p1 = await call(w, "GET", PUBLIC, { token });
@@ -966,6 +1013,73 @@ async function routesChecks() {
 	w.clock = NOW + 24 * 60 * MIN;
 	await call(w, "GET", PUBLIC, { token });
 	ok(w.routeCalls.length > FIRST_LEGS.length, "§9 the next business day: calls resume", w.routeCalls.length);
+
+	// The legs asked by a page opened at NOW + `ms`, in order.
+	const askedAt = async (x, t, ms) => {
+		const before = x.routeCalls.length;
+		x.clock = NOW + ms;
+		x.last = await call(x, "GET", PUBLIC, { token: t });
+		return x.routeCalls.slice(before).map((c) => `${c.load} ${c.leg}`).sort();
+	};
+	const TRUCK_LEGS = FIRST_LEGS.filter((l) => !l.endsWith(" loaded"));
+	const f = await serve(world());
+	const ft = tokenOf(await createLink(f));
+	eq([await askedAt(f, ft, 0), await askedAt(f, ft, 11 * MIN)], [FIRST_LEGS, TRUCK_LEGS], "§9 11 minutes later: only the legs from the truck are asked again, the shipper-to-receiver ones reused");
+	eq(rowOf(f.last, "100000003")?.route?.map((l) => l.leg), ["loaded"], "§9 ...a reused one keeps its line");
+	eq(await askedAt(f, ft, 61 * MIN), FIRST_LEGS, "§9 61 minutes later: every leg asked again");
+	const down = await serve(world());
+	const dt = tokenOf(await createLink(down));
+	down.routesDown = true;
+	await askedAt(down, dt, 0);
+	down.routesDown = false;
+	eq([await askedAt(down, dt, 5 * MIN), await askedAt(down, dt, 11 * MIN)], [[], FIRST_LEGS], "§9 legs Google gave no answer for: asked again after 10 minutes, whichever kind, never held for the hour");
+	const kept = CTL.createLegReuse();
+	const asks = [];
+	const ask = (c) => kept({ name: "loaded", unit: "", from: { latitude: 42, longitude: -93 }, to: { latitude: 41, longitude: -88 }, fromTruck: false, stopped: false, ...c },
+		async () => { asks.push(c.loadNumber); return { minutes: 60, miles: 50 }; });
+	const midnight = Date.parse("2026-12-05T05:00:00Z");
+	await ask({ loadNumber: "a", nowMs: midnight - 15 * MIN });
+	await ask({ loadNumber: "b", nowMs: midnight + 5 * MIN });
+	await ask({ loadNumber: "a", nowMs: midnight + 6 * MIN });
+	eq(asks, ["a", "b"], "§9 a leg between stops stays reused past midnight, when the day's count starts again");
+
+	// The day's count outlives a restart: the module made again on the same database.
+	const COUNT_KEY = "customer_track_links.routes_day";
+	const countOf = (x) => {
+		const v = x.db.prepare("SELECT value FROM server_state WHERE key = ?").get(COUNT_KEY)?.value;
+		try { return JSON.parse(v || "null"); } catch { return v; }
+	};
+	const restart = async (x) => { x.start(); await serve(x); };
+	const r = await serve(world({ routesPerDay: 3 }));
+	const rt = tokenOf(await createLink(r));
+	eq([(await askedAt(r, rt, 0)).length, countOf(r)], [3, { day: "2026-12-04", asked: 3 }], "§9 a cap of 3: 3 calls, counted in server_state under the business day");
+	await restart(r);
+	eq([await askedAt(r, rt, 2 * MIN), rowOf(r.last, "100000001")?.cells.eta], [[], NA], "§9 restarted the same business day with the cap spent: Google asked nothing, the leg \"Not available\"");
+	eq([(await askedAt(r, rt, 24 * 60 * MIN)).length, countOf(r)], [3, { day: "2026-12-05", asked: 3 }], "§9 ...the next business day: asked again, the one row counting that day");
+
+	// The count unreadable or unwritable: the page is served on this process's own count, one log line.
+	for (const [label, sqlRe, stored] of [["read", /^SELECT value FROM server_state/, 6], ["written", /^INSERT INTO server_state/, 3]]) {
+		const x = await serve(world({ routesPerDay: 3 }));
+		const xt = tokenOf(await createLink(x));
+		await askedAt(x, xt, 0);
+		await restart(x);
+		if (label === "written") x.db.prepare("DELETE FROM server_state").run();
+		const realPrepare = x.db.prepare.bind(x.db);
+		x.db.prepare = (sql) => {
+			if (sqlRe.test(sql.trim())) throw new Error("SQLITE_IOERR: made-up disk fault");
+			return realPrepare(sql);
+		};
+		const asked = (await askedAt(x, xt, 2 * MIN)).length;
+		x.db.prepare = realPrepare;
+		eq([x.last.status, asked, x.log.lines.filter((l) => l.includes("Routes count"))], [200, 3, [`[customer-track-link] the day's Routes count could not be ${label} (Error): this process's own count goes on`]],
+			`§9 the day's count can't be ${label}: 200, the cap kept in memory, one log line`);
+		eq(await askedAt(x, xt, 13 * MIN), [], `§9 ...and once it can be ${label}: nothing past the cap`);
+		if (label === "read") eq(countOf(x), { day: "2026-12-04", asked: stored }, "§9 ...the stored count never went down: both processes' calls are in it");
+	}
+	const junk = await serve(world({ routesPerDay: 3 }));
+	const jt = tokenOf(await createLink(junk));
+	junk.db.prepare("INSERT INTO server_state (key, value) VALUES (?, 'not json')").run(COUNT_KEY);
+	eq([(await askedAt(junk, jt, 0)).length, junk.last.status, countOf(junk)], [3, 200, { day: "2026-12-04", asked: 3 }], "§9 a stored count that isn't one: read as none, written again");
 }
 
 // ------------------------------------------------------------------ §10
@@ -1071,6 +1185,48 @@ async function settingsChecks() {
 		[["Driver to follow", "Driver to follow", NOT_AVAILABLE], ["Driver to follow", "Driver to follow", NOT_AVAILABLE]],
 		"§11 a blank Driver cell, or one that isn't a name: \"Driver to follow\", hours not available");
 	ok(!ba.text.includes("555-0142"), "§11 ...the cell's own text never served");
+
+	// The switch changed while the page is being built: `meanwhile()` runs before the build is let go.
+	const midBuild = async (startOn, meanwhile = async () => null) => {
+		const x = await serve(world());
+		const t = tokenOf(await createLink(x));
+		if (startOn) await switchTo(x, true);
+		let release;
+		x.sheetGate = new Promise((resolve) => { release = resolve; });
+		const waiting = call(x, "GET", PUBLIC, { token: t });
+		ok(await waitFor(() => x.sheetReads === 1), "§11 (check) the build has started");
+		eq((await switchTo(x, !startOn)).status, 200, "§11 (check) the switch changed while it runs");
+		const also = await meanwhile(x, t);
+		release();
+		x.sheetGate = null;
+		return { x, t, answer: await waiting, also: also && await also.answer };
+	};
+	const DRIVER_KEYS_RE = /driver|hos|hours/i;
+	const offMid = await midBuild(true);
+	eq([offMid.answer.status, keysDeep(offMid.answer.json).filter((k) => DRIVER_KEYS_RE.test(k)), (offMid.answer.text.match(NAME_PARTS_RE) || []).length], [200, [], 0],
+		"§11 turned off while a page is being built: the request waiting on it gets no driver, no hours, no name");
+	const onMid = await midBuild(false);
+	eq([onMid.answer.status, rowOf(onMid.answer, "100000001")?.driver, rowOf(onMid.answer, "100000001")?.hos], [200, "Canary Testdriver", NOT_AVAILABLE],
+		"§11 turned on while a page is being built: the waiting request shows names, the hours that build never read \"not available\"");
+	onMid.x.clock = NOW + 5 * 1000;
+	const after = await call(onMid.x, "GET", PUBLIC, { token: onMid.t });
+	eq([onMid.x.sheetReads, rowOf(after, "100000001")?.hos?.available], [2, true], "§11 ...that build isn't kept: the next request builds again, with the hours");
+	const joined = await midBuild(false, async (x, t) => {
+		const answer = call(x, "GET", PUBLIC, { token: t });
+		ok(await waitFor(() => x.sheetReads === 2), "§11 a request made after the change starts its own build");
+		return { answer };
+	});
+	eq(rowOf(joined.also, "100000001")?.hos?.available, true, "§11 ...never handed the one begun before it: it has the hours");
+
+	const named = await serve(world({ sheet: SHEET([["100000018", "Dispatched", null, { Driver: "Carriercodex Madeup" }]]) }));
+	const nt = tokenOf(await createLink(named));
+	const namesOff = await call(named, "GET", PUBLIC, { token: nt });
+	await switchTo(named, true);
+	named.clock = NOW + 5 * 1000;
+	const namesOn = await call(named, "GET", PUBLIC, { token: nt });
+	eq([namesOff.status, namesOff.text.toLowerCase().includes(EXACT), namesOn.status, namesOn.text], [200, false, 503, UNAVAILABLE_TEXT],
+		"§11 the connection's own code in a driver's name: off 200 (no name in the answer), on 503 (the names are checked too)");
+	ok(!named.log.lines.join("\n").toLowerCase().includes(EXACT), "§11 ...the value in no log line");
 }
 
 // ------------------------------------------------------------------ §12
@@ -1196,6 +1352,11 @@ async function panelChecks() {
 		eq([DETAIL.appointmentText("see the made-up note 4455", { zone: "America/Chicago" }), DETAIL.appointmentText("FCFS 12/06/2026", { zone: "America/Chicago" }),
 			DETAIL.appointmentText("12/06/2026", { zone: "America/Chicago" }), DETAIL.appointmentText("12/06/2026 22:00-02:00", { zone: "America/Chicago" })],
 		[null, "Dec 6, first come, first served", "Dec 6", "Dec 6, 10:00 PM CST - Dec 7, 2:00 AM CST"], "§13 an appointment as parsed, written again; text it can't read is never shown");
+		// A leg from the truck on hand all the same: its line is drawn only from a fix an ETA may be measured from.
+		const legsFor = (ageMin, speed) => DETAIL.detailOf({ fix: { lat: 41.5, lng: -90.5, speed, atMs: NOW - ageMin * MIN }, legs: { delivery: { path: "_p~iF~ps|U_ulLnnqC" } } },
+			{ cls: "in_transit", fixAgeMs: ageMin * MIN }).route.map((l) => l.leg);
+		eq([legsFor(31, 20), legsFor(120, 20), legsFor(121, 20), legsFor(121, 0)], [["to_receiver"], ["to_receiver"], [], ["to_receiver"]],
+			"§13 In Transit, the truck's line: drawn from a moving fix up to 2 hours old, never an older one; a stopped truck keeps it");
 	}
 }
 

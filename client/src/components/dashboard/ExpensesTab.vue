@@ -19,17 +19,17 @@
            pass flag is on (counts only in shadow). -->
       <ReceiptAutoApprovePanel v-if="auth.isSuperAdmin && autoApproveMode !== 'off'" :mode="autoApproveMode" />
       <!-- Download Receipts — Super Admin only.
-           Streams a ZIP of every receipt file for a specific truck in a
-           date range, plus a manifest.csv for accounting review. -->
+           Streams a ZIP of every receipt file for all trucks, or the ticked
+           ones, in a date range, plus a manifest.csv for accounting review. -->
       <div v-if="auth.isSuperAdmin" class="download-receipts-card">
         <div class="download-receipts-title">
           <span>Download Receipts (ZIP)</span>
-          <span class="download-receipts-hint">Bundle all receipts for a truck &amp; date range</span>
+          <span class="download-receipts-hint">All receipts for the trucks and dates you pick, plus a list of every expense</span>
         </div>
         <div class="download-receipts-row">
-          <select v-model="downloadForm.truck" class="add-input" style="max-width:180px" aria-label="Truck unit">
-            <option value="">Select Truck *</option>
-            <option v-for="t in truckList" :key="t" :value="t">{{ t }}</option>
+          <select v-model="downloadForm.scope" class="add-input" style="max-width:180px" aria-label="Trucks to download">
+            <option value="all">All trucks</option>
+            <option value="some">Choose trucks</option>
           </select>
           <input v-model="downloadForm.from" type="date" class="add-input" style="max-width:160px" :max="downloadForm.to || todayIso" aria-label="From date" />
           <input v-model="downloadForm.to" type="date" class="add-input" style="max-width:160px" :min="downloadForm.from" :max="todayIso" aria-label="To date" />
@@ -37,7 +37,16 @@
             {{ downloadLoading ? 'Preparing...' : 'Download ZIP' }}
           </button>
         </div>
-        <div v-if="downloadError" class="download-receipts-error">{{ downloadError }}</div>
+        <div v-if="downloadForm.scope === 'some'" class="download-receipts-trucks" role="group" aria-label="Trucks">
+          <label v-for="t in truckList" :key="t" class="download-receipts-truck">
+            <input v-model="downloadForm.trucks" type="checkbox" class="select-checkbox" :value="t" />
+            <span>{{ t }}</span>
+          </label>
+        </div>
+        <div class="download-receipts-note">
+          Rejected expenses are in the list, marked Rejected.<template v-if="downloadForm.scope === 'all'"> Expenses with no truck are included too.</template>
+        </div>
+        <div v-if="downloadError" class="download-receipts-error" role="alert">{{ downloadError }}</div>
       </div>
 
       <!-- Add Expense form — Super Admin / Dispatcher only -->
@@ -2198,11 +2207,11 @@ const truckList = ref([])
 // The app zone's day; toISOString() gives the UTC one, which after 8pm Eastern
 // would let the user pick tomorrow.
 const todayIso = computed(() => appToday())
-const downloadForm = reactive({ truck: '', from: '', to: '' })
+const downloadForm = reactive({ scope: 'all', trucks: [], from: '', to: '' })
 const downloadLoading = ref(false)
 const downloadError = ref('')
 const canDownload = computed(() =>
-  downloadForm.truck && downloadForm.from && downloadForm.to && downloadForm.to >= downloadForm.from
+  (downloadForm.scope === 'all' || downloadForm.trucks.length > 0) && downloadForm.from && downloadForm.to && downloadForm.to >= downloadForm.from
 )
 
 async function loadTruckList() {
@@ -2220,36 +2229,26 @@ async function loadTruckList() {
 async function downloadReceipts() {
   downloadError.value = ''
   if (!canDownload.value) {
-    downloadError.value = 'Pick a truck and a valid date range first.'
+    downloadError.value = 'Pick the trucks and a valid date range first.'
     return
   }
   downloadLoading.value = true
   try {
-    // HEAD-style probe via fetch so we can surface JSON errors (404/400)
-    // to the user instead of a broken file download.
-    const qs = new URLSearchParams({
-      truck: downloadForm.truck,
-      from: downloadForm.from,
-      to: downloadForm.to,
-    }).toString()
+    const qs = new URLSearchParams({ from: downloadForm.from, to: downloadForm.to })
+    if (downloadForm.scope === 'all') qs.set('all', '1')
+    else downloadForm.trucks.forEach((t) => qs.append('truck', t))
     const url = `/api/expenses/receipts-download?${qs}`
-    const res = await fetch(url, { credentials: 'include' })
-    if (!res.ok) {
-      let msg = `Download failed (${res.status})`
-      try { const j = await res.json(); if (j?.error) msg = j.error } catch { /* not JSON */ }
-      downloadError.value = msg
-      return
-    }
-    const blob = await res.blob()
-    const filename = `${downloadForm.truck}-receipts-${downloadForm.from}-to-${downloadForm.to}.zip`
+    // Asked first, so a refusal shows here and not as a broken file.
+    const found = await api.get(`${url}&check=1`)
+    // The browser saves the ZIP straight to disk: a year of receipts is too
+    // big to hold in the page. The server names the file.
     const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = filename
+    link.href = url
+    link.download = ''
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
-    URL.revokeObjectURL(link.href)
-    toast('Receipt bundle downloaded', 'success')
+    toast(`Download started: ${found.receipts} receipts, ${found.expenses} expenses`, 'success')
   } catch (err) {
     downloadError.value = err?.message || 'Failed to download receipts'
   } finally {
@@ -5407,6 +5406,15 @@ tr:hover td { background: var(--surface-hover); }
 .download-receipts-row {
   display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;
 }
+.download-receipts-trucks {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 1rem;
+  margin-top: 0.5rem; max-height: 180px; overflow-y: auto;
+}
+.download-receipts-truck {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  min-height: 32px; font-size: 0.8rem; cursor: pointer;
+}
+.download-receipts-note { margin-top: 0.5rem; font-size: 0.72rem; color: var(--text-dim); }
 .download-receipts-error {
   margin-top: 0.5rem;
   font-size: 0.75rem;

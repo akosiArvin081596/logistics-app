@@ -8,7 +8,7 @@
 //      a quota 429 that mentions billing stays quota), err.outage, the outcome seam.
 //   §2 lib/gemini-outage.js: one notice per outage, a repeat only after 6 h, a new one on a
 //      cause change, "working again" once and only after an outage, status() for the banner.
-//   §3 server.js and the two lib adapters, as source: the seam wired to the tracker, the notice
+//   §3 server.js and the lib adapters, as source: the seam wired to the tracker, the notice
 //      stored, sent live and the dashboard told; every adapter reports an answer; both rate-con
 //      503s carry `cause`; the dashboard (Super Admin and Dispatcher) serves aiOutage; the
 //      notice types are not Super-Admin-only.
@@ -181,11 +181,11 @@ ok('§3 its notice is stored, sent live and refreshes the dashboard',
 ok('§3 the seam feeds the tracker',
   /onGeminiOutcome\(\(outcome\) => \(outcome\.ok \? geminiOutage\.answered\(\) : geminiOutage\.failed\(outcome\.err\)\)\)/.test(wiring))
 ok('§3 server.js imports the seam', /const \{ geminiFailure, geminiAnswered, onGeminiOutcome \} = require\("\.\/lib\/gemini-errors"\);/.test(SRC))
-const extractor = between('async function runRateConGemini(base64, extra = null) {', '\n}\n')
+const extractor = between('async function runRateConGemini(base64) {', '\n}\n')
 ok('§3 the rate-con extractor reports an answer right after the !resp.ok throw, before the body is read',
   /throw geminiFailure\(resp\.status[^\n]*\n\t\t\t\}\n\t\t\tgeminiAnswered\(\);\n\t\t\tconst data = await resp\.json\(\);/.test(extractor))
 ok('§3 the extractor no longer names a LlamaParse fallback', extractor.length > 0 && !/LlamaParse/.test(extractor))
-for (const rel of ['lib/expense-ai.js', 'lib/receipt-ocr.js']) {
+for (const rel of ['lib/expense-ai.js', 'lib/receipt-ocr.js', 'lib/ratecon-stop-details-gemini.js']) {
   const s = read(...rel.split('/'))
   ok(`§3 ${rel} reports an answer right after its !resp.ok throw`,
     /require\("\.\/gemini-errors"\)/.test(s) && /geminiAnswered/.test(s.split('\n').find((l) => /require\("\.\/gemini-errors"\)/.test(l)) || '')

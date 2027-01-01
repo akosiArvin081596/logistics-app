@@ -151,9 +151,12 @@ const receiptPagePrivacy = require("./lib/receipt-page-privacy");
 const { providerAddressLine } = require("./lib/invoice-header");
 // Stored receipt files: who may open one, and the copy (metadata stripped).
 const receiptFiles = require("./lib/receipt-files");
+const receiptExport = require("./lib/receipt-export");
 // Chat attachment files: who may open one (the conversation's participants),
 // and the copy (photos without metadata).
 const chatFiles = require("./lib/chat-files");
+// Whose load a Job Tracking row is, for an investor's load documents.
+const investorDocumentRule = require("./lib/investor-document-scope");
 const fuelModel = require("./lib/fuel-model");
 // The fuel trip plan's "picked up": the ELD or the geofence put the truck at the shipper.
 const fuelPickupArrival = require("./lib/fuel-pickup-arrival");
@@ -626,30 +629,9 @@ db.exec(`
 	)
 `);
 
-// Migrate: rebuild users table if CHECK constraint is outdated
-try {
-	db.prepare("INSERT INTO users (username, password_hash, role) VALUES ('__test_sa__', '__test__', 'Super Admin')").run();
-	db.prepare("DELETE FROM users WHERE username = '__test_sa__'").run();
-} catch {
-	db.exec(`
-		ALTER TABLE users RENAME TO users_old;
-		CREATE TABLE users (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			username TEXT NOT NULL UNIQUE,
-			password_hash TEXT NOT NULL,
-			role TEXT NOT NULL CHECK(role IN ('Super Admin', 'Dispatcher', 'Driver', 'Investor')),
-			driver_name TEXT DEFAULT '',
-			email TEXT DEFAULT '',
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		INSERT INTO users SELECT id, username, password_hash,
-			CASE role WHEN 'Admin' THEN 'Super Admin' ELSE role END,
-			driver_name, email, created_at FROM users_old;
-		DROP TABLE users_old;
-	`);
-	// Clear sessions so users re-login with updated roles
-	try { db.exec("DELETE FROM sessions"); } catch {}
-}
+// The role CHECK above, checked at each start: users is rebuilt only when that CHECK refuses "Super Admin",
+// in one transaction (lib/users-table-migrate.js).
+require("./lib/users-table-migrate").startupRoleCheck(db, { log: console });
 
 // Migrate: add full_name column if not present
 try {
@@ -1236,10 +1218,23 @@ db.exec(`
 `);
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_trail(timestamp)`); } catch {}
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_trail(entity, entity_id)`); } catch {}
+// How the actor reached the route: '' for a browser session, assistant:t<token>:a<approval> for
+// the assistant, plus :k<key> on a signed money approval (lib/assistant-auth.js viaOf()).
+if (!db.prepare("SELECT 1 AS one FROM pragma_table_info('audit_trail') WHERE name = 'via'").get()) {
+	db.exec("ALTER TABLE audit_trail ADD COLUMN via TEXT NOT NULL DEFAULT ''");
+}
 
 function logAudit(req, action, entity, entityId, details) {
 	try {
 		const user = req.session?.user || {};
+		// viaOf() written out: runners lift this function alone. A browser row keeps the old insert.
+		const a = req.assistant;
+		const via = a && Number.isSafeInteger(a.tokenId) ? `assistant:t${a.tokenId}${a.approvalId ? `:a${a.approvalId}` : ""}${Number.isSafeInteger(a.keyId) ? `:k${a.keyId}` : ""}` : "";
+		if (via) {
+			db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+				.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '', via);
+			return;
+		}
 		db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 			.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '');
 	} catch (err) { console.error("Audit log error:", err.message); }
@@ -7617,6 +7612,32 @@ function resolveSessionSameSite(raw, secure) {
 }
 const SESSION_COOKIE_SAMESITE = resolveSessionSameSite(process.env.SESSION_COOKIE_SAMESITE, SESSION_COOKIE_SECURE);
 
+// <assistant-auth-wiring>
+// THE ASSISTANT (lib/assistant-auth.js): a bearer token acting as a named Super Admin on the
+// allowlisted routes only. Registered before sessionMiddleware so a request it passes never gets a
+// session row or cookie; a request with no Authorization header goes straight on. Off until a Super
+// Admin turns it on in Settings > Assistant access (lib/assistant-routes.js, mounted below).
+const assistantAuthLib = require("./lib/assistant-auth");
+assistantAuthLib.ensureSchema(db);
+// Money routes: refused unless the money switch is on, and then only with a phone-signed approval
+// (lib/assistant-money-guard.js), which each money route runs after its body rule.
+const assistantMoneyLib = require("./lib/assistant-money-guard");
+require("./lib/assistant-device-keys").ensureSchema(db);
+assistantMoneyLib.ensureSchema(db);
+const assistantMoney = assistantMoneyLib.create({ db, logAudit, logAuditRefusal, log: console });
+const assistantAuth = assistantAuthLib.create({
+	db,
+	logAuditRefusal,
+	readLimiter: rateLimit(assistantAuthLib.limiterOptions("read")),
+	writeLimiter: rateLimit(assistantAuthLib.limiterOptions("write")),
+	log: console,
+	isMoneyAllowed: () => assistantMoney.isOn(),
+});
+app.use(assistantAuth.assistantAuth);
+// In front of each money route: nothing for a browser session, the route's body rule for the assistant.
+const assistantBodyRule = assistantAuthLib.assistantBodyRule;
+// </assistant-auth-wiring>
+
 // Shared between Express and Socket.IO so connection upgrades inherit the
 // session object. socket.io v4's engine.use() runs middleware on the
 // underlying HTTP request before the WebSocket upgrade completes — that
@@ -7940,16 +7961,10 @@ if (startsJob("Gemini recovery check (only while Google refuses the key)")) setI
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
 let rateConGeminiUnavailableAt = 0;
-// `extra`: the stop details' prompt section, schema property, answer key and output room
-// (lib/ratecon-stop-details.js GEMINI_EXTRA), passed only by the drag-and-drop extract while its
-// switch is on. Without it the request is exactly as before.
-async function runRateConGemini(base64, extra = null) {
+async function runRateConGemini(base64) {
 	const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-	const responseSchema = extra
-		? { ...RATECON_PDF_RESPONSE_SCHEMA, properties: { ...RATECON_PDF_RESPONSE_SCHEMA.properties, [extra.field]: extra.schemaProperty } }
-		: RATECON_PDF_RESPONSE_SCHEMA;
 	const body = {
-		system_instruction: { parts: [{ text: extra ? `${RATECON_PDF_SYSTEM_PROMPT}\n\n${extra.prompt}` : RATECON_PDF_SYSTEM_PROMPT }] },
+		system_instruction: { parts: [{ text: RATECON_PDF_SYSTEM_PROMPT }] },
 		contents: [
 			{
 				role: "user",
@@ -7967,9 +7982,9 @@ async function runRateConGemini(base64, extra = null) {
 			// budget goes to the JSON response. Without this, the schema
 			// truncates mid-output and parsing fails.
 			thinkingConfig: { thinkingBudget: 0 },
-			maxOutputTokens: extra ? extra.maxOutputTokens : 4000,
+			maxOutputTokens: 4000,
 			responseMimeType: "application/json",
-			responseSchema,
+			responseSchema: RATECON_PDF_RESPONSE_SCHEMA,
 		},
 	};
 
@@ -7984,14 +7999,10 @@ async function runRateConGemini(base64, extra = null) {
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
-	// With `extra`: its own attempts and abort (one longer attempt; the caller falls back to the
-	// request without it). Without, exactly as before.
-	const lastAttempt = extra ? extra.attempts - 1 : 2;
-	const attemptMs = extra ? extra.timeoutMs : 30000;
 	let lastErr = null;
-	for (let attempt = 0; attempt <= lastAttempt; attempt++) {
+	for (let attempt = 0; attempt <= 2; attempt++) {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), attemptMs);
+		const timer = setTimeout(() => controller.abort(), 30000);
 		try {
 			const resp = await fetch(url, {
 				method: "POST",
@@ -8016,11 +8027,6 @@ async function runRateConGemini(base64, extra = null) {
 				const v = parsed[f];
 				out[f] = (typeof v === "string" && v.trim()) ? v.trim().slice(0, 500) : null;
 			}
-			// The stop details as answered; the caller bounds them (normalizeStopDetails()).
-			if (extra) {
-				const v = parsed[extra.field];
-				out[extra.field] = v && typeof v === "object" && !Array.isArray(v) ? v : null;
-			}
 			return out;
 		} catch (err) {
 			lastErr = err;
@@ -8037,7 +8043,7 @@ async function runRateConGemini(base64, extra = null) {
 			// still retry exactly as they did.
 			if (err && err.kind === "unavailable") rateConGeminiUnavailableAt = Date.now();
 			if (err && err.kind && err.kind !== "transient") break;
-			if (attempt < lastAttempt) {
+			if (attempt < 2) {
 				await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
 			}
 		} finally {
@@ -13996,17 +14002,17 @@ function guardInvoicePdf(req, res, next, url, file) {
 //   rule had a second door standing open to every authenticated session.
 //   See guardInvoicePdf above.
 //
-//   Swept at the same time and deliberately left (all timestamped, so the URL is
-//   a weak secret rather than a free enumeration):
-//     uploads/legal/        `${scope}_${DocType}_${Date.now()}.pdf`
-//   uploads/expense-receipts/ was on that list too, and is guarded since
-//   2026-10-15 (owner's rule: the receipt's driver, Super Admin and the roles
-//   that review receipts). See guardExpenseReceipt.
+//   uploads/legal/ is guarded while the in-app switch "Investor document privacy"
+//   is on: an Investor opens the files filed on their own trucks or profile, and no
+//   other role but Super Admin and Dispatcher opens any. See guardLegalDocument.
+//   uploads/expense-receipts/ is guarded since 2026-10-15 (owner's rule: the
+//   receipt's driver, Super Admin and the roles that review receipts). See
+//   guardExpenseReceipt.
 //   uploads/chat/ is guarded since 2026-10-22 (owner's rule: only the people
 //   who can read the conversation; photos served without location data). See
 //   guardChatAttachment.
-//   The uploads ROOT was on that list too — `${loadId}_${docType}_${Date.now()}`
-//   PODs, BOLs and receipts — and is now guarded by guardRootLoadDocument (see
+//   The uploads ROOT — `${loadId}_${docType}_${Date.now()}` PODs, BOLs and
+//   receipts — is guarded by guardRootLoadDocument (see
 //   there). It is not a GUARDED_UPLOAD_DIRS entry because it is not a directory
 //   prefix: uploadsPathGuard sends it every single-segment path.
 //   uploads/onboarding-templates/ holds blank forms — no PII, nothing to guard.
@@ -14101,7 +14107,9 @@ function guardDrugTestFile(req, res, next, url) {
 //     a refusal.
 //   Investor — a row in the scope GET /api/investor/documents lists
 //     (investorDocumentScope(), shared, which leaves rate cons out), so every
-//     file the Document Portal lists opens and nothing else does.
+//     file the Document Portal lists opens and nothing else does. "Could not
+//     verify" answers the retryable 503 before any row is read, so the answer
+//     is the same whether the name exists or not.
 //   Anyone else, and every refusal — 404, never 403: a 403 would confirm that
 //     a name exists.
 //
@@ -14176,22 +14184,76 @@ function documentFiledUnder(row, driverName) {
 	return normalizeDriverName(row && row.driver != null ? String(row.driver) : "") === want;
 }
 
-// The documents an Investor's Document Portal lists: live, not a rate con, and
-// on a driver of theirs. ONE copy, read by GET /api/investor/documents and by
-// guardRootLoadDocument, so a file the portal lists always opens and a file it
-// does not list never does. null when the investor has no drivers (the portal
-// then lists nothing). `sql` holds only `?` placeholders and constant fragments;
-// the driver names travel as bound parameters.
-function investorDocumentScope(userId) {
-	const cdb = getCarrierDBFromSQLite();
-	const cDriverCol = findCol(cdb.headers, /driver/i) || cdb.headers[0];
-	const cCarrierCol = findCol(cdb.headers, /carrier/i);
-	const drivers = [...getInvestorDriverSet(userId, cdb.data, cDriverCol, cCarrierCol)];
-	if (!drivers.length) return null;
+// The documents an Investor's Document Portal lists: live, not a rate con, and,
+// with the in-app switch "Investor document privacy" on, on a load of theirs
+// (investorDocumentLoadKeys()); with it off, on a driver of theirs. ONE copy,
+// read by GET /api/investor/documents and by guardRootLoadDocument, so a file the
+// portal lists always opens and a file it does not list never does.
+//   null                 off, and the investor has no drivers: nothing is listed
+//   { unverified: true } the switch or the loads could not be read: a retryable
+//                        503, never a guess
+//   { sql, params, keep } `sql` holds only `?` placeholders and constant
+//                        fragments; `keep`, when set, is a test every row read
+//                        with it must also pass
+async function investorDocumentScope(userId) {
+	const on = investorDocumentPrivacy.isOn();
+	if (on === null) return { unverified: true };
+	if (!on) {
+		const cdb = getCarrierDBFromSQLite();
+		const cDriverCol = findCol(cdb.headers, /driver/i) || cdb.headers[0];
+		const cCarrierCol = findCol(cdb.headers, /carrier/i);
+		const drivers = [...getInvestorDriverSet(userId, cdb.data, cDriverCol, cCarrierCol)];
+		if (!drivers.length) return null;
+		return {
+			sql: `LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${RATECON_DOCUMENT_SQL})`,
+			params: drivers,
+		};
+	}
+	const keys = await investorDocumentLoadKeys(userId);
+	if (!keys) return { unverified: true };
 	return {
-		sql: `LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${RATECON_DOCUMENT_SQL})`,
-		params: drivers,
+		sql: LOAD_PANEL_DOCUMENT_FILTER,
+		params: [],
+		keep: (row) => keys.has(normalizeLoadId(row.load_id)),
 	};
+}
+
+// The normalized IDs of the loads on Job Tracking that are this investor's
+// (lib/investor-document-scope.js): the Owner ID, else the dated rule
+// (documentBlankRowOwner()), read over every row a load number has. null when that
+// can't be worked out; it never rejects.
+async function investorDocumentLoadKeys(userId) {
+	try {
+		const jt = await getJobTrackingCached();
+		return investorDocumentRule.investorLoadKeys({ headers: jt.headers, data: everyJobTrackingRow(jt) }, userId, {
+			findCol, normalizeLoadId,
+			ownerOfBlankRow: documentBlankRowOwner(jt.headers || []),
+		});
+	} catch (err) {
+		console.error("[investor-documents] the investor's loads could not be read:", err && err.message);
+		return null;
+	}
+}
+
+// blankOwnerRowResolver() for the documents alone; the payout ledger keeps it as it is.
+// trucks.owner_id is the owner now, so a truck whose owner was changed on or after the load's
+// day gives no owner for it. With no readable pickup the day would come from another date of the
+// row, when the driver may have held another truck, so the load is office only. An owner change
+// that left no audit row can't be seen. Throws when a table can't be read.
+function documentBlankRowOwner(headers) {
+	// buildHaulTruckResolver() takes unreadable assignments as none, which would read as "no loads".
+	haulAssignmentsStmt.all();
+	const held = buildHeldTruckIndex();
+	const changedSince = investorDocumentRule.truckOwnerChanges(
+		db.prepare("SELECT entity_id, timestamp FROM audit_trail WHERE entity = 'truck' AND action = 'update_truck_owner'").all(), appStampDay);
+	const ownerOnTheDay = blankOwnerRowResolver(headers, {
+		ownerAt(driver, day) {
+			const truck = held.truckAt(driver, day);
+			return truck && changedSince(truck.id, day) ? investorDocumentRule.HELD.OWNER_CHANGED : held.ownerAt(driver, day);
+		},
+	});
+	const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);
+	return (row) => (pickupCol && moneySheetDate(row[pickupCol]) ? ownerOnTheDay(row) : investorDocumentRule.HELD.NO_PICKUP);
 }
 
 // ⚠️ ASYNC, AND IT MUST NEVER REJECT: Express 4 ignores the promise a middleware
@@ -14246,12 +14308,13 @@ async function guardRootLoadDocument(req, res, next, file) {
 		}
 
 		if (user.role === "Investor") {
-			const scope = investorDocumentScope(user.id);
+			const scope = await investorDocumentScope(user.id);
 			if (!scope) return res.status(404).end();
+			if (scope.unverified) return void sentIfLoadOwnershipUnverified(res, null);
 			const rows = db.prepare(
-				`SELECT id FROM documents WHERE file_name = ? AND ${scope.sql}`
+				`SELECT id, load_id FROM documents WHERE file_name = ? AND ${scope.sql}`
 			).all(file, ...scope.params);
-			if (!rows.length) return res.status(404).end();
+			if (!rows.some((r) => !scope.keep || scope.keep(r))) return res.status(404).end();
 			return next();
 		}
 
@@ -14363,12 +14426,61 @@ function guardChatAttachment(req, res, next, url, file) {
 	return chatAttachmentGuard(req, res, next, url, file);
 }
 
+// Which legal documents are an Investor's: those of the trucks they own and of their investor
+// record. ONE copy, read by GET /api/legal-documents and by guardLegalDocument, so a file the list
+// shows always opens and no other does. null: they have neither. `sql` is a condition on
+// legal_documents ld, holding only `?` placeholders and constant text.
+function investorLegalDocumentScope(userId) {
+	const inv = db.prepare("SELECT id FROM investors WHERE user_id = ?").get(userId);
+	const investorId = inv ? inv.id : 0;
+	const truckIds = db.prepare("SELECT id FROM trucks WHERE owner_id = ?").all(userId).map((t) => t.id);
+	const conditions = [];
+	const params = [];
+	if (truckIds.length) {
+		conditions.push(`ld.truck_id IN (${truckIds.map(() => "?").join(",")})`);
+		params.push(...truckIds);
+	}
+	// 0 is "no investor" on a truck's or a driver's document, so it must never be matched.
+	if (investorId) {
+		conditions.push("ld.investor_id = ?");
+		params.push(investorId);
+	}
+	return conditions.length ? { sql: `(${conditions.join(" OR ")})`, params, truckIds } : null;
+}
+
+// uploads/legal/, behind the in-app switch "Investor document privacy"; off, this changes nothing.
+// Every refusal is a 404 with no body, the answer for a file that isn't there. "Couldn't check" (the
+// switch or the rows can't be read) is a retryable 503, the same for every name, so the switch is
+// asked before any row. A Driver opens their documents through the routes in routes/driver-app.js.
+function guardLegalDocument(req, res, next, url, file, norm) {
+	const user = req.session.user;
+	if (user.role === "Super Admin" || user.role === "Dispatcher") return next();
+	const on = investorDocumentPrivacy.isOn();
+	if (sentIfLoadOwnershipUnverified(res, on)) return;
+	if (!on) return next();
+	if (user.role !== "Investor") return res.status(404).end();
+	// The folder is flat, and its name is matched here exactly as file_url stores it.
+	if (!file || file.includes("/") || `/uploads${norm}` !== url) return res.status(404).end();
+	let theirs = null;
+	try {
+		const scope = investorLegalDocumentScope(user.id);
+		theirs = !!scope && !!db.prepare(`SELECT ld.id FROM legal_documents ld WHERE ld.file_url = ? AND ${scope.sql}`).get(url, ...scope.params);
+	} catch (err) {
+		console.error("[uploads] legal document guard failed:", err && err.message);
+	}
+	if (sentIfLoadOwnershipUnverified(res, theirs)) return;
+	if (!theirs) return res.status(404).end();
+	next();
+}
+
 const GUARDED_UPLOAD_DIRS = [
 	{ dir: "/onboarding-signed/", guard: guardDriverSignedDoc },
 	{ dir: "/investor-onboarding-signed/", guard: guardInvestorSignedDoc },
 	{ dir: "/invoices/", guard: guardInvoicePdf },
 	{ dir: "/expense-receipts/", guard: guardExpenseReceipt },
 	{ dir: "/chat/", guard: guardChatAttachment },
+	// nested: the guard judges a nested path itself, so that with its switch off nothing changes.
+	{ dir: "/legal/", guard: guardLegalDocument, nested: true },
 	// ⚠️ THE TRAILING SLASH IS LOAD-BEARING. The match is a startsWith, so
 	// "/onboarding" without it would also swallow /onboarding-signed/ and
 	// /onboarding-templates/, routing signed W-9s to the drug-test guard. With
@@ -14483,7 +14595,7 @@ function uploadsPathGuard(req, res, next) {
 		return next();
 	}
 
-	for (const { dir, guard } of GUARDED_UPLOAD_DIRS) {
+	for (const { dir, guard, nested } of GUARDED_UPLOAD_DIRS) {
 		if (!probe.startsWith(dir)) continue;
 		// Sliced from `norm`, not `probe`: the directory is matched loosely but
 		// the FILENAME keeps its original case, so the lookup below is an exact
@@ -14492,14 +14604,14 @@ function uploadsPathGuard(req, res, next) {
 		// for a request that only resolves on a case-insensitive filesystem.
 		const file = norm.slice(dir.length);
 		// These directories are flat. A nested path is not a legitimate shape.
-		if (!file || file.includes("/")) return res.status(404).end();
+		if (!nested && (!file || file.includes("/"))) return res.status(404).end();
 		// `file` (the bare name) is passed alongside the full URL because the two
 		// guard families resolve DIFFERENT columns: the signed-doc guards look up a
 		// stored `signed_pdf_url`, which is a whole /uploads/… path, while the
 		// invoice guard looks up `invoices.pdf_file_name`, which is a bare filename.
 		// Handing over both keeps each guard querying its own column instead of
 		// re-deriving one from the other and drifting when a prefix changes.
-		return guard(req, res, next, "/uploads" + dir + file, file);
+		return guard(req, res, next, "/uploads" + dir + file, file, norm);
 	}
 
 	// A single segment — `/name` or `/name/` — is a file in the uploads ROOT, or a
@@ -28713,6 +28825,34 @@ console.log(receiptAutoApprovePass.startLine(receiptAutoApproveConfig));
 receiptAutoApprove.mount(app, { requireRole });
 if (receiptAutoApproveConfig.runs && startsJob("receipt auto-approve pass")) receiptAutoApprove.start({ setTimeout, setInterval });
 // </receipt-auto-approve-wiring>
+// <receipt-sort-wiring>
+// AI receipt sorting: an in-app switch (Off / Suggest / On, Super Admin, app_settings
+// "receiptSort.settings", ships Off). Suggest records one receipt_sorts row per Pending receipt and
+// writes nothing else; On is refused until an `apply` is wired. The timer reads the switch each tick.
+const receiptSortPass = require("./lib/receipt-sort-pass");
+const receiptSortRules = require("./lib/receipt-sort-rules");
+const receiptSortRead = require("./lib/receipt-sort-read");
+const receiptSort = receiptSortPass.create({
+	db,
+	judge: receiptSortRules.judge,
+	readReceiptLines: (uri) => receiptSortRead.readReceiptLines(uri),
+	ensureSortSchema: receiptSortRead.ensureSchema,
+	closeRunning: () => periodCloseRunning,
+	receiptUri: receiptDataUriForOcr,
+	expenseRowPeriodLocked,
+	expensePostedPeriod,
+	monthDue: (period) => isPastGrace(period, settlementGraceDays()),
+	personalLiveIds: personalLiveExpenseIds,
+	normalizeDriverName,
+	logAudit,
+	notifyChange,
+	findDuplicateGroups: receiptDuplicates.findDuplicateGroups,
+	log: console,
+});
+console.log(receiptSortPass.startLine(receiptSort.settings()));
+receiptSort.mount(app, { requireRole, refuseCrossOrigin });
+if (startsJob("receipt sort pass")) receiptSort.start({ setTimeout });
+// </receipt-sort-wiring>
 // What GET /api/expenses/all carries of the pass: its mode, and each verdict in on mode only.
 const receiptAutoApproveList = require("./lib/receipt-auto-approve-list");
 
@@ -29591,7 +29731,33 @@ app.put("/api/invoices/:id/submit", requireAuth, async (req, res) => {
 //   Approved → Processing (or Paid)
 //   Processing → Paid
 // Every successful transition fires an email to the driver.
-app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res) => {
+// The assistant's signed approval names the invoice's total due (invoiceTotalDue(): adjustment,
+// Personal and correction lines included, the figure approving it approves), payee and week while it
+// is Submitted; the guard reads the row without an await, so nothing can change it before the write below.
+// A signed approval is good for "approve" only: any other action in the body is refused as a mismatch.
+// The assistant (not the browser) is refused an invoice whose week touches a closed month, or whose
+// month can't be confirmed open, before its nonce is spent: 409 MONTH_CLOSED, or PERIOD_LOCK_UNREADABLE.
+const invoiceApproveMoneyGuard = assistantMoney.route({
+	action: "invoice.approve",
+	targetOf: (req) => (req.body && req.body.action === "approve" && /^\d{1,12}$/.test(String(req.params.id)) ? `invoice:${Number(req.params.id)}` : ""),
+	figure: (req) => {
+		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
+		if (!invoice || invoice.deleted_at || invoice.status !== "Submitted") return null;
+		const lock = invoiceMonthLockBlockers(invoice);
+		if (lock.unreadable) {
+			return { refuse: { status: 409, code: "PERIOD_LOCK_UNREADABLE", error: "The period lock table could not be read, so no month can be confirmed open. The assistant's approval is held until that is fixed." } };
+		}
+		if (lock.blockers.length) {
+			const months = [...new Set(lock.blockers.flatMap((b) => b.periods || []).filter(Boolean))].sort();
+			return { refuse: { status: 409, code: "MONTH_CLOSED", extra: { months },
+				error: months.length
+					? `${months.join(", ")} ${months.length === 1 ? "is" : "are"} closed, so the assistant can't approve this invoice.`
+					: "This invoice's week can't be resolved to a month, so the assistant can't confirm it is open and won't approve it." } };
+		}
+		return { cents: Math.round(invoiceTotalDue(invoice) * 100), extra: { payee: String(invoice.driver || ""), week: String(invoice.week_start || "") } };
+	},
+});
+app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, invoiceApproveMoneyGuard, async (req, res) => {
 	try {
 		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
 		if (!invoice || invoice.deleted_at) return res.status(404).json({ error: "Invoice not found" });
@@ -29660,6 +29826,11 @@ app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res
 			newStatus = "Approved";
 			db.prepare("UPDATE invoices SET status = 'Approved', approved_at = ?, approved_by = ? WHERE id = ?")
 				.run(now, adminName, invoice.id);
+			// The assistant's approval is on the record beside its signed statement; a browser's writes none, as before.
+			if (req.assistant) {
+				logAudit(req, "approve_invoice", "invoice", invoice.id,
+					`approved ${invoice.invoice_number || `invoice #${invoice.id}`} (${invoice.driver || "no driver"}, ${invoice.week_start || "?"} — ${invoice.week_end || "?"}, $${Number(invoice.total_earnings || 0).toFixed(2)}, status ${currentStatus} -> Approved)`);
+			}
 		} else if (action === "reject") {
 			newStatus = "Rejected";
 			db.prepare("UPDATE invoices SET status = 'Rejected', rejection_note = ?, approved_at = ?, approved_by = ? WHERE id = ?")
@@ -32279,7 +32450,18 @@ const personalLinesLimiter = rateLimit({
 // receipt in an open month is approved in the same write; a receipt in a
 // finalized month keeps its status and its month: its credit books to the open
 // month (in_place 0). 201 { personal }; the same mark again 200 alreadyMarked.
-app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {
+// The assistant's signed approval names the cents this request would deduct, read as the route reads them.
+const personalMoneyGuard = assistantMoney.route({
+	action: "expense.personal",
+	targetOf: (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? `expense:${Number(req.params.id)}` : ""),
+	figure: (req) => {
+		const expense = personalExpenseById(req);
+		if (!expense) return null;
+		const amount = personalExpense.parseAmountCents(req.body ? req.body.amount : undefined, personalExpense.receiptCents(expense.amount));
+		return amount.code ? null : { cents: amount.cents, extra: {} };
+	},
+});
+app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalMoneyGuard, personalRouteLimiter, async (req, res) => {
 	try {
 		if (!PERSONAL_EXPENSE_DEDUCTIONS_ENABLED) {
 			return res.status(403).json({ error: "Marking receipts Personal is switched off on this server.", code: "PERSONAL_DISABLED" });
@@ -32297,6 +32479,8 @@ app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOr
 		const receiptCents = personalExpense.receiptCents(expense.amount);
 		const amount = personalExpense.parseAmountCents(req.body ? req.body.amount : undefined, receiptCents);
 		if (amount.code) return res.status(400).json({ error: amount.error, code: amount.code });
+		// The rate limiter ran after the assistant's guard: its signed figure must still be this one.
+		if (req.assistantMoney && amount.cents !== req.assistantMoney.expectedCents) return req.assistantMoney.stale(res);
 		const user = req.session.user;
 		const existing = livePersonalDeduct(id);
 		if (existing) return personalAlreadyMarked(res, existing, amount.cents, user);
@@ -33811,7 +33995,7 @@ app.post("/api/invoices/:id/receipt-pages/update", requireRole("Super Admin"), r
 // ⚠️ AND DO NOT "IMPROVE" THIS WITH sqlite_sequence. `users.id` is INTEGER
 // PRIMARY KEY AUTOINCREMENT, so its high-water mark looks like an ideal durable
 // latch — it survives DELETE and reads 413 against 12 live rows in production.
-// It is a trap. The CHECK-constraint probe at the top of this file inserts and
+// It is a trap. The CHECK-constraint probe run at the top of this file inserts and
 // deletes a throwaway `__test_sa__` row on EVERY BOOT, so the sequence advances
 // once per restart whether or not a user was ever created: a brand-new database
 // reads 1 after the first boot, 2 after the second. Measured on a virgin scratch
@@ -35402,7 +35586,8 @@ app.put("/api/users/:id", requireRole("Super Admin"), userPasswordResetLimiter, 
 		// file for `UPDATE users SET` and the only statement that can write `role`
 		// is the one below; grep for `DELETE FROM users` and the only one reachable
 		// over HTTP is DELETE /api/users/:id (the other is the boot-time
-		// CHECK-constraint probe, matched on the literal username '__test_sa__').
+		// CHECK-constraint probe in lib/users-table-migrate.js, matched on the
+		// literal username '__test_sa__').
 		// Two write paths, two guards — so "zero Super Admins" is unreachable
 		// through the API. Re-run those two greps before adding a third path.
 		if (nextRole && nextRole !== user.role && user.role === "Super Admin") {
@@ -37738,6 +37923,11 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 		}
 	}
 
+	// Notes are the office's own: with "Investor document privacy" on, an Investor's list, and a Super
+	// Admin's preview of one, has no Notes key. When the switch can't be read they are left out too,
+	// and the list still answers.
+	const leaveOutNotes = (preview.isPreview || user.role === "Investor") && investorDocumentPrivacy.isOn() !== false;
+
 	const trucks = rows.map((t) => {
 		const unitLower = (t.unit_number || "").toLowerCase();
 		const driverLower = normalizeDriverName(t.assigned_driver);
@@ -37759,7 +37949,7 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 			Status: t.status,
 			AssignedDriver: t.assigned_driver,
 			OwnerId: t.owner_id || 0,
-			Notes: t.notes,
+			...(leaveOutNotes ? {} : { Notes: t.notes }),
 			CreatedAt: t.created_at,
 			// Bare 'YYYY-MM-DD' (or "" when unknown) — deliberately NOT run through
 			// TRUCK_CREATED_AT's strftime. This is a calendar date, not a UTC
@@ -37804,7 +37994,8 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 	});
 	// dailyRateRule: while the daily-rate rule is on, the Driver Pay field is
 	// shown read-only (a truck's rate no longer prices a driver's day).
-	res.json({ trucks, dailyRateRule: driverRateOnlyInfo() });
+	// readOnly only when true, and only to an Investor: their screens then drop the controls the server refuses.
+	res.json({ trucks, dailyRateRule: driverRateOnlyInfo(), ...(investorReadOnly.viewOnly(user) ? { readOnly: true } : {}) });
 });
 
 // GET /api/truck-assignments — current active truck↔driver assignments
@@ -40629,6 +40820,7 @@ function truckCreateLockBlockers(truck, history) {
 
 // Truck Database: add a new truck
 app.post("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), async (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		// The nine amounts are read through parseTruckAmounts() below, not from here.
 		const { unitNumber, make, model, year, vin, licensePlate, status, assignedDriver, notes, ownerId, driverPayDaily, titleStatus,
@@ -41800,6 +41992,10 @@ app.get("/api/admin/audit-trail", requireRole("Super Admin"), (req, res) => {
 	const params = [];
 	if (entity) { conditions.push("entity = ?"); params.push(entity); }
 	if (username) { conditions.push("LOWER(username) = LOWER(?)"); params.push(username); }
+	// ?via=assistant: the rows the assistant wrote (lib/assistant-auth.js viaOf()).
+	if (req.query.via === "assistant") conditions.push("via LIKE 'assistant:%'");
+	// ?action=: one action's rows, e.g. the accepted money approvals without their refusals.
+	if (typeof req.query.action === "string" && req.query.action) { conditions.push("action = ?"); params.push(req.query.action.slice(0, 100)); }
 	if (conditions.length) sql += " WHERE " + conditions.join(" AND ");
 	sql += " ORDER BY id DESC LIMIT ?";
 	params.push(parseInt(limit) || 100);
@@ -46425,10 +46621,10 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 //      load_status_history window 2026-06-15 .. 2026-08-06: of 199 real manual
 //      status changes, 195 (98.0%) bind cleanly, 0 hit LOAD_ID_REQUIRED, 0 hit
 //      LOAD_NOT_ON_SHEET — and 4 hit AMBIGUOUS_LOAD. Those 4 are not stray
-//      traffic: they are Hobart Rawley advancing load 9900123 through Heading
+//      traffic: they are one driver advancing one load through Heading
 //      to Shipper → In Transit → At Receiver → Delivered on 2026-07-11..14. The
-//      id is duplicated because row 383 holds the live load and row 388 holds a
-//      "#9900123" copy that was CANCELLED. A blanket rung 4 would have refused
+//      id is duplicated because one row holds the live load and a later row holds
+//      a "#"-prefixed copy that was CANCELLED. A blanket rung 4 would have refused
 //      a driver in the cab, four times, on his own load, with the only remedy
 //      (delete the stale row) being Super-Admin-only — the exact shape of guard
 //      #211 warns gets switched off, after which it protects nothing.
@@ -47335,6 +47531,34 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 		res.status(500).json({ error: error.message });
 	}
 });
+
+// <investor-document-privacy-switch-wiring>
+// The in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js), set by a
+// Super Admin on Investor Portals. INVESTOR_DOCUMENT_PRIVACY_OFF forces it off and never on.
+// Read by investorDocumentScope() (GET /api/investor/documents and the uploads root-file guard),
+// guardLegalDocument() (the files under uploads/legal/) and GET /api/trucks (its Notes), and nowhere else.
+// Arvin approves turning it on.
+const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch").create({
+	db,
+	logAudit,
+	notifyChange,
+	envOff: /^(true|1|yes|on)$/i.test(String(process.env.INVESTOR_DOCUMENT_PRIVACY_OFF ?? "").trim()),
+});
+investorDocumentPrivacy.mount(app, { requireRole, refuseCrossOrigin });
+// </investor-document-privacy-switch-wiring>
+
+// <investor-read-only-switch-wiring>
+// "Investors can't change trucks or legal files" (lib/investor-read-only-switch.js): a Super Admin sets it, Arvin approves
+// turning it on, and INVESTOR_READ_ONLY_OFF only forces it off. Read only by POST /api/trucks and the legal
+// upload and delete (refuse an Investor), and GET /api/trucks (their screens drop those controls).
+const investorReadOnly = require("./lib/investor-read-only-switch").create({
+	db,
+	logAudit,
+	notifyChange,
+	envOff: /^(true|1|yes|on)$/i.test(String(process.env.INVESTOR_READ_ONLY_OFF ?? "").trim()),
+});
+investorReadOnly.mount(app, { requireRole, refuseCrossOrigin });
+// </investor-read-only-switch-wiring>
 
 // GET /api/admin/cancelled-loads: the loads whose status is cancelled, for the
 // Super Admin "Cancelled loads" page, with when, who and why from the app's own
@@ -48395,6 +48619,12 @@ function annotatePickupArrival(headers, rows) {
 	});
 }
 
+// "Dispatchers don't receive revenue totals", set by a Super Admin on Data issues; off by default.
+// <dispatcher-revenue-switch-wiring>
+const dispatcherRevenueSwitch = require("./lib/dispatcher-revenue-switch").create({ db, logAudit, notifyChange });
+dispatcherRevenueSwitch.mount(app, { requireRole, refuseCrossOrigin });
+// </dispatcher-revenue-switch-wiring>
+
 app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		// Use shared 60s Job Tracking cache (invalidated by mutations) instead of
@@ -48513,10 +48743,12 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// uncategorized rows (status matches none of the four regexes) are
 		// excluded from all three totals so the cards match the breakdown
 		// modal content exactly.
+		// With the switch on, only a Super Admin's totals are computed and sent.
+		const sendRevenue = req.session.user.role === "Super Admin" || !dispatcherRevenueSwitch.isOn();
 		let revTotal = 0,
 			revPaid = 0,
 			revPending = 0;
-		jobTracking.data.filter(hasLoadId).forEach((r) => {
+		if (sendRevenue) jobTracking.data.filter(hasLoadId).forEach((r) => {
 			const amt = parseAmount(jtPayCol ? r[jtPayCol] : 0);
 			if (!amt) return;
 			const status = statusCol ? (r[statusCol] || "").trim() : "";
@@ -48709,11 +48941,13 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 				completedThisWeek,
 				completedThisMonth,
 				fleetUtilization: { assigned: assignedTrucks, total: totalTrucks },
-				revenue: {
-					total: Math.round(revTotal * 100) / 100,
-					paid: Math.round(revPaid * 100) / 100,
-					pending: Math.round(revPending * 100) / 100,
-				},
+				...(sendRevenue ? {
+					revenue: {
+						total: Math.round(revTotal * 100) / 100,
+						paid: Math.round(revPaid * 100) / 100,
+						pending: Math.round(revPending * 100) / 100,
+					},
+				} : {}),
 			},
 			unassignedJobs: respUnassigned,
 			jobTrackingHeaders: jobTracking.headers,
@@ -49684,8 +49918,8 @@ async function driverOwnsAnyLoad(loadIds, driverName) {
 // a driver (or a stale driver app) moving a cancelled load to Delivered — back
 // into revenue, driver pay and the investor payout — or declining it back onto
 // the board as Unassigned. It is a rule now, judged on the BOUND row the write
-// lands on and never on the deduplicated view: load 9900123 has a live row
-// above a cancelled "#9900123" copy, and its driver must keep advancing the
+// lands on and never on the deduplicated view: a load can have a live row
+// above a cancelled "#"-prefixed copy, and its driver must keep advancing the
 // live one. Driver role only. Returns true when it has answered.
 function sentIfDriverWriteOnCancelledRow(req, res, headers, row, action, loadId) {
 	if (req.session?.user?.role !== "Driver") return false;
@@ -49708,7 +49942,7 @@ function sentIfDriverWriteOnCancelledRow(req, res, headers, row, action, loadId)
 // cache no longer filtered in place, a cancelled bottom copy naming driver B
 // makes B the "owner" of the id every time — and B could then rewrite driver
 // A's earlier copy (Delivered → Dispatched in an open month moves A's weekly
-// pay). Load 9900123 is unaffected: its live row names its own driver. Driver
+// pay). The duplicated load above is unaffected: its live row names its own driver. Driver
 // role only. Returns true when it has answered.
 function sentIfDriverWriteOnOthersRow(req, res, headers, row, driverName, action, loadId) {
 	if (req.session?.user?.role !== "Driver") return false;
@@ -52806,7 +53040,13 @@ app.post("/api/messages", requireAuth, driverWriteLimiter, (req, res) => {
 			return res.status(400).json({ error: "That attachment can't be sent. Attach the file again.", code: attachmentRefusal });
 		}
 
-		const sent = sendChatMessage({ from, to: parties.to, message, loadId: messageLoadIdFor(req, loadId, parties.to, parties.partyUserId), attachmentUrl, attachmentType, assetRef });
+		const sentLoadId = messageLoadIdFor(req, loadId, parties.to, parties.partyUserId);
+		const sent = sendChatMessage({ from, to: parties.to, message, loadId: sentLoadId, attachmentUrl, attachmentType, assetRef });
+		// The assistant's message is on the record by id: the recipient's kind and the load, never the text.
+		if (req.assistant) {
+			const kind = parties.partyUserId ? (db.prepare("SELECT role FROM users WHERE id = ?").get(parties.partyUserId)?.role || "account") : "desk";
+			logAudit(req, "message_send", "message", String(sent.id), `Message #${sent.id} sent to a ${kind}${sentLoadId ? ` on load ${String(sentLoadId).slice(0, 64)}` : ""}`);
+		}
 		res.json({ success: true, id: sent.id });
 	} catch (error) {
 		console.error("Error sending message:", error.message);
@@ -55169,8 +55409,9 @@ const rateconLoad = require("./lib/ratecon-load");
 // <ratecon-stop-details-wiring>
 // EVERY RATE-CON DETAIL, PER STOP (lib/ratecon-stop-details-runtime.js): a Super Admin's in-app switch
 // on Data issues, off until turned on and only in effect while the carrier-number deny list is loaded.
-// On, the drag-and-drop extract asks Gemini for each stop's details, Pickup Info and Drop-off Info keep
-// every number, and the load's record is shown in dispatch's load details and to the load's driver.
+// On, the drag-and-drop extract asks Gemini for each stop's details in a second call of its own (the
+// 24-field request never changes), Pickup Info and Drop-off Info add the numbers it finds, and the
+// load's record is shown in dispatch's load details and to the load's driver.
 // The deny list is read through its one setting name (lib/driver-instructions-runtime.js).
 const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create({
 	db,
@@ -55184,6 +55425,15 @@ const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create(
 	loadIdFor,
 });
 rateconStopDetails.mount(app, { requireRole, refuseCrossOrigin });
+// The stop details' one Gemini call (lib/ratecon-stop-details-gemini.js), for every reader of them, on
+// server.js's own fetch (the replica's guarded one in a replica). A refused key or a spent quota pauses
+// the driver-instructions sweep, as a 24-field read's does.
+const rateconStopDetailsReader = require("./lib/ratecon-stop-details-gemini").createStopDetailsReader({
+	fetch,
+	apiKey: GEMINI_API_KEY,
+	model: GEMINI_OCR_MODEL,
+	onUnavailable: () => { rateConGeminiUnavailableAt = Date.now(); },
+});
 // </ratecon-stop-details-wiring>
 
 // Caps Gemini spend on PDF extraction the way expenseOcrLimiter caps vision
@@ -55242,38 +55492,33 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// collapsed, phones tidied, "None"/"" → null) so warnings run on clean data
 			// and the review modal shows consistent values across broker layouts.
 			const normalizeOpts = rateConNormalizeOptions(base64);
-			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): Gemini is asked for
-			// each stop's details as well. Off, the call and the answer are exactly as before.
+			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): read below in a
+			// call of its own. The 24-field read is the same request whether the switch is on or off.
 			const stopDetailsOn = rateconStopDetails.isOn();
-			let fields;
-			let stopDetailsFellBack = false;
-			if (stopDetailsOn) {
-				// One bounded attempt with the stop details, the 24 fields alone if it fails, all inside
-				// the dropzone's wait (rateconStopDetails.readWithFallback()).
-				const read = await rateconStopDetails.readWithFallback({
-					run: async (extra) => rateconNormalize.normalizeRateConFields(await runRateConGemini(base64, extra), normalizeOpts),
-					missing: rateconNormalize.missingCriticalFields,
-					merge: rateconNormalize.mergeExtractions,
-				});
-				fields = read.fields;
-				stopDetailsFellBack = read.fellBack;
-			} else {
-				fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-				// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
-				// is still missing, re-run once and fill the gaps — some broker formats need
-				// a second look. One extra Gemini call, only when something important is blank.
-				if (rateconNormalize.missingCriticalFields(fields).length) {
-					try {
-						const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
-						fields = rateconNormalize.mergeExtractions(fields, retry);
-					} catch { /* keep the first-pass fields if the retry fails */ }
-				}
+			const stopDetailsBudget = stopDetailsOn ? rateconStopDetails.startBudget() : null;
+			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+			// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
+			// is still missing, re-run once and fill the gaps — some broker formats need
+			// a second look. One extra Gemini call, only when something important is blank.
+			if (rateconNormalize.missingCriticalFields(fields).length) {
+				try {
+					const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
+					fields = rateconNormalize.mergeExtractions(fields, retry);
+				} catch { /* keep the first-pass fields if the retry fails */ }
 			}
-			// The stop details leave `fields` (kept below for the create, deny-list numbers withheld), and
-			// the review's number fields carry every number of the first pickup and the last delivery.
+			// Switch on, with the 24 fields read: the stop details' own call, only while time is left in the
+			// dropzone's wait. It never changes the 24 fields; when it fails or finds nothing they go on
+			// alone, and the create writes today's cells. Read, the review gets the extra numbers' fields
+			// and the details are held for the create, deny-list numbers withheld.
 			let stopDetails = null;
+			let stopDetailsOutcome = "";
 			if (stopDetailsOn) {
-				stopDetails = rateconStopDetails.fromReading(fields);
+				const second = await rateconStopDetails.readAfterFields({
+					budget: stopDetailsBudget,
+					read: (timeoutMs) => rateconStopDetailsReader(base64, { timeoutMs }),
+				});
+				stopDetails = rateconStopDetails.fromReading(fields, second.details);
+				stopDetailsOutcome = second.outcome;
 				fields = stopDetails.fields;
 			}
 			// Every role but Super Admin (BROKER CONTACT BY VALUE): the broker fields
@@ -55287,7 +55532,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// person typed (brokerContact.rateConNumberStash).
 			const stashKey = brokerContact.rateConStashKey(base64);
 			brokerContact.rateConNumberStash.put(stashKey, { "Load Number": fields["Load Number"] });
-			if (stopDetails) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
+			if (stopDetails && stopDetails.details) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
 			// NEEDS CONFIRMATION PICKUPS (flag on): the pickup reading and the extracted
 			// Pickup Appointment, for every role, for the create that follows; the modal
 			// gets one more line when the rate con marks the date "Needs Confirmation".
@@ -55305,9 +55550,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			if (stopDetails && stopDetails.left) {
 				warnings.push(`${stopDetails.left} number(s) on the rate con were left out of the reference fields: each looked like an amount, a phone, an email or an account number.`);
 			}
-			if (stopDetailsFellBack) {
-				warnings.push("The rate con's stop details couldn't be read this time, so the fields above were read without them and no stop details will be kept for this load.");
-			}
+			if (stopDetails && !stopDetails.details) warnings.push(rateconStopDetails.missedWarning(stopDetailsOutcome));
 			// The stop details as this role may see them (switch on only; read-only in the review).
 			const role = req.session.user.role;
 			const stopDetailsAnswer = stopDetails ? { stopDetails: stopDetails.view(role) } : {};
@@ -56074,6 +56317,69 @@ if (driverInstructions.config().sweepConfigured && startsJob("rate-con driver-in
 }
 // </driver-instructions-wiring>
 
+// <ratecon-stop-details-reread-wiring>
+// RATE-CON STOP DETAILS FOR LOADS CREATED WITHOUT THEM (lib/ratecon-stop-details-reread-runtime.js): the
+// emailed rate cons' sweep, every 5 minutes while the stop-details switch is on, and the Super Admin's
+// re-read of loads in progress on Data issues (Preview keeps each reading pending; Apply publishes the
+// chosen ones, add-only and audited). The folder, its uploader check and the load match are the
+// driver-instructions sweep's; a reading is the stop details' own call (rateconStopDetailsReader), one
+// per rate con, never the 24-field request. It writes the stop-details records and its own ledgers only:
+// no sheet cell, no n8n change.
+// The months a load's dates fall in: its Assigned Date's (every column that names it) and the row's
+// accounting months (the money math's own reading); null where a date can't be placed.
+function rateconRereadRowMonths(headers, row) {
+	const cells = headers.map((h) => (row[h] == null ? "" : row[h]));
+	let assigned = [];
+	for (let i = 0; i < headers.length && assigned; i++) {
+		if (!assignedDateColumn(headers[i])) continue;
+		const months = sheetCellMonths(cells[i]);
+		assigned = months === null ? null : assigned.concat(months);
+	}
+	return { assigned, all: loadRowAccountingMonths(headers, cells) };
+}
+// Open only after the newest locked month and up to this one: a month before the newest lock is closed
+// even without a lock row of its own (not every closed month has one), and one that can't be told is closed.
+function rateconRereadMonthState(mk) {
+	if (periodWriteLocked(mk)) return "closed";
+	let newest = "";
+	try {
+		newest = lockedPeriodsDesc()[0] || "";
+	} catch {
+		return "closed";
+	}
+	if (newest && mk <= newest) return "closed";
+	return mk > appMonthKey() ? "future" : "open";
+}
+const rateconStopDetailsReread = require("./lib/ratecon-stop-details-reread-runtime").create({
+	db,
+	stopDetails: rateconStopDetails,
+	matching: driverInstructions.backfill,
+	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
+	readStopDetails: (base64) => rateconStopDetailsReader(base64),
+	geminiConfigured: () => !!GEMINI_API_KEY,
+	getDrive,
+	driveConfig: () => driverInstructions.config(),
+	readJobTracking: getJobTrackingCached,
+	readJobTrackingFresh: async () => {
+		jtCacheInvalidate();
+		const fresh = await getJobTrackingCached();
+		return fresh;
+	},
+	rowMonths: rateconRereadRowMonths,
+	monthState: rateconRereadMonthState,
+	locksReadable: periodLocksReadable,
+	loadIdFor,
+	ingestionGeminiUnavailableAt: () => rateConGeminiUnavailableAt,
+	notifyChange,
+	uploadsDir: path.join(DATA_DIR, "uploads"),
+	log: console,
+});
+rateconStopDetailsReread.mount(app, { requireRole, refuseCrossOrigin });
+if (rateconStopDetails.denyLoaded() && startsJob("rate-con stop details: emailed rate cons and the re-read")) {
+	setInterval(() => { rateconStopDetailsReread.tick().catch(() => {}); }, rateconStopDetailsReread.tickMs);
+}
+// </ratecon-stop-details-reread-wiring>
+
 // <factoring-wiring>
 // FACTORED LOADS (Triumph, per load): the marker every path that hands a broker invoice
 // to Gmail reads, so a factored load is never emailed (lib/factoring-store.js, the
@@ -56102,7 +56408,7 @@ const factoringRoutes = require("./lib/factoring-routes").create({
 	triumphJob: () => triumph,
 	notifyChange: (domain) => notifyChange(domain),
 });
-factoringRoutes.mount(app, { requireRole, refuseCrossSite });
+factoringRoutes.mount(app, { requireRole, refuseCrossSite, assistantBodyRule, assistantMoneyGuard: assistantMoney.route });
 console.log(`[factoring] marking ${factoringRoutes.markingOn ? "on" : "off"}; listed accounts: ${factoringRoutes.markIds.state}; assignment lines ${factoringRoutes.noaLinesSet ? "set" : "unset"}; submit ${factoringRoutes.submitMode}; Process with Triumph ${factoringRoutes.processButtonOn ? (factoringRoutes.buttonWorks() ? "on" : "on, but idle until marking is on, submit is live and the re-issue hold is on") : "off"}`);
 // </factoring-wiring>
 
@@ -57697,6 +58003,12 @@ const draftInvoiceLimiter = rateLimit({
 	standardHeaders: true,
 });
 
+// The in-app switch for C.H. Robinson invoices at the original rate (Super Admin, Data issues).
+// <invoice-chr-original-rate-wiring>
+const chrInvoiceOriginalRate = require("./lib/invoice-chr-original-rate").create({ db, logAudit, notifyChange });
+chrInvoiceOriginalRate.mount(app, { requireRole, refuseCrossOrigin });
+// </invoice-chr-original-rate-wiring>
+
 // The draft route's steps (prepare, render, record) live in
 // lib/broker-invoice-draft.js, so the automatic drafts run the same code.
 const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
@@ -57725,6 +58037,8 @@ const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
 		const deny = require("./lib/chr-events").createRedactor({ denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "" });
 		return deny.count > 0 ? deny.hits : null;
 	})(),
+	// Read straight from app_settings on each draft (the switch's routes are mounted above).
+	chrOriginalRateOn: () => require("./lib/invoice-chr-original-rate").isOnIn(db),
 	env: process.env,
 });
 
@@ -57802,7 +58116,7 @@ app.post(
 				isBison, brokerName, effBrokerName, invoiceTo, resolvedEmail, resolvedInvoiceToName, recipientSource,
 				podAttachments, podMissing, podBuffer, rateconBuffer, rateconCandidates, rcFields, sheetTrailer, rcTrailerUsable, normTrailer,
 				orderNumber, derivedOrderNumber, orderNumberSource, needsOrderNumber, needsPoNumber,
-				derivedTotal, totalAmount, totalSource, needsTotal, total,
+				derivedTotal, totalAmount, totalSource, needsTotal, total, chrRate, needsTotalConfirm,
 				lineResolved, lineSummary, deliveryDate, derivedDeliveryDate, poNumber, derivedPoNumber, moveNumber, derivedMoveNumber,
 				notes, derivedNotes,
 			} = draft;
@@ -57886,7 +58200,21 @@ app.post(
 					// RAW number, not the formatted `total`, so the input starts as
 					// "3000" and not "$3,000.00". null when there is nothing to seed —
 					// an empty field the dispatcher must fill, which is the point.
-					totalAmount: needsTotal ? null : totalAmount,
+					// Blanked too while a held C.H. Robinson original rate waits for a typed total.
+					totalAmount: needsTotal || needsTotalConfirm ? null : totalAmount,
+					// Only when a C.H. Robinson original rate applies, so every other answer is as before:
+					// the figures the review's line names (lib/invoice-chr-original-rate.js).
+					...(chrRate ? {
+						needsTotalConfirm,
+						chrOriginalRate: {
+							verdict: chrRate.verdict,
+							originalTotal: brokerInvoice.formatMoney(chrRate.originalCents / 100),
+							rateconTotal: brokerInvoice.formatMoney(chrRate.rateconCents / 100),
+							dropTotal: brokerInvoice.formatMoney(chrRate.dropCents / 100),
+							dvirTotal: brokerInvoice.formatMoney(chrRate.dvirCents / 100),
+							dvirCount: chrRate.dvirCount,
+						},
+					} : {}),
 					invoiceDate,
 					invoiceDateIso: mdyToIso(invoiceDate),
 					deliveryDate,
@@ -58554,32 +58882,19 @@ app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, re
 				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id ORDER BY ld.uploaded_at DESC`).all();
 			}
 		} else {
-			const inv = db.prepare("SELECT id FROM investors WHERE user_id = ?").get(user.id);
-			const invId = inv ? inv.id : 0;
-			const owned = db.prepare("SELECT id FROM trucks WHERE owner_id = ?").all(user.id).map(t => t.id);
-			if (owned.length === 0 && !invId) return res.json({ documents: [] });
+			const scope = investorLegalDocumentScope(user.id);
+			if (!scope) return res.json({ documents: [] });
 
 			// Per-truck scope: when the investor requests a specific truck, only
 			// return docs for THAT truck (after verifying they own it). Previously
 			// this branch always returned every doc across every truck the
 			// investor owned, even when viewing a single-truck modal.
 			if (truckId) {
-				if (!owned.includes(truckId)) return res.json({ documents: [] });
+				if (!scope.truckIds.includes(truckId)) return res.json({ documents: [] });
 				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id WHERE ld.truck_id = ? ORDER BY ld.uploaded_at DESC`).all(truckId);
 			} else {
 				// Fleet-wide view: all owned-truck docs + investor-profile docs.
-				const conditions = [];
-				const params = [];
-				if (owned.length > 0) {
-					conditions.push(`ld.truck_id IN (${owned.map(() => '?').join(',')})`);
-					params.push(...owned);
-				}
-				if (invId) {
-					conditions.push(`ld.investor_id = ?`);
-					params.push(invId);
-				}
-				const where = conditions.length > 0 ? `WHERE (${conditions.join(' OR ')})` : '';
-				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id ${where} ORDER BY ld.uploaded_at DESC`).all(...params);
+				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id WHERE ${scope.sql} ORDER BY ld.uploaded_at DESC`).all(...scope.params);
 			}
 		}
 		res.json({ documents: docs });
@@ -58598,6 +58913,7 @@ app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, re
 // the admin's driver screens do. Anything else is 403 NOT_OWNER and nothing is
 // stored. A Super Admin files against any of the three.
 app.post("/api/legal-documents/upload", requireRole("Super Admin", "Investor"), async (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		const { truckId, unitNumber, docType, fileData, fileName, notes, investorId, driverId, visibleToDriver } = req.body;
 		if (req.session.user.role === "Investor") {
@@ -58688,6 +59004,7 @@ app.patch("/api/legal-documents/:id/visibility", requireRole("Super Admin"), (re
 // is). Any other document answers 404 DOCUMENT_NOT_FOUND, the same body as a
 // missing id, and nothing is deleted.
 app.delete("/api/legal-documents/:id", requireRole("Super Admin", "Investor"), (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		const id = parseInt(req.params.id);
 		const doc = db.prepare("SELECT * FROM legal_documents WHERE id = ?").get(id);
@@ -58911,7 +59228,7 @@ app.get("/api/investor/onboarding-documents", requireRole("Super Admin", "Invest
 	}
 });
 
-// GET /api/investor/documents — All documents for the investor's drivers
+// GET /api/investor/documents — the investor's load documents (investorDocumentScope())
 app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async (req, res) => {
 	try {
 		const preview = resolvePreviewUser(req);
@@ -58931,13 +59248,17 @@ app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async
 		} else {
 			// investorDocumentScope() is shared with the /uploads root-file guard,
 			// so every file listed here opens for this investor and no other does.
-			const scope = investorDocumentScope(user.id);
+			const scope = await investorDocumentScope(user.id);
 			if (!scope) return res.json({ documents: [] });
+			if (scope.unverified) return void sentIfLoadOwnershipUnverified(res, null);
+			// With a `keep` test the cap comes after it, so 500 rows of other loads
+			// never hide his own.
 			docs = db.prepare(
 				`SELECT id, load_id, driver, type, file_name, drive_url, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at
 				 FROM documents WHERE ${scope.sql}
-				 ORDER BY uploaded_at DESC LIMIT 500`
+				 ORDER BY uploaded_at DESC ${scope.keep ? "" : "LIMIT 500"}`
 			).all(...scope.params);
+			if (scope.keep) docs = docs.filter(scope.keep).slice(0, 500);
 		}
 		res.json({ documents: docs });
 	} catch (err) {
@@ -62785,6 +63106,22 @@ function buildHeldTruckIndex() {
 	return {
 		truckAt,
 		ownerAt(driver, day) { const t = truckAt(driver, day); return t ? (Number(t.owner_id) || 0) : null; },
+	};
+}
+
+// The owner of the truck a Job Tracking row's driver held on the load's day: the
+// dated rule for a row with a blank Owner ID. `held` is buildHeldTruckIndex(); null
+// when no dated assignment covers the day. The day is the one the payout ledger
+// uses (gatherLedgerScopeFacts() keeps its own copy; a runner pins the two equal).
+function blankOwnerRowResolver(headers, held) {
+	const driverCol = findCol(headers, /^driver$/i);
+	const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);
+	const dateCol = findCol(headers, /status.*update.*date|completion.*date|assigned.*date/i) || findCol(headers, /date/i);
+	const dayOf = (d) => (d && !isNaN(d) ? financialsCalc.fmtDate(d) : "");
+	return (r) => {
+		const driver = driverCol ? normalizeDriverName(driverNameForTotals(r[driverCol])) : "";
+		const day = dayOf(moneySheetDate(pickupCol ? r[pickupCol] : null)) || dayOf(moneySheetDate(dateCol ? r[dateCol] : null));
+		return held.ownerAt(driver, day);
 	};
 }
 
@@ -72648,94 +72985,72 @@ app.get("/api/expenses/all", requireRole("Super Admin", "Dispatcher"), (req, res
 	}
 });
 
-// GET /api/expenses/receipts-download — Super Admin downloads all receipts
-// for a specific truck within a date range as a ZIP bundle. Returns both the
-// receipt files (named by date + expense ID + load ID) and a manifest.csv
-// with all metadata. Used for monthly accounting / tax review.
+// GET /api/expenses/receipts-download — Super Admin downloads the receipts of
+// one truck (?truck=), several (?truck= repeated) or every truck (?all=1) in a
+// date range as a ZIP: the receipt files plus a manifest.csv listing every
+// expense, with or without a receipt. ?check=1 answers the counts as JSON, so
+// the page can show an error before it starts the download. Which expenses and
+// what each file is called: lib/receipt-export.js.
 app.get("/api/expenses/receipts-download", requireRole("Super Admin"), (req, res) => {
+	let freeSlot = null;
 	try {
-		const { truck, from, to } = req.query;
-		if (!truck || !from || !to) {
-			return res.status(400).json({ error: "truck, from, and to query params are required (YYYY-MM-DD)" });
-		}
-		// Basic date format sanity check (YYYY-MM-DD). Anything else gets rejected.
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-			return res.status(400).json({ error: "Dates must be YYYY-MM-DD" });
-		}
-		if (to < from) {
-			return res.status(400).json({ error: "'to' must be on or after 'from'" });
-		}
-		const expenses = db.prepare(
-			`SELECT id, date, driver, load_id, type, amount, description, photo_data, gallons, odometer
-			 FROM expenses
-			 WHERE LOWER(truck_unit) = LOWER(?) AND date >= ? AND date <= ?
-			 ORDER BY date ASC, id ASC`
-		).all(truck, from, to);
-
+		const ask = receiptExport.parseExportQuery(req.originalUrl);
+		if (ask.error) return res.status(400).json({ error: ask.error });
+		const expenses = receiptExport.exportExpenses(db, ask);
 		if (expenses.length === 0) {
-			return res.status(404).json({ error: "No expenses found for that truck and date range" });
+			return res.status(404).json({ error: "No expenses found for those trucks and dates" });
 		}
 
-		// Stream a zip directly to the response. Files referenced in
-		// photo_data live under /uploads/expense-receipts/ — any row that
-		// somehow points outside that directory is skipped for safety.
-		const archiver = require("archiver");
-		const safeTruck = truck.replace(/[^a-zA-Z0-9._-]/g, "_");
-		const filename = `${safeTruck}-receipts-${from}-to-${to}.zip`;
-		res.setHeader("Content-Type", "application/zip");
-		res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+		// A row whose photo_data points anywhere but at a file in the receipts
+		// folder has no file to send.
+		const receiptsDir = path.join(DATA_DIR, "uploads", "expense-receipts");
+		const prefix = receiptFiles.RECEIPT_URL_PREFIX;
+		const { files, rows } = receiptExport.planExport(expenses, ask, (photo) => {
+			const src = photo.startsWith(prefix) ? receiptFiles.resolveReceiptPath(receiptsDir, photo.slice(prefix.length)) : null;
+			return src && fs.existsSync(src) ? src : "";
+		});
 
-		const archive = archiver("zip", { zlib: { level: 9 } });
-		// Error handler has to be installed BEFORE pipe() so early failures
-		// surface as a JSON response. Once pipe() has flushed any bytes to
-		// the client the headers are already sent, so a mid-stream failure
-		// can only produce a truncated zip — we log it, but the client has
-		// no clean way to know. Acceptable for a Super-Admin-only export.
+		const busy = () => res.status(503).json({ error: "Another receipts download is still running. Try again when it finishes.", code: "RECEIPT_EXPORT_BUSY", retryable: true });
+		if (ask.countOnly) return receiptExport.exportRunning() ? busy() : res.json({ expenses: expenses.length, receipts: files.length });
+		freeSlot = receiptExport.takeExportSlot();
+		if (!freeSlot) return busy();
+
+		// Photos and PDFs are compressed already: the fastest level costs little
+		// and keeps the entry format every unzip tool reads.
+		const archive = require("archiver")("zip", { zlib: { level: 1 } });
+		// Installed BEFORE pipe() so an early failure answers as JSON. After the
+		// first bytes the connection is cut, so the browser reports a failed
+		// download instead of keeping half a ZIP.
 		archive.on("error", (err) => {
 			console.error("Receipt zip error:", err.message);
 			if (!res.headersSent) res.status(500).json({ error: "Failed to build receipt archive" });
+			else res.destroy();
 		});
+		// "close" comes after a finished download and after an abandoned one.
+		res.once("close", () => {
+			freeSlot();
+			if (!res.writableFinished) archive.abort();
+		});
+		// A reader that takes nothing for two minutes gives its slot up.
+		res.setTimeout(120_000, () => res.destroy());
+		res.setHeader("Content-Type", "application/zip");
+		res.setHeader("Content-Disposition", `attachment; filename="${receiptExport.zipFileName(ask)}"`);
 		archive.pipe(res);
 
-		// Manifest CSV — reviewer can open in Excel to reconcile the bundle.
-		// Escaping (quoting + the formula-injection guard) lives in lib/csv.js so
-		// this export and the completed-loads export can never drift apart.
-		const manifestRows = [["date", "expense_id", "driver", "load_id", "type", "amount", "description", "file_name"]];
-		const receiptsDir = path.join(DATA_DIR, "uploads", "expense-receipts");
-		let attachedCount = 0;
-		for (const exp of expenses) {
-			const p = exp.photo_data || "";
-			let fileName = "";
-			// Only accept photo_data rows that point at our expense-receipts
-			// directory. This prevents path traversal (../../etc/passwd) or
-			// any stray absolute path that might have been stored before the
-			// disk-migration landed.
-			if (p && p.startsWith("/uploads/expense-receipts/")) {
-				const srcPath = path.join(DATA_DIR, p.replace(/^\//, ""));
-				if (srcPath.startsWith(receiptsDir) && fs.existsSync(srcPath)) {
-					const ext = path.extname(srcPath).toLowerCase() || ".bin";
-					fileName = `${exp.date}_exp-${exp.id}${exp.load_id ? "_load-" + exp.load_id : ""}${ext}`.replace(/[^a-zA-Z0-9._-]/g, "_");
-					// The copy every receipt read gets: an image without its metadata,
-					// a PDF as stored (lib/receipt-files.js). Read one file at a time,
-					// as the archive reaches it; a file that cannot be sent is an
-					// empty entry, logged.
-					archive.append(receiptFiles.receiptFileStream(srcPath, {
-						onRefused: () => console.warn(`Receipt zip: expense ${exp.id} receipt could not be read; its entry is empty`),
-					}), { name: `receipts/${fileName}` });
-					attachedCount++;
-				}
-			}
-			// CSV row: always include, so rows without a receipt file are still accounted for.
-			manifestRows.push([
-				exp.date, exp.id, exp.driver, exp.load_id, exp.type,
-				Number(exp.amount || 0).toFixed(2),
-				exp.description, fileName || "(no file)"
-			]);
+		for (const f of files) {
+			// The copy every receipt read gets: an image without its metadata,
+			// a PDF as stored (lib/receipt-files.js). Read one file at a time,
+			// as the archive reaches it; a file that cannot be sent is an
+			// empty entry, logged.
+			archive.append(receiptFiles.receiptFileStream(f.path, {
+				onRefused: () => console.warn(`Receipt zip: expense ${f.expenseId} receipt could not be read; its entry is empty`),
+			}), { name: `receipts/${f.name}` });
 		}
-		archive.append(csvRows(manifestRows), { name: "manifest.csv" });
+		archive.append(csvRows(rows), { name: "manifest.csv" });
 		archive.finalize();
-		console.log(`Receipt zip: ${truck} ${from}..${to} — ${expenses.length} rows, ${attachedCount} files`);
+		console.log(`Receipt zip: ${ask.all ? "all trucks" : `${ask.trucks.length} truck(s)`} ${ask.from}..${ask.to} — ${expenses.length} rows, ${files.length} files`);
 	} catch (err) {
+		if (freeSlot) freeSlot();
 		console.error("GET /api/expenses/receipts-download error:", err.message);
 		if (!res.headersSent) res.status(500).json({ error: "Failed to download receipts" });
 	}
@@ -75134,6 +75449,8 @@ customerTrackLinks.mount(app, {
 	// Per address, before the token is read; a request may build the page. Only refusals count,
 	// so an open page's once-a-minute refresh never locks its viewer out.
 	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// Per address too, every request: room for about 40 open pages behind one office address.
+	answerLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: { error: "rate_limited" }, standardHeaders: true }),
 	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
 	previewLimiter: rateLimit({
 		windowMs: 60 * 1000,
@@ -75147,6 +75464,21 @@ customerTrackLinks.mount(app, {
 	}),
 });
 // </customer-track-links-wiring>
+
+// <assistant-routes-wiring>
+// THE ASSISTANT, the Super Admin side (lib/assistant-routes.js): Settings > Assistant access, its
+// switch and its tokens, for a signed-in browser only. Above app.get("*").
+const assistantRoutes = require("./lib/assistant-routes").create({ db, auth: assistantAuth, logAudit, notifyChange, log: console });
+assistantRoutes.mount(app, { requireRole, refuseCrossOrigin });
+// Its money side (lib/assistant-money-routes.js): the money switch and the phone keys. Pairing a
+// phone starts from the assistant; approving it needs the key's own Super Admin on the web.
+const assistantMoneyRoutesLib = require("./lib/assistant-money-routes");
+const assistantMoneyRoutes = assistantMoneyRoutesLib.create({
+	db, auth: assistantAuth, logAudit, logAuditRefusal, notifyChange, log: console,
+	verifyPassword: (password, hash) => bcrypt.compare(password, hash),
+});
+assistantMoneyRoutes.mount(app, { requireRole, refuseCrossOrigin, approveLimiter: rateLimit(assistantMoneyRoutesLib.approveLimiterOptions()) });
+// </assistant-routes-wiring>
 
 // <load-track-links-wiring>
 // THE LOAD TRACKER'S LINKS (lib/load-track-links.js, made beside GET /api/public/track/:loadId):
