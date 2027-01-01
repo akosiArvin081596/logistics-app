@@ -41,6 +41,9 @@
 //       dispatch room (stored row and socket payload, sendReissueAlert())
 //       and POST /api/loads/from-ratecon: the broker contact of the load it
 //       creates comes from the extract the server holds, never from the client
+//   §1b The revenue totals: with the in-app switch on, a Dispatcher's GET /api/dashboard
+//       has no kpis.revenue; a Super Admin's, and both with it off, are unchanged; the
+//       switch's own routes and wiring (lib/dispatcher-revenue-switch.js)
 //   §2  Writers: a non-Super-Admin save that sends a cell back as now served
 //       (blank, or with "[contact withheld]" in place of the contact) keeps the
 //       stored value; a Super Admin's save of a legacy row is not refused; a
@@ -231,10 +234,12 @@ function lift(head, stubs) {
 	const invoiceEvidence = { annotateCompletedRows: ({ rows }) => rows, exportColumns: () => null };
 	// Factored loads (scripts/test-factoring-store.js covers them): nothing marked here.
 	const factoringRoutes = { annotateDashboard() {} };
+	// The revenue totals' switch (§1b covers it): off here.
+	const dispatcherRevenueSwitch = { isOn: () => false };
 	// The forward-only ELD link rule (scripts/test-eld-link-forward.js covers it): server.js's two lets as a boot with
 	// the switch off leaves them, decided by the shipped lib, so every ELD reader takes today's path.
 	const eldLinkForwardDecided = ELD_LINK_FORWARD_OFF, eldLinkForwardReportFromMs = null;
-	const scope = makeScope({ app: { get: register, put: register, post: register }, require: realRequire, driverInstructions, rateconStopDetails, autoInvoice, invoiceEvidence, factoringRoutes,
+	const scope = makeScope({ app: { get: register, put: register, post: register }, require: realRequire, driverInstructions, rateconStopDetails, autoInvoice, invoiceEvidence, factoringRoutes, dispatcherRevenueSwitch,
 		eldLinkForwardDecided, eldLinkForwardReportFromMs, ...kept });
 	new Function("__scope", `with (__scope) { ${src} }`)(scope);
 	if (typeof handler !== "function") throw new Error(`no handler registered by ${head}`);
@@ -442,6 +447,216 @@ section("§1 GET /api/dashboard", async () => {
 	check("dashboard, Dispatcher: the legacy row's Contract ID (a broker email) is served blank", legacy["Contract ID"], "");
 	check("dashboard, Dispatcher: still served: references, weights, a numeric Contract ID, load ids", keptIn(disp.body), KEEP);
 	check("dashboard, Super Admin: every planted value of the rows is still served", missingFrom(admin.body, FIXTURE), []);
+});
+
+// ------------------------------------------------ §1b the revenue totals (DASH-MONEY-1)
+// The owner's rule: dispatch never sees money totals. With the in-app switch on
+// (lib/dispatcher-revenue-switch.js), a Dispatcher's dashboard has no
+// kpis.revenue and nothing sums it for them; a Super Admin's is unchanged. With
+// it off, both answers are today's. A load row's own Payment cell is not a total
+// and is out of scope here. The switch-on block printed below is the "what would
+// change" report: made-up data, both roles, before and after.
+const DASHBOARD_HEAD = 'app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, res) => {';
+const REVENUE_SWITCH = { file: "dispatcher-revenue-switch", key: "dashboard.dispatcherRevenueWithheld", path: "/api/admin/dispatcher-revenue/settings" };
+// Payments with cents, one cancelled row (in no total) and one row with no payment.
+const REVENUE_ROWS = [
+	{ ...LEGACY, "  Payment  ": "$1,800.37" }, { ...PATTERNS, "  Payment  ": "$1,950.05" },
+	{ ...ACTIVE, "  Payment  ": "$2,100.10" }, { ...UNASSIGNED, "  Payment  ": "$1,500.25" },
+	{ "Load ID": "80000017", "Job Status": "Cancelled", "  Payment  ": "$9,999.99" },
+	{ "Load ID": "80000018", "Job Status": "Assigned", Driver: DRIVER },
+];
+const REVENUE = { total: 7350.77, paid: 3750.42, pending: 3600.35 };
+const REVENUE_TEXT = ',"revenue":{"total":7350.77,"paid":3750.42,"pending":3600.35}';
+const FIXED_NOW = Date.UTC(2030, 0, 15, 17, 0, 0);
+class FixedDate extends Date {
+	constructor(...a) { if (a.length) super(...a); else super(FIXED_NOW); }
+	static now() { return FIXED_NOW; }
+}
+// `on` is the switch's stored state. The payment cells count their own reads, so
+// a total summed and then dropped is told from one never summed.
+function dashboardWorld(on) {
+	const errors = [];
+	const reads = { payment: 0 };
+	const Database = require("better-sqlite3");
+	const db = new Database(":memory:");
+	db.exec(`CREATE TABLE trucks (id INTEGER PRIMARY KEY, unit_number TEXT, assigned_driver TEXT DEFAULT '');
+		INSERT INTO trucks (unit_number, assigned_driver) VALUES ('91', '${DRIVER}'), ('92', '');
+		CREATE TABLE ratecon_load_aliases (alias TEXT PRIMARY KEY, load_id TEXT NOT NULL, source TEXT DEFAULT '', drive_file_id TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+		CREATE TABLE load_invoice_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, load_id TEXT NOT NULL, invoice_id TEXT, recipient TEXT, order_number TEXT, overrides_json TEXT DEFAULT '');`);
+	const getDeletedLoadIds = () => new Set();
+	const liveView = liftFunction("liveJobTrackingView", { getDeletedLoadIds, normalizeLoadId });
+	const run = lift(DASHBOARD_HEAD, {
+		requireRole: () => null,
+		getJobTrackingCached: async () => ({ headers: HEADERS.slice(), data: REVENUE_ROWS.map((o, i) => rowObject(o, i + 2)) }),
+		liveJobTrackingView: (jt) => {
+			const view = liveView(jt);
+			for (const row of view.data) {
+				const v = row["  Payment  "];
+				Object.defineProperty(row, "  Payment  ", { enumerable: true, configurable: true, get() { reads.payment++; return v; } });
+			}
+			return view;
+		},
+		getDeletedLoadIds,
+		normalizeLoadId,
+		getCarrierDBFromSQLite: () => ({ headers: ["Driver", "Truck", "Status"], data: [{ Driver: DRIVER, Truck: "91", Status: "Active" }] }),
+		appDay: () => "2030-01-15",
+		db,
+		computeDriverQueues: () => ({}),
+		findTruckForDriver: () => null,
+		dispatcherRevenueSwitch: { isOn: () => on },
+		Date: FixedDate,
+		require: realRequire,
+		console: quietConsole(errors),
+	});
+	return {
+		errors,
+		// The answer as sent (text), parsed, and how often the route read a payment cell.
+		ask: async (role) => {
+			reads.payment = 0;
+			const r = await run({ session: session(role) });
+			const readByRoute = reads.payment;
+			const text = JSON.stringify(r.body);
+			return { code: r.code, text, body: JSON.parse(text), reads: readByRoute };
+		},
+	};
+}
+// Every key path under `v` (kpis has a fleetUtilization.total: trucks, not money).
+const keyPaths = (v, at = "") => (v && typeof v === "object"
+	? Object.keys(v).flatMap((k) => [`${at}${k}`, ...keyPaths(v[k], `${at}${k}.`)]) : []);
+section("§1b GET /api/dashboard: the revenue totals, by role and switch", async () => {
+	const offWorld = dashboardWorld(false);
+	const onWorld = dashboardWorld(true);
+	const off = { disp: await offWorld.ask("Dispatcher"), admin: await offWorld.ask("Super Admin") };
+	const on = { disp: await onWorld.ask("Dispatcher"), admin: await onWorld.ask("Super Admin") };
+	check("revenue: both roles answer 200, switch off and on, with no error logged",
+		[off.disp.code, off.admin.code, on.disp.code, on.admin.code, offWorld.errors, onWorld.errors], [200, 200, 200, 200, [], []]);
+
+	console.log("  what the switch changes (made-up data), kpis as sent:");
+	for (const [label, r] of [["Dispatcher,  off", off.disp], ["Dispatcher,  on ", on.disp], ["Super Admin, off", off.admin], ["Super Admin, on ", on.admin]]) {
+		console.log(`    ${label}  ${JSON.stringify(r.body.kpis)}`);
+	}
+
+	check("revenue, switch on, Dispatcher: kpis has no revenue key", Object.keys(on.disp.body.kpis),
+		["activeLoads", "unassignedLoads", "completedThisWeek", "completedThisMonth", "fleetUtilization"]);
+	check("revenue, switch on, Dispatcher: no total, paid or pending under kpis but the truck count",
+		keyPaths(on.disp.body.kpis).filter((k) => /(^|\.)(revenue|total|paid|pending)$/.test(k)), ["fleetUtilization.total"]);
+	check("revenue, switch on, Dispatcher: none of the three sums is anywhere in the answer",
+		Object.values(REVENUE).filter((n) => on.disp.text.includes(String(n))), []);
+	check("revenue, switch on, Dispatcher: the answer is today's with that one key removed, byte for byte",
+		on.disp.text === off.disp.text.replace(REVENUE_TEXT, "") && on.disp.text !== off.disp.text, true);
+	check("revenue, switch on, Dispatcher: the sums are not computed (each live row's payment is read once less)",
+		off.disp.reads - on.disp.reads, REVENUE_ROWS.length - 1);
+
+	check("revenue, switch on, Super Admin: the totals to the cent, the cancelled load in none", on.admin.body.kpis.revenue, REVENUE);
+	check("revenue, switch on, Super Admin: the answer is byte-identical to the switch off", on.admin.text === off.admin.text, true);
+
+	const kpisText = `"kpis":{"activeLoads":2,"unassignedLoads":1,"completedThisWeek":0,"completedThisMonth":2,"fleetUtilization":{"assigned":1,"total":2}${REVENUE_TEXT}}`;
+	check("revenue, switch off: both roles get today's kpis, byte for byte", [off.disp.text.includes(kpisText), off.admin.text.includes(kpisText)], [true, true]);
+	check("revenue, switch off, Dispatcher: the load lists still hold their rows",
+		[off.disp.body.unassignedJobs.length, off.disp.body.activeJobs.length, off.disp.body.completedJobs.length], [1, 2, 2]);
+});
+
+// The switch itself, over HTTP with server.js's own requireRole, refuseCrossOrigin and logAudit.
+section("§1b the revenue switch: its routes", async () => {
+	const lib = require(path.join(ROOT, "lib", `${REVENUE_SWITCH.file}.js`));
+	const Database = require("better-sqlite3");
+	const express = require("express");
+	const { closure } = require("./lib/server-lift");
+	const db = new Database(":memory:");
+	for (const table of ["app_settings", "audit_trail"]) {
+		const at = SRC.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+		db.exec(SRC.slice(at, SRC.indexOf("`", at)));
+	}
+	const names = ["requireRole", "refuseCrossOrigin", "logAudit"];
+	const provided = ["db", "console", "process", "require"];
+	const lifted = closure(SRC, { roots: names, provided, denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA"] });
+	const G = new Function(...provided, `${lifted.text}\nreturn { ${names.join(", ")} };`)(db, quietConsole([]), { env: {} }, require("module").createRequire(path.join(ROOT, "server.js")));
+	const told = [];
+	const sw = lib.create({ db, logAudit: G.logAudit, notifyChange: (d) => told.push(d), log: quietConsole([]) });
+	const app = express();
+	app.use(express.json());
+	app.use((req, _res, next) => { const r = req.headers["x-test-role"]; req.session = r ? session(r) : {}; next(); });
+	sw.mount(app, G);
+	const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+	const call = async (method, role, body, headers = {}) => {
+		const h = { "X-Requested-With": "XMLHttpRequest", ...(role ? { "x-test-role": role } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers };
+		const r = await fetch(`http://127.0.0.1:${server.address().port}${REVENUE_SWITCH.path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+		return { code: r.status, body: await r.json() };
+	};
+	const audits = () => db.prepare("SELECT username, action, entity, entity_id, details FROM audit_trail ORDER BY id").all();
+	const stored = () => db.prepare("SELECT value, updated_by FROM app_settings WHERE key = ?").get(REVENUE_SWITCH.key) || null;
+	const others = ["Dispatcher", "Driver", "Investor", null];
+	try {
+		check("switch: its key and path", [lib.SETTINGS_KEY, lib.SETTINGS_PATH, lib.NOTIFY_DOMAIN], [REVENUE_SWITCH.key, REVENUE_SWITCH.path, "dashboard"]);
+		check("switch: GET is off and never changed by default", [await call("GET", "Super Admin"), sw.isOn()],
+			[{ code: 200, body: { enabled: false, updatedAt: null, updatedBy: null } }, false]);
+		const codes = { GET: [], PUT: [] };
+		for (const role of others) {
+			codes.GET.push((await call("GET", role)).code);
+			codes.PUT.push((await call("PUT", role, { enabled: true })).code);
+		}
+		check("switch: GET and PUT refuse a Dispatcher, Driver and Investor (403) and a signed-out caller (401)", codes, { GET: [403, 403, 403, 401], PUT: [403, 403, 403, 401] });
+		const noHeader = await call("PUT", "Super Admin", { enabled: true }, { "X-Requested-With": "" });
+		const crossSite = await call("PUT", "Super Admin", { enabled: true }, { "sec-fetch-site": "cross-site" });
+		check("switch: PUT without X-Requested-With, or from another site: 403", [noHeader.code, noHeader.body.code, crossSite.code, crossSite.body.code],
+			[403, "CSRF_HEADER_REQUIRED", 403, "CROSS_SITE_REFUSED"]);
+		const bad = [];
+		for (const body of [{}, { enabled: "true" }, { enabled: 1 }, { enabled: true, extra: 1 }, [true]]) bad.push((await call("PUT", "Super Admin", body)).code);
+		check("switch: PUT takes exactly { enabled: true | false }", bad, [400, 400, 400, 400, 400]);
+		check("switch: no refusal stored it, audited it or told open screens", [stored(), audits(), told, sw.isOn()], [null, [], [], false]);
+
+		const on = await call("PUT", "Super Admin", { enabled: true });
+		const same = await call("PUT", "Super Admin", { enabled: true });
+		check("switch: a Super Admin turns it on; the same value again changes nothing",
+			[on.code, on.body.enabled, on.body.updatedBy, on.body.changed, same.body.changed, stored(), sw.isOn()],
+			[200, true, "super_admin", true, false, { value: '{"enabled":true}', updated_by: "super_admin" }, true]);
+		const off = await call("PUT", "Super Admin", { enabled: false });
+		check("switch: turned off again, it is off at once", [off.code, off.body.enabled, sw.isOn()], [200, false, false]);
+		const audit = (details) => ({ username: "super_admin", action: "dispatcher_revenue_settings", entity: "app_settings", entity_id: REVENUE_SWITCH.key, details });
+		check("switch: one audit row and one notice per change", [audits(), told],
+			[[audit("Dispatchers don't receive revenue totals: off -> on"), audit("Dispatchers don't receive revenue totals: on -> off")], ["dashboard", "dashboard"]]);
+
+		const odd = [];
+		for (const value of ["{not json", '{"enabled":"true"}', "true", "null", ""]) {
+			db.prepare("UPDATE app_settings SET value = ? WHERE key = ?").run(value, REVENUE_SWITCH.key);
+			odd.push(sw.isOn());
+		}
+		check("switch: a stored value that doesn't read as on is off", odd, [false, false, false, false, false]);
+		db.exec("ALTER TABLE app_settings RENAME TO app_settings_gone");
+		check("switch: app_settings unreadable: off, and GET and PUT answer 500", [sw.isOn(), (await call("GET", "Super Admin")).code, (await call("PUT", "Super Admin", { enabled: true })).code], [false, 500, 500]);
+	} finally {
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(() => resolve()));
+	}
+});
+
+section("§1b the revenue switch: wired in server.js", async () => {
+	const START = "// <dispatcher-revenue-switch-wiring>", END = "// </dispatcher-revenue-switch-wiring>";
+	const once = SRC.split(START).length === 2 && SRC.split(END).length === 2;
+	if (!check("switch: server.js has one wiring block", once, true)) return;
+	const block = SRC.slice(SRC.indexOf(START), SRC.indexOf(END));
+	check("switch: the block sits above GET /api/dashboard", SRC.indexOf(END) < SRC.indexOf(`\n${DASHBOARD_HEAD}`), true);
+	const routes = [];
+	const app = { get: (p) => routes.push(`GET ${p}`), put: (p) => routes.push(`PUT ${p}`) };
+	const made = new Function("require", "db", "logAudit", "notifyChange", "app", "requireRole", "refuseCrossOrigin", `${block}\nreturn dispatcherRevenueSwitch;`)(
+		realRequire, emptyDb(), () => {}, () => {}, app, () => () => {}, () => {});
+	check("switch: the block mounts its GET and PUT, and is off with nothing stored", [routes, made.isOn()],
+		[[`GET ${REVENUE_SWITCH.path}`, `PUT ${REVENUE_SWITCH.path}`], false]);
+});
+
+section("§1b the revenue switch: its panel on Data issues", async () => {
+	const S = require(path.join(ROOT, "lib", `${REVENUE_SWITCH.file}.js`));
+	const C = await import(require("url").pathToFileURL(path.join(ROOT, "client/src/lib/dispatcherRevenueSwitch.js")).href);
+	const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+	check("panel: it asks the server's own path and hears the event the switch sends", [C.SETTINGS_URL, C.CHANGED_EVENT], [S.SETTINGS_PATH, `${S.NOTIFY_DOMAIN}:changed`]);
+	check("panel: its title is the switch's name", C.TITLE, "Dispatchers don't receive revenue totals");
+	check("panel: never changed reads as off", [C.lastChangedText(null), C.readSettings({ enabled: "true" }).enabled], ["Never changed (off)", false]);
+	const panel = read("client/src/components/shared/DispatcherRevenueSwitchPanel.vue");
+	check("panel: reads with GET, sends exactly { enabled } with PUT through useApi, and reads again on the event",
+		[/api\.get\(SETTINGS_URL\)/, /api\.put\(SETTINGS_URL, \{ enabled: want \}\)/, /useSocketRefresh\(CHANGED_EVENT, load\)/].map((re) => re.test(panel)), [true, true, true]);
+	const view = read("client/src/views/DataIssuesView.vue");
+	check("panel: Data issues imports it and renders it once",
+		[view.includes("import DispatcherRevenueSwitchPanel from '../components/shared/DispatcherRevenueSwitchPanel.vue'"), view.split("<DispatcherRevenueSwitchPanel />").length], [true, 2]);
 });
 
 section("§1 GET /api/load/:loadId", async () => {

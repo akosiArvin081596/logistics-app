@@ -1175,6 +1175,8 @@ function mountDashboard(routeSrc = DASH_SRC, cache = dashCache()) {
 		invoiceEvidence: { annotateCompletedRows: ({ rows }) => rows, exportColumns: () => null },
 		// Factored loads (scripts/test-factoring-store.js covers them): nothing marked here.
 		factoringRoutes: { annotateDashboard() {} },
+		// The revenue totals' switch (test-broker-contact-redaction.js covers it): off here.
+		dispatcherRevenueSwitch: { isOn: () => false },
 		// The Gemini outage banner (scripts/test-gemini-outage.mjs covers it): none here.
 		geminiOutage: { status: () => null },
 		// The Needs Confirmation pickup codes (test-ratecon-pickup-confirmation-routes.js

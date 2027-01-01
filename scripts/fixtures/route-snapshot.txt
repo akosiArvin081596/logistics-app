@@ -27,6 +27,8 @@ PUT /api/admin/customer-track-links/drivers · anon@12b84c4b0134 · crossSiteGua
 GET /api/admin/customer-track-links/preview · anon@12b84c4b0134 · limiter · customerTrackLinkPreview@056bae55eca2 · (lib mount)
 PUT /api/admin/customer-track-links/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · customerTrackLinkSettings@056f6874d283 · (lib mount)
 GET /api/admin/deleted-loads · requireRole("Super Admin")=anon@12b84c4b0134 · inline@813744b05504
+GET /api/admin/dispatcher-revenue/settings · anon@12b84c4b0134 · dispatcherRevenueSwitchRead@dffc1168eea8 · (lib mount)
+PUT /api/admin/dispatcher-revenue/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · dispatcherRevenueSwitchWrite@3a4a97653755 · (lib mount)
 GET /api/admin/driver-day-overrides · requireRole("Super Admin")=anon@12b84c4b0134 · inline@d9dcec3b11da
 GET /api/admin/driver-performance · driverPerformanceFlagGate@f2c3d9ee6fd3 · anon@12b84c4b0134 · limiter · anon@55ea26ec64dc · (lib mount)
 GET /api/admin/driver-performance/weeks · driverPerformanceFlagGate@f2c3d9ee6fd3 · anon@12b84c4b0134 · limiter · anon@af5e748d46c6 · (lib mount)
@@ -41,6 +43,8 @@ GET /api/admin/fuel-events · requireRole("Super Admin")=anon@12b84c4b0134 · fu
 POST /api/admin/fuel-events/run · requireRole("Super Admin")=anon@12b84c4b0134 · fuelEventsLimiter=limiter · inline@7b3a20be90cf
 GET /api/admin/fuel-gallons-recovery · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · fuelGallonsLimiter=limiter · inline@6f54655f98d8
 POST /api/admin/fuel-gallons-recovery/apply · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · fuelGallonsLimiter=limiter · inline@87566f0ca859
+GET /api/admin/investor-document-privacy/settings · anon@12b84c4b0134 · investorDocumentPrivacyRead@61c8d23609a8 · (lib mount)
+PUT /api/admin/investor-document-privacy/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · investorDocumentPrivacyWrite@458bfc175bef · (lib mount)
 GET /api/admin/investor-invites · requireRole("Super Admin")=anon@12b84c4b0134 · inline@bc112fcb1baf
 POST /api/admin/investor-invites · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@aa2b6fb9736d
 PUT /api/admin/investor-invites/:id · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@58582492dce3
@@ -48,6 +52,8 @@ POST /api/admin/investor-invites/:id/preview/:docKey · requireRole("Super Admin
 POST /api/admin/investor-invites/:id/reissue · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@318a55d974ec
 POST /api/admin/investor-invites/:id/revoke · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@640a4f21c4f5
 POST /api/admin/investor-onboarding/:id/documents/:docKey/regenerate · requireRole("Super Admin")=anon@12b84c4b0134 · onboardingSignLimiter=limiter · inline@de2c4b7d7d2b
+GET /api/admin/investor-read-only/settings · anon@12b84c4b0134 · investorReadOnlyRead@e69219c9d626 · (lib mount)
+PUT /api/admin/investor-read-only/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · investorReadOnlyWrite@7aeacd034d8b · (lib mount)
 GET /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · chrOriginalRateSwitchRead@74a7c70ec21b · (lib mount)
 PUT /api/admin/invoice-chr-original-rate/settings · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · chrOriginalRateSwitchWrite@15c07e369123 · (lib mount)
 GET /api/admin/job-tracking-stray-rows · requireRole("Super Admin")=anon@12b84c4b0134 · strayRowsLimiter=limiter · inline@f5348459ddbc
@@ -121,7 +127,7 @@ GET /api/compliance/ifta · requireRole("Super Admin", "Dispatcher")=anon@12b84c
 GET /api/compliance/ifta/state-detail · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@d4cf881b8db6
 GET /api/config/maintenance · inline@52e452699466
 GET /api/config/maps-key · mapsKeyLimiter=limiter · inline@65cbbd301ebe
-GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@ddd2c2c5af8c
+GET /api/dashboard · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@295058f65968
 GET /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@7ba9d8e49ad5
 POST /api/data · requireRole("Super Admin")=anon@12b84c4b0134 · inline@86e8f301287f
 DELETE /api/data/:rowIndex · requireRole("Super Admin")=anon@12b84c4b0134 · inline@03f454e90331
@@ -209,7 +215,7 @@ GET /api/expenses/fuel-analytics · requireRole("Super Admin", "Dispatcher")=ano
 POST /api/expenses/ocr · requireAuth@2f5c61384511 · expenseOcrLimiter=limiter · inline@ea8104cc4944
 GET /api/expenses/personal/lines · requireRole("Super Admin")=anon@12b84c4b0134 · personalLinesLimiter=limiter · inline@49441b58aa16
 GET /api/expenses/personal/waiting-corrections · requireRole("Super Admin")=anon@12b84c4b0134 · personalListLimiter=limiter · inline@1a7294757bd7
-GET /api/expenses/receipts-download · requireRole("Super Admin")=anon@12b84c4b0134 · inline@2b3a3d1e254c
+GET /api/expenses/receipts-download · requireRole("Super Admin")=anon@12b84c4b0134 · inline@4cf4547f46f9
 POST /api/factoring/loads/:loadKey · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · assistantMoneyGuard@25eaa5bc7733 · anon@0de31441b522 · (lib mount)
 POST /api/factoring/loads/:loadKey/handled-outside · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · anon@89ffb89678b8 · (lib mount)
 POST /api/factoring/process-with-triumph · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · assistantMoneyGuard@25eaa5bc7733 · anon@6a161b0c76de · (lib mount)
@@ -243,7 +249,7 @@ POST /api/investor-outreach/send · requireRole("Super Admin")=anon@12b84c4b0134
 GET /api/investor-payout-settings · requireRole("Super Admin")=anon@12b84c4b0134 · inline@cd7d8b32ec41
 GET /api/investor/config · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@fe89773de321
 PUT /api/investor/config · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@c7d987bea1ef
-GET /api/investor/documents · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@e1c389dcdde6
+GET /api/investor/documents · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@7b3cd8f7d2df
 GET /api/investor/expenses · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@a63959683121
 GET /api/investor/load-report · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@9394d58d03b7
 GET /api/investor/messages · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@ed20ce973d85
@@ -284,10 +290,10 @@ GET /api/invoices/payees · requireRole("Super Admin")=anon@12b84c4b0134 · inli
 POST /api/invoices/personal-corrections · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · personalRouteLimiter=limiter · inline@f1feebac333f
 GET /api/invoices/report · requireRole("Super Admin")=anon@12b84c4b0134 · inline@72b71ad36e68
 GET /api/invoices/report/pdf · requireRole("Super Admin")=anon@12b84c4b0134 · inline@381930f04ac6
-GET /api/legal-documents · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@33abba640276
-DELETE /api/legal-documents/:id · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@518011e0e502
+GET /api/legal-documents · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@8f2ed76a0925
+DELETE /api/legal-documents/:id · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@79f66e6f1228
 PATCH /api/legal-documents/:id/visibility · requireRole("Super Admin")=anon@12b84c4b0134 · inline@6145f0979c9a
-POST /api/legal-documents/upload · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@097cac94dbf2
+POST /api/legal-documents/upload · requireRole("Super Admin", "Investor")=anon@12b84c4b0134 · inline@4389a45642ca
 GET /api/load-ratings/:loadId · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@a0bd1f26ca33 | after: GET /api/load-ratings/averages
 PUT /api/load-ratings/:loadId · requireRole("Super Admin")=anon@12b84c4b0134 · inline@861f1c41096d
 GET /api/load-ratings/averages · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@0ac489d76517
@@ -349,7 +355,7 @@ POST /api/periods/:period/finalize · requireRole("Super Admin")=anon@12b84c4b01
 POST /api/periods/:period/reopen · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossOrigin=crossSiteGuardMiddleware@aa37960cca47 · inline@d263c86e2a5b
 GET /api/poi/fuel-stops · requireRole("Super Admin", "Dispatcher", "Driver")=anon@12b84c4b0134 · poiLimiter=limiter · inline@11a96f7acab9
 POST /api/public/apply · publicFormLimiter=limiter · inline@0e5c9abc3339
-GET /api/public/fleet-track · limiter · customerFleetTrack@ab8d9b8107bc · (lib mount)
+GET /api/public/fleet-track · limiter · limiter · customerFleetTrack@ab8d9b8107bc · (lib mount)
 POST /api/public/investor-apply · publicFormLimiter=limiter · inline@20d2d9d04ebb
 GET /api/public/investor-invite · investorInviteLookupLimiter=limiter · inline@17d7299f0d24
 POST /api/public/investor-preview-pdf/:docKey · pdfPreviewLimiter=limiter · inline@8fe0db92dc7a
@@ -375,8 +381,8 @@ POST /api/trailers · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134
 DELETE /api/trailers/:id · requireRole("Super Admin")=anon@12b84c4b0134 · inline@eb3ff073a923
 PUT /api/trailers/:id · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@a7c391cf4701
 GET /api/truck-assignments · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@8539df6a2a37
-GET /api/trucks · requireRole("Super Admin", "Dispatcher", "Investor")=anon@12b84c4b0134 · inline@54e0dace768c
-POST /api/trucks · requireRole("Super Admin", "Dispatcher", "Investor")=anon@12b84c4b0134 · inline@49b17fb2fb57
+GET /api/trucks · requireRole("Super Admin", "Dispatcher", "Investor")=anon@12b84c4b0134 · inline@5e7073c40cfe
+POST /api/trucks · requireRole("Super Admin", "Dispatcher", "Investor")=anon@12b84c4b0134 · inline@7d8ce727921f
 DELETE /api/trucks/:id · requireRole("Super Admin")=anon@12b84c4b0134 · inline@c95d07b6597e
 PUT /api/trucks/:id · requireRole("Super Admin", "Dispatcher")=anon@12b84c4b0134 · inline@f63b42808fc7
 DELETE /api/trucks/:truckId/link-routemate · requireRole("Super Admin")=anon@12b84c4b0134 · inline@2a8eadc4b11c
@@ -395,7 +401,7 @@ POST /api/webhook/new-load · inline@c8aa6d356f3e
 GET /track-fleet · fleetTrackPageHeaders@b3a1c7fb4f8d · (lib mount)
 USE /uploads · requireAuth@2f5c61384511 · express.static(path.join(DATA_DIR, "uploads"), { setHeaders: (res, filePath) => { res.setHeader("X-Content-Type-Options", "nosniff"); if (!INLINE_SAFE_UPLOAD_EXTS.has(path.extname(filePath).toLowerCase())) { res.setHeader("Content-Disposition", "attachment"); } }, })=serveStatic | after: USE /uploads, USE /uploads/rate-cons
 USE /uploads · requireAuth@2f5c61384511 · inline@2f3241547ecf | after: USE /uploads, USE /uploads, USE /uploads/rate-cons
-USE /uploads · requireAuth@2f5c61384511 · uploadMissLimiter@8f0251d68f52 · uploadsPathGuard@f27a7636ef08 | after: USE /uploads/rate-cons
+USE /uploads · requireAuth@2f5c61384511 · uploadMissLimiter@8f0251d68f52 · uploadsPathGuard@efcfd7766430 | after: USE /uploads/rate-cons
 USE /uploads/rate-cons · requireRole("Super Admin")=anon@12b84c4b0134
 GET ["/api/driver/position","/api/driver/me/position"] · requireRole("Driver", "Super Admin")=anon@12b84c4b0134 · driverPositionLimiter=limiter · inline@a2ed5cbac701
 POST ["/api/loads/:loadId/draft-invoice","/api/loads/:loadId/draft-bison-invoice"] · requireRole("Super Admin")=anon@12b84c4b0134 · refuseCrossSite=crossSiteGuardMiddleware@aa37960cca47 · draftInvoiceLimiter=limiter · inline@a028e88cefe8
