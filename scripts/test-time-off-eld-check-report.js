@@ -229,7 +229,9 @@ section("§4 --names");
 	eq("§4.1 initials and units", [j.perRow && j.perRow.map((x) => x.driver), j.shadow && j.shadow.perDriver.map((x) => x.driver), j.unlinked && j.unlinked.list, j.devices && [...new Set(j.devices.list.map((e) => e.unit))].sort()],
 		[["H.R."], ["H.R.", "S.K."], [{ driver: "S.K.", unit: "T2" }], ["T1", "T3"]]);
 	ok("§4.2 never a full name", !/Hobart|Rawley|Silas|Knox|Thalia|Vogt/.test(r.stdout));
-	ok("§4.3 never a position", !/29\.7|-95\.4|latitude|longitude/.test(r.stdout));
+	// The report's own run time is left out: its seconds can read 29.7.
+	const undated = r.stdout.replace(/"generatedAt":\s*"[^"]+"/, "");
+	ok("§4.3 never a position", undated !== r.stdout && !/29\.7|-95\.4|latitude|longitude/.test(undated));
 }
 
 section("§5 read-only");
