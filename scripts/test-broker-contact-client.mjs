@@ -73,7 +73,7 @@ const fnBody = (src, head) => { const at = src.indexOf(head); const end = at < 0
 {
   const vue = read(path.join('components', 'shared', 'RateConReviewModal.vue'))
   check('RateConReviewModal: the shown sections, the missing count and the flags all read the role\'s sections',
-    [vue.includes('const roleSections = computed(() => rateConSectionsFor(SECTIONS, auth.isSuperAdmin))'),
+    [vue.includes('const roleSections = computed(() => rateConSectionsFor(sections.value, auth.isSuperAdmin))'),
       vue.includes('const visibleSections = computed(() => roleSections.value.filter('),
       /const missingCount = computed\(\(\) => roleFields\.value\.filter\(/.test(vue),
       vue.includes('for (const f of roleFields.value) {'),

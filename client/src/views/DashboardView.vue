@@ -7,7 +7,10 @@
         <h2 class="text-[1.4rem] font-bold text-gray-900 tracking-tight">Operations Dashboard</h2>
         <p class="text-[13px] text-gray-400 mt-0.5">Real-time logistics overview</p>
       </div>
-      <span class="text-[11px] text-gray-400 font-mono bg-gray-50 px-3 py-1.5 rounded-full border border-gray-100">{{ lastUpdated }}</span>
+      <div class="flex items-center gap-3 flex-wrap">
+        <CustomerLinkShortcut v-if="auth.isSuperAdmin" />
+        <span class="text-[11px] text-gray-400 font-mono bg-gray-50 px-3 py-1.5 rounded-full border border-gray-100">{{ lastUpdated }}</span>
+      </div>
     </div>
 
     <template v-if="store.kpis">
@@ -85,6 +88,7 @@ import JobBoardTab from '../components/dashboard/JobBoardTab.vue'
 import ActiveLoadsTab from '../components/dashboard/ActiveLoadsTab.vue'
 import FleetTab from '../components/dashboard/FleetTab.vue'
 import CompletedLoadsTab from '../components/dashboard/CompletedLoadsTab.vue'
+import CustomerLinkShortcut from '../components/dashboard/CustomerLinkShortcut.vue'
 
 const store = useDashboardStore()
 const auth = useAuthStore()

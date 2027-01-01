@@ -645,6 +645,7 @@ function mountTrucks(db) {
 	const env = {
 		db,
 		...M,
+		investorReadOnly: { refuseWrite: () => false }, // off: test-investor-read-only-switch.js
 		truckEditLockBlockers: () => { calls.editLock++; return { unreadable: false, blockers: [] }; },
 		truckCreateLockBlockers: () => { calls.createLock++; return { unreadable: false, blockers: [] }; },
 		periodBlockedResponse: refuse,

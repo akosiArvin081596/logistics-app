@@ -250,11 +250,11 @@ async function buildServer(db) {
 	const body = ['"use strict";', ...L.consts, ...L.fns, L.chatGuardConst, L.chatGuardFn, L.guardedDirs, ...L.mounts].join("\n");
 	new Function(
 		"app", "express", "path", "fs", "DATA_DIR", "db", "requireAuth", "requireRole", "chatFiles", "console",
-		"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardExpenseReceipt", "guardDrugTestFile", "guardRootLoadDocument",
+		"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardExpenseReceipt", "guardDrugTestFile", "guardRootLoadDocument", "guardLegalDocument",
 		body,
 	)(app, express, path, fs, TMP, db, requireAuth, requireRole, chatFiles, fakeConsole,
 		stub("guardDriverSignedDoc"), stub("guardInvestorSignedDoc"), stub("guardInvoicePdf"), stub("guardExpenseReceipt"),
-		stub("guardDrugTestFile"), stub("guardRootLoadDocument"));
+		stub("guardDrugTestFile"), stub("guardRootLoadDocument"), stub("guardLegalDocument"));
 	return { get: await listen(app), logs };
 }
 

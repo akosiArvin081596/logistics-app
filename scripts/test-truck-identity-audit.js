@@ -320,6 +320,7 @@ function mountAll(db, { blockEdit = false } = {}) {
 		db,
 		...m,
 		...PHOTO_CHECK,
+		investorReadOnly: { refuseWrite: () => false }, // off: test-investor-read-only-switch.js
 		truckEditLockBlockers: () => ({ unreadable: false, blockers: blockEdit ? [{ field: "unit_number", month: "2026-09" }] : [] }),
 		truckCreateLockBlockers: () => ({ unreadable: false, blockers: [] }),
 		truckDeleteLockBlockers: () => ({ unreadable: false, blockers: [], openFees: { maintenance: 0, compliance: 0 }, legalDocuments: 0 }),

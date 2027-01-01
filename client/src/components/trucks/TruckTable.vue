@@ -663,7 +663,7 @@
              them from the Drivers Database page. CEO requirement 2026-05-09:
              keep the truck view focused on truck-scoped documents only. -->
         <div style="margin-top:1.25rem;border-top:1px solid #e5e7eb;padding-top:1rem;">
-          <LegalDocumentPortal :truck-id="viewTruck.id" :unit-number="viewTruck.UnitNumber" />
+          <LegalDocumentPortal :truck-id="viewTruck.id" :unit-number="viewTruck.UnitNumber" :read-only="readOnly" />
         </div>
         <div style="margin-top:1rem;text-align:right;">
           <button class="btn btn-secondary" @click="viewTruck = null">Close</button>
@@ -733,6 +733,8 @@ const props = defineProps({
   // The server's daily-rate rule ({ from } while it is on, else null): the
   // Driver Pay field is read-only while it is on.
   dailyRateRule: { type: Object, default: null },
+  // A view-only investor: the View dialog's legal documents show no upload or delete.
+  readOnly: { type: Boolean, default: false },
   // The Edit dialog's save, awaited in the manner of ExpenseForm's
   // `submit-handler`. saveHandler(id, data) resolves once the truck is saved and
   // rejects with the server's refusal (an Error carrying its message). The

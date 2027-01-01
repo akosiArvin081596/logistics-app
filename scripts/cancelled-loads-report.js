@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Read-only count report for the Super Admin "Cancelled loads" list
-// (CANCELLED_LOADS_PAGE_ENABLED): what the page would list, in counts only, for
-// the "what would change" check before the flag goes on. The loads come from
+// Read-only count report for the Super Admin "Cancelled loads" list (its switch
+// is on Data issues): what the page would list, in counts only, for the "what
+// would change" check before the switch goes on. The loads come from
 // lib/cancelled-loads-view.js with the reads the route makes (recordQueries()),
 // so every bucket is the page's. It also counts what a later version could add
 // (dispatch-feed times, other audit rows) and what the page leaves out.

@@ -330,6 +330,7 @@ function routeWorld(db, verb, route, deps = {}) {
 					DRIVER_RATE_ONLY_FROM: null,
 					app, requireRole: () => null,
 					resolvePreviewUser: () => ({ isPreview: false }),
+					investorReadOnly: { viewOnly: () => false },
 					getJobTrackingCached: async () => ({ headers: [], data: [] }),
 					findCol: () => null, excludeDroppedLoads: () => [],
 					normalizeDriverName: (s) => String(s || "").trim().toLowerCase(), driverNameForTotals: (s) => s,

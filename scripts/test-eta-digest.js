@@ -7,9 +7,11 @@
 //   §2  In Transit: ETA (today, tomorrow, later; CST and CDT; calendar days
 //       across both DST changes) and miles
 //   §3  Assigned: not started (Dispatched, Assigned: no pickup clock time),
-//       Heading to Shipper (pickup ETA), at the shipper (drive after loading)
-//   §4  the fix and the legs: fresh only 0 to 30 minutes old (ahead of the
-//       clock, stale, none); a null leg (a fresh fix keeps the location)
+//       Heading to Shipper (pickup ETA), at the shipper (drive after loading);
+//       miles "After pickup" before In Transit
+//   §4  the fix and the legs: the town from a fix up to 72 hours old, an ETA
+//       from one up to 2 hours old (ahead of the clock, stale, none); a null
+//       leg (the location stays)
 //   §5  behind appointment, on time, an unreadable appointment; multi-stop
 //       loads get no verdict
 //   §6  checked cells: unit, city, state; the person-shaped check on data
@@ -24,6 +26,12 @@
 //   §12 the modules stay pure
 //   §13 MUTANTS: each rule above compiled out of the module source in memory,
 //       and the case that guards it must fail
+//   §14 three cases from the owner's review of the customer link: an In
+//       Transit load carries its Job Status; no "(loaded)" miles before pickup;
+//       a truck parked for hours keeps its town and, reported stopped, the drive
+//       left ("Stopped · 4h 15m drive left"), never a clock time counted from now;
+//       "Stopped" only on evidence (15 minutes in one place, or a quiet feed after
+//       a stopped fix), never one speed reading
 //
 // Made-up data only. No network, no database, no files written.
 //   node scripts/test-eta-digest.js      # exits 1 on any failure
@@ -107,6 +115,10 @@ function sheetRow(over = {}) {
 	};
 }
 const fixAt = (atMs, city = "Ames", state = "IA") => ({ lat: 41.6, lng: -93.6, atMs, city, state });
+// A fix reporting the truck stopped (0 m/s), or moving at highway speed (25 m/s).
+const parkedAt = (atMs, city = "Parkedtown", state = "LA") => ({ ...fixAt(atMs, city, state), speed: 0 });
+const movingAt = (atMs) => ({ ...fixAt(atMs), speed: 25 });
+const HOUR = 60 * MIN;
 // One load as PR 2's job will hand it in.
 function L(rowOver = {}, over = {}) {
 	return {
@@ -216,6 +228,35 @@ const KILL = {
 	claimedRows: (Sm) => safe(() => Sm.dueSlot({
 		nowMs: at("2026-12-04T13:40:00Z"), claimed: [...Y, { slot_key: K("2026-12-04", "07:30") }],
 	}).due === null),
+	// An In Transit row carries the Job Status as the dashboard writes it, and so does a Heading to Shipper one.
+	jobStatusCarried: (Dm) => safe(() => oneWith(Dm).jobStatus === "In Transit" && oneWith(Dm, {}, { Status: "heading to shipper" }).jobStatus === "Heading to Shipper"),
+	// Before In Transit the miles read "After pickup", never loaded miles.
+	noLoadedBeforePickup: (Dm) => safe(() => ["Dispatched", "Assigned", "Heading to Shipper", "At Shipper", "Loading"]
+		.every((s) => oneWith(Dm, {}, { Status: s }).cells.miles === "After pickup")),
+	// A truck whose ELD went quiet 4 h 30 min ago keeps its town (no speed: not known to be stopped).
+	parkedKeepsTown: (Dm) => safe(() => oneWith(Dm, { fix: fixAt(NOW - 270 * MIN, "Parkedtown", "LA") }).cells.location === "Parkedtown, LA"),
+	// Reported stopped, the same truck also gets the miles left and the drive time from where it stands.
+	parkedGivesEta: (Dm) => safe(() => {
+		const r = oneWith(Dm, { fix: parkedAt(NOW - 270 * MIN) });
+		return r.cells.location === "Parkedtown, LA" && r.cells.eta === "Stopped · 4h 15m drive left" && r.cells.miles === "287";
+	}),
+	// A truck whose fixes stayed in one place 20 minutes (its newest 2 minutes old, at 0 m/s) gets no clock time counted from now.
+	stoppedNoClock: (Dm) => safe(() => {
+		const r = oneWith(Dm, { fix: { ...fixAt(NOW - 2 * MIN), speed: 0, stoppedSinceMs: NOW - 22 * MIN } });
+		return r.cells.eta === "Stopped · 4h 15m drive left" && r.cells.miles === "287" && !/Today|Tomorrow|AM|PM/.test(r.cells.eta);
+	}),
+	// 15 minutes in one place is the evidence; 14 is not.
+	stillFifteenStopped: (Dm) => safe(() => Dm.truckStopped({ atMs: NOW - MIN, speed: 0, stoppedSinceMs: NOW - 16 * MIN }, NOW) === true
+		&& Dm.truckStopped({ atMs: NOW - MIN, speed: 0, stoppedSinceMs: NOW - 15 * MIN }, NOW) === false),
+	// One 0 m/s reading 1 minute old, no other evidence (a light): moving, a clock-time ETA.
+	freshZeroMoving: (Dm) => safe(() => oneWith(Dm, { fix: { ...fixAt(NOW - MIN), speed: 0, stoppedSinceMs: null, moveUnseen: false } }).cells.eta === "Today, 11:45 AM CST"),
+	// A device that only ever sends 0 and moved into its last place: not stopped, even quiet 20 minutes since.
+	zeroOnlyNotStopped: (Dm) => safe(() => oneWith(Dm, { fix: { ...fixAt(NOW - 20 * MIN), speed: 0, stoppedSinceMs: null, moveUnseen: true } }).cells.eta === "Today, 11:45 AM CST"),
+	// A moving fix past 2 hours: its town shows, but no ETA or miles are measured from it.
+	movingOldNoEta: (Dm) => safe(() => {
+		const r = oneWith(Dm, { fix: movingAt(NOW - 2 * HOUR - 1) });
+		return r.cells.location === "Ames, IA" && r.cells.eta === UTF && r.cells.miles === UTF;
+	}),
 };
 
 let d;
@@ -233,6 +274,9 @@ eq(classes, [
 	["Loading", "Assigned/at_pickup"], ["In Transit", "In Transit/in_transit"], ["At Receiver", "left out"], ["Delivered", "left out"],
 	["Assigned", "Assigned/not_started"],
 ], "§1 each STATUS_LIST value and Assigned (the driver's accept): Assigned, In Transit, or left out");
+eq(["Dispatched", "Assigned", "Heading to Shipper", "At Shipper", "Loading", "In Transit"].map((s) => build([L({ Status: s.toUpperCase() })]).rows[0].jobStatus),
+	["Dispatched", "Assigned", "Heading to Shipper", "At Shipper", "Loading", "In Transit"], "§1 each listed row's jobStatus: the Job Status as the dashboard writes it, whatever the cell's case");
+eq(D.JOB_STATUSES, ["Dispatched", "Assigned", "Heading to Shipper", "At Shipper", "Loading", "In Transit"], "§1 JOB_STATUSES: the six listed values, fixed words");
 for (const s of ["Cancelled", "canceled", "Cancel", "", "   ", "Unassigned", "Completed", "On Hold", "Assigned later"]) {
 	eq(build([L({ Status: s })]).rows.length, 0, `§1 status ${JSON.stringify(s)}: left out`);
 }
@@ -263,7 +307,7 @@ eq([d.rows.map((r) => r.cells.load), d.flags.duplicates], [["100000001", "100000
 ok(d.internal.text.includes("Load 100000001 is on 3 Job Tracking rows; the furthest along is listed.") && !d.chr.text.includes("Job Tracking rows"), "§1 ...the internal copy says how many rows; CHR's copy says nothing");
 ok(KILL.dedupeFurthest(D), "§1 a Dispatched row then an In Transit row of one load: the In Transit row is listed, with its unit");
 d = build([L({ Status: "Heading to Shipper" }, { unit: "104" }), L({ Status: "Loading" }, { unit: "205" }), L({ Status: "Dispatched" }, { unit: "306" }), L({ Status: "At Shipper" }, { unit: "407" })]);
-eq([d.rows.length, d.rows[0].statusClass, d.rows[0].cells.unit], [1, "at_pickup", "205"], "§1 Heading to Shipper, Loading, Dispatched, At Shipper: the first of the furthest along (Loading) is listed");
+eq([d.rows.length, d.rows[0].statusClass, d.rows[0].cells.unit, d.rows[0].jobStatus], [1, "at_pickup", "205", "Loading"], "§1 Heading to Shipper, Loading, Dispatched, At Shipper: the first of the furthest along (Loading) is listed, with its own Job Status");
 d = build([L({ Status: "Assigned" }, { unit: "104" }), L({ Status: "Dispatched" }, { unit: "205" })]);
 eq([d.rows.length, d.rows[0].cells.unit], [1, "104"], "§1 Assigned then Dispatched (both not started): the first is kept");
 d = build([L({ Status: "Dispatched", Driver: "Madeup Firstdriver" }, { unit: "104" }), L({ Driver: "Otto Madeup" }, { unit: "FIRSTDRIVER" })]);
@@ -294,30 +338,30 @@ ok(KILL.tomorrowCalendar(D), "§2 (the two DST cases above, as §13 runs them)")
 section("§3  Assigned");
 for (const s of ["Dispatched", "Assigned"]) {
 	r = one({ Status: s });
-	eq([r.statusClass, r.cells.status, r.cells.eta, r.cells.miles, r.cells.location, r.reasons], ["not_started", "Assigned", "Pickup ETA to follow", "412 (loaded)", "Ames, IA", []],
-		`§3 ${s}: not started, no pickup clock time, loaded miles, the truck's location`);
+	eq([r.statusClass, r.cells.status, r.cells.eta, r.cells.miles, r.cells.location, r.reasons], ["not_started", "Assigned", "Pickup ETA to follow", "After pickup", "Ames, IA", []],
+		`§3 ${s}: not started, no pickup clock time, miles after pickup, the truck's location`);
 }
 ok(KILL.dispatchedNoClock(D), "§3 Dispatched: 'Pickup ETA to follow'");
 r = one({ Status: "Dispatched" }, { legs: { pickup: null, loaded: { minutes: 445, miles: 412 } } });
 eq([r.cells.eta, r.reasons], ["Pickup ETA to follow", []], "§3 not started needs no pickup leg");
 r = one({ Status: "Assigned" }, { fix: fixAt(NOW - 40 * MIN) });
-eq([r.cells.location, r.cells.eta, r.cells.miles, r.reasons], [UTF, "Pickup ETA to follow", "412 (loaded)", ["Stale ELD data, last seen 40m ago"]], "§3 not started, stale fix: location to follow; the ETA and loaded miles do not depend on it");
+eq([r.cells.location, r.cells.eta, r.cells.miles, r.reasons], ["Ames, IA", "Pickup ETA to follow", "After pickup", ["Stale ELD data, last seen 40m ago"]], "§3 not started, a fix 40 minutes old: its town shows; the ETA and miles do not depend on it; the internal copy names the age");
 r = one({ Status: "Dispatched" }, { legs: { pickup: { minutes: 95, miles: 80 }, loaded: null } });
-eq([r.cells.miles, r.reasons], [UTF, ["Routing unavailable (loaded leg)"]], "§3 not started with no loaded leg: miles to follow, and the internal copy says why");
+eq([r.cells.miles, r.reasons], ["After pickup", []], "§3 not started with no loaded leg: miles after pickup all the same (no loaded figure is shown)");
 // The same truck on a load in transit and on the next one, queued: the queued pickup is never timed before the delivery.
 d = build([L(), L({ "Load ID": "100000002", Status: "Dispatched" })]);
 eq(d.chr.text.split("\n").slice(5, 7), [
 	"100000001 | 104 | In Transit | Ames, IA | 287 | Today, 11:45 AM CST | ",
-	"100000002 | 104 | Assigned | Ames, IA | 412 (loaded) | Pickup ETA to follow | ",
-], "§3 a load queued behind the truck's current load: no pickup time");
+	"100000002 | 104 | Assigned | Ames, IA | After pickup | Pickup ETA to follow | ",
+], "§3 a load queued behind the truck's current load: no pickup time, no miles yet");
 r = one({ Status: "Heading to Shipper" });
-eq([r.statusClass, r.cells.status, r.cells.eta, r.cells.miles, r.cells.location], ["pre_pickup", "Assigned", "Pickup ETA Today, 9:05 AM CST; delivery ETA: After pickup", "412 (loaded)", "Ames, IA"],
-	"§3 Heading to Shipper: the pickup ETA from the pickup leg, delivery after pickup, loaded miles");
+eq([r.statusClass, r.cells.status, r.cells.eta, r.cells.miles, r.cells.location], ["pre_pickup", "Assigned", "Pickup ETA Today, 9:05 AM CST; delivery ETA: After pickup", "After pickup", "Ames, IA"],
+	"§3 Heading to Shipper: the pickup ETA from the pickup leg, delivery and miles after pickup");
 r = one({ Status: "Heading to Shipper" }, { legs: { pickup: { minutes: 95, miles: 80 }, loaded: null } });
-eq([r.cells.miles, r.reasons], [UTF, ["Routing unavailable (loaded leg)"]], "§3 Heading to Shipper with no loaded leg: miles to follow, and why");
+eq([r.cells.miles, r.reasons], ["After pickup", []], "§3 Heading to Shipper with no loaded leg: miles after pickup, nothing flagged");
 for (const s of ["At Shipper", "Loading"]) {
 	r = one({ Status: s });
-	eq([r.statusClass, r.cells.status, r.cells.eta, r.cells.miles], ["at_pickup", "Assigned", "7h 25m drive after loading", "412 (loaded)"], `§3 ${s}: the loaded leg's drive time, no clock time, loaded miles`);
+	eq([r.statusClass, r.cells.status, r.cells.eta, r.cells.miles], ["at_pickup", "Assigned", "7h 25m drive after loading", "After pickup"], `§3 ${s}: the loaded leg's drive time, no clock time, miles after pickup`);
 }
 eq(one({ Status: "Loading" }, { legs: { loaded: { minutes: 45, miles: 30 } } }).cells.eta, "45m drive after loading", "§3 under an hour: minutes only");
 eq(one({ Status: "Loading" }, { legs: { loaded: { minutes: 720, miles: 700 } } }).cells.eta, "12h drive after loading", "§3 whole hours: hours only");
@@ -337,10 +381,11 @@ r = one({}, { fix: fixAt(NOW) });
 eq([r.cells.location, r.cells.eta, r.stale, r.ahead], ["Ames, IA", "Today, 11:45 AM CST", false, false], "§4 a fix stamped exactly now is fresh");
 eq(one({}, { fix: fixAt(NOW - 30 * MIN) }).stale, false, "§4 exactly 30 minutes is still fresh");
 r = one({}, { fix: fixAt(NOW - 30 * MIN - 1) });
-eq([r.cells.location, r.cells.eta, r.stale, r.reasons], [UTF, UTF, true, ["Stale ELD data, last seen 30m ago"]], "§4 30 minutes and 1 ms: stale");
+eq([r.cells.location, r.cells.eta, r.stale, r.reasons], ["Ames, IA", "Today, 11:45 AM CST", true, ["Stale ELD data, last seen 30m ago"]], "§4 30 minutes and 1 ms: stale for the internal copy only; the town and the ETA stay (2 hours)");
 r = one({}, { fix: fixAt(NOW - 31 * MIN) });
-eq([r.cells.location, r.cells.eta, r.cells.miles, r.stale, r.ahead], [UTF, UTF, UTF, true, false], "§4 a fix 31 minutes old: location, ETA and truck-based miles to follow");
+eq([r.cells.location, r.cells.eta, r.cells.miles, r.stale, r.ahead], ["Ames, IA", "Today, 11:45 AM CST", "287", true, false], "§4 a fix 31 minutes old: location, ETA and miles from where it was");
 eq(r.reasons, ["Stale ELD data, last seen 31m ago"], "§4 ...the internal copy says how old");
+ok(!/ago/.test(build([L({}, { fix: fixAt(NOW - 31 * MIN) })]).chr.text), "§4 ...CHR's copy says no age");
 r = one({}, { fix: fixAt(NOW - 29 * MIN) });
 eq([r.cells.location, r.cells.eta, r.stale], ["Ames, IA", "Today, 11:45 AM CST", false], "§4 a fix 29 minutes old is fresh");
 eq(one({}, { fix: fixAt(NOW - 125 * MIN) }).reasons, ["Stale ELD data, last seen 2h 5m ago"], "§4 hours and minutes in the age");
@@ -348,17 +393,19 @@ r = one({}, { fix: null });
 eq([r.cells.location, r.cells.eta, r.cells.miles, r.noFix, r.reasons], [UTF, UTF, UTF, true, ["No ELD position"]], "§4 no fix: to follow, 'No ELD position'");
 eq(one({}, { fix: { city: "Ames", state: "IA", atMs: NOW } }).noFix, true, "§4 a fix without coordinates is no fix");
 r = one({ Status: "Loading" }, { fix: fixAt(NOW - 40 * MIN) });
-eq([r.cells.location, r.cells.eta, r.cells.miles], [UTF, UTF, "412 (loaded)"], "§4 at the shipper with a stale fix: location and ETA to follow; the loaded miles stay (they start at the shipper)");
+eq([r.cells.location, r.cells.eta, r.cells.miles], ["Ames, IA", "7h 25m drive after loading", "After pickup"], "§4 at the shipper with a fix 40 minutes old: its town, the drive after loading, miles after pickup");
+r = one({ Status: "Loading" }, { fix: fixAt(NOW - 3 * HOUR) });
+eq([r.cells.location, r.cells.eta, r.cells.miles], ["Ames, IA", UTF, "After pickup"], "§4 ...3 hours old with no speed (not reported stopped): its town, no drive time");
 r = one({ Status: "Dispatched" }, { fix: fixAt(NOW + 6 * 60 * MIN) });
 eq([r.cells.location, r.cells.eta, r.reasons], [UTF, "Pickup ETA to follow", ["ELD time ahead of the clock"]], "§4 not started, a fix ahead of the clock: location to follow");
 r = one({}, { legs: { delivery: null } });
 eq([r.cells.location, r.cells.eta, r.cells.miles, r.routing, r.reasons], ["Ames, IA", UTF, UTF, true, ["Routing unavailable (delivery leg)"]], "§4 In Transit, fresh fix, no delivery leg: the location shows; ETA and miles to follow, 'Routing unavailable', no straight-line ETA");
 r = one({ Status: "Heading to Shipper" }, { legs: { pickup: null, loaded: { minutes: 445, miles: 412 } } });
-eq([r.cells.location, r.cells.eta, r.cells.miles, r.reasons], ["Ames, IA", UTF, "412 (loaded)", ["Routing unavailable (pickup leg)"]], "§4 Heading to Shipper, fresh fix, no pickup leg: the location shows, ETA to follow, loaded miles stay");
+eq([r.cells.location, r.cells.eta, r.cells.miles, r.reasons], ["Ames, IA", UTF, "After pickup", ["Routing unavailable (pickup leg)"]], "§4 Heading to Shipper, fresh fix, no pickup leg: the location shows, ETA to follow, miles after pickup");
 r = one({ Status: "At Shipper" }, { legs: { loaded: null } });
-eq([r.cells.location, r.cells.eta, r.cells.miles, r.reasons], ["Ames, IA", UTF, UTF, ["Routing unavailable (loaded leg)"]], "§4 at the shipper, fresh fix, no loaded leg: the location shows; one reason, not two");
+eq([r.cells.location, r.cells.eta, r.cells.miles, r.reasons], ["Ames, IA", UTF, "After pickup", ["Routing unavailable (loaded leg)"]], "§4 at the shipper, fresh fix, no loaded leg: the location shows; one reason");
 r = one({}, { legs: { delivery: null }, fix: fixAt(NOW - 31 * MIN) });
-eq([r.cells.location, r.cells.eta, r.reasons], [UTF, UTF, ["Stale ELD data, last seen 31m ago"]], "§4 stale fix and no leg: location and ETA to follow, the staleness named");
+eq([r.cells.location, r.cells.eta, r.reasons], ["Ames, IA", UTF, ["Stale ELD data, last seen 31m ago", "Routing unavailable (delivery leg)"]], "§4 a fix 31 minutes old and no leg: the town shows, ETA to follow, both named internally");
 r = one({}, { legs: { delivery: null }, fix: null });
 eq([r.cells.location, r.cells.eta, r.reasons], [UTF, UTF, ["No ELD position"]], "§4 no fix and no leg: location and ETA to follow");
 eq(one({}, { legs: { delivery: { minutes: -5, miles: 10 } } }).routing, true, "§4 a leg with negative minutes is no leg");
@@ -459,8 +506,8 @@ r = build([L({ Status: "Assigned" })], { personNames: ["Ned Madeup"] }).rows[0];
 eq([r.cells.status, r.reasons], ["Assigned", []], "§6 a driver named Ned: the status 'Assigned' is shown as built");
 d = build([L({}, { multiStop: true }), L({ "Load ID": "100000002" }, { appointment: "12/04/2026 10:00" })], { personNames: ["Ina Madeup", "Hin Madeup"] });
 eq(d.rows.map((x) => x.cells.notes), ["Multi-stop: ETA to final stop", "Behind appointment"], "§6 notes are the module's own words: never checked against names");
-r = build([L({ Status: "Loading" })], { personNames: ["Ive Madeup"] }).rows[0];
-eq([r.cells.eta, r.cells.miles], ["7h 25m drive after loading", "412 (loaded)"], "§6 nor are the drive-time and loaded-miles labels");
+r = build([L({ Status: "Loading" })], { personNames: ["Ive Madeup", "Aft Madeup"] }).rows[0];
+eq([r.cells.eta, r.cells.miles], ["7h 25m drive after loading", "After pickup"], "§6 nor are the drive-time and after-pickup labels");
 r = build([L({ Status: "Dispatched" })], { personNames: ["Ick Madeup"] }).rows[0];
 eq(r.cells.eta, "Pickup ETA to follow", "§6 nor 'Pickup ETA to follow'");
 
@@ -671,7 +718,7 @@ section("§12 the modules stay pure");
 const D_SRC = fs.readFileSync(D_FILE, "utf8");
 const S_SRC = fs.readFileSync(S_FILE, "utf8");
 for (const [file, src, allowed] of [
-	[D_FILE, D_SRC, ["./broker-contact", "./chr-events", "./eta-digest-schedule", "./eta-on-time", "./kpi-schedule", "./stop-zone"]],
+	[D_FILE, D_SRC, ["./broker-contact", "./chr-events", "./eld-position", "./eta-digest-schedule", "./eta-on-time", "./kpi-schedule", "./stop-zone", "./voice-note-gate"]],
 	[S_FILE, S_SRC, ["./app-time", "./kpi-schedule"]],
 ]) {
 	const name = path.basename(file);
@@ -700,13 +747,13 @@ section("§13 MUTANTS");
 		["hitsAnywhere() windows without overlap", D_FILE, "const HIT_STEP = 2000;", "const HIT_STEP = 3000;", "windowOverlap"],
 		["'Tomorrow' as now + 24 h instead of the next calendar day", D_FILE, "if (day === addDays(today, 1)) return", "if (day === S.centralDay(nowMs + 86400000)) return", "tomorrowCalendar"],
 		["'yesterday' as now - 24 h instead of the previous calendar day", S_FILE, "const passed = [...slotsOn(addDays(today, -1)), ...slotsOn(today)].filter((s) => s.ms <= nowMs);", "const passed = [...slotsOn(dayInZone(new Date(nowMs - 86400000), ZONE)), ...slotsOn(today)].filter((s) => s.ms <= nowMs);", "yesterdayCalendar"],
-		["a fix ahead of the clock counted as fresh", D_FILE, "const fresh = hasFix && ageMs >= 0 && ageMs <= STALE_FIX_MS;", "const fresh = hasFix && ageMs <= STALE_FIX_MS;", "aheadNotFresh"],
+		["a fix ahead of the clock allowed an ETA", D_FILE, "if (!Number.isFinite(ageMs) || ageMs < 0) return false;\n\tif (eldPosition.fixAllowsEta(ageMs)) return true;", "if (!Number.isFinite(ageMs)) return false;\n\tif (eldPosition.fixAllowsEta(ageMs)) return true;", "aheadNotFresh"],
 		["Dispatched given a live pickup clock time", D_FILE, "\tdispatched: \"not_started\",", "\tdispatched: \"pre_pickup\",", "dispatchedNoClock"],
 		["Job Status 'Assigned' left out", D_FILE, "\tassigned: \"not_started\",\n", "", "assignedListed"],
 		["accents not folded", D_FILE, "return String(s == null ? \"\" : s).normalize(\"NFD\").replace(/\\p{M}/gu, \"\");", "return String(s == null ? \"\" : s);", "accentFold"],
-		["a multi-stop row judged against the appointment cell", D_FILE, "if (cls === \"in_transit\" && etaMs !== null && !multi) {", "if (cls === \"in_transit\" && etaMs !== null) {", "multiNoVerdict"],
+		["a multi-stop row judged against the appointment cell", D_FILE, "if (cls === \"in_transit\" && verdictMs !== null && !multi) {", "if (cls === \"in_transit\" && verdictMs !== null) {", "multiNoVerdict"],
 		["a load's later row of one status replacing the first", D_FILE, "const prev = picked.get(loadNumber);", "const prev = picked.get(`${loadNumber}?`);", "dedupe"],
-		["the first row listed whatever its status", D_FILE, "if (CLASS_RANK[cls] > CLASS_RANK[prev.cls]) Object.assign(prev, { cls, load });", "", "dedupeFurthest"],
+		["the first row listed whatever its status", D_FILE, "if (CLASS_RANK[cls] > CLASS_RANK[prev.cls]) Object.assign(prev, { cls, status: key, load });", "", "dedupeFurthest"],
 		["the listed row's own driver left out of the tokens", D_FILE, "prev.drivers.push(proj.driverName);", "", "listedRowOwnDriver"],
 		["the greeting checked by whole words", D_FILE, "return g && GREETING_RE.test(g) && !personShaped(g, tokens) ? g : DEFAULT_GREETING;", "return g && GREETING_RE.test(g) && !personShaped(g, tokens, { wholeWord: true }) ? g : DEFAULT_GREETING;", "greetingSubstring"],
 		["a city checked by substring", D_FILE, "(v) => CITY_RE.test(v), \"city\", { wholeWord: true });", "(v) => CITY_RE.test(v), \"city\");", "cityWholeWord"],
@@ -715,6 +762,15 @@ section("§13 MUTANTS");
 		["the connection's values counted as a deny list", D_FILE, "noDenyList: E.createRedactor({ denyList }).count === 0,", "noDenyList: red.count === 0,", "exactNotADenyList"],
 		["no deny list: nothing held", D_FILE, "if (flags.noDenyList) {", "if (false) {", "noDenyListHolds"],
 		["claimed rows not read by their slot_key", S_FILE, "else if (c && typeof c === \"object\" && typeof c.slot_key === \"string\") out.add(c.slot_key);", "", "claimedRows"],
+		["the row's Job Status not carried (the class's label instead)", D_FILE, "jobStatus: Object.prototype.hasOwnProperty.call(JOB_STATUS_LABEL, status) ? JOB_STATUS_LABEL[status] : STATUS_LABEL[cls],", "jobStatus: STATUS_LABEL[cls],", "jobStatusCarried"],
+		["loaded miles shown before pickup", D_FILE, "if (cls !== \"in_transit\") {\n\t\tmiles = AFTER_PICKUP;", "if (cls !== \"in_transit\") {\n\t\tmiles = loaded ? `${milesText(loaded.miles)} (loaded)` : UPDATE_TO_FOLLOW;", "noLoadedBeforePickup"],
+		["the town only from a fresh fix (30 minutes)", D_FILE, "const location = placed ? accept(", "const location = fresh ? accept(", "parkedKeepsTown"],
+		["an ETA from a stopped truck's fix only within 2 hours", D_FILE, "return eldPosition.lastKnownPlaceShows(ageMs) && truckStopped(fix, Number(fix && fix.atMs) + ageMs);", "return false;", "parkedGivesEta"],
+		["an ETA from any fix whose town shows", D_FILE, "return eldPosition.lastKnownPlaceShows(ageMs) && truckStopped(fix, Number(fix && fix.atMs) + ageMs);", "return eldPosition.lastKnownPlaceShows(ageMs);", "movingOldNoEta"],
+		["a stopped truck given a clock-time ETA counted from now", D_FILE, "const stopped = hasFix && truckStopped(fix, nowMs);", "const stopped = false;", "stoppedNoClock"],
+		["15 minutes in one place not read as a stop", D_FILE, "if (Number.isFinite(since) && atMs - since >= STOPPED_EVIDENCE_MS) return true;", "", "stillFifteenStopped"],
+		["one stopped speed reading counted as a stop", D_FILE, "return ageMs > STOPPED_EVIDENCE_MS && fix.moveUnseen !== true;", "return true;", "freshZeroMoving"],
+		["a move with no speed to show it ignored", D_FILE, "return ageMs > STOPPED_EVIDENCE_MS && fix.moveUnseen !== true;", "return ageMs > STOPPED_EVIDENCE_MS;", "zeroOnlyNotStopped"],
 	];
 	for (const [name, file, from, to, kill] of MUTANTS) {
 		const src = file === D_FILE ? D_SRC : S_SRC;
@@ -724,6 +780,79 @@ section("§13 MUTANTS");
 		ok(!KILL[kill](mutant), `§13 MUTANT ${name}: caught by ${kill}`);
 	}
 	ok(Object.values(KILL).length === MUTANTS.length && MUTANTS.every((m) => KILL[m[4]]), "§13 every guarding case has its mutant");
+}
+
+// ------------------------------------------------------------------ §14
+section("§14 three cases from the owner's review of the customer link");
+{
+	// 1. A load In Transit was read as "the truck is at the receiver": the row carries its Job Status.
+	ok(KILL.jobStatusCarried(D), "§14 1. an In Transit row carries jobStatus \"In Transit\"; a Heading to Shipper row \"Heading to Shipper\"");
+	r = one({ Status: "At Shipper" });
+	eq([r.cells.status, r.jobStatus], ["Assigned", "At Shipper"], "§14 1. ...the email's Status cell keeps its two groups; jobStatus names the step");
+	// 2. "(loaded)" miles on rows still before pickup.
+	ok(KILL.noLoadedBeforePickup(D), "§14 2. Dispatched, Assigned, Heading to Shipper, At Shipper, Loading: miles \"After pickup\"");
+	d = build(["Dispatched", "Assigned", "Heading to Shipper", "At Shipper", "Loading", "In Transit"].map((s, i) => L({ "Load ID": String(100000301 + i), Status: s })));
+	ok(Boolean(d.chr) && !/\(loaded\)/.test(d.chr.text + d.chr.html + d.internal.text), "§14 2. ...no \"(loaded)\" anywhere in either copy");
+	eq((d.rows.find((x) => x.statusClass === "in_transit") || { cells: {} }).cells.miles, "287", "§14 2. ...In Transit counts the miles from the truck to the receiver");
+	// 3. A truck parked for hours was read as stale: its town stays, and reported stopped, its ETA too.
+	ok(KILL.parkedKeepsTown(D), "§14 3. a fix 4 h 30 min old: the town shows");
+	ok(KILL.parkedGivesEta(D), "§14 3. ...reported stopped: the miles left and \"Stopped · 4h 15m drive left\" from where it stands");
+	r = one({}, { fix: parkedAt(NOW - 270 * MIN) });
+	eq([r.stale, r.reasons], [true, ["Stale ELD data, last seen 4h 30m ago"]], "§14 3. ...the internal copy still says how long the ELD has been quiet");
+	d = build([L({}, { fix: parkedAt(NOW - 270 * MIN) })]);
+	ok(d.chr.text.includes("100000001 | 104 | In Transit | Parkedtown, LA | 287 | Stopped · 4h 15m drive left | ") && !/ago|stale/i.test(d.chr.text + d.chr.html),
+		"§14 3. ...CHR's copy: the town, the miles and the drive left; no clock time, no age, no word of staleness");
+	// 4. A parked truck shown with a clock-time ETA as if it were driving.
+	// "Stopped" needs evidence, never one speed reading: 15 minutes in one place, or a quiet feed after a stopped fix.
+	ok(KILL.stoppedNoClock(D), "§14 4. fixes in one place 20 minutes (the newest 2 minutes old, 0 m/s): \"Stopped\" and the drive left, never a clock time");
+	ok(KILL.stillFifteenStopped(D), "§14 4. ...15 minutes in one place up to the newest fix is a stop; 14 is not");
+	ok(KILL.freshZeroMoving(D), "§14 4. a fresh 0 m/s fix while moving (a light, no stop evidence): a clock-time ETA, not \"Stopped\"");
+	ok(KILL.zeroOnlyNotStopped(D), "§14 4. a device that only ever sends 0 and moved into its last place: not \"Stopped\", even quiet 20 minutes since");
+	r = one({}, { fix: { ...fixAt(NOW - 16 * MIN), speed: 0 } });
+	eq(r.cells.eta, "Stopped · 4h 15m drive left", "§14 4. quiet 16 minutes after a stopped fix (no move unseen): \"Stopped\"");
+	r = one({}, { fix: { ...fixAt(NOW - 15 * MIN), speed: 0 } });
+	eq(r.cells.eta, "Today, 11:45 AM CST", "§14 4. ...quiet exactly 15 minutes: still moving, a clock-time ETA");
+	r = one({}, { fix: { ...fixAt(NOW - 20 * MIN), speed: 20, stoppedSinceMs: NOW - 60 * MIN } });
+	eq(r.cells.eta, "Today, 11:45 AM CST", "§14 4. a newest fix that reports moving: never \"Stopped\", whatever came before");
+	eq(D.STOPPED_EVIDENCE_MS, 15 * MIN, "§14 4. the evidence window: 15 minutes, the click panel's movement window");
+	r = one({}, { fix: parkedAt(NOW - 270 * MIN), appointment: "12/04/2026 10:00" });
+	eq([r.late, r.cells.notes], [true, "Behind appointment"], "§14 4. ...stopped, its drive alone past the appointment: still shown late (it can't make it even leaving now)");
+	d = build([L({}, { fix: parkedAt(NOW - 270 * MIN), appointment: "12/04/2026 14:00", page: {} })]);
+	eq([d.rows[0].late, d.rows[0].cells.notes, d.rows[0].page && d.rows[0].page.onTime], [false, "", null], "§14 4. ...stopped with time to spare: never claimed on time (no verdict)");
+	r = one({}, { fix: { ...fixAt(NOW - 5 * MIN), speed: 20 } });
+	eq(r.cells.eta, "Today, 11:45 AM CST", "§14 4. ...moving: the clock-time ETA, as before");
+	r = one({ Status: "Loading" }, { fix: parkedAt(NOW - 60 * MIN) });
+	eq(r.cells.eta, "7h 25m drive after loading", "§14 4. ...at the shipper, stopped: the drive after loading, as before (no clock time there either)");
+	ok(KILL.movingOldNoEta(D), "§14 3. a moving fix 2 h and 1 ms old: the town, but no ETA or miles measured from it");
+	r = one({}, { fix: movingAt(NOW - 2 * HOUR) });
+	eq([r.cells.location, r.cells.eta], ["Ames, IA", "Today, 11:45 AM CST"], "§14 3. ...exactly 2 hours: the ETA still shows");
+	r = one({}, { fix: fixAt(NOW - 4 * HOUR) });
+	eq([r.cells.location, r.cells.eta, r.cells.miles], ["Ames, IA", UTF, UTF], "§14 3. a fix 4 hours old with no readable speed: the town only (not known to be stopped)");
+	r = one({}, { fix: parkedAt(NOW - 72 * HOUR) });
+	eq([r.cells.location, r.cells.eta], ["Parkedtown, LA", "Stopped · 4h 15m drive left"], "§14 3. stopped, exactly 72 hours: the town and the drive left");
+	r = one({}, { fix: parkedAt(NOW - 72 * HOUR - 1) });
+	eq([r.cells.location, r.cells.eta, r.cells.miles, r.position], [UTF, UTF, UTF, null], "§14 3. 72 hours and 1 ms: no town, no ETA");
+	r = one({ Status: "Heading to Shipper" }, { fix: parkedAt(NOW - 5 * HOUR) });
+	eq([r.cells.location, r.cells.eta], ["Parkedtown, LA", "Stopped · 1h 35m drive to pickup; delivery ETA: After pickup"], "§14 3. Heading to Shipper, parked 5 hours: stopped, the drive to pickup from where it stands");
+	// The Job Status read from the column the dashboard's Active Loads shows ("Job Status"), each value as the app writes it.
+	const JS_HEADERS = ["Load ID", "Job Status", "Driver", "Email", "Pickup Address", "Drop-off Address", "Drop-off Appointment"];
+	const written = ["Dispatched", "Assigned", "Heading to Shipper", "At Shipper", "Loading", "In Transit"];
+	eq(written.map((s, i) => {
+		const row = { "Load ID": String(100000401 + i), "Job Status": s, Driver: CANARY.name, Email: "made-up.agent@chrobinson.com", "Pickup Address": "1 Test Rd, Ames, IA 50010", "Drop-off Address": "2 Sample Ave, Joliet, IL 60431" };
+		const out = D.buildDigest({ nowMs: NOW, headers: JS_HEADERS, denyList: TEST_DENY, loads: [{ ...L(), row }] });
+		return out.rows[0] ? out.rows[0].jobStatus : "left out";
+	}), written, "§14 1. a sheet whose column is \"Job Status\": jobStatus is that cell's value, one case per value, exactly as the dashboard shows it");
+	const stopped = (speed) => safe(() => D.fixReportsStopped({ speed }));
+	const MOVING = require(path.join(ROOT, "lib", "voice-note-gate.js")).MOVING_MPS;
+	eq([0, MOVING, MOVING + 0.01, -1, "", null, "0"].map(stopped), [true, true, false, false, false, false, true],
+		"§14 3. fixReportsStopped(): a readable speed at or below dispatch's 5 mph; none, blank or negative is not stopped");
+	const P = require(path.join(ROOT, "lib", "eld-position.js"));
+	eq([P.LAST_KNOWN_PLACE_MAX_FIX_AGE_MS, ...[0, 72 * HOUR, 72 * HOUR + 1, -1, null].map((a) => safe(() => P.lastKnownPlaceShows(a)))],
+		[72 * HOUR, true, true, false, false, false], "§14 3. lib/eld-position.js lastKnownPlaceShows(): 0 to 72 hours, never ahead or unknown");
+	const IDLE_FILE = path.join(ROOT, "lib", "fleet-track-idle.js");
+	eq(fs.existsSync(IDLE_FILE) ? require(IDLE_FILE).MAX_FIX_AGE_MS : null, 72 * HOUR, "§14 3. ...the same 72 hours the trucks-without-a-load table reads");
+	eq([{ atMs: NOW - 3 * HOUR, speed: 0 }, { atMs: NOW - 3 * HOUR, speed: 20 }, { atMs: NOW + 1, speed: 0 }, null, { speed: 0 }].map((f) => safe(() => D.fixGivesEta(f, NOW))),
+		[true, false, false, false, false], "§14 3. fixGivesEta(): stopped 3 hours yes, moving 3 hours no; ahead, none or no time: no");
 }
 
 console.log(`\n${"=".repeat(64)}`);

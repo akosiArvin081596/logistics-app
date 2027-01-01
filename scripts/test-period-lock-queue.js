@@ -902,7 +902,7 @@ function ctxOf(report, answered) {
 	// (f) FINDING 5 — the "indexed lookups" claim was the stated justification for
 	// carrying no limiter. Corrected premise, corrected conclusion.
 	// -----------------------------------------------------------------------
-	check("the registry really holds six queues (the header sentence said five)", ISSUE_QUEUES.length, 6);
+	check("the registry really holds seven queues, as the header sentence says", ISSUE_QUEUES.length, 7);
 	{
 		const at = SRC.indexOf('app.get("/api/admin/period-lock-issues"');
 		const head = SRC.slice(at, at + 200);

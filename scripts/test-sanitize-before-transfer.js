@@ -477,6 +477,10 @@ function seedDatabase(dbPath) {
 		CREATE TABLE investor_onboarding_documents (id INTEGER PRIMARY KEY, signature_text TEXT, signature_image TEXT, signed_ip TEXT, signed_ip_source TEXT, signed_user_agent TEXT, consent_text TEXT, evidence_version TEXT, artifact_sha256 TEXT);
 		CREATE TABLE driver_locations (id INTEGER PRIMARY KEY, driver_name TEXT, latitude REAL, longitude REAL, recorded_at TEXT);
 		CREATE TABLE sign_in_network (id INTEGER PRIMARY KEY AUTOINCREMENT, audit_id INTEGER NOT NULL, user_id INTEGER NOT NULL, at TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', ip_source TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '');
+		CREATE TABLE service_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, acting_user_id INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '', revoked_by TEXT NOT NULL DEFAULT '', last_used_at TEXT NOT NULL DEFAULT '', last_used_ip TEXT NOT NULL DEFAULT '');
+		CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT, updated_by TEXT);
+		CREATE TABLE assistant_device_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, public_key TEXT NOT NULL, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, approved_at TEXT NOT NULL DEFAULT '');
+		CREATE TABLE assistant_used_nonces (id INTEGER PRIMARY KEY AUTOINCREMENT, nonce TEXT NOT NULL UNIQUE, key_id INTEGER NOT NULL, used_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 		CREATE TABLE routemate_telemetry (id INTEGER PRIMARY KEY, routemate_vehicle_id TEXT, latitude REAL, longitude REAL, speed REAL, dropped_reason TEXT DEFAULT '', geocoded_location TEXT, fetched_at TEXT);
 		CREATE TABLE messages (id INTEGER PRIMARY KEY, sender TEXT, body TEXT, created_at TEXT);
 		CREATE TABLE auto_invoice_shadow (load_key TEXT PRIMARY KEY, load_id TEXT NOT NULL DEFAULT '', first_seen_at TEXT NOT NULL, ready_at TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL, reason_code TEXT NOT NULL DEFAULT '', facts_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, render_digest_json TEXT NOT NULL DEFAULT '');
@@ -584,6 +588,18 @@ function seedDatabase(dbPath) {
 	// table wipe reaches them.
 	db.prepare("INSERT INTO sign_in_network (audit_id,user_id,at,ip,ip_source,user_agent) VALUES (?,?,?,?,?,?)")
 		.run(1, 1, "2026-10-28T12:00:00.000Z", "203.0.113.88", "proxy", "NamedLoginsTest/1.0 (made-up staff browser)");
+	// The assistant's token and its switch on: a copy keeps neither.
+	db.prepare("INSERT INTO service_tokens (name,token_hash,acting_user_id,created_by,created_at) VALUES (?,?,?,?,?)")
+		.run("Made-up phone", "0".repeat(64), 1, "made-up-admin", "2026-12-01T12:00:00.000Z");
+	db.prepare("INSERT INTO app_settings (key,value,updated_at,updated_by) VALUES (?,?,?,?)")
+		.run("assistant.enabled", JSON.stringify({ enabled: true }), "2026-12-01T12:00:00.000Z", "made-up-admin");
+	// The assistant's phone key, a used nonce and the money switch on: a copy keeps none of them.
+	db.prepare("INSERT INTO assistant_device_keys (user_id,label,public_key,fingerprint,created_at,approved_at) VALUES (?,?,?,?,?,?)")
+		.run(1, "Made-up phone", "TUFERS1VUC1LRVk=", "0123456789abcdef", "2026-12-01T12:00:00.000Z", "2026-12-01T12:05:00.000Z");
+	db.prepare("INSERT INTO assistant_used_nonces (nonce,key_id,used_at,expires_at) VALUES (?,?,?,?)")
+		.run("bWFkZS11cC1ub25jZQAAAA", 1, "2026-12-01T12:06:00.000Z", "2026-12-01T12:10:00.000Z");
+	db.prepare("INSERT INTO app_settings (key,value,updated_at,updated_by) VALUES (?,?,?,?)")
+		.run("assistant.money_approvals.enabled", JSON.stringify({ enabled: true }), "2026-12-01T12:00:00.000Z", "made-up-admin");
 
 	// Telemetry, so the trim has something to do and the artifact is realistic.
 	const tel = db.prepare("INSERT INTO routemate_telemetry (routemate_vehicle_id,latitude,longitude,speed,dropped_reason,geocoded_location,fetched_at) VALUES (?,?,?,?,'',?,?)");
@@ -1192,6 +1208,26 @@ function extractFn(src, name) {
 			let left = -1;
 			try { left = db.prepare("SELECT COUNT(*) c FROM sign_in_network").get().c; } finally { db.close(); }
 			check("the staff sign-in IP and browser records are emptied (sign_in_network)", left === 0, `${left} row(s) left`);
+		}
+		{
+			const db = openDb(artifactDb);
+			let left = [-1, -1];
+			try {
+				left = [db.prepare("SELECT COUNT(*) c FROM service_tokens").get().c,
+					db.prepare("SELECT COUNT(*) c FROM app_settings WHERE key = 'assistant.enabled'").get().c];
+			} finally { db.close(); }
+			check("the assistant's tokens are emptied and its switch is off (service_tokens, assistant.enabled)", left[0] === 0 && left[1] === 0, `${left.join(", ")} row(s) left`);
+		}
+		{
+			const db = openDb(artifactDb);
+			let left = [-1, -1, -1];
+			try {
+				left = [db.prepare("SELECT COUNT(*) c FROM assistant_device_keys").get().c,
+					db.prepare("SELECT COUNT(*) c FROM assistant_used_nonces").get().c,
+					db.prepare("SELECT COUNT(*) c FROM app_settings WHERE key = 'assistant.money_approvals.enabled'").get().c];
+			} finally { db.close(); }
+			check("the phone keys and used nonces are emptied and the money switch is off (assistant_device_keys, assistant_used_nonces, assistant.money_approvals.enabled)",
+				left.every((n) => n === 0), `${left.join(", ")} row(s) left`);
 		}
 
 		// ⚠️ THE OTHER DIRECTION, and it is not padding. A sanitizer graded only on

@@ -17,7 +17,8 @@
  *      to the original, which must also go out stripped)
  *   §4 saveReceiptToDisk(): a new upload is stored without metadata; a stored
  *      path sent as photoData is refused (400)
- *   §5 GET /api/expenses/receipts-download streams stripped copies
+ *   §5 GET /api/expenses/receipts-download: one truck, several or all, stripped
+ *      copies, the list of expenses (lib/receipt-export.js), Super Admin only
  *   §6 the Investor rule (INVESTOR_RECEIPT_IMAGES, the owner's choice pending),
  *      run under BOTH options whichever one ships: "own-trucks" (A: photos of
  *      receipts on the investor's own trucks, none with a Personal part) and
@@ -27,7 +28,7 @@
  * WHAT IS REAL: every /uploads mount in file order, normalizedUploadPath,
  * uploadsPathGuard, GUARDED_UPLOAD_DIRS, uploadMissLimiter and its constants,
  * the receipt guard and the Investor rule (when server.js has them), the
- * thumbnail route, GET /api/investor/expenses with every declaration it reaches
+ * thumbnail route, the receipts ZIP route, GET /api/investor/expenses with every declaration it reaches
  * (scripts/lib/server-lift.js), saveReceiptToDisk and sniffImageFormat, all
  * LIFTED from server.js, plus
  * lib/receipt-files.js, lib/image-metadata.js and lib/image-size.js; mounted on
@@ -43,12 +44,14 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const http = require("http");
+const zlib = require("zlib");
 const crypto = require("crypto");
 const express = require("express");
 const Database = require("better-sqlite3");
 const fx = require("./lib/exif-fixtures");
 const { closure } = require("./lib/server-lift");
 const personalExpense = require("../lib/personal-expense");
+const receiptExport = require("../lib/receipt-export");
 
 let failed = 0;
 const ok = (name, cond) => {
@@ -122,8 +125,7 @@ const L = {
 	fns: ["normalizeDriverName", "sniffImageFormat", "normalizedUploadPath", "uploadMissLimiter", "uploadsPathGuard", "saveReceiptToDisk"].map((n) => liftFn(n)),
 	mounts: liftStatements('\napp.use("/uploads'),
 	thumbRoute: liftStatements('\napp.get("/api/expenses/:id/receipt-thumbnail"')[0],
-	// Source text only (read, never run): from its head to the route's closing line.
-	zipRoute: ((at) => (at < 0 ? "" : SRC.slice(at, SRC.indexOf("\n});\n", at))))(SRC.indexOf('\napp.get("/api/expenses/receipts-download"')),
+	zipRoute: ((at) => (at < 0 ? "" : SRC.slice(at, SRC.indexOf("\n});\n", at) + 4)))(SRC.indexOf('\napp.get("/api/expenses/receipts-download"')),
 };
 // The Investor rule and the investor's receipt list, with every declaration they
 // reach. Names lifted above or passed in below are provided, never lifted twice.
@@ -133,7 +135,7 @@ const PROVIDED = [
 	"UPLOAD_MISS_BURST_MAX", "UPLOAD_MISS_KEYS_MAX", "uploadMissCounts", "RECEIPT_IMAGE_EXTS", "MAX_IMAGE_RECEIPT_BYTES",
 	"RECEIPT_OCR_MAX_PIXELS", "expenseReceiptGuard", "guardExpenseReceipt", "GUARDED_UPLOAD_DIRS", "normalizeDriverName",
 	"sniffImageFormat", "normalizedUploadPath", "uploadMissLimiter", "uploadsPathGuard", "saveReceiptToDisk",
-	"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument",
+	"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardLegalDocument",
 ];
 const INVESTOR_LIST_HEAD = 'app.get("/api/investor/expenses", requireRole("Super Admin", "Investor"), async (req, res) => {';
 const INVESTOR_RULE_RE = /\nconst INVESTOR_RECEIPT_IMAGES = "([a-z-]+)";/;
@@ -204,7 +206,7 @@ function makeDb({ noTrucks = false } = {}) {
 	db.exec(`CREATE TABLE expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT DEFAULT '', driver TEXT, load_id TEXT DEFAULT '',
 		type TEXT DEFAULT 'Fuel', amount REAL DEFAULT 10, description TEXT DEFAULT '', date TEXT DEFAULT '2026-10-01',
 		photo_data TEXT DEFAULT '', status TEXT DEFAULT 'Pending', gallons REAL DEFAULT 0, odometer REAL DEFAULT 0,
-		truck_unit TEXT DEFAULT '', owner_id INTEGER DEFAULT 0, location_city TEXT DEFAULT '', location_state TEXT DEFAULT '',
+		truck_unit TEXT DEFAULT '', vendor TEXT DEFAULT '', owner_id INTEGER DEFAULT 0, location_city TEXT DEFAULT '', location_state TEXT DEFAULT '',
 		posted_period TEXT DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
 	db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, company_name TEXT DEFAULT '');
 		CREATE TABLE truck_assignments (id INTEGER PRIMARY KEY, truck_id INTEGER, driver_name TEXT DEFAULT '', start_date TEXT DEFAULT '', end_date TEXT DEFAULT '');
@@ -260,20 +262,21 @@ async function build({ option = SHIPPED_OPTION, db = makeDb() } = {}) {
 	const windowCalls = { n: 0 };
 	const body = [
 		'"use strict";',
-		...L.consts, ...L.fns, investorText, L.receiptGuardFn, L.receiptGuardConst, L.guardedDirs, ...L.mounts, L.thumbRoute,
+		...L.consts, ...L.fns, investorText, L.receiptGuardFn, L.receiptGuardConst, L.guardedDirs, ...L.mounts, L.thumbRoute, L.zipRoute,
 		"return { saveReceiptToDisk };",
 	].join("\n");
 	// server.js's own require("./lib/…") calls resolve from the repo root.
 	const serverRequire = (m) => require(m.startsWith("./lib/") ? path.join(__dirname, "..", m) : m);
 	const mod = new Function(
 		"app", "express", "path", "fs", "crypto", "DATA_DIR", "RECEIPTS_DIR", "db", "requireAuth", "requireRole",
-		"imageLimits", "receiptFiles", "imageMetadata", "guardDriverSignedDoc", "guardInvestorSignedDoc",
-		"guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardChatAttachment", "console", "require", "windowCalls",
+		"imageLimits", "receiptFiles", "imageMetadata", "receiptExport", "csvRows", "guardDriverSignedDoc", "guardInvestorSignedDoc",
+		"guardInvoicePdf", "guardDrugTestFile", "guardRootLoadDocument", "guardChatAttachment", "guardLegalDocument", "console", "require", "windowCalls",
 		body,
 	)(app, express, path, fs, crypto, TMP, RECEIPTS_DIR, db, requireAuth, requireRole,
 		require("../lib/image-size"), require("../lib/receipt-files"), require("../lib/image-metadata"),
+		receiptExport, require("../lib/csv").csvRows,
 		stub("guardDriverSignedDoc"), stub("guardInvestorSignedDoc"), stub("guardInvoicePdf"), stub("guardDrugTestFile"),
-		stub("guardRootLoadDocument"), stub("guardChatAttachment"), fakeConsole, serverRequire, windowCalls);
+		stub("guardRootLoadDocument"), stub("guardChatAttachment"), stub("guardLegalDocument"), fakeConsole, serverRequire, windowCalls);
 	app.get("*", (req, res) => res.status(200).send("<html>SPA-CATCH-ALL</html>"));
 	const server = http.createServer(app);
 	await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -291,7 +294,22 @@ async function build({ option = SHIPPED_OPTION, db = makeDb() } = {}) {
 		req.on("error", reject);
 		req.end();
 	});
-	return { ...mod, get, logs, db, windowCalls };
+	return { ...mod, get, logs, db, windowCalls, port };
+}
+
+// The files in a ZIP, by name, read from its central directory.
+function readZip(buf) {
+	const out = {};
+	const end = buf.lastIndexOf(Buffer.from("PK\x05\x06", "latin1"));
+	for (let n = buf.readUInt16LE(end + 10), at = buf.readUInt32LE(end + 16); n > 0; n--) {
+		const nameLen = buf.readUInt16LE(at + 28);
+		const local = buf.readUInt32LE(at + 42);
+		const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+		const data = buf.subarray(start, start + buf.readUInt32LE(at + 20));
+		out[buf.toString("utf8", at + 46, at + 46 + nameLen)] = buf.readUInt16LE(at + 10) === 8 ? zlib.inflateRawSync(data) : data;
+		at += 46 + nameLen + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+	}
+	return out;
 }
 
 const R = (name) => `/uploads/expense-receipts/${name}`;
@@ -406,6 +424,79 @@ const refused = (r) => r.status === 404 && r.body.length === 0;
 	// §5 The receipts ZIP (Super Admin)
 	ok("§5 the receipts ZIP streams each file through lib/receipt-files.js, not the stored bytes",
 		/receiptFiles\.receiptFileStream\(/.test(L.zipRoute) && !/archive\.file\(/.test(L.zipRoute));
+	{
+		const db = makeDb();
+		db.exec("DELETE FROM expense_personal; DELETE FROM expenses;");
+		const add = (id, date, unit, file, more = {}) => db.prepare(`INSERT INTO expenses
+			(id, date, truck_unit, driver, photo_data, amount, status, vendor, gallons, load_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			.run(id, date, unit, DRIVER_A, file ? R(file) : "", more.amount || 10, more.status || "Approved", more.vendor || "", more.gallons || 0, more.load || "");
+		add(1, "2026-02-01", "T-1", F.A_JPG, { vendor: "Made Up Fuel", gallons: 50, load: "LD 9" });
+		add(2, "2026-03-01", "t-2 ", F.B_JPG);
+		add(3, "2026-04-01", "", F.A_PDF, { amount: 25.5 });
+		add(4, "2026-05-01", "T-3", "", { status: "Rejected" });
+		add(5, "2026-06-01", "..", F.A_JPG);
+		add(6, "2025-12-31", "T-1", F.A_JPG);
+		const Z = await build({ db });
+		const zip = (query, user = U.sa) => Z.get(`/api/expenses/receipts-download?${query}`, user);
+		const YEAR = "from=2026-01-01&to=2026-12-31";
+		const open = (r) => (r.status === 200 && r.headers["content-type"] === "application/zip" ? readZip(r.body) : {});
+		const names = (z) => Object.keys(z).filter((n) => n !== "manifest.csv").sort().join(" | ");
+		const list = (z) => String(z["manifest.csv"] || "").split("\r\n").filter(Boolean).map((l) => l.slice(1, -1).split('","'));
+		const col = (rows, name) => rows.slice(1).map((r) => r[(rows[0] || []).indexOf(name)]).join("|");
+
+		const one = open(await zip(`truck=T-1&${YEAR}`));
+		ok("§5 one truck: its receipts in the dates, straight in receipts/ as before", names(one) === "receipts/2026-02-01_exp-1_load-LD_9.jpg");
+		ok("§5 ... and the photo is the stripped copy", !!one["receipts/2026-02-01_exp-1_load-LD_9.jpg"] && clean({ body: one["receipts/2026-02-01_exp-1_load-LD_9.jpg"] }));
+
+		const two = await zip(`truck=T-1&truck=T-2&${YEAR}`);
+		ok("§5 two trucks: both trucks' receipts, one folder each", names(open(two)) === "receipts/T-1/2026-02-01_exp-1_load-LD_9.jpg | receipts/t-2/2026-03-01_exp-2.jpg");
+		ok("§5 ... and the file name says how many trucks", /filename="2-trucks-receipts-2026-01-01-to-2026-12-31\.zip"/.test(String(two.headers["content-disposition"])));
+
+		const all = open(await zip(`all=1&${YEAR}`));
+		const rows = list(all);
+		ok("§5 all trucks: every receipt in the dates, no-truck ones in their own folder, no folder named ..",
+			names(all) === "receipts/No truck/2026-04-01_exp-3.pdf | receipts/T-1/2026-02-01_exp-1_load-LD_9.jpg | receipts/_/2026-06-01_exp-5.jpg | receipts/t-2/2026-03-01_exp-2.jpg");
+		ok("§5 ... the list has every expense in the dates, with or without a receipt", col(rows, "expense_id") === "1|2|3|4|5");
+		ok("§5 ... with its truck", col(rows, "truck") === "T-1|t-2||T-3|..");
+		ok("§5 ... a rejected expense stays and says so", col(rows, "status") === "Approved|Approved|Approved|Rejected|Approved");
+		ok("§5 ... with the vendor, gallons and amount", col(rows, "vendor") === "Made Up Fuel||||" && col(rows, "gallons") === "50||||" && col(rows, "amount") === "10.00|10.00|25.50|10.00|10.00");
+		ok("§5 ... and each row names its file in receipts/, or says there is none",
+			col(rows, "file_name") === "T-1/2026-02-01_exp-1_load-LD_9.jpg|t-2/2026-03-01_exp-2.jpg|No truck/2026-04-01_exp-3.pdf|(no file)|_/2026-06-01_exp-5.jpg");
+
+		const checked = await zip(`all=1&${YEAR}&check=1`);
+		ok("§5 check=1 answers the counts and sends no ZIP", checked.status === 200 && checked.body.toString() === '{"expenses":5,"receipts":4}');
+		for (const [label, query, status] of [
+			["no truck and no all=1", YEAR, 400], ["all=1 with a named truck", `all=1&truck=T-1&${YEAR}`, 400], ["a missing date", "all=1&from=2026-01-01", 400],
+			["a badly written date", "all=1&from=01/01/2026&to=2026-12-31", 400], ["dates the wrong way round", "all=1&from=2026-12-31&to=2026-01-01", 400],
+			["a truck with no expenses", `truck=T-99&${YEAR}`, 404], ["dates with no expenses", "all=1&from=2024-01-01&to=2024-12-31", 404],
+		]) ok(`§5 ${label}: ${status}`, (await zip(query)).status === status);
+		for (const [label, user, status] of [["a Dispatcher", U.disp, 403], ["a Driver", U.drvA, 403], ["an Investor", U.inv, 403], ["signed out", null, 401]]) {
+			ok(`§5 all trucks, ${label}: ${status}`, (await zip(`all=1&${YEAR}`, user)).status === status && (await zip(`all=1&${YEAR}&check=1`, user)).status === status);
+		}
+		const free = receiptExport.takeExportSlot();
+		ok("§5 the slot is free again after the downloads above", typeof free === "function");
+		const busy = await zip(`all=1&${YEAR}`);
+		ok("§5 while another ZIP runs: 503 with a message, for the check too", busy.status === 503 && /another/i.test(busy.body.toString()) && (await zip(`all=1&${YEAR}&check=1`)).status === 503);
+		if (free) free();
+		ok("§5 ... and the next one goes through once it ends", (await zip(`all=1&${YEAR}`)).status === 200);
+
+		// Three rows naming a 12 MB file: more than the sockets hold, so the ZIP is
+		// still being sent when the reader leaves.
+		const BIG = "1788000000008-a8a8a8a8a8a8.pdf";
+		fs.writeFileSync(path.join(RECEIPTS_DIR, BIG), Buffer.concat([IMG.pdf, crypto.randomBytes(12 * 1024 * 1024)]));
+		for (const id of [11, 12, 13]) add(id, "2026-07-01", "T-BIG", BIG);
+		const left = await new Promise((resolve, reject) => {
+			const req = http.get({ host: "127.0.0.1", port: Z.port, path: `/api/expenses/receipts-download?truck=T-BIG&${YEAR}`, agent, headers: { "x-test-user": JSON.stringify(U.sa) } }, (res) => {
+				const during = receiptExport.exportRunning();
+				res.on("error", () => {});
+				req.destroy();
+				resolve(during);
+			});
+			req.on("error", reject);
+		});
+		for (let i = 0; i < 100 && receiptExport.exportRunning(); i++) await new Promise((r) => setTimeout(r, 50));
+		ok("§5 a download abandoned part way frees the slot", left === true && !receiptExport.exportRunning());
+	}
 
 	// §6 The Investor rule, under both options. [label, user, file, A, B]: the
 	// status each option answers. Investor 50 owns Driver A's truck, 51 Driver B's.

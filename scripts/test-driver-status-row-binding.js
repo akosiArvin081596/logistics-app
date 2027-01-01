@@ -73,7 +73,18 @@ function routeBody(sig) {
 	let depth = 0, seen = false;
 	for (let j = start; j < SRC.length; j++) {
 		if (SRC[j] === "{") { depth++; seen = true; }
-		else if (SRC[j] === "}") { depth--; if (seen && depth === 0) return SRC.slice(start, j + 1); }
+		else if (SRC[j] === "}") {
+			depth--;
+			if (!seen || depth !== 0) continue;
+			const body = SRC.slice(start, j + 1);
+			// A route whose handler only hands (req, res) to a top-level function (POST /api/dispatch's
+			// dispatchAssign()) is that function.
+			const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}$/.exec(body);
+			if (!only) return body;
+			const at = SRC.indexOf(`\nasync function ${only[1]}(req, res) {\n`);
+			if (at === -1) throw new Error(`no top-level async function ${only[1]}(req, res)`);
+			return SRC.slice(at + 1, SRC.indexOf("\n}\n", at) + 2);
+		}
 	}
 	throw new Error(`unbalanced braces extracting route ${sig}`);
 }
@@ -522,7 +533,8 @@ check("...so the DELETE never calls datetime('now', …)", /datetime\('now'/.tes
 check("the purge is scheduled like purgeOldDriverLocations (boot + weekly)",
 	/purgeOldAuditRefusals\(\);\n\s*setInterval\(purgeOldAuditRefusals, 7 \* 24 \* 60 \* 60 \* 1000\)/.test(SRC), true);
 check("logAudit itself is untouched — successes are never coalesced",
-	/function logAudit\(req, action, entity, entityId, details\) \{\n\ttry \{\n\t\tconst user = req\.session\?\.user \|\| \{\};\n\t\tdb\.prepare\("INSERT INTO audit_trail/.test(SRC), true);
+	/function logAudit\(req, action, entity, entityId, details\) \{\n\ttry \{\n\t\tconst user = req\.session\?\.user \|\| \{\};\n(?:\t\t[^\n]*\n){0,10}?\t\tdb\.prepare\("INSERT INTO audit_trail/.test(SRC)
+		&& !/refusalAuditWindows/.test(SRC.slice(SRC.indexOf("\nfunction logAudit("), SRC.indexOf("\n}\n", SRC.indexOf("\nfunction logAudit(")))), true);
 
 // =========================================================== 6. family coherence
 section("6. the whole caller-row family still agrees");

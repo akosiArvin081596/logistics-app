@@ -215,6 +215,8 @@ function mountPostData({ sheet = 'Job Tracking', guarded = true } = {}) {
     logAudit: (req, action) => { audits.push(action) },
     logAuditRefusal: (req, action) => { audits.push(action) },
     upsertLoadCoordsStmt: { run: () => {} },
+    // The anchored append range and the landing check (scripts/test-job-tracking-append-anchor.js).
+    sheetAppendLanding: require(path.join(ROOT, 'lib', 'sheet-append-landing.js')),
     console: { error() {}, log() {}, warn() {} },
   }
   const names = Object.keys(env)

@@ -5,25 +5,30 @@
  * build({ page: true, idle })) over a temp SQLite whose tables are server.js's own,
  * with server.js's liveJobTrackingView, excludeDroppedLoads, normalizeDriverName,
  * driverAvailabilityByName, buildHaulTruckResolver (lib/load-haul.js
- * buildTruckAtResolver() over the seeded truck_assignments), buildEldDeviceResolver
- * and eldDeviceLinkedSinceMs lifted (scripts/lib/server-lift.js). Made up: Job
- * Tracking, trucks, drivers, fixes and the clock.
+ * buildTruckAtResolver() over the seeded truck_assignments), buildEldDeviceResolver,
+ * eldDeviceLinkedSinceMs, HAUL_TRUCK_COL_RE and haulTruckByUnitStmt lifted
+ * (scripts/lib/server-lift.js). Made up: Job Tracking, trucks, drivers, fixes and
+ * the clock.
  *
  *   §1 which trucks: Active, not retired as of today, not a test unit (the
- *      performance board's rule, pinned equal to it), a driver whose current truck
- *      it is and whose directory status is active, no load of any customer, not a
- *      listed load's truck; an older open assignment lists no second truck;
- *      owner-operators' trucks never
+ *      performance board's rule, its whole body pinned equal to the copy), a
+ *      driver whose current truck it is and whose directory status is active, no
+ *      load of any customer, not a listed load's truck; an older open assignment
+ *      lists no second truck; owner-operators' trucks never
  *   §2 busy fails closed: every Job Tracking row (a live row above a cancelled
- *      copy), any status but blank or done, names by normalizeDriverName(); no
- *      Driver column, no status column, no rows or a failed read lists nothing
+ *      copy), any status but blank or done, names by normalizeDriverName(), and
+ *      the truck a live row's Truck cell names (the haul code's unit match); no
+ *      Driver column, no status column, either blank on every row, no rows or a
+ *      failed read lists nothing
  *   §3 the place: city and state only, the exact key set; 72 hours; whole hours;
  *      a fix before the device's link, or older than 3 hours and before the open
- *      link row however it was opened, is not used
+ *      link row however it was opened, with no open link row, or with one whose
+ *      start can't be read, is not used
  *   §4 one acceptance rule (lib/eta-digest.js acceptCell()): the unit and the
  *      location as the load rows check them, name parts from every directory and
  *      open-assignment name
- *   §5 an approved day off: the truck is not listed (only while R11 is on)
+ *   §5 an approved day off: the truck is not listed (only while R11 is on, which
+ *      readsTimeOff reports)
  *   §6 two drivers on one truck: both names, in name order
  *   §7 order and the 200-row cap
  *   §8 the email is unchanged; only the page's build carries the trucks
@@ -105,7 +110,7 @@ const TABLES = ["app_settings", "server_state", "audit_trail", "dispatch_notific
 const PROVIDED = ["db", "console", "process", "require"];
 const LIFT = closure(SRC, {
 	roots: ["liveJobTrackingView", "excludeDroppedLoads", "normalizeDriverName", "driverAvailabilityByName", "buildHaulTruckResolver", "buildEldDeviceResolver",
-		"eldDeviceLinkedSinceMs", "resolveGeofencePoints", "logAudit"],
+		"eldDeviceLinkedSinceMs", "resolveGeofencePoints", "logAudit", "HAUL_TRUCK_COL_RE", "haulTruckByUnitStmt"],
 	provided: PROVIDED,
 	denied: ["app", "server", "io", "getJobTrackingCached", "REPLICA", "getRoute", "etaDigest", "chr", "customerTrackLinks"],
 });
@@ -150,11 +155,13 @@ function addFix(w, device, { ageMin, place, lat = 40.1, lng = -89.2 }) {
 	w.db.prepare(`INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source, geocoded_location, fetched_at)
 		VALUES (?, ?, ?, 20, ?, '', 'routemate', ?, ?)`).run(device, lat, lng, stampMs, place, sqliteStamp(stampMs + 30 * 1000));
 }
-// A truck with its device linked (link row opened at `linkFrom` by `linkBy`) and, given `fix`, one fix.
-function truck(w, id, unit, { status = "Active", retired = "", linkFrom = LINKED_FROM, linkBy = "made_up_admin", fix = { ageMin: 20, place: "Springfield, IL" } } = {}) {
+// A truck with its device linked (link row opened at `linkFrom` by `linkBy`; none with `linkRow` false) and, given `fix`, one fix.
+function truck(w, id, unit, { status = "Active", retired = "", linkFrom = LINKED_FROM, linkBy = "made_up_admin", linkRow = true, fix = { ageMin: 20, place: "Springfield, IL" } } = {}) {
 	w.db.prepare("INSERT INTO trucks (id, unit_number, status, retired_at, routemate_vehicle_id) VALUES (?, ?, ?, ?, ?)").run(id, unit, status, retired, deviceOf(id));
-	w.db.prepare("INSERT INTO eld_device_assignments (truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by) VALUES (?, ?, ?, '', ?)")
-		.run(id, deviceOf(id), linkFrom, linkBy);
+	if (linkRow) {
+		w.db.prepare("INSERT INTO eld_device_assignments (truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by) VALUES (?, ?, ?, '', ?)")
+			.run(id, deviceOf(id), linkFrom, linkBy);
+	}
 	if (fix) addFix(w, deviceOf(id), fix);
 }
 function driver(w, name, { status = "active", userId = 0 } = {}) {
@@ -177,15 +184,23 @@ function dayOff(w, name, from, to, { status = "approved", cancelled = null } = {
 		VALUES (?, ?, 'off_duty', ?, ?, 'made_up_admin', ?, ?, ?)`).run(dir.id, name, from, to, new Date(NOW).toISOString(), status, cancelled);
 }
 
-function idleSource(w, over = {}) {
-	return IDLE.create({
+// As server.js wires it: the Truck-cell rule is the haul code's own column pattern and unit lookup.
+function idleDeps(w, over = {}) {
+	return {
 		db: w.db,
 		excludeDropped: w.H.excludeDroppedLoads,
 		timeOff: w.availability ? w.H.driverAvailabilityByName : null,
 		normalizeName: w.H.normalizeDriverName,
+		truckColRe: w.H.HAUL_TRUCK_COL_RE,
+		truckByUnit: (unit) => w.H.haulTruckByUnitStmt.get(unit),
 		log: w.log,
 		...over,
-	});
+	};
+}
+// Only the dependencies the module lists, so an older module still runs and its gaps show as failures.
+function idleSource(w, over = {}) {
+	const known = Array.isArray(IDLE.DEP_NAMES) ? IDLE.DEP_NAMES : null;
+	return IDLE.create(Object.fromEntries(Object.entries(idleDeps(w, over)).filter(([k]) => !known || known.includes(k))));
 }
 function makeJob(w, over = {}) {
 	return Job.create({
@@ -231,7 +246,15 @@ async function whichChecks() {
 	const samples = ["LogisX-TEST", "test", "TEST 2", "LX-TEST-9", "my test", "A-101", "Contest-1", "Testing-1", "INV-00-Z", "", null];
 	eq(samples.map((u) => IDLE.isTestUnit(u)), samples.map((u) => PERF.isTestUnit(u)), "§1 the test-unit rule answers as the performance board's isTestUnit() does");
 	ok(!!boardFn && boardFn[0].includes(`/${IDLE.TEST_UNIT_RE.source}/${IDLE.TEST_UNIT_RE.flags}`), "§1 ...with the same pattern, character for character");
-	ok(!/require\(\s*["'][^"']*driver-performance/.test(fs.readFileSync(IDLE_FILE, "utf8")), "§1 ...and the idle module loads nothing of the performance feature");
+	// The board's whole body against the copy's one line with its pattern written in: a second condition on either side fails here.
+	const idleText = fs.readFileSync(IDLE_FILE, "utf8");
+	const boardBody = boardFn ? boardFn[0].slice(boardFn[0].indexOf("{") + 1, boardFn[0].lastIndexOf("}")).trim() : null;
+	const copyLine = idleText.match(/^const isTestUnit = \(unit\) => (.+);$/m);
+	const copyRe = idleText.match(/^const TEST_UNIT_RE = (\/.+\/[a-z]*);$/m);
+	const copyAsBody = copyLine && copyRe ? `return ${copyLine[1].replace("TEST_UNIT_RE", () => copyRe[1])};` : null;
+	eq(boardBody, copyAsBody, "§1 ...and the board's whole isTestUnit() body is the copy's single line, so an edit on either side fails");
+	eq(copyRe && copyRe[1], `/${IDLE.TEST_UNIT_RE.source}/${IDLE.TEST_UNIT_RE.flags}`, "§1 ...the copy's pattern as written is the one the module runs");
+	ok(!/require\(\s*["'][^"']*driver-performance/.test(idleText), "§1 ...and the idle module loads nothing of the performance feature");
 	const w = world();
 	crew(w, 1, "A-101", "Hobart Rawley", { fix: { ageMin: 20, place: "Springfield, IL" } });
 	crew(w, 2, "A-102", "Ines Marlow");
@@ -377,6 +400,56 @@ async function busyChecks() {
 	await unavailable("no rows at all", (w) => { w.sheet = []; });
 	const lines = renamed.log.lines.filter((l) => l.includes("[fleet-track-idle]"));
 	eq(lines, ["[fleet-track-idle] trucks without a load are not listed (NO_DRIVER_COLUMN): the page says the list is unavailable"], "§2 ...one fixed log line, never a value");
+	// A column that is there but blank on every kept row is as good as missing.
+	const blankDriver = await unavailable("a Driver column blank on every row", (w) => {
+		w.sheet = [sheetRow("300000030", "In Transit", ""), sheetRow("300000031", "Delivered", "   ")];
+	});
+	const blankStatus = await unavailable("a status column blank on every row", (w) => {
+		w.sheet = [sheetRow("300000032", "", "Hobart Rawley"), sheetRow("300000033", "  ", "Ines Marlow")];
+	});
+	eq([blankDriver, blankStatus].map((w) => w.log.lines.filter((l) => l.includes("[fleet-track-idle]"))), [
+		["[fleet-track-idle] trucks without a load are not listed (BLANK_DRIVER_COLUMN): the page says the list is unavailable"],
+		["[fleet-track-idle] trucks without a load are not listed (BLANK_STATUS_COLUMN): the page says the list is unavailable"],
+	], "§2 ...each with its one fixed log line");
+	const keptBlank = base();
+	keptBlank.sheet = [sheetRow("#300000034", "Cancelled", "Hobart Rawley"), sheetRow("300000035", "In Transit", "")];
+	eq(await idleOf(keptBlank), { available: false }, "§2 ...judged on the kept rows: a cancelled row's driver doesn't count");
+
+	// The Truck cell, by the haul code's own column pattern and unit lookup, added to the Driver cell's rule.
+	const withTruck = (rows, headers = [...HEADERS, "Truck"]) => {
+		const w = base();
+		w.headers = headers;
+		w.sheet = rows;
+		return w;
+	};
+	const byTruck = withTruck([
+		sheetRow("300000040", "In Transit", "Nobody Onfile", { Email: OTHER_EMAIL, Truck: "  a-301 " }),
+		sheetRow("300000041", "Delivered", "Ines Marlow", { Truck: "A-302" }),
+		sheetRow("300000042", "Loading", "Someone Unlisted", { Truck: "Z-999" }),
+	]);
+	eq(unitsOf(await idleOf(byTruck)), ["A-302"],
+		"§2 a live row whose Driver cell resolves to no truck, its Truck cell naming one (any case and spacing): that truck is busy; a done row's, or a unit no truck carries, changes nothing");
+	const both = withTruck([sheetRow("300000043", "In Transit", "Ines Marlow", { Truck: "A-301" })]);
+	eq(unitsOf(await idleOf(both)), [], "§2 ...added to the Driver cell's rule, not in place of it: the driver's truck and the Truck cell's both busy");
+	const numbered = withTruck([sheetRow("300000044", "Dispatched", "Nobody Onfile", { "Truck #": "A-302" }), sheetRow("300000045", "Delivered", "Hobart Rawley")], [...HEADERS, "Truck #"]);
+	eq(unitsOf(await idleOf(numbered)), ["A-301"], "§2 ...under any header the haul code's pattern takes (\"Truck #\")");
+	const blankTruck = withTruck([sheetRow("300000046", "In Transit", "Hobart Rawley", { Truck: "" }), sheetRow("300000047", "Delivered", "Ines Marlow", { Truck: "" })]);
+	eq(unitsOf(await idleOf(blankTruck)), ["A-302"], "§2 ...a Truck column blank on every row is no Truck-cell rule (the list stays available)");
+	const lookupFault = withTruck([sheetRow("300000048", "In Transit", "Nobody Onfile", { Truck: "A-301" }), sheetRow("300000049", "Delivered", "Ines Marlow")]);
+	const faultSrc = idleSource(lookupFault, { truckByUnit: () => { throw new Error("made-up lookup fault for A-301"); } });
+	eq(await idleOf(lookupFault, faultSrc), { available: false }, "§2 ...the unit lookup failing: unavailable");
+	ok(!/A-301|made-up lookup fault/.test(lookupFault.log.lines.join("\n")), "§2 ...the unit and the fault's message in no log line");
+	const refusal = (over) => {
+		try {
+			IDLE.create(idleDeps(base(), over));
+			return "made";
+		} catch (e) {
+			return /truckColRe and truckByUnit/.test(String(e && e.message)) ? "refused" : String(e && e.message);
+		}
+	};
+	eq([refusal({ truckColRe: undefined }), refusal({ truckByUnit: undefined }), refusal({ truckColRe: "^truck$" }), refusal({ truckColRe: /^truck$/gi }), refusal({})],
+		["refused", "refused", "refused", "refused", "made"],
+		"§2 ...and required: without the haul code's pattern or lookup, or with a pattern that keeps state between tests, the module refuses to start");
 
 	const padded = base();
 	padded.headers = HEADERS.map((h) => (h === "Driver" ? " Driver " : h === "Status" ? "Status " : h));
@@ -426,6 +499,12 @@ async function placeChecks() {
 	crew(w, 10, "A-410", "Osgood Pennyworth", { linkBy: "system:boot", linkFrom: new Date(NOW - 10 * HOUR).toISOString(), fix: { ageMin: 5 * 60, place: "Bootford, KS" } });
 	// ...and inside the 3 hours the unknown link time keeps the fix, as the load rows' window does.
 	crew(w, 11, "A-411", "Wilhelmina Tarrant", { linkBy: "system:seed", linkFrom: new Date(NOW - 60 * MIN).toISOString(), fix: { ageMin: 2 * 60, place: "Windowton, KS" } });
+	// Older than 3 hours with no open link row (the device found through the truck's own link), or one whose start can't be read...
+	crew(w, 12, "A-412", "Ambrose Kettering", { linkRow: false, fix: { ageMin: 5 * 60, place: "Nolinkton, KS" } });
+	crew(w, 13, "A-413", "Cressida Holloway", { linkFrom: "not a date", fix: { ageMin: 5 * 60, place: "Garbleville, KS" } });
+	// ...and the same two within the 3 hours, so the device and its fix are shown to be read.
+	crew(w, 14, "A-414", "Fenwick Oduya", { linkRow: false, fix: { ageMin: 2 * 60, place: "Nolinkton, NE" } });
+	crew(w, 15, "A-415", "Gisela Brandt", { linkFrom: "not a date", fix: { ageMin: 2 * 60, place: "Garbleville, NE" } });
 	w.sheet = [sheetRow("400000001", "Delivered", "Hobart Rawley")];
 	const idle = await idleOf(w);
 	const row = (u) => byUnit(idle, u) || {};
@@ -441,6 +520,10 @@ async function placeChecks() {
 	eq([row("A-408").location, row("A-409").location, row("A-410").location, row("A-411").location],
 		[NOT_AVAILABLE, NOT_AVAILABLE, "Bootford, KS", "Windowton, KS"],
 		"§3 a fix before a known link time: not used; older than 3 h and before the open link row's start (link time unknown): not used; after it: used; within 3 h: kept");
+	eq([row("A-414").location, row("A-415").location], ["Nolinkton, NE", "Garbleville, NE"],
+		"§3 (check) no open link row, or a start that can't be read: within 3 h the fix is read and kept");
+	eq([[row("A-412").location, row("A-412").lastSeenHours], [row("A-413").location, row("A-413").lastSeenHours]], [[NOT_AVAILABLE, null], [NOT_AVAILABLE, null]],
+		"§3 ...older than 3 h: with no open link row, or one whose start can't be read, \"Location not available\" and no age");
 	const text = JSON.stringify(idle);
 	ok(!/41\.52|-90\.58|latitude|longitude|"lat"|"lng"|speed|moving|stopped|RM-MADEUP|miles|eta/i.test(text), "§3 no coordinate, speed, movement, device, miles or ETA anywhere");
 	eq(IDLE && [IDLE.MAX_FIX_AGE_MS, IDLE.LINK_CHECK_AFTER_MS, IDLE.NO_LOAD, IDLE.LOCATION_NOT_AVAILABLE], [72 * HOUR, 3 * HOUR, "No load", NOT_AVAILABLE],
@@ -547,6 +630,7 @@ async function dayOffChecks() {
 	ok(!/hobart|rawley|springfield/i.test(JSON.stringify(on.idle)), "§5 ...nothing of the driver off today: no name, no town");
 	const off = await build(false);
 	eq(unitsOf(off.idle).slice().sort(), ["A-601", "A-602", "A-603", "A-604", "A-605", "A-606"], "§5 R11 off: time off is not read, every truck listed");
+	eq([idleSource(on.w).readsTimeOff, idleSource(off.w).readsTimeOff], [true, false], "§5 the source says whether it reads time off (readsTimeOff), for the Super Admin screen");
 }
 
 // ------------------------------------------------------------------ §6

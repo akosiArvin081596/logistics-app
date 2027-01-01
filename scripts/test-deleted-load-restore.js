@@ -171,11 +171,12 @@ const asNewChoice = (id, count, reason = REASON) => ({ action: "create_new", id,
 
 // ----------------------------------------------------- the from-ratecon route
 const RC_HEAD = 'app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), rateConLimiter, async (req, res) => {';
+// sendEmail is a stand-in: the route mails the office when Google writes its row in the wrong place.
 const RC_PROVIDED = ["app", "db", "fs", "path", "require", "console", "process", "requireRole", "rateConLimiter", "io", "notifyChange",
 	"upsertLoadCoordsStmt", "getSheets", "getDrive", "geocodeAddress", "jtCacheInvalidate", "SPREADSHEET_ID", "GOOGLE_MAPS_API_KEY",
-	"RATECON_DRIVE_FOLDER_ID", "DATA_DIR", "fetch", "driverInstructions", "deletedLoadRestore"];
+	"RATECON_DRIVE_FOLDER_ID", "DATA_DIR", "fetch", "driverInstructions", "deletedLoadRestore", "sendEmail"];
 let RC_TEXT = "";
-try { RC_TEXT = closure(SRC, { routes: [RC_HEAD], provided: RC_PROVIDED, denied: ["server", "auth", "google", "sheetsClient", "sendEmail", "transporter"] }).text; }
+try { RC_TEXT = closure(SRC, { routes: [RC_HEAD], provided: RC_PROVIDED, denied: ["server", "auth", "google", "sheetsClient", "transporter"] }).text; }
 catch (e) { ok("from-ratecon lifts", false, e.message); }
 const JT_HEADERS = ["Load ID", "Details", "Driver", "Pickup Address", "Pickup Appointment", "Drop-off Address", "Drop-off Appointment", "Job Status", "  Payment  ", "Assigned Date"];
 // The route over `db`, with tabs the test can read and an append that can fail. `geocode` stands in for the
@@ -183,12 +184,19 @@ const JT_HEADERS = ["Load ID", "Details", "Driver", "Pickup Address", "Pickup Ap
 function rateCon(db, instance, { rows = [], geocode = async () => null } = {}) {
 	const tabs = { "Job Tracking": [JT_HEADERS, ...rows], "Payments Table": [[" Job ID", "Contract ID", "Payment Amount"]], "Job Details": [["Load ID", "Rate Per Mile", "Distance", "Details", "Payment"]] };
 	const control = { failAppend: false };
+	// The tab a range names: the create's append quotes it and anchors it on A:B.
+	const tabOf = (range) => {
+		const s = String(range);
+		const t = s.lastIndexOf("!") < 0 ? s : s.slice(0, s.lastIndexOf("!"));
+		return /^'.*'$/.test(t) ? t.slice(1, -1).replace(/''/g, "'") : t;
+	};
 	const sheets = { spreadsheets: { values: {
-		get: async ({ range }) => ({ data: { values: (tabs[range] || []).map((r) => r.slice()) } }),
+		get: async ({ range }) => ({ data: { values: (tabs[tabOf(range)] || []).map((r) => r.slice()) } }),
 		append: async ({ range, requestBody }) => {
-			if (control.failAppend && range === "Job Tracking") throw new Error("made-up Sheets write failure");
-			tabs[range].push(requestBody.values[0]);
-			return { data: { updates: { updatedRange: `'${range}'!A${tabs[range].length}:J${tabs[range].length}` } } };
+			const tab = tabOf(range);
+			if (control.failAppend && tab === "Job Tracking") throw new Error("made-up Sheets write failure");
+			tabs[tab].push(requestBody.values[0]);
+			return { data: { updates: { updatedRange: `'${tab}'!A${tabs[tab].length}:J${tabs[tab].length}` } } };
 		},
 		update: async () => ({ data: {} }),
 		batchUpdate: async () => ({ data: {} }),
@@ -205,6 +213,7 @@ function rateCon(db, instance, { rows = [], geocode = async () => null } = {}) {
 		RATECON_DRIVE_FOLDER_ID: "", DATA_DIR: dataDir, fetch: async () => { throw new Error("no network in a test"); },
 		driverInstructions: { annotateDashboardRows() {}, afterDropzone() { return null; } },
 		deletedLoadRestore: instance,
+		sendEmail: async () => false,
 	};
 	new Function(...RC_PROVIDED, `"use strict";\n${RC_TEXT}`)(...RC_PROVIDED.map((n) => deps[n]));
 	const post = async (user, loadNumber, extra = {}) => {

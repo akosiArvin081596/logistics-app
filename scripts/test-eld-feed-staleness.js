@@ -59,6 +59,10 @@
  *      re-open (the re-open cooldown), and the daily cap counts SENDS in a window
  *      measured by instant, not ledger rows compared as text.
  *
+ * §6 covers the newest stored Linxup position on GET /api/eld/linxup/health
+ * (lib/linxup-stored.js, read with index seeks only) and the Data issues panel
+ * that shows it beside the in-memory counters. Made-up device ids only.
+ *
  * ⚠️ EVERY SCRATCH DATABASE IS IN MEMORY, NEVER THE REPO'S app.db — freshDb()
  * says why it is not a file. It also creates routemate_vehicles with the EXACT
  * production column list — which has no `source` column, whatever CLAUDE.md's
@@ -71,10 +75,12 @@
 
 const fs = require("fs");
 const path = require("path");
+const { pathToFileURL } = require("url");
 const Database = require("better-sqlite3");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = require("./lib/server-source").serverSource();
+const { liftRoute } = require("./lib/server-lift");
 const feedLib = require(path.join(ROOT, "lib", "eld-feed-health.js"));
 const alertChannels = require(path.join(ROOT, "lib", "alert-channels.js"));
 
@@ -808,6 +814,154 @@ section("§2b pure — driver availability pauses and resumes the alert");
 	}
 }
 
+// ─────────────────────────────────────────── §6 helpers (run from run())
+// The shipped telemetry indexes, lifted from server.js, so the plan check below
+// sees the indexes production has.
+function telemetryIndexDdl() {
+	return SRC.match(/CREATE INDEX IF NOT EXISTS idx_rm_tel_\w+\s+ON routemate_telemetry\([^)]*\)[^`]*/g) || [];
+}
+
+// Made-up feed: a Routemate vehicle newer than any Linxup row, two Linxup devices
+// inside the window (one with a dropped row as its newest, one with a late,
+// older delivery), one Linxup device silent past the window, and a '' row.
+function seedStoredLinxup(db, now) {
+	const ins = db.prepare(
+		"INSERT INTO routemate_telemetry (routemate_vehicle_id, latitude, longitude, speed, location_date_ms, dropped_reason, source) VALUES (?,?,?,?,?,?,?)",
+	);
+	for (let i = 0; i < 20; i++) ins.run("rm-made-up-01", 29.7, -95.4, 20, now - i * 60 * 1000, "", "routemate");
+	for (let i = 0; i < 10; i++) ins.run("10000000001", 29.7, -95.4, 20, now - 2 * HOUR - i * 60 * 1000, "", "linxup");
+	ins.run("10000000002", 0, 0, 0, now - HOUR, "invalid_coords", "linxup");
+	for (let i = 1; i <= 3; i++) ins.run("10000000002", 29.7, -95.4, 20, now - i * DAY, "", "linxup");
+	for (let i = 0; i < 3; i++) ins.run("10000000002", 29.7, -95.4, 20, now - 40 * DAY - i * HOUR, "", "linxup");
+	ins.run("10000000003", 29.7, -95.4, 20, now - 45 * DAY, "", "linxup");
+	ins.run("10000000004", 29.7, -95.4, 20, now - 60 * 1000, "", "");
+	ins.run("10000000001", 29.7, -95.4, 20, now - 3 * DAY, "", "linxup");
+	return db;
+}
+
+// The shipped route registration, run with stubs for everything but its own body.
+function healthRoute({ db, stored, feedReport }) {
+	const text = liftRoute(SRC, 'app.get("/api/eld/linxup/health", requireRole("Super Admin"), (req, res) => {');
+	let handler = null;
+	const app = { get: (p, gate, h) => { handler = h; } };
+	const logs = [];
+	const quiet = { log() {}, warn() {}, error: (...a) => logs.push(a.join(" ")) };
+	const linxupHealth = { lastReceived: null, lastWritten: null, lastError: null, counts: {}, unlinked: 0, speedUnit: { verdicts: {}, lastAlarm: null } };
+	new Function(
+		"app", "requireRole", "eldFeedHealthReport", "linxupStored", "db", "linxupHealth",
+		"LINXUP_ENABLED", "LINXUP_WEBHOOK_TOKEN", "LINXUP_SPEED_UNIT", "console",
+		text,
+	)(app, () => "gate", feedReport, stored, db, linxupHealth, true, "made-up-token", "mph", quiet);
+	let body = null;
+	handler({}, { json: (b) => { body = b; } });
+	return { body, logs };
+}
+
+async function linxupStoredChecks() {
+	let lib = null;
+	try { lib = require(path.join(ROOT, "lib", "linxup-stored.js")); } catch { lib = null; }
+	ok("§6.1 lib/linxup-stored.js exists and exports linxupStoredPositions", !!lib && typeof lib.linxupStoredPositions === "function");
+
+	if (lib) {
+		const now = Date.now();
+		const db = seedStoredLinxup(freshDb(), now);
+		const r = lib.linxupStoredPositions(db, now);
+		eq("§6.2 the newest stored Linxup position is the newest position time across Linxup devices (a dropped row counts)",
+			r.newestPositionAt, new Date(now - HOUR).toISOString());
+		eq("§6.3 Linxup positions in the last 30 days (a Routemate, a '' and an older-than-30-days row don't count)", r.positionsInWindow, 15);
+		eq("§6.4 Linxup devices in the last 30 days (a device silent past the window doesn't count)", r.devicesInWindow, 2);
+		eq("§6.5 the window is 30 days", r.windowDays, 30);
+		db.close();
+
+		const none = freshDb();
+		const ins = none.prepare("INSERT INTO routemate_telemetry (routemate_vehicle_id, location_date_ms, source) VALUES (?,?,?)");
+		ins.run("rm-made-up-01", now - 60 * 1000, "routemate");
+		ins.run("10000000004", now - 60 * 1000, "");
+		const n = lib.linxupStoredPositions(none, now);
+		eq("§6.6 none stored: newestPositionAt is null, not a made-up time", n.newestPositionAt, null);
+		eq("§6.7 none stored: no positions and no devices", [n.positionsInWindow, n.devicesInWindow].join(","), "0,0");
+		none.close();
+		eq("§6.8 an empty table answers null too", lib.linxupStoredPositions(freshDb(), now).newestPositionAt, null);
+
+		// Every read is an index seek: no index covers `source`, so a plan that
+		// scans the telemetry table would read every row on each page load.
+		const pdb = seedStoredLinxup(freshDb(), now);
+		const ddl = telemetryIndexDdl();
+		ok("§6.9 the shipped telemetry indexes are found in server.js", ddl.some((d) => d.includes("idx_rm_tel_vid_date")), `found ${ddl.length}`);
+		for (const d of ddl) pdb.exec(d);
+		const seen = [];
+		const spy = {
+			prepare(sql) {
+				const st = pdb.prepare(sql);
+				return {
+					all: (...a) => { seen.push([sql, a]); return st.all(...a); },
+					get: (...a) => { seen.push([sql, a]); return st.get(...a); },
+				};
+			},
+		};
+		lib.linxupStoredPositions(spy, now);
+		const plans = seen.map(([sql, a]) => pdb.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...a).map((p) => p.detail).join(" | "));
+		ok("§6.10 the reads ran", plans.length >= 2, `plans=${plans.length}`);
+		ok("§6.11 no read scans the telemetry table", plans.every((p) => !/\bSCAN (routemate_telemetry|rt)\b/.test(p)), plans.join(" || "));
+		pdb.close();
+	}
+
+	// The route: the stored value rides beside the in-memory counters, and its own
+	// read failure leaves the rest of the answer whole.
+	const feedReport = () => ({ feeds: [{ vehicleId: "10000000001" }], summary: { total: 1 }, thresholds: {}, lastSweep: null, lastSweepError: null });
+	{
+		const db = seedStoredLinxup(freshDb(), Date.now());
+		const stored = lib || { linxupStoredPositions: () => ({ newestPositionAt: null, windowDays: 30, positionsInWindow: 0, devicesInWindow: 0 }) };
+		const { body } = healthRoute({ db, stored, feedReport });
+		ok("§6.12 the route answers storedPositions from the database", !!body.storedPositions && typeof body.storedPositions.newestPositionAt === "string",
+			JSON.stringify(body.storedPositions));
+		ok("§6.13 ...beside the in-memory counters and the feeds", "lastReceived" in body && Array.isArray(body.feeds) && body.feeds.length === 1);
+		db.close();
+	}
+	{
+		const throwing = { linxupStoredPositions: () => { throw new Error("made-up read failure"); } };
+		const { body, logs } = healthRoute({ db: null, stored: throwing, feedReport });
+		eq("§6.14 a failed read answers storedPositions: null", body.storedPositions, null);
+		ok("§6.15 ...and the rest of the answer is intact", body.provider === "linxup" && body.hasToken === true && body.feeds.length === 1
+			&& body.feedSummary && "lastReceived" in body && "messageCounts" in body, JSON.stringify(body));
+		ok("§6.16 ...and the error is logged", logs.some((l) => l.includes("[linxup]") && l.includes("made-up read failure")), logs.join(" | "));
+	}
+	{
+		const fixed = { linxupStoredPositions: () => ({ newestPositionAt: "2026-01-02T03:04:05.000Z", windowDays: 30, positionsInWindow: 3, devicesInWindow: 1 }) };
+		const { body } = healthRoute({ db: null, stored: fixed, feedReport: () => { throw new Error("made-up feed failure"); } });
+		eq("§6.17 a failed feed report doesn't take the stored value with it", body.storedPositions && body.storedPositions.newestPositionAt, "2026-01-02T03:04:05.000Z");
+	}
+
+	// The panel: both lines, each labelled for what it is.
+	const m = await import(pathToFileURL(path.join(ROOT, "client", "src", "lib", "dataIssues.js")).href);
+	const base = { enabled: true, hasToken: true, speedUnit: "mph", messageCounts: {}, unlinkedPositions: 0 };
+	const full = m.linxupReport({ ...base, storedPositions: { newestPositionAt: "2026-01-02T03:04:05.000Z", windowDays: 30, positionsInWindow: 1234, devicesInWindow: 2 } });
+	eq("§6.18 linxupReport passes the stored reading through",
+		JSON.stringify(full.stored), JSON.stringify({ newestAt: "2026-01-02T03:04:05.000Z", windowDays: 30, positions: 1234, devices: 2 }));
+	const empty = m.linxupReport({ ...base, storedPositions: { newestPositionAt: null, windowDays: 30, positionsInWindow: 0, devicesInWindow: 0 } });
+	ok("§6.19 none stored is a reading with no time (shown as \"None stored\")", !!empty.stored && empty.stored.newestAt === null);
+	eq("§6.20 an unread value is null, never \"None stored\"", m.linxupReport({ ...base, storedPositions: null }).stored, null);
+	eq("§6.21 a payload without the field is null too", m.linxupReport(base).stored, null);
+	ok("§6.22 linxupStoredNote is exported", typeof m.linxupStoredNote === "function");
+	if (typeof m.linxupStoredNote === "function") {
+		eq("§6.23 the note counts positions and devices", m.linxupStoredNote(full.stored), "1,234 positions from 2 devices in the last 30 days");
+		eq("§6.24 ...in the singular for one", m.linxupStoredNote({ positions: 1, devices: 1, windowDays: 30 }), "1 position from 1 device in the last 30 days");
+		eq("§6.25 ...and says none for none", m.linxupStoredNote(empty.stored), "none in the last 30 days");
+		eq("§6.26 ...and nothing without a reading", m.linxupStoredNote(null), "");
+	}
+
+	const view = fs.readFileSync(path.join(ROOT, "client", "src", "views", "DataIssuesView.vue"), "utf8");
+	const a = view.indexOf("4. Linxup unlinked positions");
+	const b = view.indexOf("5. Fuel range verification", a);
+	const panel = a > 0 && b > a ? view.slice(a, b) : "";
+	ok("§6.27 the Linxup section is found in the view", panel.length > 0);
+	ok("§6.28 the in-memory line is labelled \"since the last restart\"", panel.includes("Last message since the last restart"));
+	ok("§6.29 ...and no longer says a bare \"never\"", !/\|\|\s*'never'/.test(panel));
+	ok("§6.30 the panel shows the newest stored Linxup position", panel.includes("Newest stored Linxup position") && /fmtWhen\(linxup\.stored\.newestAt\)/.test(panel));
+	ok("§6.31 ...\"None stored\" when there is none", panel.includes("None stored"));
+	ok("§6.32 ...and a failed read is not shown as none", /v-if="!linxup\.stored">Couldn't be read/.test(panel));
+}
+
 // ════════════════════════════════════ §3 BEHAVIOURAL — real DB, shipped queries
 section("§3 behavioural — the shipped sweep against a real SQLite database");
 
@@ -1298,6 +1452,10 @@ async function run() {
 		const txt = await capWindowChecks(undefined, mod.exports);
 		ok("§5.35 MUTANT (window compared as text) is CAUGHT — stale same-date sends block the alert", txt.stale === 0, `stale=${txt.stale}`);
 	}
+
+	// ──────────────────────────────────────── §6 Linxup stored positions
+	section("§6 Linxup stored positions — the health route and the Data issues panel");
+	await linxupStoredChecks();
 
 	// ---------------------------------------------------------------- report
 	console.log(`\n${"─".repeat(60)}`);

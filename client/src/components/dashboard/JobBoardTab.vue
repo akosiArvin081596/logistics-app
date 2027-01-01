@@ -147,6 +147,7 @@
           <DialogDescription class="sr-only">Details for load {{ loadIdShownValue }}</DialogDescription>
         </DialogHeader>
         <div style="padding:1.25rem;overflow-y:auto;flex:1;">
+          <TrackLinkRevoke v-if="loadRefValue && !selectedLoadIdWithheld" :load-id="loadRefValue" />
           <!-- An unconfirmed rate-con pickup date: why, and in an open month the
                button that keeps the date as it is (the closed-month code has none). -->
           <div v-if="selectedJob && pickupReview(selectedJob)" class="pickup-review" role="note">
@@ -190,6 +191,7 @@
             <DriverRouteMap :load="selectedJob" :headers="mapHeaders" :driver-position="null" dispatch-mode />
           </div>
           <DriverInstructionsSection :load-id="loadRefValue" :open="!!selectedJob" @changed="onInstructionsChanged" />
+          <RateConStopDetailsSection :load-id="loadRefValue" :open="!!selectedJob" />
         </div>
       </DialogContent>
     </Dialog>
@@ -264,6 +266,7 @@
       :warnings="rateConWarnings"
       :pdf-base64="rateConPdf"
       :file-name="rateConFileName"
+      :stop-details="rateConStopDetails"
       @created="onRateConCreated"
     />
   </div>
@@ -288,7 +291,10 @@ import ConfirmModal from '../shared/ConfirmModal.vue'
 import RateConDropzone from '../shared/RateConDropzone.vue'
 import RateConReviewModal from '../shared/RateConReviewModal.vue'
 import DriverInstructionsSection from './DriverInstructionsSection.vue'
+import TrackLinkRevoke from './TrackLinkRevoke.vue'
+import RateConStopDetailsSection from './RateConStopDetailsSection.vue'
 import { freshInstructionCodes } from '../../lib/driverInstructionsView'
+import { newTrackLink } from '../../lib/loadTrackLink'
 import { useAuthStore } from '../../stores/auth'
 import { useDashboardStore } from '../../stores/dashboard'
 import { needsReview, countNeedsReview, reviewBadgeText, reviewReasonText, REVIEW_FILTER_TITLE, pickupReview, pickupReviewText, canMarkPickupConfirmed, pickupConfirmTitle, pickupConfirmLabel, runPickupConfirm, pickupConfirmedToast, pickupConfirmErrorText, pickupChanged, withoutPickupReview, freshReview, freshPane } from '../../lib/loadReview'
@@ -596,9 +602,17 @@ function runCancel() {
   cancelReason.value = ''
 }
 
+// Each copy is a new link of the load's own (lib/loadTrackLink.js): it shows the driver's
+// name until the load is delivered, and the load's links can all be revoked at once.
 async function copyTrackingLink() {
   if (!loadIdValue.value || selectedLoadIdWithheld.value) return
-  const url = `${window.location.origin}/track/${encodeURIComponent(loadIdValue.value)}`
+  let url
+  try {
+    url = await newTrackLink(api, String(loadIdValue.value), window.location.origin)
+  } catch (e) {
+    toast(e && e.message ? e.message : 'The tracking link could not be made. Try again.', 'error')
+    return
+  }
   try {
     await navigator.clipboard.writeText(url)
     linkCopied.value = true
@@ -646,12 +660,14 @@ const rateConFields = ref({})
 const rateConWarnings = ref([])
 const rateConPdf = ref('')
 const rateConFileName = ref('')
+const rateConStopDetails = ref(null)
 
-function onRateConExtracted(fields, warnings, pdfBase64, fileName) {
+function onRateConExtracted(fields, warnings, pdfBase64, fileName, stopDetails) {
   rateConFields.value = fields || {}
   rateConWarnings.value = warnings || []
   rateConPdf.value = pdfBase64 || ''
   rateConFileName.value = fileName || ''
+  rateConStopDetails.value = stopDetails || null
   rateConOpen.value = true
 }
 

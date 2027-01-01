@@ -1307,7 +1307,7 @@ async function main() {
 		const a = makeWorld();
 		const aj = await a.started();
 		a.ready("LD-TEST-0905", { "Job Status": "Delivered" });
-		a.seed("LD-TEST-0905", { state: "needs_attention", reason_code: "MAYBE_IN_GMAIL", stage: "appending", invoice_id: "10202026-90", invoice_date: "2026-10-20", reserved_at: iso(T0 - MIN), message_id: "<made-up-90@example.com>", sent_json: "{}" });
+		a.seed("LD-TEST-0905", { state: "needs_attention", reason_code: "MAYBE_IN_GMAIL", stage: "appending", invoice_id: "10202026-90", invoice_date: "2026-10-20", reserved_at: iso(T0 - MIN), message_id: "<made-up-90@example.com>", sent_json: JSON.stringify({ to: BILLING, subject: "Example Broker Order #LD-TEST-0905", total: "$1,000.00" }) });
 		a.lookAnswer = { verdict: "invoice", mailboxes: {} };
 		await tryAgain(aj, "LD-TEST-0905");
 		await drained(a, "§10 second branch");

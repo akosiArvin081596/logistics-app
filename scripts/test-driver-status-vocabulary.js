@@ -383,8 +383,13 @@ for (const route of ['app.post("/api/dispatch"', 'app.post("/api/dispatch/reassi
 	'app.post("/api/dispatch/cancel"', 'app.post("/api/driver/respond"', 'app.put("/api/driver/status"']) {
 	const s = SRC.indexOf(route);
 	const e = SRC.indexOf("\napp.", s + 10);
+	// A route whose handler only hands (req, res) to a top-level function (POST /api/dispatch's
+	// dispatchAssign()) is read in that function.
+	const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}\);/.exec(SRC.slice(s, e));
+	const at = only ? SRC.indexOf(`\nasync function ${only[1]}(req, res) {\n`) : -1;
+	const text = at === -1 ? SRC.slice(s, e) : SRC.slice(at, SRC.indexOf("\n}\n", at));
 	check(`${route.slice(9, -1)} validates its rowIndex`,
-		SRC.slice(s, e).includes("resolveSheetDataRow(res, rawRowIndex)"), true);
+		text.includes("resolveSheetDataRow(res, rawRowIndex)"), true);
 }
 
 // ------------------------------------------------------------------ report

@@ -608,6 +608,13 @@ async function submit() {
     toast('Job created successfully', 'success')
     router.push('/dashboard')
   } catch (err) {
+    // A load saved in the wrong place in the sheet is still saved: the form closes so a retry
+    // (whose duplicate check can't see the shifted row) doesn't create a second copy.
+    if (err && err.code === 'SHEET_ROW_MISPLACED') {
+      toast(err.message, 'error', 15000)
+      router.push('/dashboard')
+      return
+    }
     errorMsg.value = err.message || 'Failed to create job.'
   } finally {
     submitting.value = false

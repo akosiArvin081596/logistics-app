@@ -103,7 +103,8 @@ async function extract(file) {
       { pdfBase64, fileName: busyFileName.value },
       { timeout: EXTRACT_TIMEOUT_MS },
     )
-    emit('extracted', res.fields || {}, res.warnings || [], pdfBase64, busyFileName.value)
+    // stopDetails: the rate con's stop details, only while the server's switch is on.
+    emit('extracted', res.fields || {}, res.warnings || [], pdfBase64, busyFileName.value, res.stopDetails || null)
   } catch (err) {
     error.value = messageFor(err)
   } finally {

@@ -166,6 +166,8 @@ const HEADS = {
 	track: 'app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {',
 };
 const ROUTES = Object.fromEntries(Object.entries(HEADS).map(([k, h]) => [k, extractRoute(h)]));
+// POST /api/dispatch runs dispatchAssign(), its handler (the C.H. Robinson plan-email job runs it too).
+ROUTES.dispatch = `${extract("dispatchAssign")}\n${ROUTES.dispatch}`;
 
 // ─────────────────────────────────────────────────────────────── fixtures
 const DDL = [

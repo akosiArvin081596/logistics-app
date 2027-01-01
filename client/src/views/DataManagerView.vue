@@ -257,6 +257,13 @@ async function handleAdd(values) {
       toast('Row added successfully', 'success')
     }
   } catch (err) {
+    // A row saved in the wrong place in the sheet is still saved: the form closes so it
+    // isn't added twice, and the server's sentence stays up long enough to read.
+    if (err && err.code === 'SHEET_ROW_MISPLACED') {
+      showModal.value = false
+      toast(err.message, 'error', 15000)
+      return
+    }
     // A row backdated into a finalized month is refused here too — keep the
     // modal open (the values are still there) and say why.
     toast((err && err.message) || 'Failed to add row', 'error')

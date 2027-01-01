@@ -9,6 +9,8 @@
 //   §2 reads: A1 ranges as the app writes them, Google's trimming, FORMULA render
 //   §3 writes: update, batchUpdate, append, row deletes; each saved to the
 //      working copy file and nowhere else; null skips a cell as the API does
+//   §3b the create routes' append range ('Job Tracking'!A:B): a bottom row with
+//      cells only from column X doesn't move it out of column A
 //   §4 errors shaped like the API's (unknown spreadsheet, unknown tab), and a
 //      batch refused whole: no request of a refused batch is applied
 //   §5 isolation: no googleapis module is loaded and nothing but the file is written
@@ -136,6 +138,59 @@ const onDisk = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 	eq("a restarted replica reads what it wrote", (await reopened.spreadsheets.values.get({ spreadsheetId: MAIN, range: "Job Tracking!A5" })).data.values, [["L4"]]);
 	eq("the working copy is the only file in its folder (the write is renamed into place)", fs.readdirSync(dir), ["sheets.json"]);
 	eq("the working copy stays private (0600)", (fs.statSync(file).mode & 0o777).toString(8), "600");
+
+	// ---- §3b the create routes' anchored append ---------------------------------------
+	console.log("§3b an append anchored on A:B, as both create routes send it");
+	{
+		let landing = null;
+		let stray = null;
+		try {
+			landing = require(path.join(ROOT, "lib", "sheet-append-landing.js"));
+			stray = require(path.join(ROOT, "lib", "job-tracking-stray-rows.js"));
+		} catch (e) { ok("the landing helper and the stray-row finder load", false, e.message); }
+		const routes = require("./lib/server-source").serverSource();
+		ok("both create routes append with the anchored range",
+			routes.includes("range: sheetAppendLanding.anchorRange(sheetName),") && routes.includes('range: sheetAppendLanding.anchorRange("Job Tracking"),'));
+		if (landing && stray) {
+			const headers = ["Contract ID", "Load ID", "Details", ...Array.from({ length: 23 }, (_, i) => `Col ${i + 4}`)];
+			const loadRow = (id) => ["", id, "Dry van"];
+			// Cells from column X (index 23) only: the stray shape that moved a bare-tab append.
+			const strayRow = [...Array(23).fill(""), "C-771200999", "771200999", "Flatbed", "$900.00"];
+			const copy = (rows) => {
+				const { file: f } = workingCopy();
+				const d = onDisk(f);
+				d.spreadsheets[MAIN].sheets[0].values = rows;
+				fs.writeFileSync(f, JSON.stringify(d));
+				return fake.createFakeSheets({ file: f });
+			};
+			const appendTo = async (sheets, range, id) => (await sheets.spreadsheets.values.append({
+				spreadsheetId: MAIN, range, valueInputOption: "USER_ENTERED", requestBody: { values: [loadRow(id)] },
+			})).data;
+			const rowAt = async (sheets, n) => (await sheets.spreadsheets.values.get({ spreadsheetId: MAIN, range: `Job Tracking!${n}:${n}` })).data.values;
+			const base = [headers, loadRow("771200101"), loadRow("771200102"), [], strayRow];
+			const anchored = await appendTo(copy(base.map((r) => r.slice())), landing.anchorRange("Job Tracking"), "771200103");
+			const bare = await appendTo(copy(base.map((r) => r.slice())), "Job Tracking", "771200103");
+			eq("a bottom row with cells only from X doesn't move it: column A, row 4 (a bare tab range lands after the stray, row 6)",
+				[anchored.updates.updatedRange, bare.updates.updatedRange], ["'Job Tracking'!A4:C4", "'Job Tracking'!A6:C6"]);
+			eq("...its answer passes the routes' landing check (the table it names ends on row 3)",
+				[anchored.tableRange, landing.landingVerdict(anchored).ok], ["'Job Tracking'!A1:C3", true]);
+			const s2 = copy(base.map((r) => r.slice()));
+			await appendTo(s2, landing.anchorRange("Job Tracking"), "771200103");
+			eq("...and the stray row is left as it was", await rowAt(s2, 5), [strayRow]);
+			// The stray directly under the last load: the append writes that row from column A
+			// (OVERWRITE), and what it leaves past the last header is what Data Issues lists.
+			const s3 = copy([headers, loadRow("771200101"), [...Array(26).fill(""), "left over"]]);
+			const under = await appendTo(s3, landing.anchorRange("Job Tracking"), "771200104");
+			const listed = stray.findStrayRows((await s3.spreadsheets.values.get({ spreadsheetId: MAIN, range: "Job Tracking" })).data.values);
+			eq("a stray straight under the last load: the new row still starts in column A, and Data Issues lists the cell it left past the headers",
+				[under.updates.updatedRange, listed.rows.map((r) => [r.row, r.loadId, r.pastHeaders])], ["'Job Tracking'!A3:C3", [[3, "771200104", true]]]);
+			// Columns A and B blank everywhere: an A:B range meets no table and the row goes to A1, over the header row.
+			const s4 = copy([["", "", "Distance", "Rate Per Mile"], ["", "", "512 Miles", "$2.10"]]);
+			const top = await appendTo(s4, landing.anchorRange("Job Tracking"), "771200106");
+			eq("a tab with A and B blank everywhere: no table, the row lands on A1, and the landing check refuses it as the header row",
+				[top.tableRange || "none", top.updates.updatedRange, landing.landingVerdict(top).reason], ["none", "'Job Tracking'!A1:C1", "header_row"]);
+		}
+	}
 
 	// ---- §4 errors -----------------------------------------------------------------
 	console.log("§4 errors");

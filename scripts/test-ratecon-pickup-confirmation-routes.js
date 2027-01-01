@@ -80,7 +80,7 @@ const ROOTS = ["rateConPickupReading", "rateConDvirReading", "annotateDashboardP
 	"recordRateConCreatePickupReading", "recordLoadCellWrite", "loadCellWritesTable", "sanitizeBrokerColumns", "rateConPickupStash", "rateConPickupReadings"];
 const PROVIDED = ["app", "db", "process", "console", "require", "getSheets", "SPREADSHEET_ID", "n8nKeepStoredLimiter", "pdfOcrLimiter", "rateConLimiter",
 	"GEMINI_API_KEY", "runRateConGemini", "alertUnusableRateConExtraction", "alertRateConReissueHold", "requireRole", "logAudit", "notifyChange",
-	"shownLoadId", "loadIdWithheldFor", "io", "sendEmail", "insertDispatchNotification", "jtCacheInvalidate"];
+	"shownLoadId", "loadIdWithheldFor", "io", "sendEmail", "insertDispatchNotification", "jtCacheInvalidate", "fetch"];
 const has = (head) => SRC.includes(`\n${head}`);
 const HAS_ALL = has(MHEAD) && ROOTS.every((r) => new RegExp(`\\n(async )?(function|const) ${r}\\b`).test(SRC));
 check("server.js has the Mark confirmed route and the Needs Confirmation helpers", HAS_ALL);
@@ -170,6 +170,8 @@ function makeWorld({ env = {} } = {}) {
 		sendEmail: async () => true,
 		insertDispatchNotification: { run: () => ({}) },
 		jtCacheInvalidate: () => { jtDrops.n++; },
+		// The stop details' own call (lib/ratecon-stop-details-gemini.js) is wired on it; switched off here.
+		fetch: async () => { throw new Error("no network in a test"); },
 	};
 	const api = new Function(...PROVIDED, `"use strict";\n${LIFTED}\nreturn { ${ROOTS.join(", ")} };`)(...PROVIDED.map((k) => deps[k]));
 	const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); };

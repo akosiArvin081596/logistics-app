@@ -298,7 +298,14 @@ function routeBody(signature) {
 	const s = SRC.indexOf(signature);
 	const e = SRC.indexOf("\n});", s);
 	if (e === -1) throw new Error(`could not find the end of ${signature}`);
-	return SRC.slice(s, e + 4);
+	const body = SRC.slice(s, e + 4);
+	// A route whose handler only hands (req, res) to a top-level function (POST /api/dispatch's
+	// dispatchAssign()) is that function.
+	const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}\);$/.exec(body);
+	if (!only) return body;
+	const at = SRC.indexOf(`\nasync function ${only[1]}(req, res) {\n`);
+	if (at === -1) throw new Error(`no top-level async function ${only[1]}(req, res)`);
+	return SRC.slice(at + 1, SRC.indexOf("\n}\n", at) + 3);
 }
 const ROUTES = {
 	'app.post("/api/dispatch"': "dispatch_blocked",

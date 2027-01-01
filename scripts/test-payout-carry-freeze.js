@@ -18,11 +18,11 @@
  *     finalizePeriods() snapshotted only `p.breakdown` into finalized_breakdown,
  *     while the statement route always passed the LIVE p.lossCarriedIn /
  *     p.lossDeferred. The carry chain moves whenever any EARLIER month's
- *     recompute moves, so a June statement showed clean frozen figures (share
- *     $8,790.00) with a live "− Earlier loss applied −$1,563.00" beneath it that
- *     no longer corresponded to anything: 8790 − 1563 = 7227, printed directly
- *     above a settled amount of $8,703. §4 reproduces that non-footing page and
- *     proves the fix closes it.
+ *     recompute moves, so a June statement showed clean frozen figures (§4's
+ *     made-up share $7,436.00) with a live "− Earlier loss applied −$1,218.00"
+ *     beneath it that no longer corresponded to anything: 7436 − 1218 = 6218,
+ *     printed directly above a settled amount of $7,372. §4 reproduces that
+ *     non-footing page and proves the fix closes it.
  *
  *   BUG 2 — GET /api/investor never published the carry at all, so the Earnings
  *     waterfall showed the FULL monthly share while the payouts ledger and the
@@ -33,12 +33,11 @@
  * bug 1 for them. §5 runs the shipped resolver and a `||` mutant side by side;
  * the mutant must fail or this file is decorative.
  *
- * §3's fixtures are REAL: the 23 investor_payouts rows read read-only from a
- * local copy of the production-shaped app.db on 2026-08-14. Their frozen
- * `monthShare` and frozen `amount` are an independent record of what the carry
- * WAS at close — computed by a build that predates this change — so replaying
- * the shipped walk over them is a genuine oracle and not a restatement of the
- * code under test.
+ * §3's fixtures are made up: one owner's 15 closed months, with a loss absorbed
+ * in full the next month and a loss absorbed across two later months with idle
+ * months between. Their frozen `monthShare` and frozen `amount` were worked out
+ * by hand from the rule, not by the walk, so replaying the shipped walk over
+ * them is an oracle and not a restatement of the code under test.
  *
  * Run: node scripts/test-payout-carry-freeze.js
  */
@@ -164,8 +163,8 @@ console.log("\n§2 the walk, against an INDEPENDENT oracle");
 
 	const cases = [
 		["all profitable", [1000, 2000, 3000]],
-		["single loss then absorbed in full", [-970, 1882]],
-		["loss larger than the next month", [-5000, 780, 780]],
+		["single loss then absorbed in full", [-815, 1604]],
+		["loss larger than the next month", [-5000, 655, 655]],
 		["exact absorption to the dollar", [-500, 500, 100]],
 		["consecutive losses", [-100, -200, 1000]],
 		["zeros everywhere", [0, 0, 0]],
@@ -212,70 +211,68 @@ console.log("\n§2 the walk, against an INDEPENDENT oracle");
 	eq(twice, got, "§2 repeated runs are identical (the reconcile stays idempotent)");
 }
 
-// ======================== §3 replayed against REAL frozen production rows
-console.log("\n§3 replayed against the REAL frozen snapshots (owner 42, 15 periods)");
+// ======================== §3 replayed against frozen snapshots (made up)
+console.log("\n§3 replayed against frozen snapshots (one made-up owner, 15 periods)");
 {
-	// finalized_breakdown.monthShare and finalized_amount, read read-only from a
-	// local copy of the production-shaped app.db on 2026-08-14. These were frozen
-	// by a build that PREDATES this change, so reproducing every `amount` from the
-	// `monthShare` chain is an independent confirmation of the walk's semantics —
-	// and it is the evidence that the carry the statements need really did exist
-	// at close and simply was not stored.
-	const owner42 = [
-		["2025-05", 3622, 3622], ["2025-06", 1530, 1530], ["2025-07", -970, 0],
-		["2025-08", 1882, 912], ["2025-09", 60, 60], ["2025-10", -942, 0],
-		["2025-11", 780, 0], ["2025-12", 0, 0], ["2026-01", 0, 0],
-		["2026-02", 0, 0], ["2026-03", 0, 0], ["2026-04", 1733, 1571],
-		["2026-05", 200, 200], ["2026-06", 0, 0], ["2026-07", 0, 0],
+	// [period, finalized_breakdown.monthShare, finalized_amount]. Each amount was
+	// worked out by hand from the rule, so reproducing every `amount` from the
+	// `monthShare` chain confirms the walk's semantics independently.
+	const ownerChain = [
+		["2025-05", 2948, 2948], ["2025-06", 1275, 1275], ["2025-07", -815, 0],
+		["2025-08", 1604, 789], ["2025-09", 45, 45], ["2025-10", -1120, 0],
+		["2025-11", 655, 0], ["2025-12", 0, 0], ["2026-01", 0, 0],
+		["2026-02", 0, 0], ["2026-03", 0, 0], ["2026-04", 1512, 1047],
+		["2026-05", 310, 310], ["2026-06", 0, 0], ["2026-07", 0, 0],
 	];
-	const carry = computeLossCarryForward(owner42.map(([month, share]) => ({ month, investorEarnings: share })));
+	const carry = computeLossCarryForward(ownerChain.map(([month, share]) => ({ month, investorEarnings: share })));
 	let matched = 0;
-	for (const [month, , frozenAmount] of owner42) {
+	for (const [month, , frozenAmount] of ownerChain) {
 		const got = carry[month].payable;
 		ok(got === frozenAmount, `§3 ${month}: replayed payable ${got} === frozen amount ${frozenAmount}`);
 		if (got === frozenAmount) matched++;
 	}
-	eq(matched, owner42.length, "§3 every frozen settled amount is reproduced from the monthShare chain");
+	eq(matched, ownerChain.length, "§3 every frozen settled amount is reproduced from the monthShare chain");
 
-	// The two carries that were actually applied, and that no statement could
-	// print correctly before this change.
-	eq(carry["2025-08"].carriedIn, 970, "§3 2025-08 absorbed July's $970 loss in full");
-	eq(carry["2025-07"].deferred, 970, "§3 2025-07 deferred $970");
-	eq(carry["2025-11"].carriedIn, 780, "§3 2025-11 absorbed $780 of October's $942");
-	eq(carry["2026-04"].carriedIn, 162, "§3 2026-04 absorbed October's remaining $162 — five months later");
+	// The carries the chain applies, which no statement could print correctly
+	// before the carry was frozen with the composition.
+	eq(carry["2025-08"].carriedIn, 815, "§3 2025-08 absorbed July's $815 loss in full");
+	eq(carry["2025-07"].deferred, 815, "§3 2025-07 deferred $815");
+	eq(carry["2025-11"].carriedIn, 655, "§3 2025-11 absorbed $655 of October's $1,120");
+	eq(carry["2026-04"].carriedIn, 465, "§3 2026-04 absorbed October's remaining $465 — five months later");
 }
 
 // ============================ §4 the statement PDF has to FOOT
 console.log("\n§4 the statement's two halves are frozen together");
 {
-	// The real June row: frozen share $8,790, frozen settled amount $8,703, so the
-	// carry applied at close was $87. `drifted` in lib/payout-statement.js is
-	// computed as monthShare − lossCarriedIn + lossDeferred (a loss month's own
+	// A made-up June row (the one scripts/test-payout-statement-lease.js pins):
+	// frozen share $7,436, frozen settled amount $7,372, so the carry applied at
+	// close was $64. `drifted` in lib/payout-statement.js is computed as
+	// monthShare − lossCarriedIn + lossDeferred (a loss month's own
 	// loss carried forward) vs amount, so it is the page's own does-this-add-up
 	// test and the right thing to assert on.
 	const frozen = {
-		revenue: 35161.76, driverPay: 9000, fixedCosts: 6149.16, tripExpenses: 2431.72,
-		maintFundCost: 0, complianceCost: 0, netProfit: 17580.88, splitPct: 50, monthShare: 8790,
+		revenue: 31252.64, driverPay: 8600, fixedCosts: 5675.28, tripExpenses: 2104.48,
+		maintFundCost: 0, complianceCost: 0, netProfit: 14872.88, splitPct: 50, monthShare: 7436,
 	};
 	const render = (lossCarriedIn) => buildPayoutStatementHtml({
 		investorName: "Test Investor", period: "2026-06", periodLabel: "June 2026",
 		status: "paid", paidAt: "2026-07-31T00:00:00.000Z", dueDate: "2026-07-31",
 		breakdown: frozen, lossCarriedIn, lossDeferred: 0,
-		adjustment: 0, amount: 8703, effectiveAmount: 8703,
+		adjustment: 0, amount: 7372, effectiveAmount: 7372,
 		detail: {}, statementNo: "202606-1", generatedAt: new Date("2026-08-14T00:00:00Z"),
 	});
 
-	// BEFORE: a live carry recomputed months later. 8790 − 1563 = 7227, printed
-	// directly above "Settled amount $8,703" — the page the client complained about.
-	const live = render(1563);
+	// BEFORE: a live carry recomputed months later. 7436 − 1218 = 6218, printed
+	// directly above "Settled amount $7,372" — the kind of page the client complained about.
+	const live = render(1218);
 	ok(/now computes to/.test(live), "§4 a LIVE carry against a frozen top half trips the drift disclosure");
-	ok(/\$7,227/.test(live), "§4 …and the printed composition lands on $7,227, not the $8,703 beside it");
-	ok(/Earlier loss applied/.test(live) && /\$1,563/.test(live), "§4 …with the orphaned −$1,563 line");
+	ok(/\$6,218/.test(live), "§4 …and the printed composition lands on $6,218, not the $7,372 beside it");
+	ok(/Earlier loss applied/.test(live) && /\$1,218/.test(live), "§4 …with the orphaned −$1,218 line");
 
 	// AFTER: the carry frozen at close alongside the composition.
-	const frozenCarry = render(87);
+	const frozenCarry = render(64);
 	ok(!/now computes to/.test(frozenCarry), "§4 the FROZEN carry makes the page foot — no drift disclosure");
-	ok(/\$8,703/.test(frozenCarry), "§4 …and the settled amount is printed");
+	ok(/\$7,372/.test(frozenCarry), "§4 …and the settled amount is printed");
 
 	// A month with no carry at all must be unaffected in either direction.
 	const clean = render(0);
@@ -285,11 +282,11 @@ console.log("\n§4 the statement's two halves are frozen together");
 	const losing = buildPayoutStatementHtml({
 		investorName: "T", period: "2025-07", periodLabel: "July 2025", status: "owed",
 		finalizedAt: "2025-08-08T00:00:00.000Z", dueDate: "2025-08-29",
-		breakdown: { ...frozen, netProfit: -1940, monthShare: -970 },
-		lossCarriedIn: 0, lossDeferred: 970, adjustment: 0, amount: 0, effectiveAmount: 0,
+		breakdown: { ...frozen, netProfit: -1630, monthShare: -815 },
+		lossCarriedIn: 0, lossDeferred: 815, adjustment: 0, amount: 0, effectiveAmount: 0,
 		detail: {}, statementNo: "202507-1", generatedAt: new Date(),
 	});
-	ok(/Loss carried forward/.test(losing) && /\$970/.test(losing),
+	ok(/Loss carried forward/.test(losing) && /\$815/.test(losing),
 		"§4 a losing month discloses the deferral it pushes forward");
 }
 
@@ -314,15 +311,15 @@ console.log("\n§5 frozen-vs-live resolution — `??`, never `||`");
 	const mutant = new Function("frozenBreakdown", "p",
 		`return [${carriedInExpr.replace("??", "||")}, ${deferredExpr.replace("??", "||")}];`);
 
-	const live = { lossCarriedIn: 1563, lossDeferred: 400 };
+	const live = { lossCarriedIn: 1218, lossDeferred: 400 };
 
 	// THE case. A frozen zero is the common one — most months carry nothing in.
 	eq(resolve({ lossCarriedIn: 0, lossDeferred: 0 }, live), [0, 0],
 		"§5 a frozen ZERO wins over a non-zero live value");
-	eq(mutant({ lossCarriedIn: 0, lossDeferred: 0 }, live), [1563, 400],
+	eq(mutant({ lossCarriedIn: 0, lossDeferred: 0 }, live), [1218, 400],
 		"§5 …and the `||` mutant leaks the live value (so this test can fail)");
 
-	eq(resolve({ lossCarriedIn: 87, lossDeferred: 0 }, live), [87, 0], "§5 a frozen non-zero wins");
+	eq(resolve({ lossCarriedIn: 64, lossDeferred: 0 }, live), [64, 0], "§5 a frozen non-zero wins");
 
 	// BACKWARD COMPATIBILITY. Every finalized_breakdown row written before this
 	// change has the 9 composition keys and neither carry key; production carries
@@ -332,11 +329,11 @@ console.log("\n§5 frozen-vs-live resolution — `??`, never `||`");
 		revenue: 1, driverPay: 1, fixedCosts: 1, tripExpenses: 1, maintFundCost: 0,
 		complianceCost: 0, netProfit: 1, splitPct: 50, monthShare: 1,
 	};
-	eq(resolve(legacy, live), [1563, 400], "§5 a LEGACY snapshot (no carry keys) falls through to live — old behaviour, unchanged");
-	eq(resolve(null, live), [1563, 400], "§5 no snapshot at all falls through to live");
-	eq(resolve(undefined, live), [1563, 400], "§5 an unparseable snapshot falls through to live");
+	eq(resolve(legacy, live), [1218, 400], "§5 a LEGACY snapshot (no carry keys) falls through to live — old behaviour, unchanged");
+	eq(resolve(null, live), [1218, 400], "§5 no snapshot at all falls through to live");
+	eq(resolve(undefined, live), [1218, 400], "§5 an unparseable snapshot falls through to live");
 	// A null-valued key is still "absent" for our purposes and must not print null.
-	eq(resolve({ lossCarriedIn: null, lossDeferred: null }, live), [1563, 400], "§5 explicit nulls fall through to live");
+	eq(resolve({ lossCarriedIn: null, lossDeferred: null }, live), [1218, 400], "§5 explicit nulls fall through to live");
 }
 
 // ============================ §6 what finalizePeriods actually snapshots
@@ -351,10 +348,10 @@ console.log("\n§6 the snapshot carries the carry — but never invents a compos
 
 	const p = {
 		breakdown: { revenue: 10, driverPay: 1, fixedCosts: 2, tripExpenses: 3, maintFundCost: 0, complianceCost: 0, netProfit: 4, splitPct: 50, monthShare: 2 },
-		lossCarriedIn: 87, lossDeferred: 0,
+		lossCarriedIn: 64, lossDeferred: 0,
 	};
 	const out = JSON.parse(snapshot(p));
-	eq(out.lossCarriedIn, 87, "§6 lossCarriedIn is snapshotted");
+	eq(out.lossCarriedIn, 64, "§6 lossCarriedIn is snapshotted");
 	eq(out.lossDeferred, 0, "§6 lossDeferred is snapshotted — including a legitimate ZERO");
 	eq(out.monthShare, 2, "§6 the existing composition keys survive untouched");
 	eq(Object.keys(out).length, 11, "§6 the snapshot is the 9 composition keys plus exactly 2 carry keys");
@@ -413,15 +410,15 @@ console.log("\n§7 re-finalizing an already-closed period rewrites nothing");
 				status TEXT DEFAULT 'owed', finalized_at TEXT DEFAULT '', finalized_amount REAL,
 				finalized_breakdown TEXT DEFAULT '')`);
 			const ins = db.prepare("INSERT INTO investor_payouts (owner_id, period, amount, status) VALUES (?,?,?,?)");
-			ins.run(42, "2026-06", 8703, "owed");
+			ins.run(42, "2026-06", 7372, "owed");
 			ins.run(43, "2026-06", 5000, "paid");
 
 			const owed = db.prepare(stampOwedSql);
 			const settled = db.prepare(stampSettledSql);
-			const first = JSON.stringify({ monthShare: 8790, lossCarriedIn: 87, lossDeferred: 0 });
+			const first = JSON.stringify({ monthShare: 7436, lossCarriedIn: 64, lossDeferred: 0 });
 			const second = JSON.stringify({ monthShare: 9999, lossCarriedIn: 4321, lossDeferred: 0 });
 
-			const n1 = owed.run(8703, "2026-08-14T00:00:00Z", 8703, first, 42, "2026-06").changes
+			const n1 = owed.run(7372, "2026-08-14T00:00:00Z", 7372, first, 42, "2026-06").changes
 				+ settled.run("2026-08-14T00:00:00Z", first, 43, "2026-06").changes;
 			eq(n1, 2, "§7 the first close stamps both rows");
 
@@ -488,10 +485,10 @@ console.log("\n§8 mutants — each must be caught");
 		return new Function("p", `return JSON.stringify(${m[1]});`);
 	};
 
-	const LIVE = { lossCarriedIn: 1563, lossDeferred: 400 };
+	const LIVE = { lossCarriedIn: 1218, lossDeferred: 400 };
 	const P = {
-		breakdown: { revenue: 1, driverPay: 0, fixedCosts: 0, tripExpenses: 0, maintFundCost: 0, complianceCost: 0, netProfit: 1, splitPct: 50, monthShare: 8790 },
-		lossCarriedIn: 87, lossDeferred: 0,
+		breakdown: { revenue: 1, driverPay: 0, fixedCosts: 0, tripExpenses: 0, maintFundCost: 0, complianceCost: 0, netProfit: 1, splitPct: 50, monthShare: 7436 },
+		lossCarriedIn: 64, lossDeferred: 0,
 	};
 
 	const MUTANTS = [
