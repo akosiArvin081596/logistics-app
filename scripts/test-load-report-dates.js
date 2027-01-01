@@ -143,11 +143,11 @@ console.log("4. discriminator — replay the bucketing loop, old resolver vs new
 // A miniature of the shipped loop. Rates and statuses mirror the real column
 // shapes ("  Payment  " carries "$1,234.00" strings).
 const ROWS = [
-	{ lid: "562620213", date: "Date: Tue, 13 May 2025 11:56:47 -0500", status: "Delivered", rate: "$1,850.00" },
-	{ lid: "562787563", date: "Date: Wed, 14 May 2025 10:42:04 -0500", status: "Delivered", rate: "$2,100.00" },
-	{ lid: "563593554", date: "Date: Mon, 07 Jul 2025 08:15:00 -0500", status: "In Transit", rate: "$900.00" },
-	{ lid: "521716147", date: "2025-07-15", status: "Delivered", rate: "$580.00" },
-	{ lid: "523642943", date: "8/4/2025", status: "Delivered", rate: "$500.00" },
+	{ lid: "990100320", date: "Date: Tue, 13 May 2025 11:56:47 -0500", status: "Delivered", rate: "$1,850.00" },
+	{ lid: "990100330", date: "Date: Wed, 14 May 2025 10:42:04 -0500", status: "Delivered", rate: "$2,100.00" },
+	{ lid: "990100360", date: "Date: Mon, 07 Jul 2025 08:15:00 -0500", status: "In Transit", rate: "$900.00" },
+	{ lid: "990100090", date: "2025-07-15", status: "Delivered", rate: "$580.00" },
+	{ lid: "990100110", date: "8/4/2025", status: "Delivered", rate: "$500.00" },
 	{ lid: "999999999", date: "", status: "Delivered", rate: "$100.00" },      // genuinely undateable
 	{ lid: "", date: "2025-07-15", status: "Delivered", rate: "$777.00" },      // no load id
 ];

@@ -3,10 +3,13 @@
     <div class="dash-search-bar" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
         <Input v-model="searchQuery" type="text" :placeholder="isMobile ? SEARCH_PLACEHOLDER_PHONE : SEARCH_PLACEHOLDER" class="max-w-[320px]" />
+        <!-- Stays while it is on, even at (0), so a refresh that leaves no load
+             to review can't hide the filter with every load behind it. -->
         <button
-          v-if="needsReviewCount > 0"
+          v-if="needsReviewCount > 0 || needsReviewOnly"
           type="button"
           :style="reviewToggleStyle"
+          :aria-pressed="needsReviewOnly"
           :title="needsReviewOnly ? 'Showing only loads that need review' : REVIEW_FILTER_TITLE"
           @click="needsReviewOnly = !needsReviewOnly"
         >
@@ -14,12 +17,13 @@
           Needs Review ({{ needsReviewCount }})
         </button>
         <DeletedLoadsLink v-if="auth.isSuperAdmin" />
+        <CancelledLoadsLink v-if="auth.isSuperAdmin" />
       </div>
       <PaginationBar :page="page" :page-size="pageSize" :total="filteredJobs.length" :total-pages="totalPages" :sizes="sizes" @go="goTo" @size="setSize" style="margin:0;padding:0;border:none;" />
     </div>
 
     <div class="overflow-x-auto">
-      <EmptyState v-if="filteredJobs.length === 0">{{ needsReviewOnly ? 'No loads currently need review — every active load has a complete rate-con.' : (searchQuery ? 'No loads match your search.' : 'No active loads right now.') }}</EmptyState>
+      <EmptyState v-if="filteredJobs.length === 0">{{ emptyMessage }}</EmptyState>
       <!-- Mobile: card per active load. Tap the card body → detail modal
            (which carries the full status history, Cancel, Delete, and map).
            Inline Status + Driver selects stay because they're the two
@@ -182,9 +186,12 @@
               </button>
             </div>
           </div>
+          <!-- Factored loads (Triumph): Super Admin only, in lib/factoringStatus.js's words. -->
+          <FactoringControls v-if="auth.isSuperAdmin" :job="selectedJob" :load-id="loadRefValue" @changed="onFactoringChanged" />
           <DialogDescription class="sr-only">Details for load {{ loadIdShownValue }}</DialogDescription>
         </DialogHeader>
         <div style="padding:1.25rem;overflow-y:auto;flex:1;">
+          <TrackLinkRevoke v-if="loadRefValue && !selectedLoadIdWithheld" :load-id="loadRefValue" />
           <!-- An unconfirmed rate-con pickup date: why, and in an open month the
                button that keeps the date as it is (the closed-month code has none). -->
           <div v-if="selectedJob && pickupReview(selectedJob)" class="pickup-review" role="note">
@@ -192,6 +199,8 @@
             <button v-if="canConfirmPickup && canMarkPickupConfirmed(selectedJob, loadIdCol)" type="button" class="pickup-review-btn" :disabled="pickupMarking" :title="pickupConfirmTitle(selectedJob)" @click="markPickupConfirmed">{{ pickupMarking ? 'Marking…' : pickupConfirmLabel(selectedJob) }}</button>
           </div>
           <p v-if="pickupMarkError" class="pickup-review-error" role="alert">{{ pickupMarkError }}</p>
+          <!-- The arrival pickup date's read-only line: the server's facts, worded by lib/pickupArrival.js. -->
+          <p v-if="selectedJob && pickupArrivalLine(selectedJob)" class="pickup-arrival" role="note">{{ pickupArrivalLine(selectedJob) }}</p>
           <div v-if="selectedJob && (selectedJob._pickupStreet || selectedJob._pickupLocation || selectedJob._dropStreet || selectedJob._dropLocation)" style="margin-bottom:1rem;">
             <div class="dash-section-title">Pickup &amp; Drop-off</div>
             <div class="dash-detail-grid">
@@ -321,6 +330,8 @@
             <LoadHaulSection :load-id="loadRefValue" :open="!!selectedJob" :load-in-progress="!isSelectedLoadCompleted" @lane="onPlannedLane" />
           </div>
           <DriverInstructionsSection :load-id="loadRefValue" :open="!!selectedJob" @changed="onInstructionsChanged" />
+          <RateConStopDetailsSection :load-id="loadRefValue" :open="!!selectedJob" />
+          <ChrSendBadge v-if="auth.isSuperAdmin" :load-id="loadIdValue" :open="!!selectedJob" />
           <RateConPdfSection v-if="auth.isSuperAdmin" :load-id="loadIdValue" :open="!!selectedJob" />
         </div>
       </DialogContent>
@@ -544,12 +555,20 @@ import PaginationBar from '../shared/PaginationBar.vue'
 import DriverRouteMap from '../driver/DriverRouteMap.vue'
 import LoadHaulSection from './LoadHaulSection.vue'
 import DriverInstructionsSection from './DriverInstructionsSection.vue'
+import RateConStopDetailsSection from './RateConStopDetailsSection.vue'
+import FactoringControls from './FactoringControls.vue'
 import { freshInstructionCodes } from '../../lib/driverInstructionsView'
 import RateConPdfSection from './RateConPdfSection.vue'
+import ChrSendBadge from '../integrations/ChrSendBadge.vue'
 import DeletedLoadsLink from './DeletedLoadsLink.vue'
+import CancelledLoadsLink from './CancelledLoadsLink.vue'
+import TrackLinkRevoke from './TrackLinkRevoke.vue'
+import { newTrackLink } from '../../lib/loadTrackLink'
 import DocumentUpload from '../driver/DocumentUpload.vue'
 import { needsReview, countNeedsReview, reviewBadgeText, reviewReasonText, REVIEW_FILTER_TITLE, pickupReview, pickupReviewText, canMarkPickupConfirmed, pickupConfirmTitle, pickupConfirmLabel, runPickupConfirm, pickupConfirmedToast, pickupConfirmErrorText, pickupChanged, withoutPickupReview, freshReview, freshPane } from '../../lib/loadReview'
+import { pickupArrivalLine } from '../../lib/pickupArrival'
 import { searchLoads, refChipText, SEARCH_PLACEHOLDER, SEARCH_PLACEHOLDER_PHONE } from '../../lib/loadSearch'
+import { completedEmptyText } from '../../lib/completedLoadsFilters'
 import { parseJsonCell, detailValue } from '../../lib/loadDetail'
 import { contactReadOnlyCells, CONTACT_CELL_HINT } from '../../lib/brokerContactView'
 import { loadRef, loadIdShown, loadIdWithheld, loadMatches } from '../../lib/loadRef'
@@ -591,6 +610,12 @@ const searchResult = computed(() => {
 })
 const filteredJobs = computed(() => searchResult.value.rows)
 function refVia(job) { return searchResult.value.via.get(job) || null }
+// The empty list names what is on. The count is over every active load,
+// searched or not, so with a search typed the line names the search as well.
+const emptyMessage = computed(() => {
+  if (searchQuery.value.trim()) return completedEmptyText({ review: needsReviewOnly.value, search: true })
+  return needsReviewOnly.value ? 'No loads currently need review — every active load has a complete rate-con.' : 'No active loads right now.'
+})
 // Every active load on one page; paging only above 50, with no size choice
 // (lib/loadboardPaging.js). The search covers every row; a new one starts at page 1.
 const { page, pageSize, totalPages, paginatedItems, goTo, setSize, sizes } = useLoadboardPaging(filteredJobs, { fixedSize: ACTIVE_LOADS_PAGE_SIZE, resetOn: [searchQuery, needsReviewOnly] })
@@ -782,9 +807,17 @@ const deleteBtnStyle = computed(() => ({
   opacity: deleting.value ? 0.6 : 1,
   transition: 'all 0.15s',
 }))
+// Each copy is a new link of the load's own (lib/loadTrackLink.js): it shows the driver's
+// name until the load is delivered, and the load's links can all be revoked at once.
 async function copyTrackingLink() {
   if (!loadIdValue.value || selectedLoadIdWithheld.value) return
-  const url = `${window.location.origin}/track/${encodeURIComponent(loadIdValue.value)}`
+  let url
+  try {
+    url = await newTrackLink(api, String(loadIdValue.value), window.location.origin)
+  } catch (e) {
+    toast(e && e.message ? e.message : 'The tracking link could not be made. Try again.', 'error')
+    return
+  }
   try {
     await navigator.clipboard.writeText(url)
     linkCopied.value = true
@@ -827,7 +860,7 @@ function formatPingAge(ms) {
   return `${h}h`
 }
 function isBusy(d) { return props.busyDrivers.includes(normDriver(d)) }
-// Per Desoren King (client request): a dispatcher can queue a load onto a driver
+// Per Desilas Knox (client request): a dispatcher can queue a load onto a driver
 // who's already busy — the new load sits behind their active work and starts
 // when they finish. Mirrors JobBoardTab's queue-confirm flow. We only have the
 // busyDrivers list here (no queue count), so the confirm omits an exact position.
@@ -886,6 +919,11 @@ function runCancel() {
 }
 function confirmStatusUpdate(j) { const s = statusSelections[j._rowIndex]; if (!s) return; if (confirm(`Update to "${s}"?`)) { emit('status-update', { rowIndex: j._rowIndex, newStatus: s, job: j }); statusSelections[j._rowIndex] = '' } }
 function closeDetail() { selectedJob.value = null; selectedDriverPosition.value = null; linkCopied.value = false; if (linkCopiedTimer) { clearTimeout(linkCopiedTimer); linkCopiedTimer = null }; closeDeleteConfirm() }
+// Factored loads (Triumph): the row's `_factoring` after a change, then a refresh.
+async function onFactoringChanged(patch) {
+  if (selectedJob.value && patch) selectedJob.value = { ...selectedJob.value, _factoring: patch }
+  try { await dashStore.refresh() } catch { /* the socket refresh will catch up */ }
+}
 // The Driver instructions section changed this load's review codes: refresh the lists,
 // then give the open load its fresh codes so its badge follows.
 async function onInstructionsChanged() {
@@ -1144,7 +1182,7 @@ const selectedJobDriverName = computed(() => { if (!selectedJob.value) return ''
 // them as local and a POD uploaded at 2am shows on the previous day in Houston.
 const fmtUploaded = (t) => fmtTimestamp(t)
 
-// POD management on an ACTIVE load. Desoren asked for this on 2026-08-05 after
+// POD management on an ACTIVE load. Desilas asked for this on 2026-08-05 after
 // finding two PODs on one in-progress load and no way to remove either; it had
 // been scoped to Completed loads only, on the earlier read that completed was
 // what he meant.
@@ -1169,7 +1207,7 @@ const docErrorStyle = computed(() => ({
 
 // The confirm names the FILE. These are near-identical machine names
 // (2218094_POD_1785896106322.pdf), so a bare "are you sure?" does not tell you
-// which of two PODs is about to go — which is exactly the situation Desoren is in.
+// which of two PODs is about to go — which is exactly the situation Desilas is in.
 async function confirmDeleteDoc(doc) {
   if (!doc || !doc.id || deletingDocId.value) return
   const label = doc.file_name || `this ${doc.type || 'document'}`
@@ -1250,6 +1288,12 @@ const detailSections = computed(() => {
 .pickup-review-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .pickup-review-btn:focus-visible { outline: 2px solid #f59e0b; outline-offset: 1px; }
 .pickup-review-error { margin: -0.5rem 0 1rem; color: #b91c1c; font-size: 0.8125rem; line-height: 1.4; }
+/* Information only, so neutral: no button, no badge colour. */
+.pickup-arrival {
+  margin: 0 0 1rem; padding: 0.6rem 0.75rem;
+  border: 1px solid #e5e7eb; border-radius: 6px; background: #f9fafb;
+  color: #374151; font-size: 0.8125rem; line-height: 1.4;
+}
 .mobile-load-list {
   display: flex;
   flex-direction: column;

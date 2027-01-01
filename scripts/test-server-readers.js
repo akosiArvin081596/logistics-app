@@ -49,16 +49,7 @@ const ROOT = path.join(__dirname, "..");
 
 // Files that still read server.js directly, each with why. Remove an entry
 // when its file moves to the helper; a stale entry fails §3.
-const owned = (branch) => `changed by open work on ${branch}: its owner moves it to the helper when that lands`;
-const ALLOW = new Map([
-	["scripts/test-route-snapshot.js", "imports server.js in a child and maps its stack frames to the real file, which the virtual source can't stand in for; the first move gives it routes/"],
-	["scripts/test-driver-instructions-routes.js", owned("feat/db-download-listed-only")],
-	["scripts/test-refusal-audit-coverage.js", owned("feat/db-download-listed-only")],
-	["scripts/test-broker-column-redaction.js", owned("feat/restore-deleted-loads")],
-	["scripts/test-csrf-guard.js", owned("feat/restore-deleted-loads")],
-	["scripts/test-deleted-loads-route.js", owned("feat/restore-deleted-loads")],
-	["scripts/test-jt-cache-isolation.js", owned("feat/restore-deleted-loads")],
-]);
+const ALLOW = new Map();
 
 // Files that must read server.js's own file for good, each with why: they
 // rewrite it, check it beside the routes/ files the virtual source splices in,
@@ -67,6 +58,7 @@ const REMOTE = "streamed alone to the server by replica:pull (pull.sh REMOTE_FIL
 const REAL_FILE = new Map([
 	["scripts/split/move-routes.js", "the move tool: it rewrites server.js's own file and writes routes/"],
 	["scripts/test-route-modules.js", "checks server.js's mount lines and ROUTE_CONTEXT beside the routes/ files, which the virtual source replaces; it follows SERVER_ROOT itself"],
+	["scripts/test-route-snapshot.js", "imports server.js in a child and maps each registration's stack frame to its real file (server.js, a routes/ module or lib/), which the virtual source can't stand in for"],
 	["scripts/docs/_patch-indexes.js", "a one-off tool that rewrites server.js's own file"],
 	["scripts/replica/remote/settings.js", `${REMOTE}; it reads the names server.js, routes/ and lib/ use, each file as it is`],
 	["scripts/replica/remote/sheets-export.js", `${REMOTE}; it reads only a top-level sheet-id literal an older server.js carries, which a route module never declares`],
@@ -97,10 +89,7 @@ const LABELS = new Map([
 
 // Folder scanners that would miss routes/ and that this change may not edit,
 // each with what it waits for. §5 fails while any is left once a module is mounted.
-const BEFORE_FIRST_MOVE = new Map([
-	["scripts/test-driver-instructions-routes.js", "scans server.js and lib/; changed by open work on feat/db-download-listed-only, whose owner adds routes/ or the helper"],
-	["scripts/test-route-snapshot.js", "maps the imported app's stack frames to server.js and lib/ files; its sources gain routes/ with the first move, which also decides how a moved route is shown"],
-]);
+const BEFORE_FIRST_MOVE = new Map();
 
 // Files handed a reader for server.js (the detector can't follow it), each
 // with why: each must build its server.js text with the helper's splice.

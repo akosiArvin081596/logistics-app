@@ -152,7 +152,7 @@ const dropSocket = (req) => req.socket.destroy();
 const RM_A = "rmA-2Y_aT-AYiR1Yek5krywLVQ";
 const RM_B = "rmB-wL8e55NU0KjcB2ynE2wf1g";
 const LINXUP = "18000505841";
-const vehicleRecord = (id) => ({ data: { id, vehicleId: id === RM_A ? "#33" : "#91", vin: id === RM_A ? "1FUJGLDR7CLBP8834" : "", make: "Freightliner", year: 2019, active: true } });
+const vehicleRecord = (id) => ({ data: { id, vehicleId: id === RM_A ? "#33" : "#91", vin: id === RM_A ? "1FUJGLDR7CL990001" : "", make: "Freightliner", year: 2019, active: true } });
 const vehiclesOk = (id, req, res) => (id === LINXUP
 	? reply(res, 400, { message: "The given id must not be null" })
 	: reply(res, 200, vehicleRecord(id)));
@@ -207,7 +207,7 @@ async function outageChecks(src) {
 			out.push(["outage: ids come from telemetry, then the per-vehicle refresh", [result && result.fallbackSynced, result && result.hydrated, result && result.hydrationSkipped], [3, 2, 1]]);
 			out.push(["outage: the list is asked once, and each vehicle ONCE", [R.hits.list, count(R.hits.vehicle, RM_A), count(R.hits.vehicle, RM_B), count(R.hits.vehicle, LINXUP)], [1, 1, 1, 1]]);
 			out.push(["outage: the boot/daily path checks the company endpoint once before calling it expected", R.hits.company, 1]);
-			out.push(["outage: the refresh really filled the mirror (VIN for #33)", vinOf(w, RM_A), "1FUJGLDR7CLBP8834"]);
+			out.push(["outage: the refresh really filled the mirror (VIN for #33)", vinOf(w, RM_A), "1FUJGLDR7CL990001"]);
 			out.push(["outage: lastSync is stamped, and no error is counted",
 				[typeof w.routemateHealth.lastSync.vehicles, w.routemateHealth.errorsLast24h, w.routemateHealth.lastError], ["string", 0, null]]);
 			out.push(["outage: the boot log says 'list unavailable (expected)', not 'sync failed'",
@@ -331,7 +331,7 @@ async function healthyChecks(src) {
 	const R = await playRoutemate({
 		company: ok200,
 		list: (req, res) => reply(res, 200, { data: [
-			{ id: RM_A, vehicleId: "#33", vin: "1FUJGLDR7CLBP8834", active: true },
+			{ id: RM_A, vehicleId: "#33", vin: "1FUJGLDR7CL990001", active: true },
 			{ id: RM_B, vehicleId: "#91", vin: "", active: true },
 		] }),
 		vehicle: vehiclesOk,
@@ -396,7 +396,7 @@ async function perVehicleChecks(src) {
 			routes.vehicle = vehiclesOk;
 			const { err: again } = await syncOnce(w);
 			out.push(["408: once Routemate answers, the next sync refreshes it (VIN for #33)",
-				[again && again.message, vinOf(w, RM_A)], [null, "1FUJGLDR7CLBP8834"]]);
+				[again && again.message, vinOf(w, RM_A)], [null, "1FUJGLDR7CL990001"]]);
 		} finally { R.srv.close(); }
 	}
 	{
@@ -467,7 +467,7 @@ async function companyDownChecks(src) {
 		const w = buildWorld(R.base, src);
 		seedTelemetry(w.db, [RM_A, RM_B]);
 		const ins = w.db.prepare("INSERT INTO routemate_vehicles (routemate_vehicle_id, vin) VALUES (?, ?)");
-		ins.run(RM_A, "1FUJGLDR7CLBP8834");
+		ins.run(RM_A, "1FUJGLDR7CL990001");
 		ins.run(RM_B, "1FUJGLDR9DLBP1234");
 		const { err } = await syncOnce(w);
 		out.push(["company down too: a 500 everywhere is a failed sync, not the expected outage",

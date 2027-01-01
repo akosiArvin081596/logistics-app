@@ -293,7 +293,7 @@ function world({ loads = [], files = [], docs = [], rows = [], deleted = [], env
 	fs.writeFileSync(envFile, Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n") + "\n");
 
 	const w = { dir, dbFile, envFile, uploads, files: [...files], answers: new Map(answers.map(([bytes, a]) => [sha256(bytes), a])), queue: new Map(), loads, beforeAnswer: null,
-		calls: { sheets: 0, list: 0, listQueries: [], media: [], meta: [], gemini: 0, geminiShas: [], drive: 0 } };
+		calls: { sheets: 0, list: 0, listQueries: [], media: [], meta: [], gemini: 0, geminiShas: [], geminiModels: [], drive: 0 } };
 	const drive = {
 		files: {
 			list: async (params) => {
@@ -322,6 +322,7 @@ function world({ loads = [], files = [], docs = [], rows = [], deleted = [], env
 			sha = sha256(Buffer.from(body.contents[0].parts[0].inline_data.data, "base64"));
 		} catch { /* not a Gemini body */ }
 		w.calls.geminiShas.push(sha);
+		w.calls.geminiModels.push((/\/models\/([^:]+):generateContent/.exec(String(url)) || [])[1] || "");
 		// A person acting while Gemini reads (the case the in-transaction re-check is for).
 		if (typeof w.beforeAnswer === "function") w.beforeAnswer(sha);
 		const queued = w.queue.get(sha);
@@ -429,6 +430,8 @@ test("§1 the dry run (the default) writes nothing: a read-only handle, the data
 	eq("every table holds what it held", w.allRows(), rowsBefore);
 	ok("the output says a read-only handle and a dry run", /read-only handle/.test(r.out) && /DRY RUN/.test(r.out), r.out);
 	ok("Gemini was called for each load (a dry run reads the rate cons)", w.calls.gemini === 2, w.calls);
+	// The model comes from the app's settings file the run names, not this process's environment.
+	eq("each call names the settings file's model", w.calls.geminiModels, [ENV_ON.GEMINI_OCR_MODEL, ENV_ON.GEMINI_OCR_MODEL]);
 	ok("both loads would be written", /WOULD WRITE insert as auto/.test(lineOf(r.out, A)) && /WOULD WRITE insert as auto/.test(lineOf(r.out, B)), r.out);
 	const r2 = await w.run(["--dry-run"]);
 	eq("--dry-run said explicitly: exit 0, still nothing written", [r2.code, w.fileState()], [0, before]);

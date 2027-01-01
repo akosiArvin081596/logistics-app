@@ -148,7 +148,7 @@ const brief = (w) => [w.eligible, w.state]
 
 // ══ 5 — the form's Load picker offers exactly what the server accepts ════════
 const HEADERS = ['Load ID', 'Job Status', 'Driver']
-const load = (id, status, win) => ({ 'Load ID': id, 'Job Status': status, Driver: 'Desoren King', ...(win === undefined ? {} : { _expenseWindow: win }) })
+const load = (id, status, win) => ({ 'Load ID': id, 'Job Status': status, Driver: 'Desilas Knox', ...(win === undefined ? {} : { _expenseWindow: win }) })
 {
   const loads = [
     load('A-ACTIVE', 'In Transit', verdictAt('In Transit', null, T)),
@@ -219,7 +219,7 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
   const REL = 'client/src/components/driver/LoadDetail.vue'
   const mountDetail = await compileSetup(REL)
   const props = (l) => Vue.shallowReactive({
-    load: l, headers: HEADERS, driverName: 'Desoren King', hasActiveJob: false, driverPosition: null, truck: null,
+    load: l, headers: HEADERS, driverName: 'Desilas Knox', hasActiveJob: false, driverPosition: null, truck: null,
     loadExpenses: [], responding: false, expenseSubmitHandler: null, phoneGpsModeActive: false, phoneGpsStatus: '',
   })
   const shown = (b) => b.showExpenseForm.value
@@ -233,35 +233,35 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
     unknown: verdictAt('Delivered', null, now),
   }
 
-  let m = mountDetail(props(load('564157463', 'In Transit', live.active))); await settle()
+  let m = mountDetail(props(load('990100380', 'In Transit', live.active))); await settle()
   check('L1 active load → the form, no note, no hint', [shown(m.b), !!m.b.expenseCopy.value.note, m.b.expenseCopy.value.hint], [true, false, null])
   m.stop()
 
-  m = mountDetail(props(load('564157463', 'Delivered', live.open))); await settle()
+  m = mountDetail(props(load('990100380', 'Delivered', live.open))); await settle()
   check('L2 delivered 2 days ago → the form AND the note', [shown(m.b), m.b.expenseCopy.value.note && m.b.expenseCopy.value.note.title], [true, 'Adding a receipt to a delivered load'])
   m.stop()
 
-  m = mountDetail(props(load('564157463', 'Delivered', live.closed))); await settle()
+  m = mountDetail(props(load('990100380', 'Delivered', live.closed))); await settle()
   check('L3 delivered 8 days ago → no form; a hint saying the window closed', [shown(m.b), /window for adding receipts to this load closed/.test(m.b.expenseCopy.value.hint || '')], [false, true])
   m.stop()
 
-  m = mountDetail(props(load('564157463', 'Delivered', live.unknown))); await settle()
+  m = mountDetail(props(load('990100380', 'Delivered', live.unknown))); await settle()
   check('L4 delivered with no recorded time → no form; a hint to ask dispatch', [shown(m.b), /no record.*Ask dispatch/.test(m.b.expenseCopy.value.hint || '')], [false, true])
   m.stop()
 
-  m = mountDetail(props(load('564157463', 'Delivered'))); await settle()
+  m = mountDetail(props(load('990100380', 'Delivered'))); await settle()
   check('L5 no verdict at all + Delivered → exactly the old page: no form, no hint', [shown(m.b), m.b.expenseCopy.value.hint], [false, null])
   m.stop()
-  m = mountDetail(props(load('564157463', 'At Receiver'))); await settle()
+  m = mountDetail(props(load('990100380', 'At Receiver'))); await settle()
   check('L5 no verdict at all + active → exactly the old page: the form', shown(m.b), true)
   m.stop()
 
   // The driver taps Delivered with the form open: the verdict goes active → open.
   {
-    const p = props(load('564157463', 'At Receiver', live.active))
+    const p = props(load('990100380', 'At Receiver', live.active))
     m = mountDetail(p); await settle()
     const before = shown(m.b)
-    p.load = load('564157463', 'Delivered', live.open); await settle()
+    p.load = load('990100380', 'Delivered', live.open); await settle()
     check('L6 active → just delivered: the form never leaves the screen', [before, shown(m.b), !!m.b.expenseCopy.value.note], [true, true, true])
     m.stop()
   }
@@ -269,14 +269,14 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
   // THE LATCH. The window closes (or the load turns out to have no recorded
   // delivery) while the page — and possibly a half-typed entry — is open.
   {
-    const p = props(load('564157463', 'Delivered', live.open))
+    const p = props(load('990100380', 'Delivered', live.open))
     m = mountDetail(p); await settle()
-    p.load = load('564157463', 'Delivered', live.closed); await settle()
+    p.load = load('990100380', 'Delivered', live.closed); await settle()
     check('L7 the window closes under an open page → the form STAYS (an entry is never thrown away)', shown(m.b), true)
     check('...and the hint above it says why a submit will be refused', /window for adding receipts to this load closed/.test(m.b.expenseCopy.value.hint || ''), true)
     p.load = load('777000111', 'Delivered', live.closed); await settle()
     check('L7 ...but a DIFFERENT load starts over: closed → no form', shown(m.b), false)
-    p.load = load('564157463', 'Delivered', live.unknown); await settle()
+    p.load = load('990100380', 'Delivered', live.unknown); await settle()
     check('L7 ...and coming back to a load already shown here keeps it for the page', shown(m.b), true)
     m.stop()
   }
@@ -297,9 +297,9 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
     )
     check('M1 (mutant source differs)', mutant !== tpl, true)
     const mountMutant = await compileSetup(REL, { source: mutant })
-    const p = props(load('564157463', 'Delivered', live.open))
+    const p = props(load('990100380', 'Delivered', live.open))
     const mm = mountMutant(p); await settle()
-    p.load = load('564157463', 'Delivered', live.closed); await settle()
+    p.load = load('990100380', 'Delivered', live.closed); await settle()
     check('M1 without the latch the form vanishes when the window closes (so L7 would fail)', shown(mm.b), false)
     mm.stop()
   }
@@ -309,7 +309,7 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
       'liveExpenseWindow(null, { status: status.value, now: nowTick.value })')
     check('M2 (mutant source differs)', mutant !== tpl, true)
     const mountMutant = await compileSetup(REL, { source: mutant })
-    const mm = mountMutant(props(load('564157463', 'Delivered', live.open))); await settle()
+    const mm = mountMutant(props(load('990100380', 'Delivered', live.open))); await settle()
     check('M2 ignoring the verdict hides the form on a load delivered 2 days ago (so L2 would fail)', shown(mm.b), false)
     mm.stop()
   }
@@ -325,9 +325,9 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
     'lib/imageUtils': { compressImage: async () => '', isDecodedImage: () => false },
   }
   const formProps = (loads, presetLoadId) => Vue.shallowReactive({
-    loads, driverName: 'Desoren King', headers: HEADERS, presetLoadId, submitHandler: async () => ({}),
+    loads, driverName: 'Desilas Knox', headers: HEADERS, presetLoadId, submitHandler: async () => ({}),
   })
-  const delivered = load('564157463', 'Delivered', verdictAt('Delivered', Date.now() - 2 * DAY, Date.now()))
+  const delivered = load('990100380', 'Delivered', verdictAt('Delivered', Date.now() - 2 * DAY, Date.now()))
 
   const src = read(REL)
   check('the form reads its picker from the shared rule', /const loadIdOptions = computed\(\(\) => expenseLoadIds\(props\.loads, props\.headers\)\)/.test(src), true)
@@ -348,22 +348,22 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
   ].join('\n')
   const oldSrc = src.replace('const loadIdOptions = computed(() => expenseLoadIds(props.loads, props.headers))', OLD)
   check('(old-code source differs)', oldSrc !== src, true)
-  const oldForm = (await compileSetup(REL, { source: oldSrc, stubs }))(formProps([delivered], '564157463'))
-  check('OLD: the field preselects the delivered load…', oldForm.b.form.loadId, '564157463')
+  const oldForm = (await compileSetup(REL, { source: oldSrc, stubs }))(formProps([delivered], '990100380'))
+  check('OLD: the field preselects the delivered load…', oldForm.b.form.loadId, '990100380')
   check('OLD: …while its own picker lists nothing (the bug)', oldForm.b.loadColumns.value, [])
   oldForm.stop()
 
   const mountForm = await compileSetup(REL, { stubs })
-  const f = mountForm(formProps([delivered], '564157463'))
-  check('NEW: the field preselects the delivered load', f.b.form.loadId, '564157463')
-  check('NEW: and the picker lists it', f.b.loadColumns.value, [{ text: '564157463', value: '564157463' }])
+  const f = mountForm(formProps([delivered], '990100380'))
+  check('NEW: the field preselects the delivered load', f.b.form.loadId, '990100380')
+  check('NEW: and the picker lists it', f.b.loadColumns.value, [{ text: '990100380', value: '990100380' }])
   f.b.onLoadPick({ selectedOptions: [] })
-  check('an empty picker confirm changes nothing and does not throw', f.b.form.loadId, '564157463')
-  f.b.onLoadPick({ selectedOptions: [{ text: 'X', value: '564157463' }] })
-  check('a real pick still lands', f.b.form.loadId, '564157463')
+  check('an empty picker confirm changes nothing and does not throw', f.b.form.loadId, '990100380')
+  f.b.onLoadPick({ selectedOptions: [{ text: 'X', value: '990100380' }] })
+  check('a real pick still lands', f.b.form.loadId, '990100380')
   f.stop()
 
-  const closedForm = mountForm(formProps([load('564157463', 'Delivered', verdictAt('Delivered', Date.now() - 9 * DAY, Date.now()))], '564157463'))
+  const closedForm = mountForm(formProps([load('990100380', 'Delivered', verdictAt('Delivered', Date.now() - 9 * DAY, Date.now()))], '990100380'))
   check('a load past its window is not offered', closedForm.b.loadColumns.value, [])
   closedForm.stop()
 }
@@ -413,32 +413,32 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
   const LoadDetail = new Function('__deps', body)(deps)
   // Just the Expenses section, comments stripped.
   async function expensesHtml(l, loadExpenses = []) {
-    const html = await renderToString(Vue.createSSRApp(LoadDetail, { load: l, headers: HEADERS, driverName: 'Desoren King', loadExpenses }))
+    const html = await renderToString(Vue.createSSRApp(LoadDetail, { load: l, headers: HEADERS, driverName: 'Desilas Knox', loadExpenses }))
     const from = html.indexOf('class="expenses-section"')
     const to = html.indexOf('data-stub="ZoomableImage"')
     return from < 0 || to < from ? '' : html.slice(from, to).replace(/<!--[\s\S]*?-->/g, '')
   }
   const now = Date.now()
-  const FORM = 'data-stub="ExpenseForm" data-preset="564157463"'
+  const FORM = 'data-stub="ExpenseForm" data-preset="990100380"'
   const EMPTY = 'data-desc="No expenses for this load"'
   const NOTE = '<div class="expense-window-note" role="note"><strong>Adding a receipt to a delivered load</strong><span>Allowed for 7 days after delivery. Open until '
 
-  let h = await expensesHtml(load('564157463', 'In Transit', verdictAt('In Transit', null, now)))
+  let h = await expensesHtml(load('990100380', 'In Transit', verdictAt('In Transit', null, now)))
   check('R1 active: the form, preset to this load — no note, no hint, no empty state',
     [h.includes(FORM), h.includes('expense-window-note'), h.includes('expense-window-hint'), h.includes(EMPTY)], [true, false, false, false])
-  h = await expensesHtml(load('564157463', 'Delivered', verdictAt('Delivered', now - 2 * DAY, now)))
+  h = await expensesHtml(load('990100380', 'Delivered', verdictAt('Delivered', now - 2 * DAY, now)))
   check('R2 delivered 2 days ago: the note ("Adding a receipt to a delivered load — allowed for 7 days…") above the form',
     [h.includes(NOTE), h.includes(FORM), h.indexOf(NOTE) < h.indexOf(FORM), h.includes(EMPTY)], [true, true, true, false])
   check('R2 …with its closing time in app-zone time, labelled', /Open until \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M E[DS]T\.<\/span>/.test(h), true)
-  h = await expensesHtml(load('564157463', 'Delivered', verdictAt('Delivered', now - 8 * DAY, now)))
+  h = await expensesHtml(load('990100380', 'Delivered', verdictAt('Delivered', now - 8 * DAY, now)))
   check('R3 delivered 8 days ago: the hint and "No expenses" — no form',
     [/<div class="expense-window-hint" role="note">\s*The 7-day window for adding receipts to this load closed .+ Ask dispatch to add one\.\s*<\/div>/.test(h), h.includes(EMPTY), h.includes('data-stub="ExpenseForm"')], [true, true, false])
-  h = await expensesHtml(load('564157463', 'Delivered', verdictAt('Delivered', null, now)))
+  h = await expensesHtml(load('990100380', 'Delivered', verdictAt('Delivered', null, now)))
   check('R4 no recorded delivery: the ask-dispatch hint — no form', [/no record of when this load was delivered/.test(h), h.includes('data-stub="ExpenseForm"')], [true, false])
-  h = await expensesHtml(load('564157463', 'Delivered', verdictAt('Delivered', now - 8 * DAY, now)), [{ id: 7, loadId: '564157463', amount: 50 }])
+  h = await expensesHtml(load('990100380', 'Delivered', verdictAt('Delivered', now - 8 * DAY, now)), [{ id: 7, loadId: '990100380', amount: 50 }])
   check('R5 a closed load with receipts on file shows their history instead of "No expenses"',
     [h.includes('data-stub="ExpenseCard"'), h.includes(EMPTY)], [true, false])
-  h = await expensesHtml(load('564157463', 'Delivered'))
+  h = await expensesHtml(load('990100380', 'Delivered'))
   check('R6 no verdict on a delivered load: the old page exactly — "No expenses", no note, no hint, no form',
     [h.includes(EMPTY), h.includes('expense-window-'), h.includes('data-stub="ExpenseForm"')], [true, false, false])
 }
@@ -458,11 +458,11 @@ async function compileSetup(rel, { source, stubs = {}, hooks = {} } = {}) {
   const listeners = {}
   const live = () => timers.filter((t) => !t.cleared)
   const detailProps = (l) => Vue.shallowReactive({
-    load: l, headers: HEADERS, driverName: 'Desoren King', hasActiveJob: false, driverPosition: null, truck: null,
+    load: l, headers: HEADERS, driverName: 'Desilas Knox', hasActiveJob: false, driverPosition: null, truck: null,
     loadExpenses: [], responding: false, expenseSubmitHandler: null, phoneGpsModeActive: false, phoneGpsStatus: '',
   })
   // Delivered so that its window closes 30 s after "now".
-  const closingSoon = () => load('564157463', 'Delivered', verdictAt('Delivered', clock + 30e3 - 7 * DAY, clock))
+  const closingSoon = () => load('990100380', 'Delivered', verdictAt('Delivered', clock + 30e3 - 7 * DAY, clock))
   async function mountTimed(source) {
     const mounted = []
     const leaving = []

@@ -18,7 +18,7 @@
  *      On the UTC VPS that is UTC midnight, so a Saturday load was grouped into
  *      the week before. It now hands over the day key it already computed.
  *   3. The four boundaries this run was asked to cover: the 28th of September
- *      2026 is a Monday everywhere (load 569820951), a late-evening Eastern
+ *      2026 is a Monday everywhere (load 990100580), a late-evening Eastern
  *      instant that is already tomorrow in Manila, a month end, and the switch
  *      from daylight time on Sunday 1 November 2026.
  *   4. The KPI week (lib/kpi-metrics.js weekStartOf()) names getWeekRange()'s
@@ -90,7 +90,7 @@ const weekday = (day) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday"
 // 0. The load report hands getWeekRange the day key it computed, not the Date.
 eq(weeklyCall && weeklyCall[1].trim(), "dayKey", "load-report weekly grouping passes the day key to getWeekRange()");
 
-// 1. Load 569820951: the 28th of September 2026 stays a Monday, in its own week.
+// 1. Load 990100580: the 28th of September 2026 stays a Monday, in its own week.
 eq(weekday("2026-09-28"), "Monday", "2026-09-28 is a Monday");
 eq(getWeekRange("2026-09-28"), week("2026-09-26", "2026-10-02"), "week of Mon 2026-09-28");
 eq(getWeekRange("2026-09-27"), week("2026-09-26", "2026-10-02"), "week of Sun 2026-09-27");

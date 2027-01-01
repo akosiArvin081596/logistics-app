@@ -19,7 +19,7 @@
 // ⚠️ RUN THE SERVER WITH THE ELD POLLERS OFF:
 //     ROUTEMATE_ENABLED=false LINXUP_ENABLED=false PORT=3100 \
 //       SPREADSHEET_ID=156Y5-OUUEZspiY7dRsJZ57iyKWLJAjdVP8a4yw0PMN0 npm start
-//   The geofence is LIVE on this data — load_status_history shows 566293352
+//   The geofence is LIVE on this data — load_status_history shows 990000777
 //   climbing At Shipper -> In Transit -> At Receiver with source:'geofence'. Left
 //   on, tryGeofenceAdvance() can move the load mid-take and the clip films a
 //   status the narration is not describing. Stored telemetry is untouched by the
@@ -393,7 +393,7 @@ function helpers(page, state) {
 		 *
 		 * ⚠️ Do not route these through the generic text resolver. It returns the
 		 * SHORTEST text match, and on the load page "Fuel" matches the header chip
-		 * "⛽ Fuel ?" (y=17) long before the Fuel accordion (y=887) — so the tap
+		 * "⛽ Fuel range: ..." (y=17) long before the Fuel accordion (y=887) — so the tap
 		 * landed on the chip and the panel silently stayed shut.
 		 */
 		async collapseTitle(title) {

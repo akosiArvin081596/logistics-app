@@ -28,7 +28,7 @@
  * [Qn] in a title: the expected days follow the plan's recommended answer to open
  * question n. A different answer changes that case.
  *
- * Rule d (pay plan 2026-10-21, section 1; Arvin's P1-P18): A1, A5, A6, A7 and A8
+ * Rule d (pay plan 2026-10-21, section 1; the developer's P1-P18): A1, A5, A6, A7 and A8
  * follow rule d. The rule changed, not the case: with no ELD fix in a trip's span
  * every span day is paid, so A1 now pays the heading day; a late Delivered tap
  * with the receiver exit unreadable pays the At Receiver day and the Delivered day,
@@ -49,7 +49,7 @@ const { spawnSync } = require("child_process");
 const W = require("./lib/work-days-world");
 
 const ZONE = "America/New_York";
-const ev = (new_status, changed_at, source = "manual", actor = "Gus Grant") => ({ new_status, changed_at, source, actor });
+const ev = (new_status, changed_at, source = "manual", actor = "Gus Garvo") => ({ new_status, changed_at, source, actor });
 const trip = (events, opts = {}) => W.requireLib("trip-work-days").tripDaysForLoad(events, { zone: ZONE, ...opts });
 const sorted = (days) => [...(days || [])].sort();
 const daysOf = (x) => (Array.isArray(x) ? sorted(x) : x && Array.isArray(x.days) ? sorted(x.days) : x);
@@ -247,18 +247,18 @@ const R = W.createRunner("B12 A: tripDaysForLoad() and createTripDayResolver() (
 	await R.test("A14 [Q15] Taps by two driver accounts: the whole trip's days (they go to the sheet's Driver), flagged multiActor; one driver plus a dispatcher and the geofence is not multi-actor", ({ eq, ok }) => {
 		const two = trip([
 			ev("Dispatched", "2026-09-28 12:00:00", "dispatch", "super_admin"),
-			ev("Assigned", "2026-09-28 12:30:00", "accept", "Gil Grove"),
-			ev("At Shipper", "2026-09-28 14:00:00", "manual", "Gil Grove"),
-			ev("In Transit", "2026-09-29 13:00:00", "manual", "Hal Hart"),
-			ev("Delivered", "2026-09-30 18:00:00", "manual", "Hal Hart"),
+			ev("Assigned", "2026-09-28 12:30:00", "accept", "Gil Galby"),
+			ev("At Shipper", "2026-09-28 14:00:00", "manual", "Gil Galby"),
+			ev("In Transit", "2026-09-29 13:00:00", "manual", "Hal Hask"),
+			ev("Delivered", "2026-09-30 18:00:00", "manual", "Hal Hask"),
 		]);
 		eq("days", sorted(two.days), ["2026-09-28", "2026-09-29", "2026-09-30"]);
 		ok("flagged multiActor", W.hasFlag(two.flags, "multiActor"), JSON.stringify(two.flags));
 		const one = trip([
 			ev("Dispatched", "2026-09-28 12:00:00", "dispatch", "super_admin"),
 			ev("At Shipper", "2026-09-28 14:00:00", "geofence", ""),
-			ev("In Transit", "2026-09-29 13:00:00", "manual", "Gil Grove"),
-			ev("Delivered", "2026-09-30 18:00:00", "manual", "Gil Grove"),
+			ev("In Transit", "2026-09-29 13:00:00", "manual", "Gil Galby"),
+			ev("Delivered", "2026-09-30 18:00:00", "manual", "Gil Galby"),
 		]);
 		ok("one driver, a dispatcher and the geofence: not multiActor", !W.hasFlag(one.flags, "multiActor"), JSON.stringify(one.flags));
 	});

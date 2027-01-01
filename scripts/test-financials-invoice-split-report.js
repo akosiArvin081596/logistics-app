@@ -28,7 +28,7 @@ const path = require("path");
 const M = require("./lib/money-plans-world");
 const { loadRow } = M;
 
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 const NOW = Date.parse("2026-10-20T16:00:00Z");
 const SCRIPT = "scripts/financials-invoice-split-report.js";
 
@@ -104,8 +104,8 @@ const R = M.createRunner("Money plan C: the Financials invoice split report (rea
 		const { run, named, fileSame } = await outputs();
 		ok("the database file is byte-identical after both runs", fileSame);
 		eq("readOnly flag", run.json && run.json.readOnly, true);
-		ok("no name in the default output", !run.stdout.toLowerCase().includes("birch"));
-		eq("--names", named.json && named.json.months[0].drivers[0].driver, "amy birch");
+		ok("no name in the default output", !run.stdout.toLowerCase().includes("byrle"));
+		eq("--names", named.json && named.json.months[0].drivers[0].driver, "amy byrle");
 	});
 
 	await R.test("P5 Refusals exit 2: no --db, no sheet, a database outside the app directory and the temp directory", async ({ eq }) => {

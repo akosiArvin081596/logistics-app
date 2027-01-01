@@ -120,8 +120,10 @@ const { renderHtmlToPdf } = require("./lib/pdf-browser");
 const { getStateFromCoords } = require("./lib/ifta-states");
 const routemate = require("./lib/routemate-client");
 const linxupPush = require("./lib/linxup-push");
+const linxupStored = require("./lib/linxup-stored");
 const eldFeedHealth = require("./lib/eld-feed-health");
 const eldPosition = require("./lib/eld-position");
+const eldLinkForward = require("./lib/eld-link-forward");
 const driverAvailability = require("./lib/driver-availability");
 const timeOffEldCheck = require("./lib/time-off-eld-check");
 const scankit = require("./lib/scankit-client");
@@ -133,6 +135,8 @@ const { EXPENSE_TYPES, resolveRegionToStates, normalizeVendor, normalizeVendorDe
 const expenseAi = require("./lib/expense-ai");
 // "Personal" receipts: the rules, the line text and the two expense sources.
 const personalExpense = require("./lib/personal-expense");
+// Who last set a receipt's status (RECEIPT_STATUS_RECORDER_ENABLED).
+const receiptStatusRecorder = require("./lib/receipt-status-recorder");
 const invoiceCorrections = require("./lib/invoice-corrections");
 // Their receipts on the invoice: the re-encode service, the PDF receipt pages
 // service and the page layout.
@@ -147,15 +151,22 @@ const receiptPagePrivacy = require("./lib/receipt-page-privacy");
 const { providerAddressLine } = require("./lib/invoice-header");
 // Stored receipt files: who may open one, and the copy (metadata stripped).
 const receiptFiles = require("./lib/receipt-files");
+const receiptExport = require("./lib/receipt-export");
 // Chat attachment files: who may open one (the conversation's participants),
 // and the copy (photos without metadata).
 const chatFiles = require("./lib/chat-files");
+// Whose load a Job Tracking row is, for an investor's load documents.
+const investorDocumentRule = require("./lib/investor-document-scope");
 const fuelModel = require("./lib/fuel-model");
+// The fuel trip plan's "picked up": the ELD or the geofence put the truck at the shipper.
+const fuelPickupArrival = require("./lib/fuel-pickup-arrival");
 const eldMiles = require("./lib/eld-miles");
 const usStates = require("./lib/us-states");
 const loadHaul = require("./lib/load-haul");
 // Who set each load status, and where the truck was at "At Shipper" (ARRIVAL_PICKUP_RECORDER_ENABLED).
 const arrivalRecorder = require("./lib/arrival-recorder");
+// The load detail's read-only pickup line under the arrival pickup date rule (`_pickupArrival`).
+const arrivalPickupDisplay = require("./lib/arrival-pickup-display");
 // A live ETA against the Drop-off Appointment, on the receiver's clock.
 const { etaOnTime, etaVerdict, DROPOFF_APPOINTMENT_COL_RE } = require("./lib/eta-on-time");
 const loadMilesLib = require("./lib/load-miles");
@@ -163,7 +174,7 @@ const poiFuelStops = require("./lib/poi-fuel-stops");
 const rateconNormalize = require("./lib/ratecon-normalize");
 // THE load-id comparison key: trim, lowercase, drop ONE leading "#". It is the rule
 // DELETE /api/loads/:loadId stores a soft-delete under and deduplicateLoads() keys
-// on, so "#540935268" and "540935268" are one load. Anything that compares load
+// on, so "#990100150" and "990100150" are one load. Anything that compares load
 // ids to decide money — excludeDroppedLoads(), the weekly invoice — goes through
 // this one function rather than its own `.toLowerCase()`.
 const { normalizeLoadId } = require("./lib/ratecon-load");
@@ -171,7 +182,7 @@ const { normalizeLoadId } = require("./lib/ratecon-load");
 const deletedLoadsView = require("./lib/deleted-loads-view");
 const receiptDuplicates = require("./lib/receipt-duplicates");
 const expenseWindowRule = require("./lib/expense-window");
-const { geminiFailure } = require("./lib/gemini-errors");
+const { geminiFailure, geminiAnswered, onGeminiOutcome } = require("./lib/gemini-errors");
 const { csvRows } = require("./lib/csv");
 const piiMask = require("./lib/pii-mask");
 // Boundary checks shared by every unauthenticated form route (email, vehicles).
@@ -182,11 +193,19 @@ const investorRfi = require("./lib/investor-rfi");
 const w9Input = require("./lib/w9-input");
 // The 503 page every page request gets while client/dist/index.html is missing.
 const { sendAppUpdating } = require("./lib/app-updating-page");
-// The business time zone, APP_TIMEZONE (default US Eastern): every "today", month,
+// The business time zone, APP_TIMEZONE (lib/app-time.js): every "today", month,
 // invoice week, Friday cutoff and sheet stamp is on its clock, never the server's
-// own UTC clock. lib/app-time.js
+// own UTC clock. A stored instant is read on the zone in force when it happened
+// (appTime.businessZoneAt()), so a switch at APP_TIMEZONE_FROM moves nothing past.
 const appTime = require("./lib/app-time");
 const APP_TIMEZONE = appTime.appTimeZone();
+// The browser's half of the switch (client/src/utils/datetime.js setAppTimeZoneEra()):
+// every answer that hands over APP_TIMEZONE adds the zone before APP_TIMEZONE_FROM
+// and that moment. Nothing when no switch is set, so those answers are as they were.
+const APP_TIMEZONE_SWITCH = appTime.appTimeZoneSwitch();
+const APP_TIMEZONE_ERA = APP_TIMEZONE_SWITCH
+	? { appTimeZoneEra: { before: APP_TIMEZONE_SWITCH.before, from: APP_TIMEZONE_SWITCH.from } }
+	: {};
 // APP_DAY_STAMPS_ENABLED, off unless exactly "true": on, the month-end guards' driver floor also reads
 // a truck-assignment start on its business day (appDay()), so an evening start on a month's last day
 // (already the next month in UTC from 8 PM EDT, 7 PM EST) keeps that month under the guard.
@@ -328,7 +347,7 @@ function chatDeskKey(name) {
 	const key = typeof name === "string" ? name.trim().toLowerCase() : "";
 	return Object.prototype.hasOwnProperty.call(CHAT_DESK_NAMES, key) ? key : "";
 }
-// INVESTOR CONVERSATIONS ARE SUPER ADMIN ONLY (P1, Arvin 2026-10-22). An
+// INVESTOR CONVERSATIONS ARE SUPER ADMIN ONLY (P1, the developer 2026-10-22). An
 // investor conversation is every message with the investor desk ("admin") or
 // an Investor account's username on either side, trimmed and in any letter case
 // (how every thread reads its names); a desk's name is never an investor's,
@@ -704,7 +723,7 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_expenses_receipt_hash ON expenses(
 // ---------------------------------------------------------------------------
 // MIGRATION: idx_expenses_receipt_hash → UNIQUE, PARTIAL
 //
-// Client ask (Desoren): "make sure that the receipt doesn't have any duplicate."
+// Client ask (Desilas): "make sure that the receipt doesn't have any duplicate."
 // POST /api/expenses already SELECTs on receipt_hash and 409s on a hit — but a
 // SELECT-then-INSERT is check-then-act, and the bulk receipt uploader saves three
 // rows CONCURRENTLY. Two copies of one receipt in one batch can both pass the
@@ -831,6 +850,18 @@ try { db.exec("ALTER TABLE expenses ADD COLUMN receipt_details TEXT DEFAULT ''")
 // never move. `date` is left untouched: it stays the true purchase date that
 // IFTA and fuel cost-per-gallon depend on. See EXPENSE_PERIOD_EXPR.
 try { db.exec("ALTER TABLE expenses ADD COLUMN posted_period TEXT DEFAULT ''"); } catch {}
+
+// Who last set a receipt's status (lib/receipt-status-recorder.js). Added at boot
+// whatever the flag, so every copy of the database has them; written only with
+// the recorder on, so every row from before keeps them empty.
+try { db.exec("ALTER TABLE expenses ADD COLUMN status_by_role TEXT DEFAULT ''"); } catch { /* column already exists */ }
+try { db.exec("ALTER TABLE expenses ADD COLUMN status_by_id INTEGER"); } catch { /* column already exists */ }
+try { db.exec("ALTER TABLE expenses ADD COLUMN status_by_name TEXT DEFAULT ''"); } catch { /* column already exists */ }
+try { db.exec("ALTER TABLE expenses ADD COLUMN status_at TEXT DEFAULT ''"); } catch { /* column already exists */ }
+// On only when exactly "true", read once. Off, the status routes and the Personal
+// mark run today's statements and the admin list carries no status_by.
+const RECEIPT_STATUS_RECORDER_ENABLED = process.env.RECEIPT_STATUS_RECORDER_ENABLED === "true";
+console.log(`[receipt-status-recorder] RECEIPT_STATUS_RECORDER_ENABLED ${RECEIPT_STATUS_RECORDER_ENABLED ? "on" : "off"}`);
 
 // Bulk receipt upload drafts — one in-progress batch per user so a stack a
 // dispatcher starts on a phone can be finished on a computer. draft_json holds
@@ -1187,10 +1218,23 @@ db.exec(`
 `);
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_trail(timestamp)`); } catch {}
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_trail(entity, entity_id)`); } catch {}
+// How the actor reached the route: '' for a browser session, assistant:t<token>:a<approval> for
+// the assistant, plus :k<key> on a signed money approval (lib/assistant-auth.js viaOf()).
+if (!db.prepare("SELECT 1 AS one FROM pragma_table_info('audit_trail') WHERE name = 'via'").get()) {
+	db.exec("ALTER TABLE audit_trail ADD COLUMN via TEXT NOT NULL DEFAULT ''");
+}
 
 function logAudit(req, action, entity, entityId, details) {
 	try {
 		const user = req.session?.user || {};
+		// viaOf() written out: runners lift this function alone. A browser row keeps the old insert.
+		const a = req.assistant;
+		const via = a && Number.isSafeInteger(a.tokenId) ? `assistant:t${a.tokenId}${a.approvalId ? `:a${a.approvalId}` : ""}${Number.isSafeInteger(a.keyId) ? `:k${a.keyId}` : ""}` : "";
+		if (via) {
+			db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+				.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '', via);
+			return;
+		}
 		db.prepare("INSERT INTO audit_trail (timestamp, user_id, username, role, action, entity, entity_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 			.run(new Date().toISOString(), user.id || 0, user.username || 'system', user.role || 'system', action, entity, String(entityId || ''), details || '');
 	} catch (err) { console.error("Audit log error:", err.message); }
@@ -1341,7 +1385,7 @@ function logAuditRefusal(req, action, entity, entityId, details, code) {
 //     `add_driver_day_blocked`, `exclude_driver_day_blocked`,
 //     `restore_driver_day_blocked`, `restore_added_driver_day_blocked`,
 //     `delete_sheet_row_blocked`, `routemate_link_blocked`,
-//     `routemate_unlink_blocked`, `maintenance_fund_blocked`,
+//     `routemate_unlink_blocked`, `routemate_move_blocked`, `maintenance_fund_blocked`,
 //     `create_compliance_fee_blocked`, `pay_compliance_fee_blocked`,
 //     `adjust_invoice_blocked`, `pay_invoice_blocked`,
 //     `update_payout_basis_blocked` and the
@@ -1765,7 +1809,7 @@ try { db.exec("ALTER TABLE investors ADD COLUMN profile_picture_url TEXT DEFAULT
 
 // Migration: add pay_type + pay_percentage for owner-operator driver pay model.
 // Existing rows stay 'fixed' (current $250/day behavior preserved); admins can flip individual
-// drivers (e.g. Roland Brown) to 'percentage' and set their cut from the Drivers Directory UI.
+// drivers (e.g. Reuben Brant) to 'percentage' and set their cut from the Drivers Directory UI.
 try { db.exec("ALTER TABLE drivers_directory ADD COLUMN pay_type TEXT DEFAULT 'fixed'"); } catch {}
 try { db.exec("ALTER TABLE drivers_directory ADD COLUMN pay_percentage REAL DEFAULT 0"); } catch {}
 
@@ -1778,7 +1822,7 @@ try { db.exec("ALTER TABLE drivers_directory ADD COLUMN pay_percentage REAL DEFA
 // normalizeDriverName()) and builds a plain
 // object, so two spellings collapse to ONE key — while `TEXT NOT NULL UNIQUE`
 // carries SQLite's default BINARY collation, so nothing stops the second
-// spelling being created. Insert "SOREN KING" beside "Soren King" and you get a
+// spelling being created. Insert "SILAS KNOX" beside "Silas Knox" and you get a
 // second row whose pay_daily is the column DEFAULT of 0; it wins the key, and
 // resolveDailyRate() silently falls back to the truck's rate. The original row
 // still reads 300 in the UI. Nothing errors, nothing is logged, and the driver
@@ -1823,7 +1867,7 @@ try { db.exec("ALTER TABLE drivers_directory ADD COLUMN pay_percentage REAL DEFA
 // INSERT ... SELECT throws; caught, that reads as "migration failed, carry on"
 // and the collation quietly never lands, and an `INSERT OR IGNORE` would DROP a
 // row instead. Which of two spellings is the real driver is a business question
-// (see the Desoren/Soren trap beside PUT /api/admin/fix-driver-name — two
+// (see the substring-name trap beside PUT /api/admin/fix-driver-name — two
 // people, one a substring of the other), so it is left to a human. Production
 // carried zero duplicates when this was written, verified read-only.
 try {
@@ -2075,8 +2119,9 @@ function investorJobRowTest(headers, investorOwnerId, investorDriverSet) {
 // the opposite of in_service_date/retired_at. A bare .slice(0,7) reads '2026-08' for
 // a moment that is 2026-07-31 22:30 Eastern, so an assignment made in the evening
 // on the last day of a month lands one month FORWARD — and that month is a money
-// boundary. They therefore go through appDay(), the business clock every other
-// settlement figure uses. Bare 'YYYY-MM-DD' input is sliced as a string and never
+// boundary. They therefore take the business day on the clock in force when they
+// were made (appTime.businessDayOf()), so a switch of APP_TIMEZONE moves no past
+// assignment to another month. Bare 'YYYY-MM-DD' input is sliced as a string and never
 // parsed, because new Date('2026-08-01') is UTC midnight = the previous day in
 // every US zone — the exact inversion documented above truckChargeFromMonth().
 //
@@ -2089,7 +2134,7 @@ function assignmentMonthKey(ts) {
 	if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.slice(0, 7);
 	const d = new Date(s);
 	if (isNaN(d)) return "";
-	return appDay(d).slice(0, 7);
+	return appTime.businessDayOf(d, APP_TIMEZONE).slice(0, 7);
 }
 
 // Intersect two ['YYYY-MM' | "", 'YYYY-MM' | ""] month intervals.
@@ -2291,7 +2336,7 @@ function getInvestorDriverMonthWindows(userId) {
 //     its owner_id is authoritative; a blank one never was. Concretely, a driver who
 //     moves trucks MID-MONTH shares that month with both owners, so a month-only
 //     bound re-admits the receipts he filed on the old truck days before the move
-//     (measured: Soren King's 2026-08-04 receipts, $1,118, on the fleet truck he did
+//     (measured: Silas Knox's 2026-08-04 receipts, $1,118, on the fleet truck he did
 //     not leave until 2026-08-12).
 //   • the month window — an unattributed row is only this investor's in the months
 //     the driver was actually theirs.
@@ -2529,6 +2574,18 @@ try { db.exec("ALTER TABLE documents ADD COLUMN delete_reason TEXT DEFAULT ''");
 // load panel and the investor portal name their columns and send neither.
 try { db.exec("ALTER TABLE documents ADD COLUMN uploaded_by_user_id INTEGER DEFAULT NULL"); } catch {}
 try { db.exec("ALTER TABLE documents ADD COLUMN uploaded_by_role TEXT DEFAULT NULL"); } catch {}
+// A POD or BOL photo upload shaped at upload (POD_UPLOAD_NORMALIZE_ENABLED, lib/pod-upload-shape.js):
+// its pages, the card's page sources ("unknown" when the client sent none), and what the page budget
+// did (the bytes: its photos' JPEG bytes as uploaded and as stored). NULL = not shaped: every other
+// row, and every row while the switch is off.
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_pages INTEGER DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_page_sources TEXT DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_pages_scanned INTEGER DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_pages_not_scanned INTEGER DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_pages_recompressed INTEGER DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_bytes_before INTEGER DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_bytes_after INTEGER DEFAULT NULL"); } catch {}
+try { db.exec("ALTER TABLE documents ADD COLUMN upload_pages_left_large INTEGER DEFAULT NULL"); } catch {}
 // The hot read is "live docs for this load" (POD gate, per-load list, invoice
 // attach) and the dashboard's load_id IN (...) POD-count fan-out.
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_documents_load_live ON documents(load_id, deleted_at)"); } catch {}
@@ -2933,7 +2990,7 @@ db.exec(`
 	)
 `);
 // ⚠️ load_id IS STORED NORMALISED — lowercased, leading '#' stripped. The sheet
-// carries both "513987502" and "#513987502" for the same load and
+// carries both "990100020" and "#990100020" for the same load and
 // load_coordinates already bears the scar of not having picked one. normLoadKey()
 // is the single rule; use it on every read and write of this table.
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_load_eld_miles_vid ON load_eld_miles(routemate_vehicle_id)`); } catch {}
@@ -3013,7 +3070,7 @@ try {
 // the fix BEFORE the first rise, which is stable across re-scans as long as the
 // scan window starts before it — hence the overlap in fuelEventsScanWindow().
 //
-// local_day is the BUSINESS day (APP_TIMEZONE, US Eastern), NOT the truck's local
+// local_day is the BUSINESS day (on the clock in force at the fill), NOT the truck's local
 // day. There are two day conventions in this file and they are not
 // interchangeable: getEldTravelDaysByVehicle buckets by usTzForLongitude(lng)
 // because a driver's worked day belongs where the driver was, while everything
@@ -3131,14 +3188,9 @@ if (startsJob("ELD telemetry trim (at boot, then weekly)")) {
 // ═══════════════════════════════════════════════════════════════════════════
 // ELD FEED SILENCE — detection, ledger and alerting
 //
-// Nothing in this app noticed when an ELD feed stopped. Measured on production
-// 2026-09-19, three separate shapes of silence were live at once, none of which
-// had ever produced a signal:
-//
-//   LogisX-#2372  x78f4qtVukzwiF6ur7D04A   last fix 2026-08-11  (39 days)
-//   LogisX-#302   18000505841 (Linxup)     last fix 2026-07-27  (54 days)
-//   (orphan)      18000507597 (Linxup)     linked to NO truck, degraded to
-//                                          exactly 1 ping/day from 2026-09-06
+// Nothing else in this app notices when an ELD feed stops. Silence comes in three
+// shapes, none of which raises a signal by itself: a linked device that goes dark,
+// a device writing under no truck, and one that degrades to a ping a day.
 //
 // ⚠️ THIS IS A MONEY DEFECT, NOT A DASHBOARD GAP. getEldTravelDaysByVehicle()
 // is coverage-aware: a load window with NO pings falls back to the FULL
@@ -3149,7 +3201,7 @@ if (startsJob("ELD telemetry trim (at boot, then weekly)")) {
 //
 // WHY THE IN-MEMORY COUNTERS COULD NOT HAVE CAUGHT THIS. linxupHealth /
 // routemateHealth reset on every process restart, and the documented deploy flow
-// pm2-restarts this process on every merge to main. A 54-day silence spans
+// pm2-restarts this process on every merge to main. A silence of weeks spans
 // dozens of restarts, so the in-memory view is permanently "we just started,
 // nothing to report". Everything below is derived from the DATABASE for that
 // reason, including the `feeds` array the two health endpoints serve.
@@ -3379,12 +3431,17 @@ function eldFixCountsByVehicle(vehicleIds, sinceMs) {
 // normalizeDriverName() of the directory row's CURRENT name (a renamed driver
 // keeps his rows). The JOIN is what keeps an orphan inert: a row whose directory
 // row is gone matches no one. Rows that ended before `sinceDay` are left out.
+// Only approved rows count, whatever DRIVER_TIME_OFF_REQUESTS_ENABLED says: a
+// driver's request still waiting or declined never warns dispatch, pauses an
+// alert or shows as time off, and stays inert after a switch-off. The home time
+// rides along for the driver's own view (driverOwnTimeOff()); no other reader
+// passes it on.
 function driverAvailabilityByName(sinceDay) {
 	const rows = db.prepare(`
-		SELECT a.id, a.directory_id, a.kind, a.from_date, a.to_date, a.cancelled_at, d.driver_name AS directory_name
+		SELECT a.id, a.directory_id, a.kind, a.from_date, a.to_date, a.cancelled_at, a.home_city, a.home_state, d.driver_name AS directory_name
 		FROM driver_availability a
 		JOIN drivers_directory d ON d.id = a.directory_id
-		WHERE a.cancelled_at IS NULL AND a.to_date >= ?
+		WHERE a.cancelled_at IS NULL AND a.request_status = 'approved' AND a.to_date >= ?
 		ORDER BY a.from_date ASC, a.id ASC
 	`).all(String(sinceDay || ""));
 	return driverAvailability.groupAvailabilityByDriver(rows, normalizeDriverName);
@@ -3679,23 +3736,9 @@ function eldFeedVerdicts(nowMs) {
 		unlinkedLookbackHours: ELD_UNLINKED_LOOKBACK_HOURS,
 		todayKey: appTodayKey(),
 	});
-	// Carry provenance through so the health endpoints can say which provider
-	// last wrote for this id.
-	//
-	// ⚠️ THE COLUMN IS routemate_telemetry.source — there is NO `source` on
-	// routemate_vehicles, whatever CLAUDE.md's Linxup paragraph implies (verified
-	// against production 2026-09-19; the PR #351 ALTER landed on the telemetry
-	// table, server.js:2275). Querying it on the mirror throws `no such column`.
-	//
-	// ⚠️ '' IS THE COMMON CASE, NOT AN EDGE CASE, so never read it as "unknown
-	// provider, probably nothing". Production is 1,032,272 rows at '' (everything
-	// written before the column shipped) against 3,266 at 'routemate', and
-	// **zero** at 'linxup' — the webhook has not written since the column landed.
-	// So a silent Linxup feed necessarily reports source '', which is exactly the
-	// feed this whole sweep exists to surface. Provenance is reported, never
-	// branched on. (Historical Linxup rows remain identifiable by fingerprint —
-	// engine_hours = 0 AND geocoded_location = '' — if anyone needs to partition
-	// them; devices 18000505841 and 18000507597.)
+	// Carry provenance (routemate_telemetry.source; routemate_vehicles has none) so
+	// the health endpoints can say which provider last wrote for this id. It is
+	// reported, never branched on: '' marks rows written before the column existed.
 	const bySource = new Map();
 	for (const r of [...snap.trucks, ...snap.orphans]) bySource.set(r.vehicleId, r.source || "");
 	for (const f of judged.feeds) f.source = bySource.get(f.vehicleId) || "";
@@ -4221,7 +4264,7 @@ const routemateUpsertVehicleMinimalStmt = db.prepare(`
 
 // IDs that Routemate's per-vehicle endpoint has rejected with a 400 or 404, i.e.
 // "this is not one of our vehicles". routemate_vehicles is a SHARED mirror: Linxup
-// device IDs (numeric, e.g. 18000505841) reach the same table through the
+// device IDs (numeric) reach the same table through the
 // vehicle-sync fallback, which seeds every id in routemate_telemetry, and
 // Routemate answers those with 400 "The given id must not be null". Without this set every sync would re-probe every foreign ID forever.
 // Process-lifetime only, deliberately: a restart re-checks, which is the cheap
@@ -4596,7 +4639,7 @@ async function routemateSyncTelemetry() {
 		// First-match-wins is not merely "1 of 2 tracked": rows arrive in
 		// rate-con order, so the OLDEST load holds the slot until it is
 		// completed — starving every later load that driver takes. A load left
-		// sitting in Dispatched (exactly what happened to 561151778) would
+		// sitting in Dispatched (exactly what happened to 990100290) would
 		// silently block automation on the load actually being driven.
 		const activeLoadsByDriver = Object.create(null);
 		// The same rows, for a ping whose driver has no active load under today's
@@ -5066,18 +5109,136 @@ function eldDeviceLinkedSinceMs(truckId, vid) {
 // day (already tomorrow from 8 PM EDT, 7 PM EST), so an evening re-point day goes to the newer truck.
 const ELD_APP_DAY_ENABLED = process.env.ELD_APP_DAY_ENABLED === "true";
 
-function buildEldDeviceResolver() {
+// With opts.frozenBefore (FROM), the forward-only link rule's pay resolver, on business days; without it, as before.
+function buildEldDeviceResolver(opts = {}) {
 	const rows = db.prepare(
-		`SELECT truck_id, routemate_vehicle_id, assigned_from, assigned_until FROM eld_device_assignments`
+		`SELECT truck_id, routemate_vehicle_id, assigned_from, assigned_until, assigned_by FROM eld_device_assignments`
 	).all();
 	const currentLinks = db.prepare(
 		`SELECT id, routemate_vehicle_id FROM trucks WHERE COALESCE(routemate_vehicle_id, '') <> '' ORDER BY id`
 	).all();
+	const frozen = !!opts && opts.frozenBefore !== undefined && opts.frozenBefore !== null;
 	return eldMiles.buildDeviceTruckResolver(rows, {
 		startMs: eldDeviceHistoryStartMs(), currentLinks,
-		// Off: each bound's UTC day, as before.
-		dayOf: ELD_APP_DAY_ENABLED ? (ms) => appDay(new Date(ms)) : undefined,
+		// Off: each bound's UTC day, as before. On: its business day on the clock in force then.
+		dayOf: frozen || ELD_APP_DAY_ENABLED ? (ms) => appTime.businessDayOf(new Date(ms), APP_TIMEZONE) : undefined,
+		...(frozen ? { frozenBefore: opts.frozenBefore } : {}),
 	});
+}
+
+// THE FORWARD-ONLY LINK RULE (lib/eld-link-forward.js): ELD_LINK_FORWARD_ONLY_ENABLED, on only when exactly "true", with
+// ELD_LINK_FORWARD_ONLY_FROM, in force only in a process started at or after FROM. Then the pay paths, IFTA and fuel read
+// each instant's ELD through the device the truck held then, and a link change passes the narrowed stop (5b').
+const ELD_LINK_FORWARD_SETTING = eldLinkForward.settingFromEnv(process.env);
+// Move device (POST /api/trucks/:truckId/move-eld), off unless exactly "true": one device off one truck and onto another
+// at one instant. It works only while the forward-only rule is in force, whose stop judges both trucks.
+const ELD_MOVE_DEVICE_ENABLED = process.env.ELD_MOVE_DEVICE_ENABLED === "true";
+let eldLinkForwardDecided = null;
+
+// Move device's start-up line, in fixed words: nothing with the switch off; with it on, whether the forward-only rule
+// lets it work (it refuses every move otherwise). Logged at boot, right after the rule's own decision.
+function eldMoveDeviceStartLine() {
+	if (!ELD_MOVE_DEVICE_ENABLED) return null;
+	return eldLinkForwardRule().inForce
+		? { level: "log", text: "ELD_MOVE_DEVICE_ENABLED is on: Move device can take an ELD device off one truck and put it on another at one instant." }
+		: { level: "warn", text: "ELD_MOVE_DEVICE_ENABLED is on but does nothing: the forward-only link rule is not in force, so every move is refused and the Link dialog offers none." };
+}
+function logEldMoveDeviceStart() {
+	const line = eldMoveDeviceStartLine();
+	if (line) (line.level === "warn" ? console.warn : console.log)(`[eld-move-device] ${line.text}`);
+}
+let eldLinkForwardReportFromMs = null;
+
+// The rule as this process runs it: decided once, at boot (the call below server_state's table), and kept.
+function eldLinkForwardRule() {
+	if (eldLinkForwardReportFromMs !== null) return { inForce: true, fromMs: eldLinkForwardReportFromMs, report: true, lines: [] };
+	if (!eldLinkForwardDecided) eldLinkForwardDecided = decideEldLinkForward();
+	return eldLinkForwardDecided;
+}
+
+// The start-up decision: FROM is recorded at the first start in force, and only when no history row was opened or
+// closed between FROM and this start (a link the narrowed stop never saw); anything unreadable keeps the rule off.
+function decideEldLinkForward() {
+	const startMs = Date.now();
+	// On standard error, so a script's own output stays its own.
+	const say = (lines) => {
+		for (const l of lines) (l.level === "error" ? console.error : console.warn)(`[eld-link-forward] ${l.text}`);
+	};
+	let recordedFromMs = null;
+	let events;
+	try {
+		const row = db.prepare("SELECT value FROM server_state WHERE key = ?").get(eldLinkForward.RECORD_KEY);
+		const v = row ? JSON.parse(row.value) : null;
+		recordedFromMs = v && Number.isFinite(v.fromMs) ? v.fromMs : null;
+		events = [];
+		for (const r of db.prepare("SELECT id, truck_id, assigned_from, assigned_until FROM eld_device_assignments").all()) {
+			for (const at of [r.assigned_from, r.assigned_until]) {
+				const ms = at ? Date.parse(at) : NaN;
+				if (Number.isFinite(ms)) events.push({ id: r.id, truckId: r.truck_id, ms, at });
+			}
+		}
+	} catch (err) {
+		const off = { inForce: false, fromMs: null, record: false, lines: [{ level: "error", text: `the rule's start-up reads failed (${err.message}); it stays off: today's ELD readers and check (5b).` }] };
+		say(off.lines);
+		return off;
+	}
+	const decision = eldLinkForward.decide({
+		setting: ELD_LINK_FORWARD_SETTING, recordedFromMs, historyStartMs: eldDeviceHistoryStartMs(), startMs,
+		rowsBetween: (a, b) => events.filter((e) => e.ms >= a && e.ms < b),
+		changedAfter: (ms) => events.filter((e) => e.ms > ms).length,
+	});
+	if (decision.record) {
+		try {
+			db.prepare("INSERT OR IGNORE INTO server_state (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")
+				.run(eldLinkForward.RECORD_KEY, JSON.stringify({ from: new Date(decision.fromMs).toISOString(), fromMs: decision.fromMs, recordedAt: new Date(startMs).toISOString() }));
+		} catch (err) {
+			const off = { inForce: false, fromMs: null, record: false, lines: [...decision.lines.filter((l) => l.level !== "log"), { level: "error", text: `FROM could not be recorded (${err.message}); the rule stays off.` }] };
+			say(off.lines);
+			return off;
+		}
+	}
+	say(decision.lines);
+	return decision;
+}
+
+// For the switch-on's two-way report only (a script importing this file, never a route): the dated readers run with
+// `fromMs` as FROM, past the start-time check, until it is set back to null.
+function setEldLinkForwardReportFrom(fromMs) {
+	if (fromMs === null) { eldLinkForwardReportFromMs = null; return null; }
+	const ms = Number(fromMs);
+	const start = eldDeviceHistoryStartMs();
+	if (!Number.isFinite(ms) || start === null || ms < start) throw new Error("setEldLinkForwardReportFrom takes an instant (epoch ms) on or after the ELD device history's start");
+	eldLinkForwardReportFromMs = ms;
+	return ms;
+}
+
+// One request's link context while the rule is in force, else null: every reader of it builds one.
+function eldPayLink() {
+	const rule = eldLinkForwardRule();
+	if (!rule.inForce) return null;
+	return eldLinkForward.createPayLink({ db, resolver: buildEldDeviceResolver({ frozenBefore: rule.fromMs }), fromMs: rule.fromMs });
+}
+
+// A reader's trucks for the link context, by lower-case unit: every truck, or one owner's (an investor's scope), linked
+// now or not. null with no link context.
+function eldPayScope(link, ownerId = null) {
+	if (!link) return null;
+	const map = Object.create(null);
+	const trucks = ownerId === null
+		? db.prepare("SELECT id, LOWER(unit_number) AS u FROM trucks").all()
+		: db.prepare("SELECT id, LOWER(unit_number) AS u FROM trucks WHERE owner_id = ?").all(ownerId);
+	for (const t of trucks) if (t.u) map[t.u] = t.id;
+	return eldLinkForward.scope(link, map);
+}
+
+// A rename's ELD leg (truckEditLockBlockers() check (5)) while the rule is in force: a past load finds its truck by the
+// truck's unit, linked now or not (eldPayScope()), and reads its device history, so any history row counts as a link.
+// Unreadable counts as one.
+function eldLinkHistoryHeld(truckId) {
+	if (!eldLinkForwardRule().inForce) return false;
+	try {
+		return !!db.prepare("SELECT 1 FROM eld_device_assignments WHERE truck_id = ? LIMIT 1").get(truckId);
+	} catch { return true; }
 }
 
 // After every table exists (server_state is created further down this file).
@@ -5168,7 +5329,7 @@ async function rollupEldMilesDailyRange(fromMs, toMs, nowMs) {
 			computed_at = CURRENT_TIMESTAMP
 		WHERE excluded.samples >= eld_miles_daily.samples
 	`);
-	const dayOf = (ms, lng) => localDayInTz(ms, usTzForLongitude(lng));
+	const dayOf = (ms, lng) => localDayInTz(ms, usTzForLongitude(lng, ms));
 
 	const fromDay = isoDay(fromMs);
 	const toDay = isoDay(toMs);
@@ -5328,7 +5489,7 @@ async function rollupEldStateMilesRange(fromMs, toMs, nowMs) {
 			computed_at = CURRENT_TIMESTAMP
 		WHERE excluded.samples >= eld_state_miles_daily.samples
 	`);
-	const dayOf = (ms, lng) => eldMiles.localDayInTz(ms, eldMiles.usTzForLongitude(lng));
+	const dayOf = (ms, lng) => eldMiles.localDayInTz(ms, eldMiles.usTzForLongitude(lng, ms));
 
 	const fromDay = isoDay(fromMs);
 	const toDay = isoDay(toMs);
@@ -5632,7 +5793,7 @@ if (configCount === 0) {
 // INSERT OR IGNORE out here.
 //
 // settlement_grace_days: how long after a work month ends the books stay open for
-// straggler receipts before the period is finalized and frozen. Client (Desoren)
+// straggler receipts before the period is finalized and frozen. Client (Desilas)
 // asked for 7 — receipts routinely land in the first days of the following month,
 // and re-settling by hand every time was the thing to kill. Global only
 // (owner_id = 0): one carrier, one month-end. A per-investor grace makes the
@@ -5848,9 +6009,9 @@ function payoutRules(overrides = null) {
 // no setting falls back to the default with one warning here, at boot.
 const INVESTOR_LEASE_SETTINGS = investorPayoutBasis.readLeaseSettings(process.env, (msg) => console.warn(`[payout-basis] ${msg}`));
 // A truck with a blank in-service date starts its fixed costs and its lease days on the business
-// day its row was created, not on created_at's UTC day (TRUCK_CHARGE_APP_DAY_ENABLED, exactly "true",
-// with TRUCK_CHARGE_APP_DAY_FROM=YYYY-MM, the first creation month it covers; read once). null = off.
-const TRUCK_CHARGE_APP_DAY_RULE = investorPayoutBasis.createdDayRuleFromEnv(process.env, (ms) => appDay(new Date(ms)), (msg) => console.warn(`[truck-charge] ${msg}`));
+// day its row was created (on the clock in force then), not on created_at's UTC day (TRUCK_CHARGE_APP_DAY_ENABLED,
+// exactly "true", with TRUCK_CHARGE_APP_DAY_FROM=YYYY-MM, the first creation month it covers; read once). null = off.
+const TRUCK_CHARGE_APP_DAY_RULE = investorPayoutBasis.createdDayRuleFromEnv(process.env, (ms) => appTime.businessDayOf(new Date(ms), APP_TIMEZONE), (msg) => console.warn(`[truck-charge] ${msg}`));
 
 // Frozen lease snapshots already reported as not wholly readable, "<owner> <period>":
 // one warning per month per process, not one per page load.
@@ -6397,8 +6558,8 @@ db.exec(receiptPagePrivacy.SCHEMA_SQL);
 //  2. NOCASE — `invoices.driver` is a money join key and every reader folds case
 //     (`driverOwnsInvoice()`, `normalizeDriverName()`, `LOWER(driver) = ?`).
 //     The index did not. That is the worst combination: the readers merge the
-//     spellings while the constraint permits them, so `"Soren King"` and
-//     `"soren king"` are two index entries and a SECOND live weekly invoice for
+//     spellings while the constraint permits them, so `"Silas Knox"` and
+//     `"silas knox"` are two index entries and a SECOND live weekly invoice for
 //     one driver-week is structurally insertable. Production carries exactly one
 //     mixed-case row (invoice #40, PAID, inside two locked periods) beside 13
 //     lowercase rows for the same driver.
@@ -6850,6 +7011,11 @@ const DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED = DRIVER_AVAILABILITY_ENABLED &&
 // The time-off ELD check (lib/time-off-eld-check.js), default OFF, and only while DRIVER_AVAILABILITY_ENABLED is
 // on. Off, no job runs, nothing but the 90-day purge touches its results, and no answer carries an ELD key.
 const DRIVER_TIME_OFF_ELD_CHECK_ENABLED = DRIVER_AVAILABILITY_ENABLED && /^(true|1|yes|on)$/i.test(String(process.env.DRIVER_TIME_OFF_ELD_CHECK_ENABLED ?? "").trim());
+// Drivers ask for days off in the app, at least 5 days ahead, and a Super Admin or Dispatcher approves or declines
+// each request (D's rules of 2026-10-31), default OFF, and only while DRIVER_TIME_OFF_SCREEN_ENABLED is on (folded in
+// here: the request button sits on that screen's card). Off, the four request routes answer as unknown paths, no
+// answer carries a request key, no request or decision notice is written, and a waiting request holds no days.
+const DRIVER_TIME_OFF_REQUESTS_ENABLED = DRIVER_TIME_OFF_SCREEN_ENABLED && /^(true|1|yes|on)$/i.test(String(process.env.DRIVER_TIME_OFF_REQUESTS_ENABLED ?? "").trim());
 // One row per period off. `directory_id` is drivers_directory.id: a row follows
 // a rename, and a deleted driver's rows are cancelled with the directory row
 // (a re-added driver gets a new id and starts with none). Dates are calendar days
@@ -6872,6 +7038,13 @@ db.exec(`
 		updated_at TEXT,
 		cancelled_at TEXT,
 		cancelled_by TEXT,
+		request_status TEXT NOT NULL DEFAULT 'approved' CHECK(request_status IN ('requested', 'approved', 'declined')),
+		source TEXT NOT NULL DEFAULT 'staff' CHECK(source IN ('staff', 'driver')),
+		decided_by TEXT,
+		decided_by_user_id INTEGER NOT NULL DEFAULT 0,
+		decided_at TEXT,
+		home_city TEXT,
+		home_state TEXT,
 		CHECK(from_date <= to_date)
 	);
 	CREATE INDEX IF NOT EXISTS idx_driver_avail_dir ON driver_availability(directory_id, from_date);
@@ -6925,6 +7098,23 @@ db.exec(`
 	CREATE INDEX IF NOT EXISTS idx_tod_dir_day ON driver_time_off_days(directory_id, day);
 	CREATE INDEX IF NOT EXISTS idx_tod_final ON driver_time_off_days(final_at);
 `);
+// A driver's request and its home time (DRIVER_TIME_OFF_REQUESTS_ENABLED): the columns the CREATE above has, added
+// to a table made before them. Each definition is the CREATE's word for word, so every existing row reads approved
+// and staff, with no home time, and counts as it did. Asked of PRAGMA first, so an ALTER that fails for any other
+// reason stops the start.
+function addTimeOffRequestColumns() {
+	db.transaction(() => {
+		const have = new Set(db.prepare("PRAGMA table_info(driver_availability)").all().map((c) => c.name));
+		if (!have.has("request_status")) db.exec("ALTER TABLE driver_availability ADD COLUMN request_status TEXT NOT NULL DEFAULT 'approved' CHECK(request_status IN ('requested', 'approved', 'declined'))");
+		if (!have.has("source")) db.exec("ALTER TABLE driver_availability ADD COLUMN source TEXT NOT NULL DEFAULT 'staff' CHECK(source IN ('staff', 'driver'))");
+		if (!have.has("decided_by")) db.exec("ALTER TABLE driver_availability ADD COLUMN decided_by TEXT");
+		if (!have.has("decided_by_user_id")) db.exec("ALTER TABLE driver_availability ADD COLUMN decided_by_user_id INTEGER NOT NULL DEFAULT 0");
+		if (!have.has("decided_at")) db.exec("ALTER TABLE driver_availability ADD COLUMN decided_at TEXT");
+		if (!have.has("home_city")) db.exec("ALTER TABLE driver_availability ADD COLUMN home_city TEXT");
+		if (!have.has("home_state")) db.exec("ALTER TABLE driver_availability ADD COLUMN home_state TEXT");
+	}).immediate();
+}
+addTimeOffRequestColumns();
 
 // Local mirror of the Google Sheet's "Job Tracking" tab, written by the n8n
 // ingestion webhook POST /api/n8n/job (~270 lines below). That endpoint has
@@ -7002,15 +7192,15 @@ const EXPENSE_BACKFILL_APP_DAY_ENABLED = process.env.EXPENSE_BACKFILL_APP_DAY_EN
 //      whitespace run.
 // An expense carries the spelling it was filed under (a driver's own session
 // files under the account's spelling), an assignment the spelling its truck was
-// assigned under. So an account stored as "Soren  King" never met its
-// assignment to "Soren King", and its receipts stayed unattributed, off the
+// assigned under. So an account stored as "Silas  Knox" never met its
+// assignment to "Silas Knox", and its receipts stayed unattributed, off the
 // investor's P&L. Both steps take the assignment covering the expense's day
 // with the latest start_date, through ONE window (coversExpenseDay() below),
 // so step 2 differs from step 1 only in how it compares the name. Step 2
 // counts a match only while no other account holds
 // the name under another spelling (driverNameHeldByOtherSpelling()), the rule
 // findTruckForDriverStamp() applies to the same stamp at insert: a legacy
-// account "Soren  King" beside the real "Soren King" must not have its receipts
+// account "Silas  Knox" beside the real "Silas Knox" must not have its receipts
 // stamped with the real driver's truck and owner. Running second, step 2 only
 // ever fills a row that would otherwise stay unattributed; it never outranks a
 // case-aside assignment.
@@ -7149,9 +7339,10 @@ function backfillLegacyExpenseTrucks(health) {
 			: `(substr(ta.start_date, 1, 10) <= ${day}
 				  AND (ta.end_date = '' OR substr(ta.end_date, 1, 10) >= ${day}))`);
 
-		// The business day (appDay(), APP_TIMEZONE) an assignment stamp falls on. Only the
-		// instant the app writes (toISOString()) is converted; anything else keeps its first
-		// 10 characters, as before. Memoized: step 2 reads every assignment for each receipt.
+		// The business day an assignment stamp falls on, on the clock in force then
+		// (appTime.businessDayOf()). Only the instant the app writes (toISOString()) is converted;
+		// anything else keeps its first 10 characters, as before. Memoized: step 2 reads every
+		// assignment for each receipt.
 		const stampDays = new Map();
 		const stampDay = (v) => {
 			if (v === null || v === undefined) return null;
@@ -7159,7 +7350,7 @@ function backfillLegacyExpenseTrucks(health) {
 			if (!stampDays.has(s)) {
 				const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(s) ? Date.parse(s) : NaN;
 				const exact = Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === s.slice(0, 19);
-				stampDays.set(s, exact ? appDay(new Date(ms)) : s.slice(0, 10));
+				stampDays.set(s, exact ? appTime.businessDayOf(new Date(ms), APP_TIMEZONE) : s.slice(0, 10));
 			}
 			return stampDays.get(s);
 		};
@@ -7421,6 +7612,32 @@ function resolveSessionSameSite(raw, secure) {
 }
 const SESSION_COOKIE_SAMESITE = resolveSessionSameSite(process.env.SESSION_COOKIE_SAMESITE, SESSION_COOKIE_SECURE);
 
+// <assistant-auth-wiring>
+// THE ASSISTANT (lib/assistant-auth.js): a bearer token acting as a named Super Admin on the
+// allowlisted routes only. Registered before sessionMiddleware so a request it passes never gets a
+// session row or cookie; a request with no Authorization header goes straight on. Off until a Super
+// Admin turns it on in Settings > Assistant access (lib/assistant-routes.js, mounted below).
+const assistantAuthLib = require("./lib/assistant-auth");
+assistantAuthLib.ensureSchema(db);
+// Money routes: refused unless the money switch is on, and then only with a phone-signed approval
+// (lib/assistant-money-guard.js), which each money route runs after its body rule.
+const assistantMoneyLib = require("./lib/assistant-money-guard");
+require("./lib/assistant-device-keys").ensureSchema(db);
+assistantMoneyLib.ensureSchema(db);
+const assistantMoney = assistantMoneyLib.create({ db, logAudit, logAuditRefusal, log: console });
+const assistantAuth = assistantAuthLib.create({
+	db,
+	logAuditRefusal,
+	readLimiter: rateLimit(assistantAuthLib.limiterOptions("read")),
+	writeLimiter: rateLimit(assistantAuthLib.limiterOptions("write")),
+	log: console,
+	isMoneyAllowed: () => assistantMoney.isOn(),
+});
+app.use(assistantAuth.assistantAuth);
+// In front of each money route: nothing for a browser session, the route's body rule for the assistant.
+const assistantBodyRule = assistantAuthLib.assistantBodyRule;
+// </assistant-auth-wiring>
+
 // Shared between Express and Socket.IO so connection upgrades inherit the
 // session object. socket.io v4's engine.use() runs middleware on the
 // underlying HTTP request before the WebSocket upgrade completes — that
@@ -7614,7 +7831,7 @@ GENERAL PRINCIPLES (apply to every field):
 
 2. MONEY — TOTAL CARRIER PAY ONLY. "Rate" is the GRAND TOTAL the carrier will be paid, i.e. line-haul + fuel surcharge (FSC) + all accessorials (detention, layover, lumper, stop-off, tarp, etamp). Prefer an explicit total labeled "Total", "Total Rate", "Total Carrier Pay", "Carrier Pay", "Amount Payable to Carrier", "Net Pay", or the sum shown at the bottom of the charges table. Do NOT return a line-haul subtotal, a single accessorial, the "Rate per Mile" / "RPM", a per-stop amount, the customer/shipper charge, or the broker's margin. If only line items are shown with no printed total, sum the carrier-payable line items. Format as "$1,500.00".
 
-3. BOOKING AGENT vs BROKERAGE COMPANY. "Broker Name" is the INDIVIDUAL person who booked/represents the load (the agent / rep / dispatcher contact, e.g. "Danna Garcia") — NOT the brokerage company name (e.g. "C.H. Robinson", "TQL"). If the document lists only a company and no individual person, return null for Broker Name (there is no schema field for the company). Broker Phone / Broker Email belong to that booking agent, not the shipper, receiver, carrier, or a generic 1-800 line unless that is the only contact given for the agent.
+3. BOOKING AGENT vs BROKERAGE COMPANY. "Broker Name" is the INDIVIDUAL person who booked/represents the load (the agent / rep / dispatcher contact, e.g. "Daryn Galvor") — NOT the brokerage company name (e.g. "C.H. Robinson", "TQL"). If the document lists only a company and no individual person, return null for Broker Name (there is no schema field for the company). Broker Phone / Broker Email belong to that booking agent, not the shipper, receiver, carrier, or a generic 1-800 line unless that is the only contact given for the agent.
 
 4. APPOINTMENT TIMES — EARLIEST IN THE WINDOW. Times are often a window ("08:00-14:00", "0800 to 1600") or FCFS ("First Come First Served"). Return the EARLIEST/open time of the window. Format "M/D/YYYY HH:MM" (24-hour). NEVER return 00:00 unless the document truly means midnight (e.g. explicitly "12:00 AM" or "0000"). If only a DATE is given with no time, return just the date ("M/D/YYYY") with no time component — do not fabricate 00:00. For FCFS with a facility open time, use the open time; otherwise return the date alone.
 
@@ -7643,10 +7860,10 @@ FIELD RULES:
 - "Delivery Notes/Instructions": receiver-specific notes for the final delivery.
 - "BOL Number": Bill of Lading number, only if explicitly listed and distinct from the Load Number. Null otherwise.
 - "Details": commodity / weight / units / pallets / temperature / equipment (e.g. "Dairy Pure Whole Milk, 43,764 lbs, 1,575 cases, 21 pallets, reefer 34F"). You may append a brief multi-stop summary here.
-- "Order Number": Bison-style "Order #" from a Billing Information block (e.g. "7007280"). Digits only. Null if not present.
-- "PO Number": purchase-order number, "PO #" (e.g. "2759513"). Digits only. Null if not present.
-- "Move Number": "Move #" / movement id from the Billing Information block (e.g. "19879427"). Digits only. Null if not present.
-- "Trailer Number": the trailer/equipment UNIT number, "Trailer:" (e.g. "51237") — a specific unit, not the equipment TYPE ("53' Dry Van", "Reefer"). If only a type is given, null.
+- "Order Number": Bison-style "Order #" from a Billing Information block (e.g. "9900305"). Digits only. Null if not present.
+- "PO Number": purchase-order number, "PO #" (e.g. "9900417"). Digits only. Null if not present.
+- "Move Number": "Move #" / movement id from the Billing Information block (e.g. "99000101"). Digits only. Null if not present.
+- "Trailer Number": the trailer/equipment UNIT number, "Trailer:" (e.g. "99237") — a specific unit, not the equipment TYPE ("53' Dry Van", "Reefer"). If only a type is given, null.
 - "Total Rate": the grand-total carrier pay when the document explicitly labels a "Total Rate" line. Same value as "Rate" in that case. Format "$1,800.00". Null if not present.
 - "Documents Email": the email address the rate con instructs the carrier to send INVOICES / paperwork / PODs / signed BOL / documents to — most often in an "Invoicing", "Billing", "Payment", or notes section (phrases like "send all final invoices and documents to X", "email all documents to", "submit paperwork/invoices to", "send POD to", "Billing:", "remit to"). This is the carrier's BILLING / documents inbox. It is NOT the booking agent's personal email (that is "Broker Email"), NOT the shipper/receiver, and NOT an OPTIONAL factoring / QuickPay / Relay-Payments address (e.g. relaypayments.com, or "if you use QuickPay, send to…") UNLESS that is the only invoicing email given. Read multi-page documents FULLY — this instruction is frequently on a later page. If several are listed, prefer the primary "send invoices/documents to" inbox. Null only if the document truly gives no such instruction.
 
@@ -7702,6 +7919,44 @@ const RATECON_GEMINI_FIELDS = [
 	"Order Number","PO Number","Move Number","Trailer Number","Total Rate",
 	"Documents Email",
 ];
+// A refused Gemini key stops every Gemini feature at once. Every adapter reports through
+// lib/gemini-errors.js; this tracker tells Super Admins and Dispatchers why (a dispatch
+// notice, and GET /api/dashboard's aiOutage banner) and again when it is over.
+const geminiOutage = require("./lib/gemini-outage").createGeminiOutage({
+	notify: (notice) => {
+		insertDispatchNotification.run(notice.type, notice.title, notice.body, JSON.stringify({ cause: notice.cause || null }));
+		emitDispatchNotice({ type: notice.type, title: notice.title, body: notice.body });
+		notifyChange("dashboard");
+	},
+});
+onGeminiOutcome((outcome) => (outcome.ok ? geminiOutage.answered() : geminiOutage.failed(outcome.err)));
+// The smallest call that shows whether Google answers the key again; its outcome reaches the
+// tracker through the seam like any other call's. The key goes in a header, never the URL.
+async function geminiRecoveryCall() {
+	if (!GEMINI_API_KEY) return;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 15000);
+	try {
+		const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_OCR_MODEL)}:generateContent`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+			body: JSON.stringify({
+				contents: [{ role: "user", parts: [{ text: "Reply with OK." }] }],
+				generationConfig: { temperature: 0, maxOutputTokens: 16, thinkingConfig: { thinkingBudget: 0 } },
+			}),
+			signal: controller.signal,
+		});
+		if (!resp.ok) {
+			console.warn(`Gemini recovery check: still refused (${resp.status})`);
+			throw geminiFailure(resp.status, await resp.text().catch(() => ""));
+		}
+		geminiAnswered();
+	} finally {
+		clearTimeout(timer);
+	}
+}
+const geminiRecovery = require("./lib/gemini-outage").createRecoveryCheck({ outage: geminiOutage, check: geminiRecoveryCall });
+if (startsJob("Gemini recovery check (only while Google refuses the key)")) setInterval(() => { geminiRecovery.tick().catch(() => {}); }, 60 * 1000);
 // When this extraction last met a 429 or an `unavailable` answer (epoch ms). The
 // rate-con driver-instructions sweep stays paused for 30 minutes after one, so load
 // ingestion keeps the shared key (lib/driver-instructions-runtime.js).
@@ -7738,8 +7993,9 @@ async function runRateConGemini(base64) {
 	//
 	// ⚠️ This function is the LOAD-INGESTION path (POST /api/loads/ratecon/extract
 	// and the n8n Extract via LogisX node), so its failure shape is load-bearing:
-	// the n8n HTTP node runs onError:continueErrorOutput → LlamaParse Upload, and
-	// that fallback is what stops a Gemini outage losing a load. It still THROWS on
+	// the n8n HTTP node runs onError:continueErrorOutput → Build Failure Context →
+	// Send Failure Alert (the "needs a manual check" email), then marks the email read;
+	// nothing retries it. It still THROWS on
 	// failure, with the same `Gemini <status>: <body>` message; the error merely
 	// carries .status/.kind/.reason now, and arrives sooner. Do not make this
 	// resolve instead of throw — that silently disconnects the n8n error branch.
@@ -7759,6 +8015,7 @@ async function runRateConGemini(base64) {
 				// loop below and every caller can branch without re-parsing.
 				throw geminiFailure(resp.status, await resp.text().catch(() => ""));
 			}
+			geminiAnswered();
 			const data = await resp.json();
 			const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
 			if (!raw) throw new Error("Empty response");
@@ -7902,7 +8159,7 @@ function rateConPdfTextOf(base64) {
 	return { text, size };
 }
 
-// "NEEDS CONFIRMATION" PICKUPS (Arvin, 2026-10-21; plan ~/LogisX-replica/reports/
+// "NEEDS CONFIRMATION" PICKUPS (the developer, 2026-10-21; plan ~/LogisX-replica/reports/
 // 2026-10-21-needs-confirmation-pickup-plan.md, Revision 3, decisions N1-N12): when a rate
 // con marks the pickup date "Needs Confirmation" (lib/ratecon-pickup-confirmation.js), the
 // load gets a Needs Review reason on the dashboard instead of the date being treated as
@@ -7939,6 +8196,7 @@ const rateConPickupStash = require("./lib/broker-contact").createRateConStash();
 // Both readings of an email's rate con from one read of its text. Never throws. With no
 // Load Number neither reading is kept, so the PDF isn't read at all; a PDF whose text
 // can't be read is read once (no DVIR reading; the pickup notes are still checked).
+// The advance reading (noteRateConAdvance()) reads the PDF's shown text on its own.
 function noteRateConReadings(loadNumber, base64, pickupNotes, now = Date.now()) {
 	if (!normLoadKey(loadNumber)) return;
 	let read = null;
@@ -7951,6 +8209,7 @@ function noteRateConReadings(loadNumber, base64, pickupNotes, now = Date.now()) 
 	}
 	if (!failed) noteRateConDvir(loadNumber, base64, now, read);
 	if (RATECON_PICKUP_CONFIRMATION_REVIEW_ENABLED) noteRateConPickupReading(loadNumber, read ? read.text : "", pickupNotes, now);
+	noteRateConAdvance(loadNumber, base64, now);
 }
 
 // Keeps one email rate con's pickup reading (OR-ed into the load's). Never throws.
@@ -8182,7 +8441,7 @@ app.post("/api/n8n/extract-pdf-via-gemini", pdfOcrLimiter, async (req, res) => {
 			//
 			// The second pass is the part that matters here. It is the one mechanism
 			// that recovers a drop-off address the first pass missed — the exact
-			// failure behind load 550303758 — and the unattended path, which has no
+			// failure behind load 990100190 — and the unattended path, which has no
 			// dispatcher looking at a review modal, was the half that did not have it.
 			const normalizeOpts = rateConNormalizeOptions(base64);
 			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
@@ -8266,18 +8525,20 @@ app.post("/api/n8n/extract-pdf-via-gemini", pdfOcrLimiter, async (req, res) => {
 			});
 		} catch (err) {
 			// n8n's "Extract via LogisX" node is onError:continueErrorOutput →
-			// LlamaParse Upload, and its error branch fires on ANY non-2xx (verified
+			// Build Failure Context, and its error branch fires on ANY non-2xx (verified
 			// on the live workflow: no neverError, no ignoreResponseCode, no
-			// retryOnFail), so the fallback routes identically on 503 and on 502.
+			// retryOnFail), so the branch routes identically on 503 and on 502.
 			// 503 + pdf_extract_unavailable is also NOT a new shape for the
 			// workflow — it is exactly what this route already returns when
 			// GEMINI_API_KEY is unset, twelve lines above. The real win here is the
 			// fast-fail in runRateConGemini: three 30s-budget attempts plus backoff
 			// crowded the node's own 120s timeout, and a node timeout is a slower,
 			// noisier fallback than a clean error branch.
+			// `cause` (lib/gemini-errors.js outageCause) is extra: the failure alert quotes
+			// this body, so its email names why (billing, key, quota, access).
 			if (err && err.kind === "unavailable") {
 				console.error(`PDF Gemini extract unavailable (Gemini ${err.status}${err.reason ? " " + err.reason : ""}):`, err.message);
-				return res.status(503).json({ error: "pdf_extract_unavailable" });
+				return res.status(503).json({ error: "pdf_extract_unavailable", cause: err.outage || "access" });
 			}
 			console.error("PDF Gemini extract failed after retries:", err && err.message);
 			return res.status(502).json({ error: "pdf_extract_failed" });
@@ -8712,7 +8973,7 @@ function keepStoredColumnsOk(obj) {
 		&& entries.every(([, v]) => v === null || v === undefined || ((typeof v !== "object") && String(v).length <= KEEP_STORED_MAX_VALUE));
 }
 
-// PERSON EDIT HOLD (2026-10-22, Arvin's rule of 2026-10-21): a Pickup or Drop-off
+// PERSON EDIT HOLD (2026-10-22, the developer's rule of 2026-10-21): a Pickup or Drop-off
 // Appointment a person corrected on an open load is never overwritten by a later
 // rate-con email; the email raises the re-issue alert instead, with its own
 // wording. The rule is lib/person-edit-hold.js; this is its record and its wiring.
@@ -8984,6 +9245,182 @@ if (startsJob("load cell-write record purge (at boot, then daily)")) {
 	if (typeof timer.unref === "function") timer.unref();
 }
 
+// DVIR KEEP: a found C.H. Robinson load's email whose Payment is lower only by the rate
+// con's DVIR lines, or by what looks like them, keeps the stored Payment, since CHR pays
+// the full amount (lib/ratecon-dvir-keep.js). DEFAULT OFF, never in a replica; off, each
+// decision is only recorded (would_keep, would_hold) for the switch-on report.
+const rateconDvirKeep = require("./lib/ratecon-dvir-keep");
+const RATECON_DVIR_KEEP_ENABLED = !require("./lib/replica-mode").active() && /^(true|1|yes|on)$/i.test(String(process.env.RATECON_DVIR_KEEP_ENABLED ?? "").trim());
+const RATECON_DVIR_DECISIONS_KEEP_DAYS = 400;
+// Bounds the record should the route ever be called far more often than emails arrive.
+const RATECON_DVIR_DECISIONS_MAX_ROWS = 50000;
+const RATECON_DVIR_ACTOR = { session: { user: { id: 0, username: "ratecon-dvir-keep", role: "system" } } };
+
+// The decision record (created on first use): cents and codes only, keyed by load.
+function rateConDvirDecisionsTable() {
+	if (rateConDvirDecisionsTable.ready) return;
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS ratecon_dvir_decisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			load_key TEXT NOT NULL,
+			at TEXT NOT NULL,
+			stored_cents INTEGER NOT NULL,
+			sent_cents INTEGER NOT NULL,
+			dvir_cents INTEGER NOT NULL,
+			dvir_count INTEGER NOT NULL,
+			reading TEXT NOT NULL CHECK (reading IN ('readable', 'unreadable', 'none')),
+			verdict TEXT NOT NULL CHECK (verdict IN ('kept', 'held', 'would_keep', 'would_hold')),
+			reason TEXT NOT NULL CHECK (reason IN ('dvir_lines', 'disagrees', 'other_money', 'unread', 'no_dvir_line')),
+			switch_on INTEGER NOT NULL CHECK (switch_on IN (0, 1)),
+			protected_load INTEGER NOT NULL CHECK (protected_load IN (0, 1))
+		)
+	`);
+	db.exec("CREATE INDEX IF NOT EXISTS idx_ratecon_dvir_decisions_load ON ratecon_dvir_decisions(load_key, id)");
+	rateConDvirDecisionsTable.ready = true;
+}
+
+// The DVIR decision on a found load's email, with the values key of its Payment column,
+// or null where the rule doesn't apply (today's rule). Never throws.
+function rateConDvirKeepCheck(loadId, headers, stored, values) {
+	try {
+		if (!rateconDvirKeep.isChrLoad(stored, headers)) return null;
+		const header = rateconDvirKeep.paymentColumn(headers);
+		if (header === null) return null;
+		const keys = Object.keys(values || {});
+		const want = String(header).trim().toLowerCase();
+		const column = keys.find((c) => c === header) ?? keys.find((c) => c.trim().toLowerCase() === want);
+		if (column === undefined) return null;
+		const storedCents = cellCompare.moneyCents(storedCellNamed(stored, column));
+		const sentCents = cellCompare.moneyCents(values[column]);
+		if (storedCents === null || sentCents === null) return null;
+		const otherMoneyChanged = keys.some((c) => c !== column && REISSUE_PAYMENT_RE.test(c.trim())
+			&& String(values[c] == null ? "" : values[c]).trim() !== "" && !reissueSameValue(c, storedCellNamed(stored, c), values[c]));
+		const d = rateconDvirKeep.decide({ storedCents, sentCents, reading: rateConDvirReading(loadId), otherMoneyChanged });
+		return d.verdict === "none" ? null : { ...d, column };
+	} catch (e) {
+		console.error(`[ratecon-dvir-keep] the DVIR check failed, so today's rule applies: ${(e && e.message) || e}`);
+		return null;
+	}
+}
+
+// One decision row, after the answer went. protectedLoad: the re-issue hold already kept
+// Payment (delivered, invoiced or status unknown). Never throws: ingestion never waits on it.
+function recordRateConDvirDecision(loadId, d, { on, protectedLoad }, at = new Date().toISOString()) {
+	try {
+		const verdict = rateconDvirKeep.recordedVerdict(d.verdict, on);
+		const key = normLoadKey(loadId).slice(0, 80);
+		if (!verdict || !key) return false;
+		rateConDvirDecisionsTable();
+		db.prepare(`INSERT INTO ratecon_dvir_decisions (load_key, at, stored_cents, sent_cents, dvir_cents, dvir_count, reading, verdict, reason, switch_on, protected_load)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, at, d.storedCents, d.sentCents, d.dvirCents, d.dvirCount, d.reading, verdict, d.reason, on ? 1 : 0, protectedLoad ? 1 : 0);
+		db.prepare("DELETE FROM ratecon_dvir_decisions WHERE id <= (SELECT id FROM ratecon_dvir_decisions ORDER BY id DESC LIMIT 1 OFFSET ?)").run(RATECON_DVIR_DECISIONS_MAX_ROWS);
+		return true;
+	} catch (e) {
+		console.error(`[ratecon-dvir-keep] the decision record failed (ingestion unaffected): ${(e && e.message) || e}`);
+		return false;
+	}
+}
+
+function purgeOldRateConDvirDecisions(now = new Date()) {
+	try {
+		rateConDvirDecisionsTable();
+		const before = new Date(now.getTime() - RATECON_DVIR_DECISIONS_KEEP_DAYS * 86400000).toISOString();
+		const r = db.prepare("DELETE FROM ratecon_dvir_decisions WHERE at < ?").run(before);
+		if (r.changes > 0) console.log(`[ratecon-dvir-keep] purged ${r.changes} decision row(s) older than ${RATECON_DVIR_DECISIONS_KEEP_DAYS} days`);
+		return r.changes;
+	} catch (e) {
+		console.error(`[ratecon-dvir-keep] the decision purge failed: ${(e && e.message) || e}`);
+		return 0;
+	}
+}
+if (startsJob("DVIR keep decision purge (at boot, then daily)")) {
+	purgeOldRateConDvirDecisions();
+	const timer = setInterval(() => purgeOldRateConDvirDecisions(), 24 * 60 * 60 * 1000);
+	if (typeof timer.unref === "function") timer.unref();
+}
+// The rule runs only where the re-issue hold can tell an open load from a protected one.
+if (RATECON_DVIR_KEEP_ENABLED && !RATECON_REISSUE_HOLD_ENABLED) {
+	console.warn("[ratecon-dvir-keep] RATECON_DVIR_KEEP_ENABLED is on but RATECON_REISSUE_HOLD_ENABLED is off, so no Payment is kept and no decision is recorded");
+}
+
+// ADVANCE READ: C.H. Robinson's revised rate con prints a Total, an "Advanced Total" (money CHR
+// already paid on the load) and a "New Total". On a found CHR load that no hold of every column
+// covers, the email's rate con fills the load's advance line on the broker invoice (invoice-only,
+// label "Advance", audited as the system) only when the three figures each sit beside their label,
+// Advanced Total + New Total = Total to the cent, the advance is no more than the New Total,
+// Payment is that Total (or the stored figure the DVIR keep kept for this email), the load never
+// had an advance line and no invoice was made for it; anything else adds nothing and, with the
+// switch on, tells a Super Admin (lib/ratecon-advance-read.js). It never changes the answer to
+// n8n. DEFAULT OFF, never in a replica; off, each decision is only recorded (would_fill,
+// would_person) for the switch-on report, scripts/ratecon-advance-read-report.js.
+// - The extract route reads the PDF's shown text (lib/pdf-shown-text.js) once its answer is sent
+//   (noteRateConReadings()), for a 9-digit Load Number only, and keeps the reading with the DVIR
+//   reading's TTL and cap; a restart forgets it.
+// - It writes only while the advance lines themselves are on and the re-issue hold can tell an
+//   open load; otherwise it records as if off, with one warning per start.
+const rateconAdvanceRead = require("./lib/ratecon-advance-read");
+const RATECON_ADVANCE_READ_ENABLED = !require("./lib/replica-mode").active() && rateconAdvanceRead.enabled(process.env);
+const RATECON_ADVANCE_READ_ON = rateconAdvanceRead.writesOn({ enabled: RATECON_ADVANCE_READ_ENABLED, env: process.env, holdOn: RATECON_REISSUE_HOLD_ENABLED, warn: (m) => console.warn(m) });
+const RATECON_ADVANCE_ACTOR = { session: { user: { id: 0, username: rateconAdvanceRead.ACTOR, role: "system" } } };
+const rateConAdvanceReadings = rateconAdvanceRead.createReadingStore({ ttlMs: RATECON_DVIR_TTL_MS, max: RATECON_DVIR_MAX_LOADS });
+const pdfShownText = require("./lib/pdf-shown-text").shownText;
+
+// Reads one email rate con's advance figures (base64: the PDF the extract route was sent) and
+// keeps them under its load number. A Load Number that isn't C.H. Robinson's 9 digits, or a PDF
+// over the DVIR reader's size cap, isn't read. Never throws: the extraction must not fail because
+// of it.
+function noteRateConAdvance(loadNumber, base64, now = Date.now()) {
+	try {
+		if (!RATECON_REISSUE_HOLD_ENABLED || typeof base64 !== "string") return;
+		const key = normLoadKey(loadNumber).slice(0, 80);
+		if (!/^\d{9}$/.test(key) || Math.floor(base64.length * 3 / 4) > rateconDvir.MAX_PDF_BYTES) return;
+		const text = pdfShownText(Buffer.from(base64, "base64"), { maxInflatedBytes: RATECON_DVIR_TEXT_MAX_BYTES });
+		rateConAdvanceReadings.note(key, rateconAdvanceRead.readAdvanceFigures(text), now);
+	} catch (e) {
+		console.warn(`[ratecon-advance] the rate con's advance was not read (${e && e.message}); this email adds no advance line`);
+	}
+}
+
+// The load's Payment after this email, in cents: the answer's value for the column the money math
+// reads as Payment (rateconDvirKeep.paymentColumn()), else the stored cell; null with no such
+// column or a cell that isn't one amount.
+function rateConAdvancePaymentCents(headers, stored, values) {
+	const header = rateconDvirKeep.paymentColumn(headers);
+	if (header === null) return null;
+	const keys = Object.keys(values || {});
+	const want = String(header).trim().toLowerCase();
+	const column = keys.find((c) => c === header) ?? keys.find((c) => c.trim().toLowerCase() === want);
+	return cellCompare.moneyCents(column === undefined ? storedCellNamed(stored, header) : values[column]);
+}
+
+// The advance read on a found load's email, once the answer went; the caller has checked that no
+// hold of every column applies. storedLoadId: the stored row's Load ID cell as written; values:
+// the answer's values; dvir: the DVIR keep's decision on this email, or null. Never throws:
+// ingestion never waits on it.
+function rateConAdvanceReadCheck({ loadId, storedLoadId, headers, stored, values, dvir }) {
+	try {
+		const reading = rateConAdvanceReadings.get(normLoadKey(loadId).slice(0, 80));
+		if (!reading || reading.state === "no_labels" || !rateconDvirKeep.isChrLoad(stored, headers)) return null;
+		return rateconAdvanceRead.run(db, {
+			loadId: storedLoadId,
+			reading,
+			paymentCents: rateConAdvancePaymentCents(headers, stored, values),
+			dvir,
+			on: RATECON_ADVANCE_READ_ON,
+			closedMonths: integrityClosedMonthsOf(headers, stored),
+		}, {
+			audit: (action, detail, line) => logAudit(RATECON_ADVANCE_ACTOR, action, "load", line.loadId, detail),
+			// A Super Admin's notice (AUTO_INVOICE_NOTICE_TYPE, left out for every other role by
+			// noticeTypeScope()), listed when the notifications next load. No email, and no live
+			// push: the n8n routes stay clear of the socket server, which their runners never lift.
+			notify: ({ title, body }) => db.prepare("INSERT INTO dispatch_notifications (type, title, body, metadata) VALUES (?, ?, ?, ?)").run(AUTO_INVOICE_NOTICE_TYPE, title, body, "{}"),
+		});
+	} catch (e) {
+		console.error(`[ratecon-advance] the advance read failed, so nothing was added: ${(e && e.message) || e}`);
+		return null;
+	}
+}
+
 app.post("/api/n8n/keep-stored-values", n8nKeepStoredLimiter, async (req, res) => {
 	if (!n8nDistanceAuthorized(req)) {
 		n8nKeepStoredUnauthorized++;
@@ -9045,8 +9482,16 @@ app.post("/api/n8n/keep-stored-values", n8nKeepStoredLimiter, async (req, res) =
 		}
 		const personHeld = !hold && personKeep.length ? out.held : [];
 		const assignedClosed = hold ? reissueHeldAssignedClosedReason(out.held, hold.all ? hold.reasons : []) : "";
+		// DVIR KEEP: decided where no hold of every column applies and recorded whatever the
+		// switch says; on, an open load's Payment comes back as stored (a protected load's
+		// already does).
+		const dvir = match && RATECON_REISSUE_HOLD_ENABLED && !(hold && hold.all) ? rateConDvirKeepCheck(loadId, headers, stored, body.values) : null;
+		const dvirOn = dvir && RATECON_DVIR_KEEP_ENABLED ? dvir : null;
+		if (dvirOn && !hold) out = rateconDvirKeep.keepPayment(out, dvirOn.column, storedCellNamed(stored, dvirOn.column), body.values[dvirOn.column]);
+		const dvirReason = dvirOn && !hold ? rateconDvirKeep.reasonText(dvirOn.reason) : "";
+		const personReason = personHeld.length ? personEditHold.holdReason(personKeep.map((p) => ({ column: p.column, part: p.part }))) : "";
 		const holdReason = hold ? [...hold.reasons, ...(assignedClosed ? [assignedClosed] : [])].join(" and ")
-			: personHeld.length ? personEditHold.holdReason(personKeep.map((p) => ({ column: p.column, part: p.part }))) : "";
+			: [personReason, dvirReason].filter(Boolean).join(" and ");
 		// storedLoadId: the stored row's Load ID cell as the sheet has it, so n8n can
 		// write to that row (its appendOrUpdate matches the exact text).
 		res.json({
@@ -9056,10 +9501,20 @@ app.post("/api/n8n/keep-stored-values", n8nKeepStoredLimiter, async (req, res) =
 		recordKeepStoredCellWrites(key, headers, stored, body.values, out.values, person, personHeld);
 		// NEEDS CONFIRMATION PICKUPS (flag on): the pickup record (untouched when a hold kept the date)
 		recordKeepStoredPickupReading(loadId, body.values, out.values, hold, personHeld);
-		if (hold && (out.held.length || out.changed.length)) {
-			Promise.resolve(alertRateConReissueHold({ loadId, reason: holdReason, held: out.held, changed: out.changed })).catch(() => {});
+		if (dvir) recordRateConDvirDecision(loadId, dvir, { on: RATECON_DVIR_KEEP_ENABLED, protectedLoad: Boolean(hold) });
+		if (dvirOn && dvirOn.verdict === "kept") logAudit(RATECON_DVIR_ACTOR, "ratecon_payment_kept_dvir", "job_tracking", loadId, rateconDvirKeep.auditDetails(dvirOn));
+		// ADVANCE READ: decided where the DVIR keep is, on the answer that went.
+		if (match && RATECON_REISSUE_HOLD_ENABLED && !(hold && hold.all)) rateConAdvanceReadCheck({ loadId, storedLoadId: match[idCol], headers, stored, values: out.values, dvir });
+		// A certain DVIR-only change is logged, not alerted: with nothing else held or
+		// changed on a protected load, there is nothing for a person to decide.
+		const dvirAlone = Boolean(hold && dvirOn && dvirOn.verdict === "kept" && !out.changed.length && out.held.length === 1 && out.held[0].column === dvirOn.column);
+		if (hold && (out.held.length || out.changed.length) && !dvirAlone) {
+			Promise.resolve(alertRateConReissueHold({ loadId, reason: holdReason, held: out.held, changed: out.changed, ...(dvirOn ? { dvir: dvirOn.verdict } : {}) })).catch(() => {});
 		} else if (personHeld.length) {
-			Promise.resolve(alertRateConReissueHold({ loadId, reason: holdReason, held: personHeld, source: "person" })).catch(() => {});
+			Promise.resolve(alertRateConReissueHold({ loadId, reason: personReason, held: personHeld, source: "person" })).catch(() => {});
+		}
+		if (dvirOn && !hold && dvirOn.verdict === "held") {
+			Promise.resolve(alertRateConReissueHold({ loadId, reason: dvirReason, held: out.held.filter((h) => h.column === dvirOn.column), source: "dvir", dvir: "held" })).catch(() => {});
 		}
 	} catch (err) {
 		console.error("n8n keep-stored-values:", err.message);
@@ -9156,6 +9611,13 @@ function reissueHoldTable() {
 	reissueHoldTable.ready = true;
 }
 
+// A ledger row's source, which picks its wording: "person", "dvir" (DVIR KEEP: an open
+// load's Payment kept for a person to check) or "reissue" (anything else, NULL included).
+const REISSUE_SOURCE_ORDER = Object.freeze({ reissue: 0, dvir: 1, person: 2 });
+function reissueSource(s) {
+	return s === "person" || s === "dvir" ? s : "reissue";
+}
+
 // Claims a ledger row for one call (claimedAt) when it still owes a channel and
 // no live call holds it, and counts the try. Answers which channels it owes, with
 // the row's source and reason, or null.
@@ -9166,7 +9628,7 @@ function claimReissueRow(key, column, sent, claimedAt, staleBefore) {
 		RETURNING emailed_at, notified_at, email_skipped, notify_skipped, source, reason`).get(claimedAt, claimedAt, key, column, sent, staleBefore);
 	return owed ? {
 		email: !owed.emailed_at && !owed.email_skipped, inApp: !owed.notified_at && !owed.notify_skipped,
-		source: owed.source === "person" ? "person" : "reissue", ledgerReason: owed.reason || "",
+		source: reissueSource(owed.source), ledgerReason: owed.reason || "",
 	} : null;
 }
 
@@ -9174,11 +9636,11 @@ function claimReissueRow(key, column, sent, claimedAt, staleBefore) {
 function reissueRowsBySource(rows) {
 	const groups = new Map();
 	for (const r of rows) {
-		const s = r.source === "person" ? "person" : "reissue";
+		const s = reissueSource(r.source);
 		if (!groups.has(s)) groups.set(s, []);
 		groups.get(s).push(r);
 	}
-	return [...groups.entries()].sort(([a], [b]) => (a === b ? 0 : a === "reissue" ? -1 : 1));
+	return [...groups.entries()].sort(([a], [b]) => REISSUE_SOURCE_ORDER[a] - REISSUE_SOURCE_ORDER[b]);
 }
 
 // Whether a ledger row's next retry slot has come at nowMs (REISSUE_RETRY_BACKOFF_MS
@@ -9198,14 +9660,16 @@ function reissueRetryDue(r, nowMs) {
 // the next sighting or retry sweep, on its own. rows: [{ column, stored, sent,
 // kind, email, inApp }]; firstSeen marks a retry, and the email says when the
 // change was first seen. note (the DVIR line, or "") goes in both channels.
-// source "person" (PERSON EDIT HOLD: the rows are dates a person set, kept) has its
-// own title, subject and text; "reissue" keeps the re-issue wording.
+// source "person" (PERSON EDIT HOLD: the rows are dates a person set, kept) and "dvir"
+// (DVIR KEEP: an open load's Payment kept, the drop unproven) each have their own title,
+// subject and text; "reissue" keeps the re-issue wording.
 async function sendReissueAlert({ key, label, reason, note = "", rows, claimedAt, now, firstSeen = null, source = "reissue" }) {
 	const row = "WHERE load_id = ? AND column_name = ? AND sent_value = ?";
 	const toEmail = rows.filter((e) => e.email);
 	const toNotify = rows.filter((e) => e.inApp);
 	const byPerson = source === "person";
-	const why = String(reason || "").slice(0, 160) || (byPerson ? "a person corrected this date" : "protected");
+	const byDvir = source === "dvir";
+	const why = String(reason || "").slice(0, 160) || (byPerson ? "a person corrected this date" : byDvir ? "the Payment drop looks like a DVIR deduction" : "protected");
 	const fieldName = (e) => `${e.column}${e.kind === "held" ? " (held)" : ""}`;
 	let capped = false;
 	let skipped = null;
@@ -9230,6 +9694,7 @@ async function sendReissueAlert({ key, label, reason, note = "", rows, claimedAt
 		}
 		if (toNotify.length) {
 			const title = byPerson ? `Load ${label}: corrected date kept`
+				: byDvir ? `Load ${label}: Payment kept (DVIR)`
 				: toNotify.some((e) => e.kind === "held") ? `Load ${label}: re-issued rate con held` : `Load ${label}: re-issued rate con changed fields`;
 			// Each listed column with its old and new value, so a change the email cap
 			// skipped still reaches a person. The dispatch room sees this, and Dispatchers
@@ -9249,11 +9714,11 @@ async function sendReissueAlert({ key, label, reason, note = "", rows, claimedAt
 			};
 			const bodyOf = (view) => toNotify.map((e) => (BROKER_WITHHELD_RE.test(e.column)
 				? `${fieldName(e)}: broker contact, not shown`
-				: byPerson ? `${e.column}: ${cut(view(e.stored))} kept; the rate con said ${cut(view(e.sent))}`
+				: byPerson || byDvir ? `${e.column}: ${cut(view(e.stored))} kept; the rate con said ${cut(view(e.sent))}`
 					: `${fieldName(e)}: ${cut(view(e.stored))} → ${cut(view(e.sent))}`)).join("; ") + (note ? `. ${view(note)}` : "");
 			const body = bodyOf((v) => String(v));
 			const redactedBody = BROKER_CONTACT_VALUE_REDACTION_ENABLED ? bodyOf((v) => brokerContact.redactNoticeValue(v)) : null;
-			const metadata = { loadId: label, reason: why, fields: toNotify.map((e) => ({ column: e.column, kind: e.kind })), ...(byPerson ? { source: "person" } : {}) };
+			const metadata = { loadId: label, reason: why, fields: toNotify.map((e) => ({ column: e.column, kind: e.kind })), ...(byPerson ? { source: "person" } : byDvir ? { source: "dvir" } : {}) };
 			const storedMetadata = redactedBody == null ? metadata : { ...metadata, redactedBody };
 			try {
 				insertDispatchNotification.run("ratecon-reissue-held", title, body, JSON.stringify(storedMetadata));
@@ -9274,7 +9739,7 @@ async function sendReissueAlert({ key, label, reason, note = "", rows, claimedAt
 		if (toEmail.length && !capped) {
 			const cell = (v) => `<td style="padding:6px 10px;border:1px solid #ddd;">${escHtml(v === "" ? "(blank)" : v)}</td>`;
 			const retry = firstSeen
-				? `<p>This is a retry: the first try to send this email failed. The change was first seen ${escHtml(appTime.dateTextInZone(new Date(firstSeen), APP_TIMEZONE, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}.</p>`
+				? `<p>This is a retry: the first try to send this email failed. The change was first seen ${escHtml(appTime.dateTextInZone(new Date(firstSeen), appTime.businessZoneAt(new Date(firstSeen), APP_TIMEZONE), { hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}.</p>`
 				: "";
 			let subject;
 			let html;
@@ -9290,6 +9755,16 @@ async function sendReissueAlert({ key, label, reason, note = "", rows, claimedAt
 					"<table style=\"border-collapse:collapse;font-family:system-ui,sans-serif;font-size:13px;\">" +
 					`<tr>${th("Field")}${th("Kept")}${th("In the email")}${th("Result")}</tr>` + tableRows + "</table>" +
 					"<p style=\"margin-top:14px;\">If the email's date is right (a real reschedule), change the load in LogisX. Nothing is applied for you.</p>" +
+					"<p style=\"color:#888;font-size:12px;\">Reported once per load, field and value.</p>";
+			} else if (byDvir) {
+				const th = (t) => `<th style="padding:6px 10px;border:1px solid #ddd;">${t}</th>`;
+				const tableRows = toEmail.map((e) => `<tr>${cell(e.column)}${cell(e.stored)}${cell(e.sent)}${cell("kept: the stored Payment")}</tr>`).join("");
+				subject = `Load ${label}: a revised rate con did not lower Payment`;
+				html =
+					`<p><b>A revised rate con for load ${escHtml(label)} carried a lower Payment. The stored Payment was kept.</b></p>` +
+					`<p>Kept because ${escHtml(why)}.</p>` + retry + (note ? `<p>${escHtml(note)}</p>` : "") +
+					"<table style=\"border-collapse:collapse;font-family:system-ui,sans-serif;font-size:13px;\">" +
+					`<tr>${th("Field")}${th("Kept")}${th("In the email")}${th("Result")}</tr>` + tableRows + "</table>" +
 					"<p style=\"color:#888;font-size:12px;\">Reported once per load, field and value.</p>";
 			} else {
 				const anyHeld = toEmail.some((e) => e.kind === "held");
@@ -9346,12 +9821,14 @@ async function sendReissueAlert({ key, label, reason, note = "", rows, claimedAt
 // later sighting of the same change, whatever the retry slot). Both channels also
 // carry the DVIR line (rateconDvir.dvirAlertLine(), from the reading the extract
 // route kept for this load, rateConDvirReading()), which changes nothing held or
-// written and nothing in the ledger's key. source: "reissue", or "person" for a
-// date a person set (PERSON EDIT HOLD), recorded on each new ledger row; the rows a
+// written and nothing in the ledger's key. source: "reissue", "person" for a
+// date a person set (PERSON EDIT HOLD) or "dvir" for an open load's Payment the DVIR
+// keep kept, recorded on each new ledger row; the rows a
 // call sends go out once per source, each with its own wording (a row first seen
-// under the other source keeps that source and its reason). Fire-and-forget:
-// never throws, never rejects.
-async function alertRateConReissueHold({ loadId, reason = "", held = [], changed = [], source = "reissue" }) {
+// under the other source keeps that source and its reason). dvir: the DVIR keep's
+// verdict on this email ("kept", "held"), passed only with RATECON_DVIR_KEEP_ENABLED
+// on, whose wording the DVIR line then takes. Fire-and-forget: never throws, never rejects.
+async function alertRateConReissueHold({ loadId, reason = "", held = [], changed = [], source = "reissue", dvir = "" }) {
 	if (!RATECON_REISSUE_HOLD_ENABLED) return { alerted: false, reason: "disabled" };
 	try {
 		reissueHoldTable();
@@ -9363,10 +9840,10 @@ async function alertRateConReissueHold({ loadId, reason = "", held = [], changed
 		const cap = (v) => String(v == null ? "" : v).slice(0, 500);
 		const entries = [...held.map((h) => ({ ...h, kind: "held" })), ...changed.map((c) => ({ ...c, kind: "changed" }))]
 			.map((e) => ({ column: cap(e.column).trim(), stored: cap(e.stored), sent: cap(e.sent), kind: e.kind }));
-		const note = cap(rateconDvir.dvirAlertLine(rateConDvirReading(raw), held));
+		const note = cap(rateconDvir.dvirAlertLine(rateConDvirReading(raw), held, RATECON_DVIR_KEEP_ENABLED ? { keep: true, held: dvir === "held" } : undefined));
 		const now = new Date();
 		const nowIso = now.toISOString();
-		const src = source === "person" ? "person" : "reissue";
+		const src = reissueSource(source);
 		const insert = db.prepare("INSERT OR IGNORE INTO ratecon_reissue_holds (load_id, column_name, sent_value, stored_value, kind, reason, first_seen, load_label, note, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 		const staleBefore = new Date(now.getTime() - REISSUE_CLAIM_STALE_MS).toISOString();
 		const fresh = [];
@@ -9457,7 +9934,7 @@ async function sweepRateConReissueHolds({ now = new Date(), clock = () => new Da
 		let emailFailed = false;
 		let inAppFailed = false;
 		for (const [group, rows] of reissueRowsBySource(claimed)) {
-			const own = due.filter((r) => (r.source === "person" ? "person" : "reissue") === group);
+			const own = due.filter((r) => reissueSource(r.source) === group);
 			const reason = [...new Set(own.map((r) => r.reason).filter(Boolean))].join("; ");
 			// The newest alert's DVIR line (due is in first_seen order).
 			const noted = own.filter((r) => r.note);
@@ -9644,7 +10121,7 @@ app.post("/api/n8n/load-distance", n8nDistanceLimiter, async (req, res) => {
 		// whole bug. `Update Job Tracking (Distance)` mapped `{{ $json.Details }}`
 		// into Job Tracking and so replaced the commodity with the route on every
 		// email-ingested load: 324 of 344 populated production rows, the original
-		// text unrecoverable. Proven on execution 2457, load 562787563.
+		// text unrecoverable. Proven on execution 2457, load 990100330.
 		//
 		// AND THE ITEM REACHES THAT NODE INTACT: `Update Job Details (Distance)`
 		// is mappingMode `autoMapInputData`, which passes the input item THROUGH
@@ -9678,7 +10155,7 @@ app.post("/api/n8n/load-distance", n8nDistanceLimiter, async (req, res) => {
 		// first row and updates it. When both land in the SAME poll the workflow
 		// runs once with two items, and appendOrUpdate cannot dedupe inside its
 		// own batch — neither item sees the row the other just appended, so BOTH
-		// append. Execution 2501 wrote load 564446669 onto rows 433 and 434, and
+		// append. Execution 2501 wrote load 990100390 onto rows 433 and 434, and
 		// the load then could not be assigned at all: the dispatch binding ladder
 		// refuses an ambiguous load id rather than guess which row is meant.
 		//
@@ -10071,7 +10548,7 @@ let sheetsClient = null;
 const sheetIdCache = new Map();
 const DRIVE_FOLDER_ID = process.env.GOOGLE_DRIVE_FOLDER_ID || "";
 // Drive folder where the n8n dispatch workflow stores every Bison rate-con,
-// named by email subject (e.g. "Subject: RE: Bison Transport Order #7007280").
+// named by email subject (e.g. "Subject: RE: Bison Transport Order #9900305").
 // The Draft Bison Invoice route matches by order number to attach the rate-con.
 //
 // No default: only the environment names it (production's .env names
@@ -10245,7 +10722,8 @@ if (GOOGLE_MAPS_API_KEY && !GOOGLE_MAPS_BROWSER_KEY_IS_DISTINCT) {
 // key configured. Reuse the same variable name that fis-lead-gen uses in
 // production so credentials can be rotated once across the org.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-const GEMINI_OCR_MODEL = process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash";
+// The model every Gemini call uses: lib/gemini-model.js holds the setting and its default.
+const GEMINI_OCR_MODEL = require("./lib/gemini-model").geminiModel(process.env);
 
 // ScanKit.io document scanning — optional. When SCANKIT_ENABLED is not "true"
 // or SCANKIT_API_KEY is unset, POST /api/documents/scan returns 503 and the
@@ -10420,7 +10898,7 @@ function findActiveAssignmentTruckForDriver(name) {
 // fallback exists for, outrank the driver's own active assignment. A spacing
 // match counts only while no other account holds the name under another
 // spelling (driverNameHeldByOtherSpelling()); otherwise it is no match, as it
-// was before. A legacy account "Soren  King" beside the real "Soren King" must
+// was before. A legacy account "Silas  Knox" beside the real "Silas Knox" must
 // not be stamped with the real driver's truck and owner. The expense stamp takes
 // the same four steps: its owner decides whose P&L the expense lands on too.
 // The public tracker shows the unit it finds, so the customer sees the truck
@@ -10490,8 +10968,8 @@ function syncDriverToCarrierSheet(driverName, opts = {}) {
 		} else if (action === "delete") {
 			// Nothing is deleted while any remaining account still holds a driver
 			// name that normalizes to this one (normalizeDriverName()): the row is
-			// that account's too. A legacy account spelled "Soren  King" beside the
-			// real "Soren King" must not take the real driver's row, and pay terms,
+			// that account's too. A legacy account spelled "Silas  Knox" beside the
+			// real "Silas Knox" must not take the real driver's row, and pay terms,
 			// with it — whichever way the row matches below. DELETE /api/users/:id
 			// removes its own account before it calls this, so only the others
 			// are seen (driverNameHeldByOtherAccount(), the rule the rename and the
@@ -10650,7 +11128,7 @@ app.post("/api/drivers-directory", requireRole("Super Admin", "Dispatcher"), asy
 		// column is a DELETE followed by an INSERT, so every column the body
 		// omitted reverted to this handler's default instead of being preserved.
 		// One call —
-		//     POST /api/drivers-directory {"headers":["Driver"],"values":["Soren King"]}
+		//     POST /api/drivers-directory {"headers":["Driver"],"values":["Silas Knox"]}
 		// — rewrote pay_daily 300 → 0, which resolveDailyRate turns into the
 		// truck's 250, restating 50 invoiced active days. PR #216 put the PUT's
 		// month-end predicate on that path, which stopped the restatement of a
@@ -10673,8 +11151,8 @@ app.post("/api/drivers-directory", requireRole("Super Admin", "Dispatcher"), asy
 		// Matched through findDriverNameClash(), i.e. normalizeDriverName() — the
 		// comparison every ownership check uses — which is wider than the
 		// constraint even now that it is COLLATE NOCASE, because NOCASE folds case
-		// but not whitespace: " Soren King" would otherwise insert alongside
-		// "Soren King" and shadow it in getDriverPayStructures(), and "Soren  King"
+		// but not whitespace: " Silas Knox" would otherwise insert alongside
+		// "Silas Knox" and shadow it in getDriverPayStructures(), and "Silas  Knox"
 		// would be a second row for what every ownership check treats as the same
 		// driver. Names are stored trimmed for the same reason. Directory rows
 		// only: a directory row for a name an account already holds is that
@@ -11303,8 +11781,11 @@ app.delete("/api/drivers-directory/:id", requireRole("Super Admin"), async (req,
 		// The driver's live time off (R11) is cancelled with the row, in one
 		// transaction, while the flag is on. A re-added driver gets a new id and
 		// starts with none; with the flag off the rows stay, inert, because every
-		// read joins on an existing directory row.
+		// read joins on an existing directory row. The rows with a note to CHR's
+		// contact are read first, so the answer can tell staff to tell CHR.
+		let chrDraftChanges = [];
 		if (DRIVER_AVAILABILITY_ENABLED) {
+			chrDraftChanges = timeOffChrDraftChangesForDirectory(id, appTodayKey());
 			db.transaction(() => {
 				db.prepare("DELETE FROM drivers_directory WHERE id = ?").run(id);
 				cancelDirectoryAvailability(req, id, dirRow.driver_name);
@@ -11330,7 +11811,7 @@ app.delete("/api/drivers-directory/:id", requireRole("Super Admin"), async (req,
 			(orphanedDocs.length ? ` — cascaded ${orphanedDocs.length} shared document${orphanedDocs.length === 1 ? "" : "s"}` : ""));
 
 		notifyChange("drivers");
-		res.json({ success: true, cascadedDocs: orphanedDocs.length });
+		res.json({ success: true, cascadedDocs: orphanedDocs.length, ...(chrDraftChanges.length ? { chrDraftChanges } : {}) });
 	} catch (err) {
 		res.status(500).json({ error: err.message });
 	}
@@ -11352,6 +11833,9 @@ app.delete("/api/drivers-directory/:id", requireRole("Super Admin"), async (req,
 // Behind DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED (R11b), a create, or an edit
 // reaching days the row did not cover, over loads he already has asks first
 // (409 DRIVER_HAS_LOADS) and "Save anyway" records a confirmation per load.
+// Behind DRIVER_TIME_OFF_REQUESTS_ENABLED, a Driver asks for days off and a
+// Super Admin or Dispatcher approves or declines the request (four more routes
+// below); only approved rows count anywhere.
 // Nothing here reaches pay or money.
 
 // The six routes exist only while DRIVER_AVAILABILITY_ENABLED is on. Off, the
@@ -11364,9 +11848,85 @@ function availabilityFlagGate(req, res, next) {
 	return next();
 }
 
+// The four request routes, the same way, behind DRIVER_TIME_OFF_REQUESTS_ENABLED
+// (which folds in the screen flag and DRIVER_AVAILABILITY_ENABLED).
+function timeOffRequestsFlagGate(req, res, next) {
+	if (!DRIVER_TIME_OFF_REQUESTS_ENABLED) return next("route");
+	return next();
+}
+console.log(`[availability] driver time-off requests ${DRIVER_TIME_OFF_REQUESTS_ENABLED ? "ON" : "OFF"} (DRIVER_TIME_OFF_REQUESTS_ENABLED)`);
+
+// Keyed per account, as emergencyContactsWriteLimiter is: each request or cancel
+// writes a row, an audit line and a staff notice.
+const timeOffRequestLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 30,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many time-off requests. Try again in a few minutes." },
+	standardHeaders: true,
+});
+
+// The signed-in driver's account, read again from the session's id (never the
+// session's name), and the one Drivers page row a request is for
+// (driverAvailability.driverRequestIdentity()): { account, directory } or
+// { refusal: { status, body } }. Nothing in a URL or a body names the driver.
+// Its own helper: the emergency contacts pins keep theirs to their own routes.
+function timeOffRequestDriver(user) {
+	const id = user ? user.id : undefined;
+	const account = Number.isSafeInteger(id) && id > 0 ? db.prepare("SELECT id, username, role, driver_name FROM users WHERE id = ?").get(id) : undefined;
+	const name = account && account.role === "Driver" ? String(account.driver_name || "") : "";
+	const decided = driverAvailability.driverRequestIdentity({
+		account: account || null,
+		directoryRows: name ? findDriverNameClashes(name, { users: false }) : [],
+		heldByOther: name ? driverNameHeldByOtherAccount(name, [account.id]) : false,
+	});
+	if (!decided.ok) return { refusal: { status: decided.status, body: { error: decided.error, code: decided.code } } };
+	return { account, directory: { id: decided.directory.id, driver_name: decided.directory.driver_name } };
+}
+
+// The name a time-off row's driver notices go to: the account that asked (its
+// driver name as stored, which is how notifications and the driver's live room
+// are keyed), else the Driver account spelling of the directory name. "" for none.
+function timeOffNoticeRecipient(row) {
+	const asked = row && Number(row.created_by_user_id) > 0
+		? db.prepare("SELECT driver_name FROM users WHERE id = ? AND role = 'Driver'").get(Number(row.created_by_user_id))
+		: undefined;
+	const name = asked && String(asked.driver_name || "").trim() ? asked.driver_name : findDriverAccountSpelling(row ? row.directory_name : "");
+	return String(name || "").trim();
+}
+
+// One in-app notice to a driver about time off that began as their request
+// (driverAvailability.driverTimeOffNotice()): the notifications row, written in
+// the caller's transaction; the caller sends the live event after it commits.
+// Only while DRIVER_TIME_OFF_REQUESTS_ENABLED is on and only for a driver-made
+// row; returns { room, notificationId } or null.
+function timeOffDriverNotice(row, event, from, to) {
+	if (!DRIVER_TIME_OFF_REQUESTS_ENABLED || !row || row.source !== "driver") return null;
+	const text = driverAvailability.driverTimeOffNotice({ event, from, to });
+	const name = timeOffNoticeRecipient(row);
+	if (!text || !name) return null;
+	const info = insertNotification.run(name.toLowerCase(), "time-off", text.title, text.body, JSON.stringify({ availabilityId: row.id, event }));
+	return { room: name, notificationId: Number(info.lastInsertRowid) };
+}
+
+// The staff notice of a request, once decided or cancelled: the decision goes
+// into its metadata (the Approve and Decline buttons go away), parameterized.
+// `by` is the deciding username, "driver" (their own cancel) or "system".
+function markTimeOffRequestNotice(availabilityId, decision, by) {
+	db.prepare(`UPDATE dispatch_notifications SET metadata = json_set(metadata, '$.decision', ?, '$.decidedBy', ?)
+		WHERE type = 'time-off-request' AND json_valid(metadata) AND json_extract(metadata, '$.availabilityId') = ?`)
+		.run(String(decision), String(by || ""), Number(availabilityId));
+}
+
 // One stored row as the staff screens get it, with what `viewer` (the session
 // user) may change on it: `editable` "full" | "end_early" | "none" and `limits`
-// { fromMin, toMin, toMax, maxDays } (null on "none").
+// { fromMin, toMin, toMax, maxDays } (null on "none"). While
+// DRIVER_TIME_OFF_REQUESTS_ENABLED is on it also says whose request the row is
+// and its decision (request, source, decidedBy, decidedAt): the keys' presence is
+// the flag, so after a switch-off the panel shows no request controls.
 function availabilityRowView(r, todayKey, viewer) {
 	const scope = { todayKey, isSuperAdmin: !!viewer && viewer.role === "Super Admin" };
 	return {
@@ -11384,14 +11944,17 @@ function availabilityRowView(r, todayKey, viewer) {
 		status: r.cancelled_at ? "cancelled" : r.to_date < todayKey ? "past" : r.from_date > todayKey ? "upcoming" : "current",
 		editable: driverAvailability.availabilityEditScope(r, scope),
 		limits: driverAvailability.availabilityEditLimits(r, scope),
+		...(DRIVER_TIME_OFF_REQUESTS_ENABLED ? driverAvailability.requestRowFields(r) : {}),
 	};
 }
 
 // A time-off row's ELD check results as staff see them: `eldDays` and
 // `eldSummary` (lib/time-off-eld-check.js timeOffEldDaysView()), each month's
 // lock read once, load IDs as the viewer may see them. Unreadable, the row
-// carries no ELD keys, so the time-off list still answers.
+// carries no ELD keys, so the time-off list still answers; nor does a driver's
+// request that is waiting or declined, which the check never judges.
 function timeOffEldRowFields(r, { today, req }) {
+	if (driverAvailability.requestStatusOf(r) !== "approved") return {};
 	try {
 		const stored = new Map(db.prepare("SELECT * FROM driver_time_off_days WHERE availability_id = ?").all(r.id).map((s) => [s.day, s]));
 		const locked = new Map();
@@ -11411,16 +11974,19 @@ function timeOffEldRowFields(r, { today, req }) {
 	}
 }
 
-// Cancels a deleted directory row's live time off (the system's cancel,
-// audited per row). Runs inside the delete's transaction.
+// Cancels a deleted directory row's live time off and waiting requests (the
+// system's cancel, audited per row; a waiting request's staff notice says so).
+// A declined row is left as it is. Runs inside the delete's transaction.
 function cancelDirectoryAvailability(req, directoryId, driverName) {
-	const live = db.prepare("SELECT id, kind, from_date, to_date FROM driver_availability WHERE directory_id = ? AND cancelled_at IS NULL").all(directoryId);
+	const live = db.prepare("SELECT id, kind, from_date, to_date, request_status FROM driver_availability WHERE directory_id = ? AND cancelled_at IS NULL AND request_status <> 'declined'").all(directoryId);
 	const now = new Date().toISOString();
 	const stamp = db.prepare("UPDATE driver_availability SET cancelled_at = ?, cancelled_by = 'system:directory-delete' WHERE id = ? AND cancelled_at IS NULL");
 	for (const r of live) {
+		const waiting = r.request_status === "requested";
 		stamp.run(now, r.id);
 		logAudit(req, "driver_availability_cancel", "driver", String(directoryId),
-			`${driverName}: off ${r.from_date}..${r.to_date} (${r.kind}) cancelled by the system: directory row deleted`);
+			`${driverName}: off ${r.from_date}..${r.to_date} (${r.kind}) ${waiting ? "request " : ""}cancelled by the system: directory row deleted`);
+		if (waiting) markTimeOffRequestNotice(r.id, "cancelled", "system");
 	}
 	return live.length;
 }
@@ -11432,18 +11998,32 @@ function availabilityRowWithDriver(id) {
 	return db.prepare(`SELECT a.*, d.driver_name AS directory_name FROM driver_availability a JOIN drivers_directory d ON d.id = a.directory_id WHERE a.id = ?`).get(id);
 }
 
-// The live row of the same driver that overlaps from..to, other than `exceptId`.
-function availabilityOverlap(directoryId, exceptId, from, to) {
+// The live claim of the same driver that overlaps from..to, other than
+// `exceptId`: an approved row always; a waiting request only while
+// DRIVER_TIME_OFF_REQUESTS_ENABLED is on, so a switch-off never leaves staff
+// blocked by a request no one can decide; a declined row never. `approvedOnly`
+// (an approval's own check) leaves waiting requests out. The flag is a bound value.
+function availabilityOverlap(directoryId, exceptId, from, to, { approvedOnly = false } = {}) {
 	return db.prepare(`
-		SELECT id, from_date, to_date FROM driver_availability
+		SELECT id, from_date, to_date, request_status FROM driver_availability
 		WHERE directory_id = ? AND cancelled_at IS NULL AND id <> ? AND from_date <= ? AND to_date >= ?
+			AND (request_status = 'approved' OR (request_status = 'requested' AND ? = 1))
 		ORDER BY from_date ASC LIMIT 1
-	`).get(directoryId, exceptId, to, from);
+	`).get(directoryId, exceptId, to, from, DRIVER_TIME_OFF_REQUESTS_ENABLED && !approvedOnly ? 1 : 0);
 }
 
+// The staff answer to an overlap; a waiting request is named as one (decide it first).
 function availabilityOverlapBody(name, clash) {
+	const range = driverAvailability.availabilityRangeText(clash.from_date, clash.to_date);
+	if (clash.request_status === "requested") {
+		return {
+			error: `${name} has a request for time off ${range} waiting on these dates. Approve or decline it first.`,
+			code: "AVAILABILITY_OVERLAP",
+			overlapping: { id: clash.id, from: clash.from_date, to: clash.to_date, request: "waiting" },
+		};
+	}
 	return {
-		error: `${name} already has time off ${driverAvailability.availabilityRangeText(clash.from_date, clash.to_date)} that overlaps these dates. Change or cancel that one instead.`,
+		error: `${name} already has time off ${range} that overlaps these dates. Change or cancel that one instead.`,
 		code: "AVAILABILITY_OVERLAP",
 		overlapping: { id: clash.id, from: clash.from_date, to: clash.to_date },
 	};
@@ -11487,7 +12067,11 @@ function recordTimeOffLoadConfirmations(req, { availabilityId, directoryId, driv
 }
 
 // GET /api/drivers-directory/:id/availability — one driver's rows, newest first,
-// each with what the caller may change, and `createLimits` for a new row.
+// each with what the caller may change, and `createLimits` for a new row. While
+// DRIVER_TIME_OFF_REQUESTS_ENABLED is on, `homeTime: true` tells the panel's add
+// form to offer the home time (a driver with no rows yet has no row to say so).
+// While DRIVER_TIME_OFF_CHR_DRAFT_ENABLED is on, a driver-made row with a note
+// to CHR's contact carries `chrDraft` (its state, line, canRetry, draftedOn).
 app.get("/api/drivers-directory/:id/availability", availabilityFlagGate, requireRole("Super Admin", "Dispatcher"), (req, res) => {
 	try {
 		const id = Number(req.params.id);
@@ -11499,7 +12083,8 @@ app.get("/api/drivers-directory/:id/availability", availabilityFlagGate, require
 		res.json({
 			directoryId: dir.id, driver: dir.driver_name, today,
 			createLimits: driverAvailability.availabilityCreateLimits({ todayKey: today, isSuperAdmin: user.role === "Super Admin" }),
-			rows: rows.map((r) => ({ ...availabilityRowView(r, today, user), ...(DRIVER_TIME_OFF_ELD_CHECK_ENABLED ? timeOffEldRowFields(r, { today, req }) : {}) })),
+			...(DRIVER_TIME_OFF_REQUESTS_ENABLED ? { homeTime: true } : {}),
+			rows: rows.map((r) => ({ ...availabilityRowView(r, today, user), ...(DRIVER_TIME_OFF_ELD_CHECK_ENABLED ? timeOffEldRowFields(r, { today, req }) : {}), ...(DRIVER_TIME_OFF_CHR_DRAFT_ENABLED ? timeOffChrDraftPanelFields(r, dir.driver_name, today) : {}) })),
 		});
 	} catch (err) {
 		console.error("[availability] list failed:", err.message);
@@ -11510,14 +12095,19 @@ app.get("/api/drivers-directory/:id/availability", availabilityFlagGate, require
 // POST /api/drivers-directory/:id/availability — record a period off.
 // Body { kind, from, to, reason }. 400 INVALID_KIND / INVALID_REASON /
 // REASON_TOO_LONG / INVALID_DATE / RANGE_REVERSED / RANGE_TOO_LONG /
-// BACKDATE_LIMIT; 409 AVAILABILITY_OVERLAP. With
+// BACKDATE_LIMIT; 409 AVAILABILITY_OVERLAP. With DRIVER_TIME_OFF_REQUESTS_ENABLED
+// the body may also name the home time, { homeCity, homeState }, both or neither
+// (400 HOME_LOCATION_INCOMPLETE / INVALID_HOME_CITY / HOME_CITY_TOO_LONG /
+// INVALID_HOME_STATE); off, those keys are ignored. With
 // DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED (R11b), then 409 DRIVER_HAS_LOADS
 // when the days cover loads he already has (nothing written, not audited); the
 // same body with `confirmLoads`, the 409's loads echoed, saves and records a
 // confirmation per load (recordTimeOffLoadConfirmations()). Job Tracking
 // unreadable: saved unchecked, the answer saying `loadsUnchecked: true`. The
 // sheet read is the one await; the directory row is read again after it, in
-// the write's transaction (404 when it was deleted meanwhile).
+// the write's transaction (404 when it was deleted meanwhile). With
+// DRIVER_TIME_OFF_REQUESTS_ENABLED the answer carries `chrDraft`: staff-recorded
+// days get the checked line to tell CHR's contact by hand, never a draft.
 app.post("/api/drivers-directory/:id/availability", availabilityFlagGate, requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		const id = Number(req.params.id);
@@ -11525,13 +12115,13 @@ app.post("/api/drivers-directory/:id/availability", availabilityFlagGate, requir
 		if (!dir) return res.status(404).json({ error: "Driver not found", code: "DRIVER_NOT_FOUND" });
 		const user = req.session.user;
 		const today = appTodayKey();
-		const v = driverAvailability.validateAvailability(req.body, { todayKey: today, isSuperAdmin: user.role === "Super Admin" });
+		const v = driverAvailability.validateAvailability(req.body, { todayKey: today, isSuperAdmin: user.role === "Super Admin", home: DRIVER_TIME_OFF_REQUESTS_ENABLED });
 		if (!v.ok) {
 			logAuditRefusal(req, "driver_availability_create_blocked", "driver", String(id),
 				`${dir.driver_name}: ${availabilityAttempt(req.body)} [${v.code}]`, v.code);
 			return res.status(v.status).json({ error: v.error, code: v.code });
 		}
-		const { kind, from, to, reason } = v.value;
+		const { kind, from, to, reason, homeCity, homeState } = v.value;
 		let jtLoads;
 		if (DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED) {
 			jtLoads = await driverLoadsForTimeOff(req);
@@ -11548,12 +12138,13 @@ app.post("/api/drivers-directory/:id/availability", availabilityFlagGate, requir
 				loadsCheck = driverAvailability.timeOffLoadsDecision({ loads: jtLoads, confirmLoads: req.body && req.body.confirmLoads, driverName: current.driver_name, normalize: normalizeDriverName, loadKey: normLoadKey, from, to, todayKey: today });
 			}
 			if (loadsCheck && loadsCheck.ask) return { asked: driverAvailability.driverHasLoadsBody({ driverName: current.driver_name, from, to, loads: loadsCheck.ask }) };
+			// Staff time off is approved when recorded (S2: no 5-day rule for staff).
 			const info = db.prepare(`
-				INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`).run(id, current.driver_name, kind, from, to, reason, String(user.username || ""), Number(user.id) || 0, new Date().toISOString());
+				INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at, request_status, source, home_city, home_state)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 'staff', ?, ?)
+			`).run(id, current.driver_name, kind, from, to, reason, String(user.username || ""), Number(user.id) || 0, new Date().toISOString(), homeCity, homeState);
 			logAudit(req, "driver_availability_create", "driver", String(id),
-				`${current.driver_name}: off ${from}..${to} (${kind})${loadsCheck && loadsCheck.unchecked ? TIME_OFF_LOADS_UNCHECKED_NOTE : ""}`);
+				`${current.driver_name}: off ${from}..${to} (${kind})${driverAvailability.homeAuditNote({ homeCity, homeState })}${loadsCheck && loadsCheck.unchecked ? TIME_OFF_LOADS_UNCHECKED_NOTE : ""}`);
 			if (DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED && loadsCheck) {
 				recordTimeOffLoadConfirmations(req, { availabilityId: info.lastInsertRowid, directoryId: id, driverName: current.driver_name, kind, from, to, loads: loadsCheck.confirm, via: loadsCheck.unchecked ? "availability_create_unchecked" : "availability_create" });
 			}
@@ -11567,7 +12158,10 @@ app.post("/api/drivers-directory/:id/availability", availabilityFlagGate, requir
 		}
 		if (outcome.asked) return res.status(409).json(outcome.asked);
 		notifyChange("drivers");
-		res.status(201).json({ success: true, row: availabilityRowView(outcome.row, today, user), ...(outcome.unchecked ? { loadsUnchecked: true } : {}) });
+		res.status(201).json({
+			success: true, row: availabilityRowView(outcome.row, today, user), ...(outcome.unchecked ? { loadsUnchecked: true } : {}),
+			...(DRIVER_TIME_OFF_REQUESTS_ENABLED ? { chrDraft: timeOffChrDraftByHand(outcome.row.id, today) } : {}),
+		});
 	} catch (err) {
 		console.error("[availability] create failed:", err.message);
 		res.status(500).json({ error: "The time off could not be saved." });
@@ -11583,7 +12177,9 @@ app.post("/api/drivers-directory/:id/availability", availabilityFlagGate, requir
 // the create does; any other edit (the kind or reason only, an end-early, a
 // shrink) never reads it. After that read the stored row is read again and the
 // body merged over it and checked again, so the old days are the row as it is
-// now (404 / 409 AVAILABILITY_CANCELLED / 400 when it changed meanwhile).
+// now (404 / 409 AVAILABILITY_CANCELLED / 400 when it changed meanwhile). Days
+// changed on a row with a note to CHR's contact: the answer's `chrDraftChange`
+// tells staff to tell CHR, with the new days' line to send by hand.
 app.put("/api/driver-availability/:id", availabilityFlagGate, requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		const row = availabilityRowWithDriver(Number(req.params.id));
@@ -11591,7 +12187,9 @@ app.put("/api/driver-availability/:id", availabilityFlagGate, requireRole("Super
 		const user = req.session.user;
 		const today = appTodayKey();
 		const isSuperAdmin = user.role === "Super Admin";
-		const v = driverAvailability.validateAvailability(req.body, { todayKey: today, isSuperAdmin, existing: row });
+		// The body's home time is read only while drivers' requests are on; off, the stored one is kept.
+		const scope = { todayKey: today, isSuperAdmin, home: DRIVER_TIME_OFF_REQUESTS_ENABLED };
+		const v = driverAvailability.validateAvailability(req.body, { ...scope, existing: row });
 		if (!v.ok) {
 			logAuditRefusal(req, "driver_availability_update_blocked", "driver", String(row.directory_id),
 				`${row.directory_name}: row ${row.id} (${row.from_date}..${row.to_date}): ${availabilityAttempt(req.body)} [${v.code}]`, v.code);
@@ -11606,12 +12204,14 @@ app.put("/api/driver-availability/:id", availabilityFlagGate, requireRole("Super
 			// body merged over it and checked again
 			const cur = jtLoads === undefined ? row : availabilityRowWithDriver(row.id);
 			if (!cur) return { gone: true };
-			const checked = jtLoads === undefined ? v : driverAvailability.validateAvailability(req.body, { todayKey: today, isSuperAdmin, existing: cur });
+			const checked = jtLoads === undefined ? v : driverAvailability.validateAvailability(req.body, { ...scope, existing: cur });
 			if (!checked.ok) return { refused: checked, cur };
-			const { kind, from, to, reason } = checked.value;
+			const { kind, from, to, reason, homeCity, homeState } = checked.value;
 			const name = cur.directory_name;
 			const reasonChanged = reason !== String(cur.reason || "");
-			const unchanged = kind === cur.kind && from === cur.from_date && to === cur.to_date && !reasonChanged;
+			const homeBefore = driverAvailability.storedHomeLocation(cur);
+			const homeChanged = homeCity !== homeBefore.homeCity || homeState !== homeBefore.homeState;
+			const unchanged = kind === cur.kind && from === cur.from_date && to === cur.to_date && !reasonChanged && !homeChanged;
 			const clash = availabilityOverlap(cur.directory_id, cur.id, from, to);
 			if (clash) return { clash, cur, from, to };
 			let loadsCheck = null;
@@ -11619,17 +12219,21 @@ app.put("/api/driver-availability/:id", availabilityFlagGate, requireRole("Super
 				loadsCheck = driverAvailability.timeOffLoadsDecision({ loads: jtLoads, confirmLoads: req.body && req.body.confirmLoads, driverName: name, normalize: normalizeDriverName, loadKey: normLoadKey, from, to, oldFrom: cur.from_date, oldTo: cur.to_date, todayKey: today });
 			}
 			if (loadsCheck && loadsCheck.ask) return { asked: driverAvailability.driverHasLoadsBody({ driverName: name, from, to, loads: loadsCheck.ask }) };
+			let told = null;
 			if (!unchanged) {
-				db.prepare("UPDATE driver_availability SET kind = ?, from_date = ?, to_date = ?, reason = ?, updated_at = ? WHERE id = ? AND cancelled_at IS NULL")
-					.run(kind, from, to, reason, new Date().toISOString(), cur.id);
-				// That the reason changed, never the reason itself (as the create line)
+				db.prepare("UPDATE driver_availability SET kind = ?, from_date = ?, to_date = ?, reason = ?, home_city = ?, home_state = ?, updated_at = ? WHERE id = ? AND cancelled_at IS NULL")
+					.run(kind, from, to, reason, homeCity, homeState, new Date().toISOString(), cur.id);
+				// That the reason changed, never the reason itself; the home time's state, never its city (as the create line)
 				logAudit(req, "driver_availability_update", "driver", String(cur.directory_id),
-					`${name}: off ${cur.from_date}..${cur.to_date} (${cur.kind}) -> off ${from}..${to} (${kind})${reasonChanged ? "; reason changed" : ""}${loadsCheck && loadsCheck.unchecked ? TIME_OFF_LOADS_UNCHECKED_NOTE : ""}`);
+					`${name}: off ${cur.from_date}..${cur.to_date} (${cur.kind}) -> off ${from}..${to} (${kind})${reasonChanged ? "; reason changed" : ""}${driverAvailability.homeAuditNote({ homeCity, homeState }, homeBefore)}${loadsCheck && loadsCheck.unchecked ? TIME_OFF_LOADS_UNCHECKED_NOTE : ""}`);
 				if (DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED && loadsCheck) {
 					recordTimeOffLoadConfirmations(req, { availabilityId: cur.id, directoryId: cur.directory_id, driverName: name, kind, from, to, loads: loadsCheck.confirm, via: loadsCheck.unchecked ? "availability_update_unchecked" : "availability_update" });
 				}
+				// Their own request, approved and now changed by staff: they are told the new days (not for a
+				// reason-only change, which they never see).
+				if (kind !== cur.kind || from !== cur.from_date || to !== cur.to_date) told = timeOffDriverNotice(cur, "changed", from, to);
 			}
-			return { row: db.prepare("SELECT * FROM driver_availability WHERE id = ?").get(cur.id), unchanged, unchecked: !!(loadsCheck && loadsCheck.unchecked) };
+			return { row: db.prepare("SELECT * FROM driver_availability WHERE id = ?").get(cur.id), unchanged, told, unchecked: !!(loadsCheck && loadsCheck.unchecked) };
 		})();
 		if (outcome.gone) return res.status(404).json({ error: "Time off not found", code: "AVAILABILITY_NOT_FOUND" });
 		if (outcome.refused) {
@@ -11646,7 +12250,10 @@ app.put("/api/driver-availability/:id", availabilityFlagGate, requireRole("Super
 		}
 		if (outcome.asked) return res.status(409).json(outcome.asked);
 		if (!outcome.unchanged) notifyChange("drivers");
-		res.json({ success: true, row: availabilityRowView(outcome.row, today, user), ...(outcome.unchanged ? { unchanged: true } : {}), ...(outcome.unchecked ? { loadsUnchecked: true } : {}) });
+		if (outcome.told) io.to(driverRoom(outcome.told.room)).emit("time-off-updated", { notificationId: outcome.told.notificationId });
+		const moved = !outcome.unchanged && (outcome.row.from_date !== row.from_date || outcome.row.to_date !== row.to_date);
+		const chrDraftChange = moved ? timeOffChrDraftChange(row.id, today, { moved: true }) : null;
+		res.json({ success: true, row: availabilityRowView(outcome.row, today, user), ...(outcome.unchanged ? { unchanged: true } : {}), ...(outcome.unchecked ? { loadsUnchecked: true } : {}), ...(chrDraftChange ? { chrDraftChange } : {}) });
 	} catch (err) {
 		console.error("[availability] update failed:", err.message);
 		res.status(500).json({ error: "The time off could not be saved." });
@@ -11655,7 +12262,8 @@ app.put("/api/driver-availability/:id", availabilityFlagGate, requireRole("Super
 
 // POST /api/driver-availability/:id/cancel — cancel a period (stamped, never
 // deleted). 409 AVAILABILITY_CANCELLED; 400 BACKDATE_LIMIT for a Dispatcher on
-// a row that starts more than 30 days back.
+// a row that starts more than 30 days back. A row with a note to CHR's contact:
+// the answer's `chrDraftChange` tells staff to tell CHR.
 app.post("/api/driver-availability/:id/cancel", availabilityFlagGate, requireRole("Super Admin", "Dispatcher"), (req, res) => {
 	try {
 		const row = availabilityRowWithDriver(Number(req.params.id));
@@ -11668,17 +12276,336 @@ app.post("/api/driver-availability/:id/cancel", availabilityFlagGate, requireRol
 				`${row.directory_name}: cancel row ${row.id} (${row.from_date}..${row.to_date}) [${v.code}]`, v.code);
 			return res.status(v.status).json({ error: v.error, code: v.code });
 		}
-		db.transaction(() => {
+		const told = db.transaction(() => {
 			db.prepare("UPDATE driver_availability SET cancelled_at = ?, cancelled_by = ? WHERE id = ? AND cancelled_at IS NULL")
 				.run(new Date().toISOString(), String(user.username || ""), row.id);
 			logAudit(req, "driver_availability_cancel", "driver", String(row.directory_id),
 				`${row.directory_name}: off ${row.from_date}..${row.to_date} (${row.kind}) cancelled`);
+			// Their own request, approved and now cancelled by staff: they are told.
+			return timeOffDriverNotice(row, "cancelled", row.from_date, row.to_date);
 		})();
 		notifyChange("drivers");
-		res.json({ success: true, row: availabilityRowView(db.prepare("SELECT * FROM driver_availability WHERE id = ?").get(row.id), today, user) });
+		if (told) io.to(driverRoom(told.room)).emit("time-off-updated", { notificationId: told.notificationId });
+		const chrDraftChange = timeOffChrDraftChange(row.id, today);
+		res.json({ success: true, row: availabilityRowView(db.prepare("SELECT * FROM driver_availability WHERE id = ?").get(row.id), today, user), ...(chrDraftChange ? { chrDraftChange } : {}) });
 	} catch (err) {
 		console.error("[availability] cancel failed:", err.message);
 		res.status(500).json({ error: "The time off could not be cancelled." });
+	}
+});
+
+// A refused approve or decline: audited (never a reason), then the answer, which
+// names who decided and when for a request already decided (staff only).
+function timeOffDecisionRefused(req, res, row, decision, refusal) {
+	logAuditRefusal(req, "driver_availability_decision_blocked", "driver", String(row.directory_id),
+		`${row.directory_name}: ${decision} row ${row.id} (${row.from_date}..${row.to_date}) [${refusal.code}]`, refusal.code);
+	const said = refusal.code === "TIME_OFF_REQUEST_DECIDED" ? { decision: refusal.decision, decidedBy: refusal.decidedBy, decidedAt: refusal.decidedAt } : {};
+	return res.status(refusal.status).json({ error: refusal.error, code: refusal.code, ...said });
+}
+
+// POST /api/driver-availability/:id/approve — a Super Admin or Dispatcher
+// approves a driver's waiting request (D's "someone has to manually approve
+// it"); it counts from then. Body { confirmLoads? }. 404 for an unknown id or a
+// row whose driver is gone; 409 TIME_OFF_REQUEST_DECIDED (who decided and when)
+// or AVAILABILITY_CANCELLED; 400 BACKDATE_LIMIT for a Dispatcher on a request
+// starting over 30 days back; 409 AVAILABILITY_OVERLAP against approved rows.
+// With DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED (R11b), its three steps run as
+// the staff create runs them: 409 DRIVER_HAS_LOADS over loads they already
+// have, "Approve anyway" (the loads echoed as confirmLoads) records a
+// confirmation per load, and Job Tracking unreadable approves unchecked and says
+// so. The sheet read is the one await; the row is read again after it, and the
+// UPDATE repeats "still waiting", so two staff deciding at once get one decision
+// and one 409. The driver gets one notice; the staff notice gets the decision.
+// The answer and the notice carry `chrDraft`, the note to CHR's contact (its
+// state, and the line to copy); a pending note is drafted after the answer.
+app.post("/api/driver-availability/:id/approve", timeOffRequestsFlagGate, requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+	try {
+		const row = availabilityRowWithDriver(Number(req.params.id));
+		if (!row) return res.status(404).json({ error: "Time off not found", code: "AVAILABILITY_NOT_FOUND" });
+		const user = req.session.user;
+		const today = appTodayKey();
+		const scope = { todayKey: today, isSuperAdmin: user.role === "Super Admin", decision: "approve" };
+		const check = driverAvailability.requestDecisionCheck(row, scope);
+		if (!check.ok) return timeOffDecisionRefused(req, res, row, "approve", check);
+		let jtLoads;
+		if (DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED) {
+			jtLoads = await driverLoadsForTimeOff(req);
+		}
+		const by = String(user.username || "");
+		const outcome = db.transaction(() => {
+			const cur = availabilityRowWithDriver(row.id);
+			if (!cur) return { gone: true };
+			const again = driverAvailability.requestDecisionCheck(cur, scope);
+			if (!again.ok) return { refused: again, cur };
+			const clash = availabilityOverlap(cur.directory_id, cur.id, cur.from_date, cur.to_date, { approvedOnly: true });
+			if (clash) return { clash, cur };
+			let loadsCheck = null;
+			if (DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED) {
+				loadsCheck = driverAvailability.timeOffLoadsDecision({ loads: jtLoads, confirmLoads: req.body && req.body.confirmLoads, driverName: cur.directory_name, normalize: normalizeDriverName, loadKey: normLoadKey, from: cur.from_date, to: cur.to_date, todayKey: today });
+			}
+			if (loadsCheck && loadsCheck.ask) return { asked: driverAvailability.driverHasLoadsBody({ driverName: cur.directory_name, from: cur.from_date, to: cur.to_date, loads: loadsCheck.ask, approve: true }) };
+			const done = db.prepare("UPDATE driver_availability SET request_status = 'approved', decided_by = ?, decided_by_user_id = ?, decided_at = ? WHERE id = ? AND request_status = 'requested' AND cancelled_at IS NULL")
+				.run(by, Number(user.id) || 0, new Date().toISOString(), cur.id);
+			if (!done.changes) return { refused: driverAvailability.requestDecisionCheck(availabilityRowWithDriver(cur.id), scope), cur };
+			logAudit(req, "driver_availability_approve", "driver", String(cur.directory_id),
+				`${cur.directory_name}: off ${cur.from_date}..${cur.to_date} (${cur.kind}) approved${loadsCheck && loadsCheck.unchecked ? TIME_OFF_LOADS_UNCHECKED_NOTE : ""}`);
+			if (DRIVER_AVAILABILITY_LOADS_WARNING_ENABLED && loadsCheck) {
+				recordTimeOffLoadConfirmations(req, { availabilityId: cur.id, directoryId: cur.directory_id, driverName: cur.directory_name, kind: cur.kind, from: cur.from_date, to: cur.to_date, loads: loadsCheck.confirm, via: loadsCheck.unchecked ? "availability_approve_unchecked" : "availability_approve" });
+			}
+			markTimeOffRequestNotice(cur.id, "approved", by);
+			const told = timeOffDriverNotice(cur, "approved", cur.from_date, cur.to_date);
+			const chrDraft = startTimeOffChrDraft(cur, today);
+			return { row: db.prepare("SELECT * FROM driver_availability WHERE id = ?").get(cur.id), told, unchecked: !!(loadsCheck && loadsCheck.unchecked), chrDraft };
+		})();
+		if (outcome.gone) return res.status(404).json({ error: "Time off not found", code: "AVAILABILITY_NOT_FOUND" });
+		if (outcome.refused) return timeOffDecisionRefused(req, res, outcome.cur, "approve", outcome.refused.ok ? { status: 409, code: "TIME_OFF_REQUEST_DECIDED", error: "This request was just decided." } : outcome.refused);
+		if (outcome.clash) {
+			const { cur } = outcome;
+			logAuditRefusal(req, "driver_availability_decision_blocked", "driver", String(cur.directory_id),
+				`${cur.directory_name}: approve row ${cur.id} (${cur.from_date}..${cur.to_date}) overlaps ${outcome.clash.from_date}..${outcome.clash.to_date} [AVAILABILITY_OVERLAP]`, "AVAILABILITY_OVERLAP");
+			return res.status(409).json(availabilityOverlapBody(cur.directory_name, outcome.clash));
+		}
+		if (outcome.asked) return res.status(409).json(outcome.asked);
+		notifyChange("drivers");
+		io.to("dispatch").emit("time-off-request-decided", { availabilityId: outcome.row.id, decision: "approved", decidedBy: by });
+		if (outcome.told) io.to(driverRoom(outcome.told.room)).emit("time-off-updated", { notificationId: outcome.told.notificationId });
+		res.json({ success: true, decision: "approved", decidedBy: by, row: availabilityRowView(outcome.row, today, user), ...(outcome.unchecked ? { loadsUnchecked: true } : {}), chrDraft: outcome.chrDraft });
+		if (outcome.chrDraft.state === "pending") queueTimeOffChrDraft(outcome.row.id);
+	} catch (err) {
+		console.error("[availability] approve failed:", err.message);
+		res.status(500).json({ error: "The request could not be approved." });
+	}
+});
+
+// POST /api/driver-availability/:id/decline — a Super Admin or Dispatcher
+// declines a driver's waiting request: it never counts and never blocks, not
+// even a new request for the same days. The approve route's checks without the
+// loads step and its date limit; the driver gets one notice, which never says
+// who declined or why.
+app.post("/api/driver-availability/:id/decline", timeOffRequestsFlagGate, requireRole("Super Admin", "Dispatcher"), (req, res) => {
+	try {
+		const row = availabilityRowWithDriver(Number(req.params.id));
+		if (!row) return res.status(404).json({ error: "Time off not found", code: "AVAILABILITY_NOT_FOUND" });
+		const user = req.session.user;
+		const today = appTodayKey();
+		const scope = { todayKey: today, isSuperAdmin: user.role === "Super Admin", decision: "decline" };
+		const by = String(user.username || "");
+		const outcome = db.transaction(() => {
+			const check = driverAvailability.requestDecisionCheck(row, scope);
+			if (!check.ok) return { refused: check };
+			const done = db.prepare("UPDATE driver_availability SET request_status = 'declined', decided_by = ?, decided_by_user_id = ?, decided_at = ? WHERE id = ? AND request_status = 'requested' AND cancelled_at IS NULL")
+				.run(by, Number(user.id) || 0, new Date().toISOString(), row.id);
+			if (!done.changes) return { refused: driverAvailability.requestDecisionCheck(availabilityRowWithDriver(row.id), scope) };
+			logAudit(req, "driver_availability_decline", "driver", String(row.directory_id), `${row.directory_name}: off ${row.from_date}..${row.to_date} (${row.kind}) declined`);
+			markTimeOffRequestNotice(row.id, "declined", by);
+			const told = timeOffDriverNotice(row, "declined", row.from_date, row.to_date);
+			return { row: db.prepare("SELECT * FROM driver_availability WHERE id = ?").get(row.id), told };
+		})();
+		if (outcome.refused) return timeOffDecisionRefused(req, res, row, "decline", outcome.refused.ok ? { status: 409, code: "TIME_OFF_REQUEST_DECIDED", error: "This request was just decided." } : outcome.refused);
+		notifyChange("drivers");
+		io.to("dispatch").emit("time-off-request-decided", { availabilityId: outcome.row.id, decision: "declined", decidedBy: by });
+		if (outcome.told) io.to(driverRoom(outcome.told.room)).emit("time-off-updated", { notificationId: outcome.told.notificationId });
+		res.json({ success: true, decision: "declined", decidedBy: by, row: availabilityRowView(outcome.row, today, user) });
+	} catch (err) {
+		console.error("[availability] decline failed:", err.message);
+		res.status(500).json({ error: "The request could not be declined." });
+	}
+});
+
+// ── The note to CHR's contact about a driver's approved request (lib/time-off-chr-draft.js) ──────────────────────
+// Its own switch, default OFF, folding in DRIVER_TIME_OFF_REQUESTS_ENABLED. On, an approval answers at once and the
+// note then goes into the company Gmail's Drafts for a person to read and send; nothing here sends mail. Off: no
+// table, no Gmail call, no Retry route, and staff get the checked line to send by hand.
+const DRIVER_TIME_OFF_CHR_DRAFT_ENABLED = DRIVER_TIME_OFF_REQUESTS_ENABLED && /^(true|1|yes|on)$/i.test(String(process.env.DRIVER_TIME_OFF_CHR_DRAFT_ENABLED ?? "").trim());
+const timeOffChrDraft = require("./lib/time-off-chr-draft");
+// A Retry's search; the append is server.js's one appendGmailDraft, shared with the invoice drafts.
+const { findDraftByMessageId } = require("./lib/imap-draft");
+// The note's one recipient, read once at boot from production's settings (no default here), and one start-up line
+// saying whether it is set, never what it is. "" while the switch is off or the setting isn't one chrobinson.com address.
+function timeOffChrDraftRecipientAtBoot() {
+	const to = DRIVER_TIME_OFF_CHR_DRAFT_ENABLED ? timeOffChrDraft.chrRecipient(process.env.TIME_OFF_CHR_DRAFT_TO) : "";
+	console.log(`[availability] CHR day-off drafts ${DRIVER_TIME_OFF_CHR_DRAFT_ENABLED ? `ON (DRIVER_TIME_OFF_CHR_DRAFT_ENABLED), address: ${to ? "set, chrobinson.com" : "not set"}` : "OFF (DRIVER_TIME_OFF_CHR_DRAFT_ENABLED)"}`);
+	if (DRIVER_TIME_OFF_CHR_DRAFT_ENABLED && !to) console.warn("[availability] TIME_OFF_CHR_DRAFT_TO is unset or is not exactly one chrobinson.com address, so no note is drafted: staff get the line to send by hand");
+	return to;
+}
+const TIME_OFF_CHR_DRAFT_TO = timeOffChrDraftRecipientAtBoot();
+// The carrier deny list, read through its one spelling as the CHR redactor reads it; its values stay in the check.
+const timeOffChrDraftDeny = timeOffChrDraft.createDenyCheck(process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "");
+if (DRIVER_TIME_OFF_CHR_DRAFT_ENABLED) {
+	// One row per approved driver request with a draft: its Message-ID (stored before the append), the unit and days
+	// the note names, and how its Gmail step ended. No name, phone, place, address or reason.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS time_off_chr_drafts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			availability_id INTEGER NOT NULL UNIQUE,
+			message_id TEXT NOT NULL,
+			unit TEXT NOT NULL,
+			from_day TEXT NOT NULL,
+			to_day TEXT NOT NULL,
+			state TEXT NOT NULL CHECK(state IN ('pending', 'made', 'failed')),
+			attempts INTEGER NOT NULL DEFAULT 0,
+			last_stage TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			drafted_at TEXT
+		)
+	`);
+}
+
+// The Retry route answers as an unknown path while the switch is off, before any role check.
+function timeOffChrDraftFlagGate(req, res, next) {
+	if (!DRIVER_TIME_OFF_CHR_DRAFT_ENABLED) return next("route");
+	return next();
+}
+
+// Keyed per account: a Retry may open a Gmail session.
+const timeOffChrDraftRetryLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 20,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many retries. Try again in a few minutes." },
+	standardHeaders: true,
+});
+
+// The Gmail step runs one note at a time, in the order the approvals came, so each one's re-read sees every change
+// made while it waited; a row's own attempts never overlap (a Retry meanwhile is refused)
+const timeOffChrDraftBusy = new Set();
+let timeOffChrDraftQueue = Promise.resolve();
+
+// The note's decision for a time-off row (with its directory name) on the business day `today`, naming the truck of
+// the driver's active assignment, else the truck that names them, as it is now.
+function timeOffChrDraftDecision(row, today, { staffRecorded }) {
+	const name = row.directory_name;
+	const unit = timeOffChrDraft.chooseTruckUnit([findActiveAssignmentTruckForDriver(name), findTruckForDriver(name)]);
+	return timeOffChrDraft.chrDraftDecision({ driverName: name, unit, from: row.from_date, to: row.to_date, todayKey: today },
+		{ draftOn: DRIVER_TIME_OFF_CHR_DRAFT_ENABLED, recipientOk: !!TIME_OFF_CHR_DRAFT_TO, staffRecorded, denyHits: timeOffChrDraftDeny });
+}
+
+// The request's staff notice carries the note's state and line, parameterized, as it carries the decision.
+function markTimeOffChrDraftNotice(availabilityId, chrDraft) {
+	db.prepare(`UPDATE dispatch_notifications SET metadata = json_set(metadata, '$.chrDraft', json(?))
+		WHERE type = 'time-off-request' AND json_valid(metadata) AND json_extract(metadata, '$.availabilityId') = ?`)
+		.run(JSON.stringify(chrDraft), Number(availabilityId));
+}
+
+// At an approval, inside its transaction: the decision, the pending draft row with its Message-ID (stored before any
+// append), and the notice's state. Returns what the answer carries: { state, line? }.
+function startTimeOffChrDraft(cur, today) {
+	const decided = timeOffChrDraftDecision(cur, today, { staffRecorded: false });
+	if (decided.state === "pending") {
+		db.prepare("INSERT INTO time_off_chr_drafts (availability_id, message_id, unit, from_day, to_day, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)")
+			.run(cur.id, timeOffChrDraft.newChrDraftMessageId(process.env.GMAIL_USER), decided.unit, cur.from_date, cur.to_date, new Date().toISOString());
+	}
+	const chrDraft = timeOffChrDraft.chrDraftAnswer(decided);
+	markTimeOffChrDraftNotice(cur.id, chrDraft);
+	return chrDraft;
+}
+
+// A staff-recorded row gets the checked line to send by hand, never a draft.
+function timeOffChrDraftByHand(availabilityId, today) {
+	const row = availabilityRowWithDriver(availabilityId);
+	return row ? timeOffChrDraft.chrDraftAnswer(timeOffChrDraftDecision(row, today, { staffRecorded: true })) : { state: "refused" };
+}
+
+// A row's draft row; nothing reads the table while the switch is off.
+function timeOffChrDraftRow(availabilityId) {
+	if (!DRIVER_TIME_OFF_CHR_DRAFT_ENABLED) return undefined;
+	return db.prepare("SELECT * FROM time_off_chr_drafts WHERE availability_id = ?").get(Number(availabilityId));
+}
+
+// A draft as staff see it (timeOffChrDraft.draftView()), by the server's clock and the row's current directory name.
+function timeOffChrDraftView(draft, row, today) {
+	return timeOffChrDraft.draftView(draft, { driverName: row.directory_name, todayKey: today, nowMs: Date.now(),
+		draftedOn: draft.drafted_at ? appTime.businessDayOf(new Date(draft.drafted_at), APP_TIMEZONE) : "", denyHits: timeOffChrDraftDeny });
+}
+
+// The staff panel's `chrDraft` on a driver-made row with a draft.
+function timeOffChrDraftPanelFields(r, driverName, today) {
+	const draft = r && r.source === "driver" ? timeOffChrDraftRow(r.id) : undefined;
+	return draft ? { chrDraft: timeOffChrDraftView(draft, { ...r, directory_name: driverName }, today) } : {};
+}
+
+// One attempt at a row's note in the company Gmail's Drafts, after its approval's answer (queued) or on a Retry: the
+// row is read again right before the append, a Retry looks for the stored Message-ID first, and the outcome is
+// stored, put on the notice and told to the dispatch room ({ availabilityId, state } only). Never rejects.
+async function runTimeOffChrDraft(availabilityId, { retry }) {
+	if (timeOffChrDraftBusy.has(availabilityId)) return { state: "", stage: "", skipped: true };
+	timeOffChrDraftBusy.add(availabilityId);
+	try {
+		const draft = timeOffChrDraftRow(availabilityId);
+		if (!draft || draft.state === "made" || (!retry && draft.state !== "pending")) return { state: draft ? draft.state : "", stage: "", skipped: true };
+		const mailbox = { user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" };
+		const outcome = await timeOffChrDraft.attemptChrDraft({
+			check: () => timeOffChrDraft.draftStillHolds({ row: availabilityRowWithDriver(availabilityId), draft: timeOffChrDraftRow(availabilityId), todayKey: appTodayKey(), recipientOk: !!TIME_OFF_CHR_DRAFT_TO, denyHits: timeOffChrDraftDeny }),
+			search: retry ? () => findDraftByMessageId({ ...mailbox, messageId: draft.message_id }) : null,
+			append: (note) => appendGmailDraft({ ...mailbox, to: TIME_OFF_CHR_DRAFT_TO, subject: note.subject, text: note.text, messageId: draft.message_id }),
+		});
+		const done = db.prepare("UPDATE time_off_chr_drafts SET state = ?, last_stage = ?, attempts = attempts + ?, drafted_at = COALESCE(drafted_at, ?) WHERE availability_id = ? AND state <> 'made'")
+			.run(outcome.state, outcome.stage, outcome.tried ? 1 : 0, outcome.state === "made" ? new Date().toISOString() : null, availabilityId);
+		if (done.changes) {
+			const view = timeOffChrDraftView(timeOffChrDraftRow(availabilityId), availabilityRowWithDriver(availabilityId) || {}, appTodayKey());
+			markTimeOffChrDraftNotice(availabilityId, view.line ? { state: view.state, line: view.line } : { state: view.state });
+			io.to("dispatch").emit("time-off-chr-draft", { availabilityId, state: outcome.state });
+		}
+		if (outcome.state === "failed") console.error(`[availability] the note to CHR's contact for time off ${availabilityId} was not drafted (stage ${outcome.stage})`);
+		return outcome;
+	} catch (err) {
+		console.error(`[availability] the note to CHR's contact for time off ${availabilityId} could not be recorded:`, err.message);
+		return { state: "failed", stage: "error" };
+	} finally {
+		timeOffChrDraftBusy.delete(availabilityId);
+	}
+}
+
+// An approval's Gmail step, after its answer, behind every step queued before it.
+function queueTimeOffChrDraft(availabilityId) {
+	const run = () => runTimeOffChrDraft(availabilityId, { retry: false });
+	timeOffChrDraftQueue = timeOffChrDraftQueue.then(run, run);
+	return timeOffChrDraftQueue;
+}
+
+// What staff are told when an approved row with a draft is cancelled or has its days changed: { state, note }, and
+// for changed days `newDays`, the new days' line to send by hand (no second draft). null for a row with no draft.
+function timeOffChrDraftChange(availabilityId, today, { moved = false } = {}) {
+	const draft = timeOffChrDraftRow(availabilityId);
+	if (!draft) return null;
+	const note = timeOffChrDraft.laterChangeNote({ state: draft.state, draftedOn: draft.drafted_at ? appTime.businessDayOf(new Date(draft.drafted_at), APP_TIMEZONE) : "" });
+	const row = moved ? availabilityRowWithDriver(availabilityId) : undefined;
+	return { state: draft.state, note, ...(row ? { newDays: timeOffChrDraft.chrDraftAnswer(timeOffChrDraftDecision(row, today, { staffRecorded: true })) } : {}) };
+}
+
+// The same for each live row with a draft that the Drivers-page delete is about to cancel.
+function timeOffChrDraftChangesForDirectory(directoryId, today) {
+	if (!DRIVER_TIME_OFF_CHR_DRAFT_ENABLED) return [];
+	return db.prepare("SELECT a.id FROM driver_availability a JOIN time_off_chr_drafts c ON c.availability_id = a.id WHERE a.directory_id = ? AND a.cancelled_at IS NULL ORDER BY a.from_date, a.id")
+		.all(directoryId).map((r) => ({ availabilityId: r.id, ...timeOffChrDraftChange(r.id, today) }));
+}
+
+// POST /api/driver-availability/:id/chr-draft — staff try the note again where the server offers it (canRetry): the row
+// is read again and the stored Message-ID looked for in Drafts and Sent Mail first, so a note is never drafted twice.
+// 404 no draft; 409 CHR_DRAFT_MADE, CHR_DRAFT_IN_FLIGHT or CHR_DRAFT_ROW_CHANGED. Audited, never with the address.
+app.post("/api/driver-availability/:id/chr-draft", timeOffChrDraftFlagGate, requireRole("Super Admin", "Dispatcher"), timeOffChrDraftRetryLimiter, async (req, res) => {
+	try {
+		const row = availabilityRowWithDriver(Number(req.params.id));
+		const draft = row ? timeOffChrDraftRow(row.id) : undefined;
+		const today = appTodayKey();
+		const refusal = timeOffChrDraft.retryRefusal(draft, { nowMs: Date.now(), todayKey: today, inFlight: !!draft && timeOffChrDraftBusy.has(row.id) });
+		if (refusal) {
+			if (draft) logAuditRefusal(req, "time_off_chr_draft_retry_blocked", "driver", String(row.directory_id), `${row.directory_name}: CHR note for time off ${row.id} (${row.from_date}..${row.to_date}) [${refusal.code}]`, refusal.code);
+			return res.status(refusal.status).json({ error: refusal.error, code: refusal.code });
+		}
+		const outcome = await runTimeOffChrDraft(row.id, { retry: true });
+		const after = timeOffChrDraftRow(row.id);
+		const result = outcome.state === "made" ? `made${outcome.found ? ` (found in ${outcome.found})` : ""}` : `not made (${outcome.stage || "busy"})`;
+		logAudit(req, "time_off_chr_draft_retry", "driver", String(row.directory_id), `${row.directory_name}: CHR note for time off ${row.id} (${row.from_date}..${row.to_date}) retried: ${result}`);
+		const changed = outcome.state === "failed" && timeOffChrDraft.FINAL_STAGES.includes(outcome.stage) ? timeOffChrDraft.retryRefusal(after, { nowMs: Date.now(), todayKey: today, inFlight: false }) : null;
+		if (changed) return res.status(changed.status).json({ error: changed.error, code: changed.code });
+		res.json({ success: outcome.state === "made", chrDraft: after ? timeOffChrDraftView(after, availabilityRowWithDriver(row.id) || row, today) : { state: outcome.state } });
+	} catch (err) {
+		console.error("[availability] CHR note retry failed:", err.message);
+		res.status(500).json({ error: "The note to CHR's contact could not be retried." });
 	}
 });
 
@@ -11691,8 +12618,13 @@ app.post("/api/driver-availability/:id/cancel", availabilityFlagGate, requireRol
 // A blank name has none. A failed read gives { today, rows: [], error: true }
 // with one logged error, so a caller never fails on it. Callers sit behind
 // DRIVER_AVAILABILITY_ENABLED (the me route below, and the driver app's payload
-// behind DRIVER_TIME_OFF_SCREEN_ENABLED, which folds it in).
-function driverOwnTimeOff(name, todayKey) {
+// behind DRIVER_TIME_OFF_SCREEN_ENABLED, which folds it in). `viewer` is the
+// session's user: a name alone can't tell the driver from a Super Admin viewing
+// their page. With DRIVER_TIME_OFF_REQUESTS_ENABLED on, the answer adds their
+// requests, the days a request may use, whether this session may ask and where
+// its form starts (driverTimeOffRequestKeys()), and each row its home time
+// (`home`, { city, state } or null); off, `rows` keeps today's shape.
+function driverOwnTimeOff(name, viewer, todayKey) {
 	let today = todayKey || "";
 	try {
 		if (!today) today = appTodayKey();
@@ -11700,9 +12632,13 @@ function driverOwnTimeOff(name, todayKey) {
 		const rows = key ? driverAvailabilityByName(today).get(key) || [] : [];
 		return {
 			today,
-			rows: rows.map((r) => ({ id: r.id, kind: r.kind, from: r.from_date, to: r.to_date, status: r.from_date > today ? "upcoming" : "current" })),
+			rows: rows.map((r) => ({
+				id: r.id, kind: r.kind, from: r.from_date, to: r.to_date, status: r.from_date > today ? "upcoming" : "current",
+				...(DRIVER_TIME_OFF_REQUESTS_ENABLED ? { home: driverAvailability.homeLocationOf(r) } : {}),
+			})),
 			// Only that the check is on, for his card's one line: never a result.
 			...(DRIVER_TIME_OFF_ELD_CHECK_ENABLED ? { eldChecked: true } : {}),
+			...(DRIVER_TIME_OFF_REQUESTS_ENABLED ? driverTimeOffRequestKeys(key, today, viewer) : {}),
 		};
 	} catch (err) {
 		console.error("[availability] driver's own time off could not be read:", err.message);
@@ -11710,15 +12646,33 @@ function driverOwnTimeOff(name, todayKey) {
 	}
 }
 
-// GET /api/driver/me/availability — the signed-in driver's own current and
-// upcoming time off, read-only, without the reason; 500 when it can't be read.
-// Two path segments under /api/driver/, so `/api/driver/:driverName` can never
-// capture it.
-app.get("/api/driver/me/availability", availabilityFlagGate, requireRole("Driver"), (req, res) => {
-	const own = driverOwnTimeOff(req.session.user.driverName);
-	if (own.error) return res.status(500).json({ error: "Your time off could not be read." });
-	res.json({ today: own.today, rows: own.rows, ...(own.eldChecked ? { eldChecked: true } : {}) });
-});
+// The request keys of a driver's own time off: `requests` (their waiting and
+// declined requests, driverAvailability.driverRequestsView(), keyed like `rows`
+// on the directory rows whose current name normalizes to `key`),
+// `requestLimits` (driverAvailability.driverRequestLimits()), `canRequest`:
+// true only on that driver's own Driver session whose account names exactly one
+// directory row (timeOffRequestDriver()), so false for a Super Admin viewing the
+// driver's page, who also gets no Cancel on any request; and `homeDefault`, where
+// the request form's city and state start (that Drivers page row's own, as
+// driverAvailability.homeLocationDefault() keeps them), null unless canRequest.
+function driverTimeOffRequestKeys(key, today, viewer) {
+	const who = viewer && viewer.role === "Driver" ? timeOffRequestDriver(viewer) : null;
+	const own = who && who.account && normalizeDriverName(who.account.driver_name) === key ? who : null;
+	const rows = key
+		? db.prepare(`
+			SELECT a.id, a.kind, a.from_date, a.to_date, a.cancelled_at, a.request_status, a.source, a.created_by_user_id, a.home_city, a.home_state, d.driver_name AS directory_name
+			FROM driver_availability a JOIN drivers_directory d ON d.id = a.directory_id
+			WHERE a.cancelled_at IS NULL AND a.request_status IN ('requested', 'declined') AND a.to_date >= ?
+		`).all(today).filter((r) => normalizeDriverName(r.directory_name) === key)
+		: [];
+	const directory = own ? db.prepare("SELECT city, state FROM drivers_directory WHERE id = ?").get(own.directory.id) : undefined;
+	return {
+		requests: driverAvailability.driverRequestsView(rows, { todayKey: today, accountId: own ? own.account.id : 0, canAct: !!own }),
+		requestLimits: driverAvailability.driverRequestLimits({ todayKey: today }),
+		canRequest: !!own,
+		homeDefault: own ? driverAvailability.homeLocationDefault(directory || {}) : null,
+	};
+}
 
 // GET /api/driver-availability — every driver's current and upcoming time off
 // (staff), for the assign screens' driver lists.
@@ -11767,10 +12721,11 @@ function timeOffEldRunPlan({ nowMs, loadIndex }) {
 		SELECT c.id, c.load_id, c.load_from, c.load_to, d.driver_name AS directory_name
 		FROM driver_availability_confirmations c JOIN drivers_directory d ON d.id = c.directory_id
 	`).all();
+	// Approved rows only: a driver's request still waiting or declined is never judged.
 	const rows = db.prepare(`
 		SELECT a.id, a.directory_id, a.from_date, a.to_date, d.driver_name AS directory_name
 		FROM driver_availability a JOIN drivers_directory d ON d.id = a.directory_id
-		WHERE a.cancelled_at IS NULL AND a.from_date <= ?
+		WHERE a.cancelled_at IS NULL AND a.request_status = 'approved' AND a.from_date <= ?
 		ORDER BY a.from_date ASC, a.id ASC
 	`).all(yesterday);
 	const storedOf = db.prepare("SELECT * FROM driver_time_off_days WHERE availability_id = ?");
@@ -13047,17 +14002,17 @@ function guardInvoicePdf(req, res, next, url, file) {
 //   rule had a second door standing open to every authenticated session.
 //   See guardInvoicePdf above.
 //
-//   Swept at the same time and deliberately left (all timestamped, so the URL is
-//   a weak secret rather than a free enumeration):
-//     uploads/legal/        `${scope}_${DocType}_${Date.now()}.pdf`
-//   uploads/expense-receipts/ was on that list too, and is guarded since
-//   2026-10-15 (owner's rule: the receipt's driver, Super Admin and the roles
-//   that review receipts). See guardExpenseReceipt.
+//   uploads/legal/ is guarded while the in-app switch "Investor document privacy"
+//   is on: an Investor opens the files filed on their own trucks or profile, and no
+//   other role but Super Admin and Dispatcher opens any. See guardLegalDocument.
+//   uploads/expense-receipts/ is guarded since 2026-10-15 (owner's rule: the
+//   receipt's driver, Super Admin and the roles that review receipts). See
+//   guardExpenseReceipt.
 //   uploads/chat/ is guarded since 2026-10-22 (owner's rule: only the people
 //   who can read the conversation; photos served without location data). See
 //   guardChatAttachment.
-//   The uploads ROOT was on that list too — `${loadId}_${docType}_${Date.now()}`
-//   PODs, BOLs and receipts — and is now guarded by guardRootLoadDocument (see
+//   The uploads ROOT — `${loadId}_${docType}_${Date.now()}` PODs, BOLs and
+//   receipts — is guarded by guardRootLoadDocument (see
 //   there). It is not a GUARDED_UPLOAD_DIRS entry because it is not a directory
 //   prefix: uploadsPathGuard sends it every single-segment path.
 //   uploads/onboarding-templates/ holds blank forms — no PII, nothing to guard.
@@ -13152,7 +14107,9 @@ function guardDrugTestFile(req, res, next, url) {
 //     a refusal.
 //   Investor — a row in the scope GET /api/investor/documents lists
 //     (investorDocumentScope(), shared, which leaves rate cons out), so every
-//     file the Document Portal lists opens and nothing else does.
+//     file the Document Portal lists opens and nothing else does. "Could not
+//     verify" answers the retryable 503 before any row is read, so the answer
+//     is the same whether the name exists or not.
 //   Anyone else, and every refusal — 404, never 403: a 403 would confirm that
 //     a name exists.
 //
@@ -13227,22 +14184,76 @@ function documentFiledUnder(row, driverName) {
 	return normalizeDriverName(row && row.driver != null ? String(row.driver) : "") === want;
 }
 
-// The documents an Investor's Document Portal lists: live, not a rate con, and
-// on a driver of theirs. ONE copy, read by GET /api/investor/documents and by
-// guardRootLoadDocument, so a file the portal lists always opens and a file it
-// does not list never does. null when the investor has no drivers (the portal
-// then lists nothing). `sql` holds only `?` placeholders and constant fragments;
-// the driver names travel as bound parameters.
-function investorDocumentScope(userId) {
-	const cdb = getCarrierDBFromSQLite();
-	const cDriverCol = findCol(cdb.headers, /driver/i) || cdb.headers[0];
-	const cCarrierCol = findCol(cdb.headers, /carrier/i);
-	const drivers = [...getInvestorDriverSet(userId, cdb.data, cDriverCol, cCarrierCol)];
-	if (!drivers.length) return null;
+// The documents an Investor's Document Portal lists: live, not a rate con, and,
+// with the in-app switch "Investor document privacy" on, on a load of theirs
+// (investorDocumentLoadKeys()); with it off, on a driver of theirs. ONE copy,
+// read by GET /api/investor/documents and by guardRootLoadDocument, so a file the
+// portal lists always opens and a file it does not list never does.
+//   null                 off, and the investor has no drivers: nothing is listed
+//   { unverified: true } the switch or the loads could not be read: a retryable
+//                        503, never a guess
+//   { sql, params, keep } `sql` holds only `?` placeholders and constant
+//                        fragments; `keep`, when set, is a test every row read
+//                        with it must also pass
+async function investorDocumentScope(userId) {
+	const on = investorDocumentPrivacy.isOn();
+	if (on === null) return { unverified: true };
+	if (!on) {
+		const cdb = getCarrierDBFromSQLite();
+		const cDriverCol = findCol(cdb.headers, /driver/i) || cdb.headers[0];
+		const cCarrierCol = findCol(cdb.headers, /carrier/i);
+		const drivers = [...getInvestorDriverSet(userId, cdb.data, cDriverCol, cCarrierCol)];
+		if (!drivers.length) return null;
+		return {
+			sql: `LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${RATECON_DOCUMENT_SQL})`,
+			params: drivers,
+		};
+	}
+	const keys = await investorDocumentLoadKeys(userId);
+	if (!keys) return { unverified: true };
 	return {
-		sql: `LOWER(driver) IN (${drivers.map(() => "?").join(",")}) AND deleted_at IS NULL AND NOT (${RATECON_DOCUMENT_SQL})`,
-		params: drivers,
+		sql: LOAD_PANEL_DOCUMENT_FILTER,
+		params: [],
+		keep: (row) => keys.has(normalizeLoadId(row.load_id)),
 	};
+}
+
+// The normalized IDs of the loads on Job Tracking that are this investor's
+// (lib/investor-document-scope.js): the Owner ID, else the dated rule
+// (documentBlankRowOwner()), read over every row a load number has. null when that
+// can't be worked out; it never rejects.
+async function investorDocumentLoadKeys(userId) {
+	try {
+		const jt = await getJobTrackingCached();
+		return investorDocumentRule.investorLoadKeys({ headers: jt.headers, data: everyJobTrackingRow(jt) }, userId, {
+			findCol, normalizeLoadId,
+			ownerOfBlankRow: documentBlankRowOwner(jt.headers || []),
+		});
+	} catch (err) {
+		console.error("[investor-documents] the investor's loads could not be read:", err && err.message);
+		return null;
+	}
+}
+
+// blankOwnerRowResolver() for the documents alone; the payout ledger keeps it as it is.
+// trucks.owner_id is the owner now, so a truck whose owner was changed on or after the load's
+// day gives no owner for it. With no readable pickup the day would come from another date of the
+// row, when the driver may have held another truck, so the load is office only. An owner change
+// that left no audit row can't be seen. Throws when a table can't be read.
+function documentBlankRowOwner(headers) {
+	// buildHaulTruckResolver() takes unreadable assignments as none, which would read as "no loads".
+	haulAssignmentsStmt.all();
+	const held = buildHeldTruckIndex();
+	const changedSince = investorDocumentRule.truckOwnerChanges(
+		db.prepare("SELECT entity_id, timestamp FROM audit_trail WHERE entity = 'truck' AND action = 'update_truck_owner'").all(), appStampDay);
+	const ownerOnTheDay = blankOwnerRowResolver(headers, {
+		ownerAt(driver, day) {
+			const truck = held.truckAt(driver, day);
+			return truck && changedSince(truck.id, day) ? investorDocumentRule.HELD.OWNER_CHANGED : held.ownerAt(driver, day);
+		},
+	});
+	const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);
+	return (row) => (pickupCol && moneySheetDate(row[pickupCol]) ? ownerOnTheDay(row) : investorDocumentRule.HELD.NO_PICKUP);
 }
 
 // ⚠️ ASYNC, AND IT MUST NEVER REJECT: Express 4 ignores the promise a middleware
@@ -13297,12 +14308,13 @@ async function guardRootLoadDocument(req, res, next, file) {
 		}
 
 		if (user.role === "Investor") {
-			const scope = investorDocumentScope(user.id);
+			const scope = await investorDocumentScope(user.id);
 			if (!scope) return res.status(404).end();
+			if (scope.unverified) return void sentIfLoadOwnershipUnverified(res, null);
 			const rows = db.prepare(
-				`SELECT id FROM documents WHERE file_name = ? AND ${scope.sql}`
+				`SELECT id, load_id FROM documents WHERE file_name = ? AND ${scope.sql}`
 			).all(file, ...scope.params);
-			if (!rows.length) return res.status(404).end();
+			if (!rows.some((r) => !scope.keep || scope.keep(r))) return res.status(404).end();
 			return next();
 		}
 
@@ -13414,12 +14426,61 @@ function guardChatAttachment(req, res, next, url, file) {
 	return chatAttachmentGuard(req, res, next, url, file);
 }
 
+// Which legal documents are an Investor's: those of the trucks they own and of their investor
+// record. ONE copy, read by GET /api/legal-documents and by guardLegalDocument, so a file the list
+// shows always opens and no other does. null: they have neither. `sql` is a condition on
+// legal_documents ld, holding only `?` placeholders and constant text.
+function investorLegalDocumentScope(userId) {
+	const inv = db.prepare("SELECT id FROM investors WHERE user_id = ?").get(userId);
+	const investorId = inv ? inv.id : 0;
+	const truckIds = db.prepare("SELECT id FROM trucks WHERE owner_id = ?").all(userId).map((t) => t.id);
+	const conditions = [];
+	const params = [];
+	if (truckIds.length) {
+		conditions.push(`ld.truck_id IN (${truckIds.map(() => "?").join(",")})`);
+		params.push(...truckIds);
+	}
+	// 0 is "no investor" on a truck's or a driver's document, so it must never be matched.
+	if (investorId) {
+		conditions.push("ld.investor_id = ?");
+		params.push(investorId);
+	}
+	return conditions.length ? { sql: `(${conditions.join(" OR ")})`, params, truckIds } : null;
+}
+
+// uploads/legal/, behind the in-app switch "Investor document privacy"; off, this changes nothing.
+// Every refusal is a 404 with no body, the answer for a file that isn't there. "Couldn't check" (the
+// switch or the rows can't be read) is a retryable 503, the same for every name, so the switch is
+// asked before any row. A Driver opens their documents through the routes in routes/driver-app.js.
+function guardLegalDocument(req, res, next, url, file, norm) {
+	const user = req.session.user;
+	if (user.role === "Super Admin" || user.role === "Dispatcher") return next();
+	const on = investorDocumentPrivacy.isOn();
+	if (sentIfLoadOwnershipUnverified(res, on)) return;
+	if (!on) return next();
+	if (user.role !== "Investor") return res.status(404).end();
+	// The folder is flat, and its name is matched here exactly as file_url stores it.
+	if (!file || file.includes("/") || `/uploads${norm}` !== url) return res.status(404).end();
+	let theirs = null;
+	try {
+		const scope = investorLegalDocumentScope(user.id);
+		theirs = !!scope && !!db.prepare(`SELECT ld.id FROM legal_documents ld WHERE ld.file_url = ? AND ${scope.sql}`).get(url, ...scope.params);
+	} catch (err) {
+		console.error("[uploads] legal document guard failed:", err && err.message);
+	}
+	if (sentIfLoadOwnershipUnverified(res, theirs)) return;
+	if (!theirs) return res.status(404).end();
+	next();
+}
+
 const GUARDED_UPLOAD_DIRS = [
 	{ dir: "/onboarding-signed/", guard: guardDriverSignedDoc },
 	{ dir: "/investor-onboarding-signed/", guard: guardInvestorSignedDoc },
 	{ dir: "/invoices/", guard: guardInvoicePdf },
 	{ dir: "/expense-receipts/", guard: guardExpenseReceipt },
 	{ dir: "/chat/", guard: guardChatAttachment },
+	// nested: the guard judges a nested path itself, so that with its switch off nothing changes.
+	{ dir: "/legal/", guard: guardLegalDocument, nested: true },
 	// ⚠️ THE TRAILING SLASH IS LOAD-BEARING. The match is a startsWith, so
 	// "/onboarding" without it would also swallow /onboarding-signed/ and
 	// /onboarding-templates/, routing signed W-9s to the drug-test guard. With
@@ -13534,7 +14595,7 @@ function uploadsPathGuard(req, res, next) {
 		return next();
 	}
 
-	for (const { dir, guard } of GUARDED_UPLOAD_DIRS) {
+	for (const { dir, guard, nested } of GUARDED_UPLOAD_DIRS) {
 		if (!probe.startsWith(dir)) continue;
 		// Sliced from `norm`, not `probe`: the directory is matched loosely but
 		// the FILENAME keeps its original case, so the lookup below is an exact
@@ -13543,14 +14604,14 @@ function uploadsPathGuard(req, res, next) {
 		// for a request that only resolves on a case-insensitive filesystem.
 		const file = norm.slice(dir.length);
 		// These directories are flat. A nested path is not a legitimate shape.
-		if (!file || file.includes("/")) return res.status(404).end();
+		if (!nested && (!file || file.includes("/"))) return res.status(404).end();
 		// `file` (the bare name) is passed alongside the full URL because the two
 		// guard families resolve DIFFERENT columns: the signed-doc guards look up a
 		// stored `signed_pdf_url`, which is a whole /uploads/… path, while the
 		// invoice guard looks up `invoices.pdf_file_name`, which is a bare filename.
 		// Handing over both keeps each guard querying its own column instead of
 		// re-deriving one from the other and drifting when a prefix changes.
-		return guard(req, res, next, "/uploads" + dir + file, file);
+		return guard(req, res, next, "/uploads" + dir + file, file, norm);
 	}
 
 	// A single segment — `/name` or `/name/` — is a file in the uploads ROOT, or a
@@ -13644,7 +14705,7 @@ app.use("/uploads", requireAuth, (req, res) => res.status(404).end());
 //
 // It was removed rather than repaired: nine months of audit_trail showed zero
 // activity, and no tooling depended on it (the screenshot scripts authenticate
-// as super_admin/dispatch1/leonora/kevin). The admin manual claimed it was used
+// as super_admin/dispatch1/lavinia/kevin). The admin manual claimed it was used
 // for demos and said not to delete it; that claim had nothing behind it.
 //
 // If a demo account is ever wanted again, do NOT restore this shape. It needs a
@@ -17032,14 +18093,17 @@ app.put("/api/investors/:id/payout-basis", requireRole("Super Admin"), refuseCro
 //       no rate / financial columns EVER flow through. The phases[] timeline
 //       is mirrored from the admin modal but with the per-phase `actor`
 //       field stripped, so driver/admin names never leak via the timeline.
+//       The one exception: a link's token (lib/load-track-links.js) may put
+//       the driver's name in place of the truck; no other driver field, ever.
 //     * X-Robots-Tag keeps tracker URLs out of search indexes
 //   - Driver GPS privacy: only the last ping is returned, and only if it's
 //     within the last 3 hours (lib/eld-position.js publicTrackShowsFix(), the
 //     window its live tracker-update push keeps too) — prevents leaking a driver's
 //     off-shift location after they stop reporting.
 //   - With no ping within the last 2 hours there is no ETA, distance or drive
-//     time in the payload (B11, owner decision 2026-10-15); the page shows the
-//     age of a ping it still has from lastPing.at instead.
+//     time in the payload (B11), except for a truck stopped on evidence: its
+//     drive left, never a clock time, as the customer link's table shows it.
+//     The page shows no fix's age.
 const trackPublicLimiter = rateLimit({
 	windowMs: 15 * 60 * 1000,
 	max: 60, // higher than publicFormLimiter — customers refresh a lot
@@ -17254,13 +18318,36 @@ function sanitizeDetails(raw) {
 
 // Per-loadId TTL cache for the public tracker. Caps Google Routes API spend
 // when many customers (or bots) poll the same load. Sits inside the rate
-// limiter so it never bypasses trackPublicLimiter.
+// limiter so it never bypasses trackPublicLimiter. It holds the bare answer
+// only: a driver's name is added per request (trackAnswerFor()).
 const trackResponseCache = new Map();
 const TRACK_CACHE_TTL_MS = 30 * 1000;
 const TRACK_CACHE_MAX = 200;
+// The tracker's links that may show the driver's name, and the customer link's ETA for a
+// load it lists (lib/load-track-links.js). Connected to the customer link, and its routes
+// mounted, in the <load-track-links-wiring> block below.
+const loadTrackLinks = require("./lib/load-track-links").create({ db });
+// A truck's stop evidence, read as the ETA email and the all-trucks link read it.
+const stopEvidence = require("./lib/stop-evidence");
+
+// The tracker's answer for this request: the bare one (`entry.response`, as cached), or,
+// with a token that may show the load's driver, that name in place of the truck. A bad
+// token gets the bare answer itself, so it can't be told from none.
+async function trackAnswerFor(req, entry) {
+	let name = null;
+	try {
+		name = await loadTrackLinks.nameFor(req, entry.names);
+	} catch {
+		name = null;
+	}
+	if (!name) return entry.response;
+	return { ...entry.response, truckUnit: "", driverName: name };
+}
 
 app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 	res.setHeader("X-Robots-Tag", "noindex, nofollow");
+	// An answer may carry a name a token opened: no browser or proxy keeps one.
+	res.setHeader("Cache-Control", "no-store");
 	try {
 		const rawId = (req.params.loadId || "").trim();
 		if (!rawId || !/^[A-Za-z0-9\-_.#]{1,40}$/.test(rawId)) {
@@ -17269,7 +18356,7 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		const cacheKey = rawId.toLowerCase().replace(/^#/, "");
 		const cached = trackResponseCache.get(cacheKey);
 		if (cached && Date.now() - cached.time < TRACK_CACHE_TTL_MS) {
-			return res.json(cached.response);
+			return res.json(await trackAnswerFor(req, cached));
 		}
 		const sheets = await getSheets();
 		const response = await sheets.spreadsheets.values.batchGet({
@@ -17349,6 +18436,9 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		let lastPing = null;
 		let lastPingSpeed = 0;
 		let lastPingAgeMs = null;
+		// The customer link's stop rule (lib/stop-evidence.js), for an ELD fix only: stopped on
+		// evidence, never on one speed reading. A phone's fix carries no such evidence.
+		let pingStopped = false;
 		// The 3-hour window (accommodates rural coverage gaps) is
 		// eldPosition.publicTrackShowsFix(), which this page's live push keeps too.
 		if (driverNameKey) {
@@ -17393,6 +18483,8 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 							lng: rmRow.longitude,
 							at: new Date(rmRow.location_date_ms).toISOString(),
 							speed: rmRow.speed || 0,
+							// For the stop rule only, never sent: the device and the fix's own speed reading.
+							eld: { device: pingVehicleId, speed: rmRow.speed, linkedSinceMs: eldDeviceLinkedSinceMs(pingTruck.id, pingVehicleId) },
 						};
 					}
 				}
@@ -17428,37 +18520,60 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 				lastPing = { lat: chosen.lat, lng: chosen.lng, at: new Date(chosen.ts).toISOString() };
 				lastPingSpeed = chosen.speed;
 				lastPingAgeMs = Date.now() - chosen.ts;
+				if (chosen === rmCandidate) {
+					try {
+						pingStopped = stopEvidence.stoppedAt(db, { device: chosen.eld.device, atMs: chosen.ts, speed: chosen.eld.speed, linkedSinceMs: chosen.eld.linkedSinceMs }, Date.now());
+					} catch {
+						pingStopped = false;
+					}
+				}
 			}
 		}
 		// B11: no ETA or distance from a fix over 2 hours old, the rule
-		// /api/locations/latest and the browser use (lib/eld-position.js).
-		const pingFreshForEta = lastPing !== null && eldPosition.fixAllowsEta(lastPingAgeMs);
+		// /api/locations/latest and the browser use (lib/eld-position.js); a truck
+		// stopped on evidence keeps its drive left inside the 3-hour window, as the
+		// customer link's table does (lib/eta-digest.js etaFromFixAge()).
+		const pingFreshForEta = lastPing !== null && (eldPosition.fixAllowsEta(lastPingAgeMs) || pingStopped);
 
 		let eta = null;
 		const deliveredRe = /^(delivered|pod received|completed)$/i;
 		const isDelivered = deliveredRe.test(statusLower);
-		if (!isDelivered && pingFreshForEta && destLat != null && destLng != null) {
+		// One ETA for the load wherever it is read: the customer link's own In Transit leg
+		// while that link's last build lists the load (lib/load-track-links.js sharedLeg():
+		// Routes with traffic, never a straight-line guess, no call made here); otherwise
+		// this page's own route from the fix.
+		const shared = isDelivered ? null : loadTrackLinks.sharedLeg(target);
+		let stopped = pingStopped;
+		if (!isDelivered && (shared || (pingFreshForEta && destLat != null && destLng != null))) {
 			let distanceMiles, minutesRemaining, expectedAt;
-			const route = await getRoute(
-				{ latitude: lastPing.lat, longitude: lastPing.lng },
-				{ latitude: destLat, longitude: destLng },
-			);
-			if (route) {
-				distanceMiles = route.distanceMiles;
-				minutesRemaining = route.durationMin;
-				expectedAt = new Date(Date.now() + route.durationMin * 60 * 1000).toISOString();
+			if (shared) {
+				const arrivalMs = shared.atMs + Math.round(shared.minutes) * 60 * 1000;
+				distanceMiles = Math.round(shared.miles * 10) / 10;
+				minutesRemaining = shared.stopped ? Math.round(shared.minutes) : Math.max(0, Math.round((arrivalMs - Date.now()) / 60000));
+				expectedAt = new Date(arrivalMs).toISOString();
+				stopped = shared.stopped;
 			} else {
-				console.warn(`[track] getRoute fallback for load=${target}`);
-				const DEFAULT_SPEED_MPS = 24.587; // ~55 mph
-				const distMeters = geolib.getDistance(
+				const route = await getRoute(
 					{ latitude: lastPing.lat, longitude: lastPing.lng },
 					{ latitude: destLat, longitude: destLng },
 				);
-				const speed = lastPingSpeed > 1 ? lastPingSpeed : DEFAULT_SPEED_MPS;
-				const etaSeconds = distMeters / speed;
-				distanceMiles = Math.round((distMeters / 1609.34) * 10) / 10;
-				minutesRemaining = Math.round(etaSeconds / 60);
-				expectedAt = new Date(Date.now() + etaSeconds * 1000).toISOString();
+				if (route) {
+					distanceMiles = route.distanceMiles;
+					minutesRemaining = route.durationMin;
+					expectedAt = new Date(Date.now() + route.durationMin * 60 * 1000).toISOString();
+				} else {
+					console.warn(`[track] getRoute fallback for load=${target}`);
+					const DEFAULT_SPEED_MPS = 24.587; // ~55 mph
+					const distMeters = geolib.getDistance(
+						{ latitude: lastPing.lat, longitude: lastPing.lng },
+						{ latitude: destLat, longitude: destLng },
+					);
+					const speed = lastPingSpeed > 1 ? lastPingSpeed : DEFAULT_SPEED_MPS;
+					const etaSeconds = distMeters / speed;
+					distanceMiles = Math.round((distMeters / 1609.34) * 10) / 10;
+					minutesRemaining = Math.round(etaSeconds / 60);
+					expectedAt = new Date(Date.now() + etaSeconds * 1000).toISOString();
+				}
 			}
 			// The appointment is a wall clock at the receiver (lib/eta-on-time.js),
 			// never the server's UTC one. `arrivalLocal` is the ETA on that same
@@ -17472,6 +18587,10 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 				if (verdict) { onTime = verdict.onTime; arrivalLocal = verdict.arrivalLocal; }
 			}
 			eta = { distanceMiles, minutesRemaining, expectedAt, onTime, arrivalLocal };
+			// The table's rules: its verdict when this page shows its leg; a stopped truck gets
+			// no clock time counted from now (the drive left instead) and is never shown on time.
+			if (shared) eta.onTime = shared.onTime;
+			if (stopped) eta = { distanceMiles, minutesRemaining, expectedAt: null, onTime: eta.onTime === false ? false : null, arrivalLocal: null, stopped: true };
 		}
 
 		// --- Route line ------------------------------------------------------
@@ -17525,7 +18644,8 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 		// delivered load with a fresh fix keeps the lane's figures, as before.
 		if (eta) {
 			routeDistanceMiles = eta.distanceMiles;
-			routeEtaMinutes = eta.minutesRemaining;
+			// A stopped truck's drive left is no countdown: the ETA card says it, the map's chip doesn't.
+			routeEtaMinutes = eta.stopped ? null : eta.minutesRemaining;
 		} else if (!pingFreshForEta) {
 			routeDistanceMiles = null;
 			routeEtaMinutes = null;
@@ -17588,9 +18708,16 @@ app.get("/api/public/track/:loadId", trackPublicLimiter, async (req, res) => {
 			actualPickup,
 			actualDelivery,
 		};
-		trackResponseCache.set(cacheKey, { response: payload, time: Date.now() });
+		const entry = {
+			response: payload,
+			time: Date.now(),
+			// What a token's check reads, never sent: the load as keyed here, whether it is at a
+			// tracker stage before Delivered, and its Driver cell as written.
+			names: { loadKey: target, active: currentStageIdx >= 0 && currentStageIdx < TRACK_STAGES.length - 1, driverName: driverNameRaw },
+		};
+		trackResponseCache.set(cacheKey, entry);
 		if (trackResponseCache.size > TRACK_CACHE_MAX) trackResponseCache.delete(trackResponseCache.keys().next().value);
-		return res.json(payload);
+		return res.json(await trackAnswerFor(req, entry));
 	} catch (err) {
 		console.error("Public track error:", err.message);
 		res.status(500).json({ error: "track_failed" });
@@ -18490,8 +19617,8 @@ function onboardingSigningStepState(userId, ob) {
 }
 
 // Helper: check if onboarding is complete and finalize. `req` is the request
-// that got here (the driver signing, or the admin recording a drug test), the
-// actor on a withheld-carrier audit row.
+// that got here (the driver signing, the admin recording a drug test, or an
+// emergency-contacts save by the driver or staff), the actor on a withheld-carrier audit row.
 async function checkAndCompleteOnboarding(userId, req = null) {
 	// The drivers_directory row added below carries the account's company name as
 	// its carrier, held to the month-end lock (accountDirectoryCarrier()), which
@@ -19177,9 +20304,8 @@ function getWeekRange(referenceDate) {
 }
 
 // Is it past the submission cutoff — Friday 6:30 PM on the business clock,
-// APP_TIMEZONE (US Eastern; per CEO policy, Central until the client's 2026-10-08
-// decision) — for the week ending `weekEndDate` ('YYYY-MM-DD', as produced by
-// getWeekRange)?
+// APP_TIMEZONE (lib/app-time.js) — for the week ending `weekEndDate`
+// ('YYYY-MM-DD', as produced by getWeekRange)?
 //
 // WHY IT LOOKS LIKE THIS. The previous form was
 //   new Date(new Date().toLocaleString("en-US", { timeZone: "America/Chicago" }))
@@ -19230,8 +20356,9 @@ function isAfterDeadline(weekEndDate) {
 // The date of a sheet stamp is read LITERALLY everywhere on the server (see
 // sheetDayKey): the business day a stamp was written with is the day it counts
 // on, whichever clock wrote it. The one server reader that needs a stamp's true
-// INSTANT, the ELD ping window in lib/load-haul.js, reads its clock from the
-// stamp's date (closeOutStampZone(), lib/app-time.js SHEET_STAMP_APP_ZONE_FROM).
+// INSTANT, the ELD ping window in lib/load-haul.js, reads it on the clock that
+// wrote it (closeOutStampMs(): lib/app-time.js SHEET_STAMP_APP_ZONE_FROM and
+// APP_TIMEZONE_FROM).
 
 // "Now" as a sheet stamp on the business clock (APP_TIMEZONE), in the EXACT
 // legacy format: MM/DD/YYYY H:MM:SS — zero-padded month/day/minute/second,
@@ -19243,8 +20370,8 @@ function isAfterDeadline(weekEndDate) {
 // were mis-dated, which put $1,100 of June revenue into July. The date part of
 // this string is what decides a load's revenue month, invoice week, and
 // driver-pay day, so the zone here is a money question, not a display one. From
-// 2026-08-03 it was Houston's clock; from the client's 2026-10-08 decision it is
-// APP_TIMEZONE's (US Eastern). Stamps already written keep the day they carry.
+// 2026-08-03 it was Houston's clock and from 2026-10-09 US Eastern's (the client's
+// 2026-10-08 decision); it is APP_TIMEZONE's. Stamps already written keep the day they carry.
 //
 // Intl/formatToParts asks the zone database directly and is DST-safe by
 // construction; a toLocaleString -> new Date() round trip is locale-fragile and
@@ -19293,22 +20420,24 @@ function appStampDay(stamp) {
 	if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(s)) return null;
 	const ms = Date.parse(s);
 	if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== s.slice(0, 19)) return null;
-	return appDay(new Date(ms));
+	return appTime.businessDayOf(new Date(ms), APP_TIMEZONE);
 }
 
 // The instant that stands for a business day ("YYYY-MM-DD") when a question is
 // asked "on a day": noon on the business clock, far from both of its midnights.
-// A day before the business clock moved to APP_TIMEZONE keeps the instant it was
+// A day before the business clock moved to US Eastern keeps the instant it was
 // always read at, 17:00 UTC (noon Central daylight time), so no closed month's
 // answer moves: a truck handed over between 16:00 and 17:00 UTC that day still
-// counts for the driver who took it. NaN for anything that is not a day.
+// counts for the driver who took it. A later day takes noon on the clock in force
+// that noon (appTime.businessWallClockToMs()), so a switch at APP_TIMEZONE_FROM
+// moves no past day's holder. NaN for anything that is not a day.
 function appNoonMs(day) {
 	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ""));
 	if (!m) return NaN;
 	const noonUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], 17, 0, 0);
 	if (new Date(noonUtc).toISOString().slice(0, 10) !== m[0]) return NaN;
 	if (m[0] < appTime.SHEET_STAMP_APP_ZONE_FROM) return noonUtc;
-	return appTime.wallClockToMs(APP_TIMEZONE, +m[1], +m[2], +m[3], 12, 0, 0);
+	return appTime.businessWallClockToMs(APP_TIMEZONE, +m[1], +m[2], +m[3], 12, 0, 0);
 }
 
 // ============================================================
@@ -19673,8 +20802,8 @@ function driverAccountsNamed(driverName) {
 }
 
 // === Shared driver-pay helpers (used by /api/financials and /api/investor) ===
-// Branching on each driver's pay_type so percentage-paid owner-ops (e.g. Roland
-// Brown at 30%) get the same math their invoice uses, instead of the legacy
+// Branching on each driver's pay_type so percentage-paid owner-ops (e.g. Reuben
+// Brant at 30%) get the same math their invoice uses, instead of the legacy
 // activeDays × $250 estimate that overstated/understated their pay in the P&L.
 
 // ⚠️ THE DRIVER NAME AS A NAME-KEYED TOTAL READS IT. The pay, revenue, day,
@@ -19788,7 +20917,7 @@ function recordPayRateChanges() {
 }
 
 // The rates in effect on a day: { at(subject, key, day) } → the latest rate whose
-// business day (APP_TIMEZONE) is on or before `day`; a day before recording began reads the
+// business day (on the clock in force when it was saved) is on or before `day`; a day before recording began reads the
 // earliest row (the rate in force when recording started). Read-only: a rate
 // with no history yet counts for every day, and one that differs from its latest
 // row (saved by a path that did not record it) counts from today, both in memory.
@@ -19799,7 +20928,7 @@ function loadPayRateIndex() {
 		const k = `${r.subject}:${r.subject_key}`;
 		if (!idx.has(k)) idx.set(k, []);
 		const d = new Date(r.effective_from);
-		idx.get(k).push({ day: isNaN(d) ? "" : appDay(d), rate: Number(r.rate) || 0 });
+		idx.get(k).push({ day: isNaN(d) ? "" : appTime.businessDayOf(d, APP_TIMEZONE), rate: Number(r.rate) || 0 });
 		latest.set(k, Number(r.rate) || 0);
 	}
 	const today = appDay(new Date());
@@ -19819,13 +20948,13 @@ function loadPayRateIndex() {
 	};
 }
 
-// The business day (APP_TIMEZONE) a receipt was submitted on, as SQL: SQLite reads the instant (created_at when
-// timestamp is blank; zone-less text is UTC), whose UTC date is already the next day from 8 PM EDT (7 PM EST).
-// app_day_of_epoch() is registered on first use, so a script's own handle has it too.
+// The business day a receipt was submitted on (on the clock in force then), as SQL: SQLite reads the instant
+// (created_at when timestamp is blank; zone-less text is UTC), whose UTC date is already the next day from 8 PM EDT
+// (7 PM EST). app_day_of_epoch() is registered on first use, so a script's own handle has it too.
 function receiptSubmittedDaySql() {
 	if (!receiptSubmittedDaySql.registered) {
 		db.function("app_day_of_epoch", { deterministic: true }, (seconds) => (/^-?\d{1,12}$/.test(String(seconds))
-			? appTime.dayInZone(new Date(Number(seconds) * 1000), APP_TIMEZONE)
+			? appTime.businessDayOf(new Date(Number(seconds) * 1000), APP_TIMEZONE)
 			: null));
 		receiptSubmittedDaySql.registered = true;
 	}
@@ -20105,7 +21234,7 @@ function expenseFrom(kind) {
 // guard below is inert and the ledger is byte-identical to before.
 const PERIOD_FINALIZE_ENABLED = /^(true|1|yes|on)$/i.test(String(process.env.PERIOD_FINALIZE_ENABLED ?? "").trim());
 
-// 'YYYY-MM-DD' for the current business day (APP_TIMEZONE, US Eastern), not
+// 'YYYY-MM-DD' for the current business day (APP_TIMEZONE), not
 // server-local: the close deadline is shown to the client in business time, and a
 // lock that fires a day off from what the UI promised is its own support ticket.
 //
@@ -20293,7 +21422,7 @@ function periodPhase(period) {
 // and the per-truck expense maps of GET /api/investor and GET /api/financials
 // (foldExpenseTotalsByDriver()). Those maps were keyed by the query's own
 // LOWER(driver), a key no lookup asks for once a stored name carries a doubled
-// or an edge space, so a receipt stored as "Pat  Lee" or " Pat Lee " was never
+// or an edge space, so a receipt stored as "Pat  Lum" or " Pat Lum " was never
 // deducted, while POST /api/invoices/generate, which matches
 // normalizeDriverName(e.driver), deducted it: the invoice and the P&L paid one
 // percentage driver two ways.
@@ -20448,7 +21577,7 @@ function getEldTravelDaysByVehicle(vehicleIds, minMs, maxMs) {
 		   AND location_date_ms >= ? AND location_date_ms < ?`
 	).all(...ids, minMs, maxMs);
 	for (const r of rows) {
-		const day = localDayInTz(r.ms, usTzForLongitude(r.lng));
+		const day = localDayInTz(r.ms, usTzForLongitude(r.lng, r.ms));
 		let e = out[r.vid];
 		if (!e) e = out[r.vid] = { travel: new Set(), coverage: new Set() };
 		e.coverage.add(day);
@@ -20515,7 +21644,9 @@ function getEldTravelDaysByVehicleCached(vehicleIds, minMs, maxMs) {
 // entry is already fresh; when idle the refresh block hits no waiting user.
 function warmEldTravelMemo() {
 	try {
-		const vids = db.prepare(
+		// Under the forward-only link rule, every device the fleet held in the history (eldPayScope()), as the readers ask.
+		const payScope = eldPayScope(eldPayLink());
+		const vids = payScope ? payScope.devices(0, Date.now() + 86400000) : db.prepare(
 			"SELECT DISTINCT routemate_vehicle_id AS vid FROM trucks WHERE COALESCE(routemate_vehicle_id, '') != ''"
 		).all().map((r) => r.vid).filter(Boolean);
 		if (vids.length) getEldTravelDaysByVehicleCached(vids, 0, Date.now() + 86400000);
@@ -20649,10 +21780,11 @@ async function appendInvoiceAdjustmentAddendum(invoiceRow) {
 	const note = winAnsiSafe(invoiceRow.adjustment_note || "");
 	const adjustedBy = winAnsiSafe(invoiceRow.adjusted_by || "");
 	// `adjusted_at` is an ISO instant, so its first ten characters are the UTC
-	// day; print the APP_TIMEZONE day (an unparseable value prints as before).
+	// day; print its business day on the clock in force then (an unparseable value
+	// prints as before).
 	const adjustedAtMs = Date.parse(invoiceRow.adjusted_at || "");
 	const adjustedAt = Number.isFinite(adjustedAtMs)
-		? appTime.dayInZone(new Date(adjustedAtMs), APP_TIMEZONE)
+		? appTime.businessDayOf(new Date(adjustedAtMs), APP_TIMEZONE)
 		: (invoiceRow.adjusted_at || "").toString().slice(0, 10);
 	const invoiceNo = winAnsiSafe(invoiceRow.invoice_number || "");
 	const money = (n) =>
@@ -20749,8 +21881,8 @@ async function appendInvoiceAdjustmentAddendum(invoiceRow) {
 //
 //  2. ONE LOAD, ONE LINE. A rate-con arrives as two emails, so 87 load ids carry
 //     a second sheet row, and 37 of those pairs are spelled both ways ("#X" beside
-//     "X"). Deduplicating on the raw text billed BOTH spellings — ten of Leonora
-//     Johnson's invoices (INV-LJ-2026W21 … W37) list the same 31 loads twice, and
+//     "X"). Deduplicating on the raw text billed BOTH spellings — ten of Lavinia
+//     Jamison's invoices (INV-LJ-2026W21 … W37) list the same 31 loads twice, and
 //     for a percentage-paid driver that is the load's revenue counted twice. The
 //     key is normalizeLoadId(), the one deduplicateLoads() and the delete route
 //     use; the LAST billable row still wins, as it did.
@@ -20759,13 +21891,13 @@ async function appendInvoiceAdjustmentAddendum(invoiceRow) {
 //     Status Update Date (unchanged), else its Completion Date — the app stamps
 //     both, with one value, on every completed transition, so that is the same
 //     fact and not a guess. A row with NEITHER was "included to be safe", which
-//     put it in EVERY week: 283 of the 438 completed rows are in that state (279
-//     rows of 2025 history from before status logging, four from Jan–Feb 2026),
+//     put it in EVERY week: most completed rows are in that state (nearly all of
+//     them 2025 history from before status logging, a few from Jan–Feb 2026),
 //     and none has a Completion Date either, so every weekly invoice re-listed
 //     them. A day-rate driver is paid $0 for them — their
 //     pickup→drop-off windows clip to nothing — which is why this hid behind a
-//     weekly $0 Draft (Leonora Johnson) and a weekly WORKED-BUT-UNBILLED alarm
-//     (Kendall Davis, 25 undated rows, not on the roster). A percentage driver is
+//     weekly $0 Draft (Lavinia Jamison) and a weekly WORKED-BUT-UNBILLED alarm
+//     (Kennard Delby, undated rows, not on the roster). A percentage driver is
 //     paid on the load's REVENUE, i.e. for every one of them, every week. Such a
 //     row is now billed in NO week and reported instead: `warnings` on the
 //     response, and `undatedInWeek` — which the batch escalates — for one whose
@@ -21038,6 +22170,19 @@ function invoiceTruckVidReader(headers) {
 	};
 }
 
+// (row) -> what the trip rule reads for the truck the row names: { vid } (invoiceTruckVidReader()), or under the
+// forward-only link rule { vid: null, truck } (eldPayScope(), the fleet), so its callers read the same truck.
+function invoiceTruckEldReader(headers) {
+	const vidOf = invoiceTruckVidReader(headers);
+	const truckCol = (headers || []).find((h) => /^truck$|truck[._\s-]?(unit|number|#)|unit[._\s-]?number/i.test(h));
+	let payScope;
+	return (row) => {
+		if (payScope === undefined) payScope = eldPayScope(eldPayLink());
+		if (!payScope) return { vid: vidOf(row) };
+		return { vid: null, truck: payScope.truckFor(truckCol ? row[truckCol] : "") };
+	};
+}
+
 // The other completed loads whose trip days fall in the week (see the header):
 // [{ key, loadId, days }], days inside weekStart..weekEnd, only loads with some.
 // Each load's trip is read with its own invoice window (invoiceLoadWindow()). A
@@ -21048,7 +22193,7 @@ function invoiceExtraRuleLoads({ data, headers, driverName, billed, weekStart, w
 	const keyOf = (row) => (cols.loadIdCol && normalizeLoadId(row[cols.loadIdCol])) || `_row_${row._rowIndex}`;
 	const billedKeys = new Set((billed || []).map(keyOf));
 	const monthCols = jobTrackingMonthCols(headers);
-	const vidOf = invoiceTruckVidReader(headers);
+	const eldOf = invoiceTruckEldReader(headers);
 	const out = [];
 	for (const row of driverCompletedLiveLoads(data, headers, driverName, deletedKeys)) {
 		const key = keyOf(row);
@@ -21056,7 +22201,7 @@ function invoiceExtraRuleLoads({ data, headers, driverName, billed, weekStart, w
 		const loadId = cols.loadIdCol ? String(row[cols.loadIdCol] || "").trim() : "";
 		if (!loadId) continue;
 		const { assignedMonth: month, tripWindow } = invoiceLoadWindow(row, { cols, headers, monthCols });
-		const answer = resolver.forLoad({ loadId, settleMonth: month, range: { start: weekStart, end: weekEnd }, vid: vidOf(row), window: tripWindow });
+		const answer = resolver.forLoad({ loadId, settleMonth: month, range: { start: weekStart, end: weekEnd }, ...eldOf(row), window: tripWindow });
 		if (answer && answer.error) { if (errors) errors.push({ loadId, error: answer.error }); continue; }
 		const days = tripWorkDays.tripDaysOrNull(answer);
 		if (days && days.length) out.push({ key, loadId, days, month });
@@ -21287,7 +22432,7 @@ function lateWorkDaysFor({ data, headers, driverName, resolver, floor, lastDay, 
 	const nameNorm = normalizeDriverName(driverName);
 	const cols = invoiceWeekColumns(headers);
 	const monthCols = jobTrackingMonthCols(headers);
-	const vidOf = invoiceTruckVidReader(headers);
+	const eldOf = invoiceTruckEldReader(headers);
 	const ovr = getAllExcludedDriverDays()[nameNorm] || null;
 	const removed = ovr && ovr.remove ? ovr.remove : new Set();
 	const payable = new Map();
@@ -21296,12 +22441,12 @@ function lateWorkDaysFor({ data, headers, driverName, resolver, floor, lastDay, 
 	for (const row of driverCompletedLiveLoads(data, headers, driverName, loadKeySet(getDeletedLoadIds()))) {
 		const loadId = cols.loadIdCol ? String(row[cols.loadIdCol] || "").trim() : "";
 		if (!loadId) continue;
-		const vid = vidOf(row);
+		const eld = eldOf(row);
 		const { assignedMonth, tripWindow } = invoiceLoadWindow(row, { cols, headers, monthCols });
-		const t = resolver.trip(loadId, { vid, window: tripWindow });
+		const t = resolver.trip(loadId, { ...eld, window: tripWindow });
 		if (t.basis === "error") { tripErrors.push({ loadId, error: t.error }); continue; }
 		if (t.basis !== "trip" && t.basis !== "appointments") continue;
-		const follows = Array.isArray(resolver.forLoad({ loadId, settleMonth: assignedMonth, vid, window: tripWindow }));
+		const follows = Array.isArray(resolver.forLoad({ loadId, settleMonth: assignedMonth, ...eld, window: tripWindow }));
 		for (const day of t.days) {
 			if (day > lastDay || removed.has(day)) continue;
 			candidates.push({ day, loadId, follows, month: assignedMonth || day.slice(0, 7) });
@@ -21769,7 +22914,7 @@ async function workDaysDryRun({ from, to = "", names = false }) {
 	const data = jt.data || [];
 	const cols = invoiceWeekColumns(headers);
 	const monthCols = jobTrackingMonthCols(headers);
-	const vidOf = invoiceTruckVidReader(headers);
+	const eldOf = invoiceTruckEldReader(headers);
 	const payStructs = getDriverPayStructures();
 	const deletedKeys = loadKeySet(getDeletedLoadIds());
 	const drivers = new Map();
@@ -21835,7 +22980,7 @@ async function workDaysDryRun({ from, to = "", names = false }) {
 		const tripWindowOf = (row) => invoiceLoadWindow(row, { cols, headers, monthCols }).tripWindow;
 		const follows = (loadId) => {
 			const row = loads.get(normalizeLoadId(loadId));
-			return !!row && Array.isArray(resolver.forLoad({ loadId, settleMonth: loadAssignedMonthKey(row, monthCols), vid: vidOf(row), window: tripWindowOf(row) }));
+			return !!row && Array.isArray(resolver.forLoad({ loadId, settleMonth: loadAssignedMonthKey(row, monthCols), ...eldOf(row), window: tripWindowOf(row) }));
 		};
 		const current = invoicePaidDaysOf(inv);
 		const gridOf = (day) => snap.days[invoiceGridDayName(day)] || {};
@@ -21847,7 +22992,7 @@ async function workDaysDryRun({ from, to = "", names = false }) {
 		for (const [, row] of loads) {
 			const loadId = cols.loadIdCol ? String(row[cols.loadIdCol] || "").trim() : "";
 			const assignedMonth = loadAssignedMonthKey(row, monthCols);
-			const days = loadId ? tripWorkDays.tripDaysOrNull(resolver.forLoad({ loadId, settleMonth: assignedMonth, range: { start: inv.week_start, end: inv.week_end }, vid: vidOf(row), window: tripWindowOf(row) })) : null;
+			const days = loadId ? tripWorkDays.tripDaysOrNull(resolver.forLoad({ loadId, settleMonth: assignedMonth, range: { start: inv.week_start, end: inv.week_end }, ...eldOf(row), window: tripWindowOf(row) })) : null;
 			for (const d of days || []) {
 				ruleDays.add(d);
 				// A load with no Assigned Date pays in the day's own month.
@@ -21957,6 +23102,340 @@ app.get("/api/admin/work-days/dry-run", requireRole("Super Admin"), async (req, 
 		res.status(500).json({ error: err.message });
 	}
 });
+// The before-payroll check reads every rule through the function that already holds
+// it, so what it lists is what pay does; lib/payroll-check.js picks the reasons.
+const payrollCheckLib = require("./lib/payroll-check");
+
+// Read-only, so it can run before any payroll: it writes, renders and claims nothing
+// (the paid-day backfill is asked with write: false). The route and
+// scripts/payroll-check.js return this same answer.
+async function payrollCheck({ weekEnd, names = false } = {}) {
+	// The open months come from the month locks: a table that can't be read can't
+	// tell them, and the check says so rather than guess.
+	if (!periodLocksReadable()) {
+		return { refused: true, status: 503, code: "PERIOD_LOCK_UNREADABLE", reason: "The month locks cannot be read, so the open months cannot be told. Try again in a moment." };
+	}
+	const scope = payrollCheckLib.checkWeekEnd({
+		weekEnd,
+		weekOf: (day) => getWeekRange(day),
+		currentWeekStart: getWeekRange().weekStart,
+		latestClosedMonth: financialsCalc.ledgerDayOnce.latestClosedMonth(db),
+	});
+	if (scope.refused) return { refused: true, status: 400, code: scope.code, reason: scope.reason };
+	const { rangeStart, weekEnd: rangeEnd, firstOpenMonth } = scope;
+	const inRange = (day) => payrollCheckLib.isDay(day) && day <= rangeEnd && (!rangeStart || day >= rangeStart);
+	const monthOpen = (month) => !firstOpenMonth || String(month || "") >= firstOpenMonth;
+
+	// The books as the payout ledger pays them, and one Job Tracking snapshot for
+	// every reading below (the shared cache: read, never written).
+	const fleet = await computeFleetLedger();
+	const jt = await getJobTrackingCached();
+	const headers = jt.headers || [];
+	const data = jt.data || [];
+	const cols = invoiceWeekColumns(headers);
+	const monthCols = jobTrackingMonthCols(headers);
+	const deletedKeys = loadKeySet(getDeletedLoadIds());
+	const payStructs = getDriverPayStructures();
+	const overrides = getAllExcludedDriverDays();
+	const directory = new Set(Object.keys(payStructs));
+	const displayOf = new Map();
+	for (const row of data) {
+		const nm = cols.driverCol ? normalizeDriverName(driverNameForTotals(row[cols.driverCol])) : "";
+		if (nm && !displayOf.has(nm)) displayOf.set(nm, String(row[cols.driverCol]).trim());
+	}
+	for (const r of db.prepare("SELECT driver_name FROM drivers_directory ORDER BY id").all()) {
+		const nm = normalizeDriverName(r.driver_name || "");
+		if (nm && !displayOf.has(nm)) displayOf.set(nm, String(r.driver_name).trim());
+	}
+	const display = (nm, fallback = "") => displayOf.get(nm) || String(fallback || "").trim() || nm;
+	const memo = (fn) => {
+		const seen = new Map();
+		return (k) => {
+			if (!seen.has(k)) seen.set(k, fn(k));
+			return seen.get(k);
+		};
+	};
+	const weeklyOf = memo((key) => liveWeeklyInvoicesForDriverWeek(key.split("\t")[0], key.split("\t")[1]));
+	const loadsOf = memo((nm) => {
+		const out = new Map();
+		for (const row of driverCompletedLiveLoads(data, headers, nm, deletedKeys)) {
+			const key = cols.loadIdCol ? normalizeLoadId(row[cols.loadIdCol]) : "";
+			if (key) out.set(key, row);
+		}
+		return out;
+	});
+	const manualsOf = memo((nm) => driverManualInvoicesForDays(nm));
+	const deletedNamedOf = memo((nm) => deletedManualInvoiceDays(nm));
+	const raterOf = memo((nm) => invoiceDayRater({ nameNorm: nm, payDaily: (payStructs[nm] || {}).payDaily || 0, truckRate: truckDailyRateCandidates(nm).slice(-1)[0] }));
+	const trucksByUnit = new Map(db.prepare("SELECT LOWER(unit_number) AS unit, owner_id, routemate_vehicle_id AS vid FROM trucks").all().map((t) => [t.unit, t]));
+
+	// 1. Ledger-paid days on no invoice: every driver-day of every scope, once.
+	const ledgerByDay = new Map();
+	for (const sc of fleet.scopes) {
+		for (const it of sc.items) {
+			if (it.kind !== "driver_pay" || !it.day || !it.driver) continue;
+			const key = `${it.driver}\t${it.day}`;
+			if (!ledgerByDay.has(key)) ledgerByDay.set(key, { nm: it.driver, day: it.day, items: [] });
+			ledgerByDay.get(key).items.push({ ownerId: sc.ownerId, month: it.month, cents: it.cents, loadId: it.loadId || "", truck: it.truck || "" });
+		}
+	}
+	// A closed month's day is listed only while the books pay it in an open month: a
+	// closed month is raised only for what it does to an open one.
+	const openByDriver = new Map();
+	for (const e of ledgerByDay.values()) {
+		if (!inRange(e.day) || !(monthOpen(e.day.slice(0, 7)) || e.items.some((i) => monthOpen(i.month)))) continue;
+		if (!openByDriver.has(e.nm)) openByDriver.set(e.nm, []);
+		openByDriver.get(e.nm).push(e);
+	}
+	// Claims, and those the backfill would write from every live invoice (asked, never written).
+	const backfillHolds = new Set(backfillInvoicePaidDays({ write: false }).rows.map((r) => `${r.driverNorm}\t${r.day}`));
+	const ledgerDays = [];
+	for (const [nm, list] of openByDriver) {
+		const claims = invoicePaidDayHolders(nm, list.map((e) => e.day));
+		const unclaimed = list.filter((e) => !claims.has(e.day) && !backfillHolds.has(`${nm}\t${e.day}`));
+		// A day is priced as an invoice prices it, by the month it pays in (its earliest).
+		const payMonthOf = (e) => e.items.map((i) => i.month).sort()[0];
+		const byWeek = new Map();
+		for (const e of unclaimed) {
+			const ws = getWeekRange(e.day).weekStart;
+			if (!byWeek.has(ws)) byWeek.set(ws, []);
+			byWeek.get(ws).push(e);
+		}
+		// A hand-made line holds a day only as the weekly invoice's own rule holds it; one
+		// that only may pay it is named for a person instead. A week's cheapest day is what
+		// an adjustment is weighed against (lateWorkWeekBlocker()).
+		const missing = [];
+		const minRate = new Map();
+		for (const [ws, entries] of byWeek) {
+			const price = new Map(entries.map((e) => [e.day, raterOf(nm)(e.day, payMonthOf(e))]));
+			const { held } = weeklyManualInvoiceHolds({ driverNorm: nm, days: [...price.keys()], weekStart: ws, weekEnd: getWeekRange(ws).weekEnd, rateOf: (d) => price.get(d) });
+			for (const e of entries) {
+				if (held.has(e.day)) continue;
+				missing.push(e);
+				minRate.set(ws, Math.min(minRate.has(ws) ? minRate.get(ws) : Infinity, price.get(e.day)));
+			}
+		}
+		const cover = manualInvoiceDayCover(nm, manualsOf(nm));
+		const mayBePaidBy = (day) => {
+			const number = cover.get(day);
+			if (!number) return null;
+			const m = manualsOf(nm).find((x) => x.invoiceNumber === number);
+			const dated = !!m && m.lines.some((l) => String((l && l.date) || "").trim() === day);
+			return { invoiceNumber: number, why: dated ? "a line of it is dated that day, for less than a day's pay" : "a line of it names no day" };
+		};
+		for (const e of missing) {
+			const week = getWeekRange(e.day);
+			const weekly = weeklyOf(`${nm}\t${week.weekStart}`);
+			const inv = weekly.length === 1 ? weekly[0] : null;
+			const first = e.items[0];
+			let load = null;
+			if (first.loadId) {
+				const key = normalizeLoadId(first.loadId);
+				const row = loadsOf(nm).get(key) || null;
+				if (!row) {
+					load = { loadId: first.loadId, found: false };
+				} else {
+					const w = invoiceLoadWindow(row, { cols, headers, monthCols });
+					let billed = false;
+					try { billed = !!inv && JSON.parse(inv.load_ids || "[]").some((id) => normalizeLoadId(id) === key); } catch { billed = false; }
+					const start = w.win ? fmtLocalDate(w.win.start) : "";
+					const end = w.win ? fmtLocalDate(w.win.end || w.win.start) : "";
+					// An investor's books read the ELD of that investor's own trucks only
+					// (gatherLedgerScopeFacts()): another owner's truck pays its whole window there.
+					const truck = trucksByUnit.get(String(first.truck || "").trim().toLowerCase());
+					load = {
+						loadId: first.loadId, found: true, blankPickup: !w.pickup && !w.win, completed: invoiceCompletionDay(row, cols), billed,
+						inWindow: !!start && e.day >= start && e.day <= end, truckEld: !!(truck && truck.vid),
+						scopeNoEld: first.ownerId > 0 && truck && truck.vid && Number(truck.owner_id) !== first.ownerId ? String(first.truck).trim() : "",
+					};
+				}
+			}
+			const { reason, text } = payrollCheckLib.ledgerDayReason({
+				day: e.day, weekStart: week.weekStart, weekEnd: week.weekEnd,
+				mayBePaidBy: mayBePaidBy(e.day),
+				settlesInClosedMonth: e.items.some((i) => monthOpen(i.month)) ? "" : periodLabel(payMonthOf(e)),
+				weekly: weekly.map((x) => ({ invoiceNumber: x.invoice_number })),
+				inDirectory: directory.has(nm),
+				mayBePaid: inv ? lateWorkWeekBlocker(inv, { manuals: manualsOf(nm), minRate: minRate.get(week.weekStart) }) : "",
+				deletedDraft: deletedNamedOf(nm).get(e.day) || "",
+				closedMonth: periodWriteLocked(e.day.slice(0, 7)) ? periodLabel(e.day.slice(0, 7)) : "",
+				beforeFrom: TRIP_WORK_DAYS_FROM && first.loadId && payMonthOf(e) < TRIP_WORK_DAYS_FROM ? TRIP_WORK_DAYS_FROM : "",
+				added: !first.loadId,
+				load,
+			});
+			ledgerDays.push({
+				driverKey: nm, driverName: display(nm), weekStart: week.weekStart, day: e.day, payMonth: payMonthOf(e),
+				loadId: first.loadId, added: !first.loadId, loadCompleted: load && load.found ? load.completed : "",
+				scopes: e.items.map((i) => ({ ownerId: i.ownerId, month: i.month, cents: i.cents, loadId: i.loadId })),
+				overlap: e.items.length > 1, cents: first.cents,
+				invoiceNumber: inv ? inv.invoice_number : "", invoiceStatus: inv ? inv.status : "",
+				reason, text,
+			});
+		}
+	}
+
+	// 2. Days a live invoice pays that the books count in no scope or month; a closed
+	// month's day is left alone, as in section 1 (the books count it in no open month).
+	const invoiceDays = [];
+	for (const inv of db.prepare("SELECT * FROM invoices WHERE deleted_at = '' ORDER BY id").all()) {
+		const nm = normalizeDriverName(inv.driver || "");
+		if (!nm) continue;
+		const manual = !!Number(inv.is_manual);
+		const snap = personalSnapshotOf(inv);
+		const held = [
+			...invoicePaidDaysOf(inv).map((day) => ({ day, source: manual ? "paidDays" : "grid" })),
+			...correctionLinesOnInvoice(inv.id).filter((l) => l.kind === "day").map((l) => ({ day: l.line_date, source: "dayLine", cents: Number(l.cents) || 0 })),
+		];
+		for (const h of held) {
+			if (!inRange(h.day) || !monthOpen(h.day.slice(0, 7)) || ledgerByDay.has(`${nm}\t${h.day}`)) continue;
+			const cell = !manual && snap && snap.days ? snap.days[invoiceGridDayName(h.day)] || {} : {};
+			const loadIds = h.source === "grid" ? String(cell.loadBol || "").split(",").map((x) => x.trim()).filter(Boolean) : [];
+			const lineCents = (snap && Array.isArray(snap.lineItems) ? snap.lineItems : [])
+				.filter((l) => l && String(l.date || "").trim() === h.day).reduce((c, l) => c + Math.round((Number(l.amount) || 0) * 100), 0);
+			const cents = h.source === "grid" ? Math.round((Number(cell.total) || 0) * 100) : h.source === "dayLine" ? h.cents : lineCents;
+			const ovr = overrides[nm] || null;
+			const loads = loadIds.map((id) => {
+				const row = loadsOf(nm).get(normalizeLoadId(id)) || null;
+				return { loadId: id, live: !!row, blankDropoff: !!row && !invoiceLoadWindow(row, { cols, headers, monthCols }).scheduledDropoff };
+			});
+			const { reason, text } = payrollCheckLib.invoiceDayReason({
+				invoiceNumber: inv.invoice_number, removeOverride: !!ovr && ovr.remove.has(h.day),
+				addedDay: h.source === "grid" && !loadIds.length, addStill: !!ovr && ovr.add.has(h.day), loads,
+			});
+			invoiceDays.push({
+				driverKey: nm, driverName: display(nm, inv.driver), weekStart: getWeekRange(h.day).weekStart, day: h.day,
+				invoiceNumber: inv.invoice_number, status: inv.status, source: h.source, loadIds, cents, reason, text,
+			});
+		}
+	}
+
+	// 3. Personal lines on no invoice, and why (personalCarryReason()).
+	const personalLines = [];
+	if (personalLedgerPresent()) {
+		for (const r of db.prepare(`${PERSONAL_SUMMARY_SELECT} WHERE ep.kind = 'deduct' AND ep.voided_at = '' AND ep.week_start <= ? ORDER BY ep.id`).all(rangeEnd)) {
+			const state = personalLineSummary(r).state;
+			if (state !== "pending" && state !== "carried" && state !== "needs_correction") continue;
+			const receiptDriver = String(r.receipt_driver || "");
+			const nm = normalizeDriverName(receiptDriver);
+			const wait = payrollCheckLib.isDay(String(r.week_start || "")) ? personalCarryReason(personalWeekState(receiptDriver, r.week_start), r) : null;
+			const { reason, text } = payrollCheckLib.personalLineReason({ state, inDirectory: !!nm && directory.has(nm), wait });
+			personalLines.push({
+				driverKey: nm, driverName: display(nm, receiptDriver), weekStart: String(r.week_start || ""), lineId: r.id, expenseId: r.expense_id, state,
+				cents: Number(r.cents) || 0, shareCents: Number(r.share_cents) || 0, merchant: r.merchant || "", receiptDate: r.receipt_date || "", reason, text,
+			});
+		}
+	}
+
+	// 4. The open weeks' receipts still Pending with no Personal line: D decides each.
+	const pendingRows = db.prepare(
+		"SELECT id, driver, date, amount, type, load_id FROM expenses WHERE status = 'Pending' AND substr(date, 1, 10) >= ? AND substr(date, 1, 10) <= ? ORDER BY substr(date, 1, 10), id"
+	).all(rangeStart || "0000-01-01", rangeEnd);
+	const marked = personalLiveExpenseIds(pendingRows.map((e) => e.id));
+	const pendingReceipts = pendingRows.filter((e) => !marked.has(e.id)).map((e) => {
+		const nm = normalizeDriverName(String(e.driver || ""));
+		const day = String(e.date || "").slice(0, 10);
+		return {
+			driverKey: nm, driverName: display(nm, e.driver), weekStart: payrollCheckLib.isDay(day) ? getWeekRange(day).weekStart : "",
+			expenseId: e.id, date: day, type: e.type || "", loadId: e.load_id || "", cents: personalExpense.receiptCents(e.amount),
+		};
+	});
+
+	// 5. Correction invoices waiting for approval, and percentage drivers'
+	// completed loads that no live invoice bills.
+	const correctionDrafts = [];
+	for (const inv of db.prepare(
+		"SELECT * FROM invoices WHERE deleted_at = '' AND is_manual = 1 AND status IN ('Draft', 'Submitted') AND week_end >= ? AND week_start <= ? ORDER BY week_start, id"
+	).all(rangeStart || "0000-01-01", rangeEnd)) {
+		const snap = personalSnapshotOf(inv) || {};
+		const lines = Array.isArray(snap.lineItems) ? snap.lineItems : [];
+		const kind = Number(inv.is_correction) ? "personal"
+			: snap.workDayCorrection || lines.some((l) => DAY_PAY_DRAFT_LINE_RE.test(String((l && l.description) || "").trim())) ? "days"
+				: inv.correction_of != null ? "other" : "";
+		if (!kind) continue;
+		const of = inv.correction_of != null ? db.prepare("SELECT invoice_number FROM invoices WHERE id = ?").get(inv.correction_of) : null;
+		const nm = normalizeDriverName(inv.driver || "");
+		correctionDrafts.push({
+			driverKey: nm, driverName: display(nm, inv.driver), weekStart: inv.week_start, weekEnd: inv.week_end, invoiceNumber: inv.invoice_number,
+			status: inv.status, kind, correctionOf: of ? of.invoice_number : "", cents: Math.round(invoiceTotalDue(inv) * 100),
+		});
+	}
+	const billedOf = new Map();
+	for (const r of db.prepare("SELECT driver, load_ids FROM invoices WHERE deleted_at = ''").all()) {
+		const nm = normalizeDriverName(r.driver || "");
+		let ids = [];
+		try { ids = JSON.parse(r.load_ids || "[]"); } catch { ids = []; }
+		if (!billedOf.has(nm)) billedOf.set(nm, new Set());
+		for (const id of Array.isArray(ids) ? ids : []) billedOf.get(nm).add(normalizeLoadId(id));
+	}
+	// Each load's revenue as the books read its Payment.
+	const revenueOf = new Map();
+	for (const sc of fleet.scopes) {
+		for (const it of sc.items) {
+			const key = it.kind === "revenue" && it.loadId ? normalizeLoadId(it.loadId) : "";
+			if (key && !revenueOf.has(key)) revenueOf.set(key, it.cents);
+		}
+	}
+	const percentageLoads = [];
+	for (const [nm, ps] of Object.entries(payStructs)) {
+		if (ps.payType !== "percentage") continue;
+		const billed = billedOf.get(nm) || new Set();
+		for (const [key, row] of loadsOf(nm)) {
+			if (billed.has(key)) continue;
+			const completed = invoiceCompletionDay(row, cols);
+			if (completed ? !inRange(completed) : !monthOpen(loadAssignedMonthKey(row, monthCols))) continue;
+			const weekStart = completed ? getWeekRange(completed).weekStart : "";
+			const loadId = String(row[cols.loadIdCol] || "").trim();
+			const naming = loadId.length >= 4 ? manualsOf(nm).find((m) => m.text.includes(loadId.toUpperCase())) : null;
+			const { reason, text } = payrollCheckLib.percentageLoadReason({
+				completed, weekStart, weekly: weekStart ? weeklyOf(`${nm}\t${weekStart}`).map((x) => ({ invoiceNumber: x.invoice_number })) : [],
+				mayBeBilledBy: naming ? naming.invoiceNumber : "",
+			});
+			percentageLoads.push({ driverKey: nm, driverName: display(nm), weekStart, loadId, completed, paymentCents: revenueOf.has(key) ? revenueOf.get(key) : null, reason, text });
+		}
+	}
+
+	return payrollCheckLib.shapeCheck({
+		scope, names,
+		sections: { ledgerDays, invoiceDays, personalLines, pendingReceipts, correctionDrafts, percentageLoads },
+		rules: { tripWorkDaysFrom: TRIP_WORK_DAYS_FROM || "", personalReceiptWeek: PERSONAL_RECEIPT_WEEK_ENABLED },
+		generatedAt: new Date().toISOString(),
+	});
+}
+
+// Off unless exactly "true" (a new read of pay). The role gate runs before the
+// limiter and the switch, so a refused caller spends nothing and reads nothing.
+const PAYROLL_CHECK_ENABLED = process.env.PAYROLL_CHECK_ENABLED === "true";
+// One check runs every scope's ledger and every driver's weeks synchronously, so
+// a page reloading it, or a script, is held to a person's pace. Keyed on the
+// session user (the address only without one, which the role gate refused).
+const payrollCheckLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 30,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many payroll checks. Try again in a few minutes." },
+	standardHeaders: true,
+});
+app.get("/api/admin/payroll-check", requireRole("Super Admin"), payrollCheckLimiter, async (req, res) => {
+	if (!PAYROLL_CHECK_ENABLED) {
+		return res.status(404).json({ error: "The before-payroll check is switched off on this server.", code: "FEATURE_OFF" });
+	}
+	const weekEnd = req.query ? req.query.weekEnd : undefined;
+	if (typeof weekEnd !== "string" || weekEnd.length !== 10) {
+		return res.status(400).json({ error: "weekEnd must be a day, as YYYY-MM-DD: the Friday that ends the last week to check.", code: payrollCheckLib.WEEK_REFUSALS.invalid });
+	}
+	try {
+		const out = await payrollCheck({ weekEnd, names: true });
+		if (out.refused) return res.status(out.status).json({ error: out.reason, code: out.code });
+		res.set("Cache-Control", "no-store");
+		res.json(out);
+	} catch (err) {
+		console.error("Payroll check error:", err.message);
+		res.status(500).json({ error: "The before-payroll check failed; nothing was changed. Try again in a moment." });
+	}
+});
 
 // --- The weekly invoice's active-day algorithm for driver pay ---
 // Parse date from messy sheet values like "5/16/25 9:00" or "5/16/25 06:00-18:00 Appt."
@@ -22035,7 +23514,10 @@ function invoiceCompletionCol(headers) {
 // and every other reading of an invoice's window (the trip rule's late days, the
 // dry run, the month-lock cover) call this one. `assumeCompleted` reads the row as
 // completed whatever its status (the month-lock cover is status-blind).
-function invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom = INVOICE_BLANK_PICKUP_FALLBACK_FROM, assumeCompleted = false }) {
+// `arrivalRule`, the arrival pickup date's resolver (null while off), makes `win`
+// the arrival's window for an in-scope load (`arrival`, its answer); `tripWindow`
+// stays the scheduled one.
+function invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom = INVOICE_BLANK_PICKUP_FALLBACK_FROM, assumeCompleted = false, arrivalRule = null }) {
 	const { statusCol, pickupCol, dropoffCol } = cols;
 	const completionCol = invoiceCompletionCol(headers);
 	const pickup = parseInvoiceDate(pickupCol ? load[pickupCol] : null);
@@ -22052,7 +23534,12 @@ function invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom = I
 		pickup, dropoff: scheduledDropoff, assigned, completion, completed, settleMonth: assignedMonth,
 		rules: { pickupFromAssigned: blankPickupFrom, dropoffFromCompletion: true },
 	});
-	return { pickup, scheduledDropoff, completion, completed, assignedMonth, win, tripWindow: loadPayDays.tripWindowOf(win, { pickup, assigned: assignedDate }) };
+	const arrival = arrivalRule ? arrivalRule.forLoad({ loadId: cols.loadIdCol ? load[cols.loadIdCol] : "", assigned: assignedDate, completed }) : null;
+	return {
+		pickup, scheduledDropoff, completion, completed, assignedMonth, arrival,
+		win: (arrival && arrival.start && loadPayDays.payWindow({ dropoff: scheduledDropoff, arrival })) || win,
+		tripWindow: loadPayDays.tripWindowOf(win, { pickup, assigned: assignedDate }),
+	};
 }
 
 // The days one driver's weekly invoice pays for weekStart..weekEnd, before
@@ -22068,7 +23555,10 @@ function invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom = I
 // as dayPayMonth does); blankPickupLoads each load whose window started at its
 // Assigned Date and that pays a day of the invoice no other load, trip rule or
 // added day pays; tripErrors each load the trip work-day rule could not read
-// ({ loadId, error }: its window paid it).
+// ({ loadId, error }: its window paid it); arrival, null while the arrival pickup
+// date rule is off (`arrivalFrom`, ARRIVAL_PICKUP_DATE_FROM as process.env sets it),
+// else { errors, fallbacks, extended }: the loads it could not read or place (each
+// paid its scheduled window) and those paid 2+ days past their drop-off.
 //
 // dayListed is the loads each paid day lists on the invoice (B23, 2026-10-23),
 // built once the overrides have set the paid days: a trip-rule load on its trip
@@ -22079,7 +23569,7 @@ function invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom = I
 // day no load is listed on lists its paying loads, and dayScheduled names them
 // (the PDF prints each "<id> (scheduled)"). Neither changes which days are paid
 // or what they pay.
-function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRule = null, weekStart, weekEnd: computedWeekEnd, nameNorm, blankPickupFrom = INVOICE_BLANK_PICKUP_FALLBACK_FROM }) {
+function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRule = null, weekStart, weekEnd: computedWeekEnd, nameNorm, blankPickupFrom = INVOICE_BLANK_PICKUP_FALLBACK_FROM, arrivalFrom = loadPayDays.arrivalPickup.ruleFromEnv(process.env) }) {
 	const { loadIdCol } = cols;
 	const tripErrors = [];
 
@@ -22103,11 +23593,19 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 	// evening. Pings outside the week land on days nothing counts.
 	const weekStartMs = Date.parse(weekStart + "T00:00:00Z");
 	const weekEndMs = Date.parse(computedWeekEnd + "T00:00:00Z") + 36 * 3600 * 1000;
-	const eldByVid = getEldTravelDaysByVehicle(Object.values(unitToVid), weekStartMs, weekEndMs);
+	// Under the forward-only link rule: every device the fleet held over the week, and each load read through its truck.
+	const payScope = eldPayScope(eldPayLink());
+	const eldByVid = getEldTravelDaysByVehicle(payScope ? payScope.devices(weekStartMs, weekEndMs) : Object.values(unitToVid), weekStartMs, weekEndMs);
 	// The pre-dispatch rule (off unless enabled) and the month each load's days
 	// settle in, read as the ledger reads it (the load's Assigned month).
 	const preDispatch = preDispatchPayDayFilter();
-	const monthCols = preDispatch || weekRule || DRIVER_RATE_ONLY_FROM || blankPickupFrom ? jobTrackingMonthCols(headers) : null;
+	// The arrival pickup date, for a daily-rate driver only (percentage pay reads
+	// revenue), with the status history read once for the week.
+	const arrivalRule = arrivalFrom && (getDriverPayStructures()[nameNorm] || { payType: "fixed" }).payType !== "percentage"
+		? loadPayDays.arrivalPickup.createArrivalResolver({ db, fromDay: arrivalFrom })
+		: null;
+	const arrivalNotes = arrivalRule ? { errors: [], fallbacks: [], extended: [] } : null;
+	const monthCols = preDispatch || weekRule || DRIVER_RATE_ONLY_FROM || blankPickupFrom || arrivalRule ? jobTrackingMonthCols(headers) : null;
 
 	const activeDaySet = new Set();
 	const dayLoadMap = {}; // date string → [load IDs]
@@ -22137,8 +23635,9 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 		// pickup to drop-off, a blank drop-off on a delivered load to its
 		// completion date. A blank or non-date pickup has no window, so no day,
 		// unless the blank-pickup fallback covers the load's Assigned month: then it
-		// starts at the Assigned Date, read as the ledger reads it.
-		const { scheduledDropoff, completion, completed, assignedMonth, win, tripWindow } = invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom });
+		// starts at the Assigned Date, read as the ledger reads it. An in-scope load
+		// with an official arrival runs from the arrival instead (arrivalRule).
+		const { scheduledDropoff, completion, completed, assignedMonth, win, tripWindow, arrival } = invoiceLoadWindow(load, { cols, headers, monthCols, blankPickupFrom, arrivalRule });
 		const lid = loadIdCol ? (load[loadIdCol] || "") : "";
 		// The trip work-day rule first, before the pickup gate (weekRule is null
 		// while it is off): a load it covers pays its trip days in this week. A
@@ -22146,7 +23645,10 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 		if (weekRule) {
 			const ruleLid = String(loadIdCol ? (load[loadIdCol] || "") : "").trim();
 			const ruleUnit = truckCol ? (load[truckCol] || "").trim().toLowerCase() : "";
-			const answer = weekRule.forLoad({ loadId: ruleLid, settleMonth: assignedMonth, range: { start: weekStart, end: computedWeekEnd }, vid: ruleUnit ? unitToVid[ruleUnit] : null, window: tripWindow });
+			const answer = weekRule.forLoad({
+				loadId: ruleLid, settleMonth: assignedMonth, range: { start: weekStart, end: computedWeekEnd },
+				vid: ruleUnit && !payScope ? unitToVid[ruleUnit] : null, truck: payScope ? payScope.truckFor(ruleUnit) : null, window: tripWindow,
+			});
 			if (answer && answer.error) tripErrors.push({ loadId: ruleLid, error: answer.error });
 			else if (answer && answer.fallback) tripErrors.push({ loadId: ruleLid, error: answer.fallback, fallback: true });
 			const trip = tripWorkDays.tripDaysOrNull(answer);
@@ -22162,6 +23664,16 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 				continue;
 			}
 		}
+		// What the arrival pickup date could not read or place (its scheduled window
+		// pays it), and a window it ends 2+ days past the drop-off, for the warnings.
+		if (arrival) {
+			const named = String(lid).trim() || `(sheet row ${load._rowIndex})`;
+			if (arrival.error) arrivalNotes.errors.push({ loadId: named, error: arrival.error });
+			else if (arrival.fallback) arrivalNotes.fallbacks.push({ loadId: named, reason: arrival.fallback });
+			const dropoffDay = scheduledDropoff && !isNaN(scheduledDropoff) ? fmtLocalDate(scheduledDropoff) : "";
+			const days = loadPayDays.arrivalPickup.extensionDays(arrival, dropoffDay);
+			if (arrival.start && days >= loadPayDays.arrivalPickup.EXTENDED_DAYS) arrivalNotes.extended.push({ loadId: named, dropoff: dropoffDay, delivered: arrival.delivered, days });
+		}
 		if (!win) continue;
 		const fallbackKey = win.pickupFallback ? (String(lid).trim() || `(sheet row ${load._rowIndex})`) : null;
 		if (fallbackKey) fallbackLoads.push(fallbackKey);
@@ -22169,9 +23681,9 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 		// the pre-dispatch rule only: the drop-off appointment, else the pickup
 		// day (the completion date only where the ledger's blank drop-off
 		// fallback covers the load), capped at 31 days, by the ledger's own
-		// expansion.
-		const ledgerWin = preDispatch
-			? loadPayDays.payWindow({
+		// expansion. An arrival's window is the ledger's too.
+		const ledgerWin = preDispatch && win.fromArrival ? win
+			: preDispatch ? loadPayDays.payWindow({
 				pickup: win.start, dropoff: scheduledDropoff, completion, completed, settleMonth: assignedMonth,
 				rules: { pickupFromAssigned: true, dropoffFromCompletion: LEDGER_BLANK_DROPOFF_FALLBACK_FROM },
 			})
@@ -22196,14 +23708,13 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 		// lib/load-pay-days.js payDaysForLoad() is the copy the investor view and
 		// the ledger share, the pre-dispatch rule included.
 		const truckUnit = truckCol ? (load[truckCol] || "").trim().toLowerCase() : "";
-		const vid = truckUnit ? unitToVid[truckUnit] : null;
+		const vid = truckUnit && !payScope ? unitToVid[truckUnit] : null;
 		const eld = vid ? eldByVid[vid] : null;
-		const { days: countedDays } = loadPayDays.payDaysForLoad(
-			loadWindowDays, eld,
-			// loadWindowDays is clipped to the week; the rule reads the whole window.
-			{ loadId: String(lid).trim(), vid, settleMonth: assignedMonth, windowStart: fmtLocalDate(start), windowEnd: ruleWindowEnd },
-			preDispatch,
-		);
+		// loadWindowDays is clipped to the week; the rule reads the whole window.
+		const ruleLoad = { loadId: String(lid).trim(), vid, settleMonth: assignedMonth, windowStart: fmtLocalDate(start), windowEnd: ruleWindowEnd };
+		const { days: countedDays } = payScope
+			? payScope.link.windowPaidDays({ windowDays: loadWindowDays, truckId: payScope.truckIdOf(truckUnit), eldByVid, load: ruleLoad, preDispatch })
+			: loadPayDays.payDaysForLoad(loadWindowDays, eld, ruleLoad, preDispatch);
 		for (const ds of countedDays) {
 			activeDaySet.add(ds);
 			if (fallbackKey) (fallbackPayers[ds] || (fallbackPayers[ds] = [])).push(fallbackKey);
@@ -22287,7 +23798,7 @@ function invoiceWeekPaidDays({ headers, cols, loads, extraRuleLoads = [], weekRu
 		if (!paidOtherwise.has(ds)) for (const k of fallbackPayers[ds] || []) gained.add(k);
 	}
 	const blankPickupLoads = [...new Set(fallbackLoads)].filter((k) => gained.has(k));
-	return { activeDaySet, dayLoadMap, dayListed, dayScheduled, dayPayMonth, blankPickupLoads, tripErrors };
+	return { activeDaySet, dayLoadMap, dayListed, dayScheduled, dayPayMonth, blankPickupLoads, tripErrors, arrival: arrivalNotes };
 }
 
 // How a weekly invoice prices the days invoiceWeekPaidDays() returns, for a
@@ -22338,6 +23849,49 @@ function invoiceDayGrid({ days, dayLoadMap = {}, dayListed = {}, dayScheduled = 
 		entry.scheduled = [...entry.scheduled, ...(dayScheduled[ds] || [])];
 	}
 	return grid;
+}
+
+// THE WEEKLY PERFORMANCE PAGE (display only). With INVOICE_PERFORMANCE_COPY_ENABLED exactly "true",
+// generate keeps the driver's own Performance week for the invoice's week as one page after the
+// invoice: lib/invoice-performance-copy.js words it, render_data.performance keeps the words, and
+// every redraw prints them as they were. Off, it writes nothing and render_data is as before. Read
+// once at start. Renderers never read it: a stored page always prints, a snapshot without one never
+// does. DRIVER_PERFORMANCE_ENABLED off answers no week, so no page either.
+const INVOICE_PERFORMANCE_COPY_ENABLED = process.env.INVOICE_PERFORMANCE_COPY_ENABLED === "true";
+console.log(`[invoice-performance] INVOICE_PERFORMANCE_COPY_ENABLED ${INVOICE_PERFORMANCE_COPY_ENABLED ? "on" : "off"}`);
+// The page's read waits this long at most, as a Personal receipt's does; past it, the invoice is
+// made without the page.
+const INVOICE_PERFORMANCE_WAIT_MS = 15_000;
+// His week's read, lib/driver-performance-routes.js invoiceWeek(), handed in where those routes
+// mount below.
+const invoicePerformance = { week: null };
+const invoicePerformanceCopyLib = require("./lib/invoice-performance-copy");
+
+// The page's lines for one invoice, or null: the switch off, no such week of his (his own route
+// would refuse him, or the week isn't his), or a read that failed or ran past its wait, which adds
+// one line to `warnings`.
+async function invoicePerformanceCopy({ driverName, userId, weekStart }, warnings) {
+	if (!INVOICE_PERFORMANCE_COPY_ENABLED) return null;
+	let timer = null;
+	try {
+		const answer = await Promise.race([
+			Promise.resolve().then(() => invoicePerformance.week({ driverName, userId, weekStart })),
+			new Promise((_resolve, reject) => {
+				timer = setTimeout(() => reject(new Error(`no answer within ${INVOICE_PERFORMANCE_WAIT_MS / 1000} s`)), INVOICE_PERFORMANCE_WAIT_MS);
+			}),
+		]);
+		if (!answer) return null;
+		const page = invoicePerformanceCopyLib.pageOf(answer, { asOfMs: Date.now(), zone: APP_TIMEZONE });
+		if (!page) throw new Error("the week could not be put into words");
+		return page;
+	} catch (err) {
+		const line = `The weekly performance page was left off this invoice: ${(err && err.message) || "its read failed"}.`;
+		warnings.push(line);
+		console.warn(`[invoice-performance] week of ${weekStart}: ${line}`);
+		return null;
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
 }
 
 // POST /api/invoices/generate — driver generates weekly invoice
@@ -22489,7 +24043,7 @@ async function generateInvoiceHandler(req, res) {
 		// rows match on normalizeLoadId() (the sheet spells one load "#X" and "X"),
 		// and a completed row with no completion date is billed in NO week and
 		// reported — it used to be billed in every one. The driver match tolerates
-		// internal-whitespace variants ("Soren  King"): exact equality silently
+		// internal-whitespace variants ("Silas  Knox"): exact equality silently
 		// dropped real deliveries when older rows had a typo'd double space. The
 		// invoice reads the sheet directly, not through excludeDroppedLoads(), so
 		// the soft-delete filter is applied here, from the same loadKeySet().
@@ -22572,7 +24126,7 @@ async function generateInvoiceHandler(req, res) {
 		// --- Active-day algorithm for driver pay ---
 		// invoiceWeekPaidDays() (above the route) is the one copy of the week's
 		// days; scripts/blank-pickup-dry-run.js runs it too.
-		const { activeDaySet, dayLoadMap, dayListed, dayScheduled, dayPayMonth, blankPickupLoads, tripErrors } = invoiceWeekPaidDays({
+		const { activeDaySet, dayLoadMap, dayListed, dayScheduled, dayPayMonth, blankPickupLoads, tripErrors, arrival } = invoiceWeekPaidDays({
 			headers, cols: week.cols, loads: uniqueLoads, extraRuleLoads, weekRule, weekStart, weekEnd: computedWeekEnd, nameNorm,
 		});
 		// A load paid from its Assigned Date (the blank-pickup fallback) is named
@@ -22582,6 +24136,10 @@ async function generateInvoiceHandler(req, res) {
 		for (const e of [...tripErrors, ...extraRuleErrors]) {
 			warnings.push(`${e.fallback ? "TRIP RULE NOT APPLIED" : "TRIP DAYS NOT READ"}: load ${e.loadId}: ${e.error}. ${extraRuleErrors.includes(e) ? "Its days in this week are not on this invoice." : "This invoice pays its scheduled window instead."}`);
 		}
+		// The same for the arrival pickup date (null while off), and each window it
+		// ends 2+ days past the drop-off; the PDF says neither.
+		const arrivalLines = arrival ? loadPayDays.arrivalPickup.invoiceWarnings(arrival) : [];
+		warnings.push(...arrivalLines);
 		// Each day's rate where a rule prices days apart (invoiceDayPricing(), above
 		// the route; the dry run prices with it too).
 		const { rateOf, totalOf } = invoiceDayPricing({ dailyRate, nameNorm, payDaily: payStruct.payDaily, truckRate, weekRule, dayPayMonth });
@@ -22789,6 +24347,10 @@ async function generateInvoiceHandler(req, res) {
 		const correctionFit = correctionFitForGeneration(correctionPlan,
 			generationBaseCents + Math.round((personalFit.personalShareTotal - personalFit.personalTotal) * 100));
 		Object.assign(renderData, invoiceCorrections.printFields(correctionFit.fit));
+		// The driver's own Performance week for this invoice's week, as one page after the invoice
+		// (invoicePerformanceCopy(), above the route): words only, which no pay figure reads.
+		const performancePage = await invoicePerformanceCopy({ driverName, userId: driverUser ? driverUser.id : null, weekStart }, warnings);
+		if (performancePage) renderData.performance = performancePage;
 		// Their receipts join the data for the render only, never the snapshot
 		// (renderInvoiceWithReceipts(); with no Personal line it is the plain render).
 		// The LAST await. Everything below runs synchronously, so what the write
@@ -22854,6 +24416,16 @@ async function generateInvoiceHandler(req, res) {
 		let invoice = db.prepare(
 			"SELECT *, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at FROM invoices WHERE id = ?"
 		).get(result.lastInsertRowid);
+		// Its ARRIVAL lines, kept for the Friday batch's report of the week: no client
+		// reads this response's warnings, and a submitted invoice answers the batch
+		// INVOICE_EXISTS without them.
+		if (arrival) {
+			try {
+				loadPayDays.arrivalPickup.recordWeekLines(db, { weekStart, driverKey: nameNorm, driver: canonicalDriverName(driverName), invoiceId: invoice.id, lines: arrivalLines });
+			} catch (e) {
+				console.error(`[arrival-pickup] ${invoice.invoice_number}: its lines were not kept for the Friday report (${e.message}): ${arrivalLines.join(" | ")}`);
+			}
+		}
 		if (personalFit.fit.length) {
 			logAudit(req, "invoice_personal_lines", "invoice", invoice.id, `${invoice.invoice_number}: generated with ${personalFit.fit.length} Personal line(s), repays ${personalExpense.formatMoney(Math.round(personalFit.personalTotal * 100))}`);
 		}
@@ -22879,7 +24451,7 @@ async function generateInvoiceHandler(req, res) {
 // ============================================================
 // Automatic weekly invoice generation — Fridays 4:00 PM Eastern
 // ============================================================
-// Client (Desoren) request: drivers/staff forget to submit invoices, so the
+// Client (Desilas) request: drivers/staff forget to submit invoices, so the
 // system generates AND submits each driver's weekly invoice automatically. It
 // reuses generateInvoiceHandler in-process (no duplicated pay math), then flips
 // each fresh Draft -> Submitted so it lands in the admin approval queue.
@@ -22916,7 +24488,7 @@ const INVOICE_AUTOGEN_MAX_ATTEMPTS = 3;              // retries for a week with 
 const INVOICE_AUTOGEN_RETRY_MS = 15 * 60 * 1000;     // min gap between attempts
 
 // Most recent Friday (YYYY-MM-DD, business calendar) whose 7:00 PM on the
-// business clock (APP_TIMEZONE, US Eastern) has passed. Identifies the billing
+// business clock (APP_TIMEZONE) has passed. Identifies the billing
 // week to run: on Friday >= 19:00 it's today; any other time it's the previous
 // Friday. DST-aware via Intl.
 //
@@ -22980,7 +24552,7 @@ const submitDraftInvoiceStmt = db.prepare(
 //
 // It now also agrees with the handler on the two rows it used to count and the
 // handler never billed: a completed row with no completion date (it counted in
-// EVERY week — the source of the weekly "WORKED-BUT-UNBILLED (kendall davis)"
+// EVERY week — the source of the weekly "WORKED-BUT-UNBILLED (kennard delby)"
 // alarm and its three retries), and a soft-deleted "#X" row.
 //
 // A Driver cell that reads as a built-in property name is read through
@@ -23160,6 +24732,12 @@ async function runWeeklyInvoiceBatch(weekEnd, attemptNum) {
 		}
 	}
 	if (submitted > 0) notifyChange("invoices");
+	// The ARRIVAL lines generate kept for the week's live invoices, while the arrival
+	// pickup date rule is on: those billed above, and those a driver submitted or an
+	// earlier attempt billed (INVOICE_EXISTS above). Named like the undated loads.
+	const arrivalLines = loadPayDays.arrivalPickup.ruleFromEnv(process.env)
+		? loadPayDays.arrivalPickup.weekLines(db, range.weekStart, (e) => liveWeeklyInvoicesForDriverWeek(e.driver, range.weekStart).some((r) => r.id === e.invoiceId))
+		: [];
 
 	// Coverage: every driver who WORKED this week must have been billed (or already
 	// had an invoice). Anyone left is a real gap — a transient per-driver read, a
@@ -23175,12 +24753,15 @@ async function runWeeklyInvoiceBatch(weekEnd, attemptNum) {
 	const unbilled = offRosterClosed.length ? [] : unbilledAll;
 	const notBilled = [...closedWeek, ...offRosterClosed];
 	const problem = unbilled.length > 0;                 // retry signal (transient/coverage)
-	const needsAttention = problem || zeroPay.length > 0 || errors.length > 0 || undatedInWeek.length > 0 || notBilled.length > 0 || closedWeekDraft.length > 0;
+	const needsAttention = problem || zeroPay.length > 0 || errors.length > 0 || undatedInWeek.length > 0 || notBilled.length > 0 || closedWeekDraft.length > 0 || arrivalLines.length > 0;
 	// How many undatedInWeek entries each channel prints: the in-app line (this
 	// summary) and the email cap them differently. The undated-load ledger reads
 	// the same two numbers, so a load counts as told only if it was printed.
 	const undatedEntriesInApp = 6;
 	const undatedEntriesByEmail = 20;
+	// The same caps for the ARRIVAL lines, which are whole sentences.
+	const arrivalEntriesInApp = 3;
+	const arrivalEntriesByEmail = 20;
 	const summary =
 		`${submitted} generated & submitted · ${skipped - closedWeek.length - closedWeekDraft.length} skipped (no loads)` +
 		(notBilled.length ? ` · ${notBilled.length} NOT BILLED, the week touches a closed month (${notBilled.slice(0, 8).join(", ")}): pay their days on a correction invoice dated in the current month` : "") +
@@ -23188,6 +24769,7 @@ async function runWeeklyInvoiceBatch(weekEnd, attemptNum) {
 		(zeroPay.length ? ` · ${zeroPay.length} ZERO-PAY left as Draft (${zeroPay.slice(0, 6).join(", ")})` : "") +
 		(unbilled.length ? ` · ${unbilled.length} WORKED-BUT-UNBILLED (${unbilled.slice(0, 8).join(", ")})` : "") +
 		(undatedInWeek.length ? ` · UNDATED completed loads NOT billed (${undatedInWeek.slice(0, undatedEntriesInApp).join("; ")})` : "") +
+		(arrivalLines.length ? ` · ${arrivalLines.length} ARRIVAL line${arrivalLines.length === 1 ? "" : "s"} to check (${arrivalLines.slice(0, arrivalEntriesInApp).join("; ")}${arrivalLines.length > arrivalEntriesInApp ? "; …" : ""})` : "") +
 		(errors.length ? ` · ${errors.length} errored` : "");
 
 	try {
@@ -23230,7 +24812,7 @@ async function runWeeklyInvoiceBatch(weekEnd, attemptNum) {
 					${closedWeekDraft.length ? `<p style="margin:0 0 12px;color:#b45309;font-size:13px"><b>Unsubmitted Draft for this week, which touches a closed month:</b> ${escHtml(closedWeekDraft.slice(0, 20).join(", "))}. Submit it as is; only days it misses go on a correction invoice dated in the current month.</p>` : ""}
 					${zeroPay.length ? `<p style="margin:0 0 12px;color:#b45309;font-size:13px"><b>$0 invoices (not submitted — check dates):</b> ${escHtml(zeroPay.slice(0, 20).join(", "))}.</p>` : ""}
 					${unbilled.length ? `<p style="margin:0 0 12px;color:#b91c1c;font-size:13px"><b>Needs manual review:</b> ${escHtml(unbilled.slice(0, 20).join(", "))}. Generate these from the Invoices page.</p>` : ""}
-					${undatedInWeek.length ? `<p style="margin:0 0 12px;color:#b91c1c;font-size:13px"><b>Completed loads NOT billed — no Status Update Date or Completion Date:</b> ${escHtml(undatedInWeek.slice(0, undatedEntriesByEmail).join("; "))}. They are scheduled in this week; set the date on Job Tracking, then regenerate or adjust the driver's invoice.</p>` : ""}
+					${undatedInWeek.length ? `<p style="margin:0 0 12px;color:#b91c1c;font-size:13px"><b>Completed loads NOT billed — no Status Update Date or Completion Date:</b> ${escHtml(undatedInWeek.slice(0, undatedEntriesByEmail).join("; "))}. They are scheduled in this week; set the date on Job Tracking, then regenerate or adjust the driver's invoice.</p>` : ""}${arrivalLines.length ? `<p style="margin:0 0 12px;color:#b45309;font-size:13px"><b>Arrival pickup date — loads to check</b> (a wrong paid day is corrected with Driver Pay Overrides):<br>${arrivalLines.slice(0, arrivalEntriesByEmail).map((l) => escHtml(l)).join("<br>")}${arrivalLines.length > arrivalEntriesByEmail ? `<br>…and ${arrivalLines.length - arrivalEntriesByEmail} more.` : ""}</p>` : ""}
 					${errors.length ? `<p style="margin:0 0 12px;color:#b91c1c;font-size:12px">Errors: ${escHtml(errors.slice(0, 10).join("; "))}</p>` : ""}
 				`,
 				ctaText: "Review Invoices",
@@ -23594,7 +25176,7 @@ async function sendUndatedLoadDigest(loads, { range = null, held = 0, emailLoads
 		const html = invoiceEmailHtml({
 			heading: "Completed Loads No Invoice Will Bill",
 			bodyHtml: `
-				${listedAt ? `<p style="margin:0 0 12px;line-height:1.6;color:#334155">This is a retry: the first try to send this digest failed. These loads were listed as of ${escHtml(appTime.dateTextInZone(new Date(listedAt), APP_TIMEZONE, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}, and Job Tracking still lists them.</p>` : ""}
+				${listedAt ? `<p style="margin:0 0 12px;line-height:1.6;color:#334155">This is a retry: the first try to send this digest failed. These loads were listed as of ${escHtml(appTime.dateTextInZone(new Date(listedAt), appTime.businessZoneAt(new Date(listedAt), APP_TIMEZONE), { hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}, and Job Tracking still lists them.</p>` : ""}
 				<p style="margin:0 0 12px;line-height:1.6;color:#334155">These loads are marked completed on Job Tracking but have no <b>Status Update Date</b> or <b>Completion Date</b>, so no weekly invoice will ever bill them${range ? ` (checked after the weekly run for ${escHtml(range.weekStart)} — ${escHtml(range.weekEnd)})` : ""}.</p>
 				<table style="border-collapse:collapse;font-size:13px;margin:0 0 12px">
 					<tr>${cell("Load", "th")}${cell("Driver", "th")}${cell("Pickup appointment", "th")}${cell("Drop-off appointment", "th")}</tr>
@@ -23841,8 +25423,8 @@ try { db.exec("ALTER TABLE ratecon_reconcile_alerts ADD COLUMN resolution TEXT D
 // Rate-con files are named with the email SUBJECT, and reconcile reads subjects.
 // When the subject carries the BROKER's reference instead of ours, the load is
 // reported as an ingestion gap even though it is sitting in Job Tracking under a
-// different number. Live example: "Subject: Bison Transport Order #7101850" is
-// load 30080873, and reconcile duly alerted "missing loads: 7101850" for a load
+// different number. Live example: "Subject: Bison Transport Order #9900310" is
+// load 99000201, and reconcile duly alerted "missing loads: 9900310" for a load
 // that had been delivered and invoiced.
 //
 // This table is where getRateConBytes()' by-content matcher records what it
@@ -23876,7 +25458,7 @@ db.exec(`
 // answer "is the load it became actually usable?", and on 2026-08-09 six
 // email-ingested loads were found that had passed every gate with an address the
 // pipeline could not place — carrying $0.00/mi as a result. Two are named in the
-// PR; the load-bearing one is 550303758 ($740, delivered), whose Job Tracking
+// PR; the load-bearing one is 990100190 ($740, delivered), whose Job Tracking
 // `Drop-off Address` cell is EMPTY to this day while `Drop-off Info` reads
 // "SAMS CLUB 8244".
 //
@@ -24031,7 +25613,7 @@ async function sendRateConExtractAlert(key, { id, unusable, fields }, { firstSee
 		.join("");
 	const firstSeenAt = firstSeen ? new Date(/[zZ]$/.test(firstSeen) ? firstSeen : `${String(firstSeen).replace(" ", "T")}Z`) : null;
 	const retry = firstSeenAt && Number.isFinite(firstSeenAt.getTime())
-		? `<p>This is a retry: the first try to send this alert failed. The load was first seen ${escHtml(appTime.dateTextInZone(firstSeenAt, APP_TIMEZONE, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}.</p>`
+		? `<p>This is a retry: the first try to send this alert failed. The load was first seen ${escHtml(appTime.dateTextInZone(firstSeenAt, appTime.businessZoneAt(firstSeenAt, APP_TIMEZONE), { hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}.</p>`
 		: "";
 	const html =
 		`<p><b>Load ${escHtml(label)} was ingested with an address the system cannot place.</b></p>` + retry +
@@ -24184,7 +25766,7 @@ startAlertChannelRetrySweep();
 // the mailbox and sends mail, but it ships dormant so production opts in.
 const RATECON_RECONCILE_ENABLED = /^(true|1|yes|on)$/i.test(String(process.env.RATECON_RECONCILE_ENABLED ?? "").trim());
 // ⚠️ THIS IS NOW A FLOOR, NOT A CEILING. It used to be the whole window, capped
-// at 60 days — which is how load 556354570 (16 Jun 2026) went eight weeks
+// at 60 days — which is how load 990100230 (16 Jun 2026) went eight weeks
 // undetected: it matched n8n's unread+starred trigger exactly, no execution ever
 // consumed it, and by the time this module went live the message had already
 // aged out of a 14-day lookback and could never come back into one. The window
@@ -24345,8 +25927,8 @@ async function reconcileRateCons({ alert = true, forceFloorWindow = false } = {}
 	// ⚠️ A SUBJECT NUMBER WE HAVE ALREADY PROVEN BELONGS TO A LOAD IS NOT A GAP.
 	// Exactly the archive reasoning above, one step further: the load reached the
 	// sheet, it is simply filed under the broker's reference rather than ours.
-	// Live case — "Subject: Bison Transport Order #7101850" is load 30080873, and
-	// this sweep alerted "missing loads: 7101850" for a load that had already been
+	// Live case — "Subject: Bison Transport Order #9900310" is load 99000201, and
+	// this sweep alerted "missing loads: 9900310" for a load that had already been
 	// delivered AND invoiced. Only CORROBORATED matches ever reach this table
 	// (see ratecon_load_aliases), so nothing here can suppress a genuine gap.
 	let aliasIds = [];
@@ -24786,14 +26368,33 @@ function fuelEventsScanWindow(days) {
 	return { fromMs: now - (days * 24 * 60 * 60 * 1000) - (60 * 60 * 1000), toMs: now + 60 * 1000 };
 }
 
+// The truck a fuel event's device was on, under the forward-only link rule: { link, unitAt(vid, ms) -> unit or "" }
+// from the history at the event's instant; { link: null } while the rule is not in force (today's link, by SQL join).
+function fuelEventUnits() {
+	const link = eldPayLink();
+	if (!link) return { link: null };
+	const unitById = new Map(db.prepare("SELECT id, unit_number FROM trucks").all().map((t) => [t.id, t.unit_number]));
+	return {
+		link,
+		unitAt: (vid, ms) => {
+			const id = link.resolver.truckForVehicleAt(vid, Number(ms));
+			return id === null ? "" : unitById.get(id) || "";
+		},
+	};
+}
+
 // Detect + persist episodes for every ELD-linked truck.
 // Returns { detected, pruned } — the episodes for this window, and how many
 // stale rows the re-detect removed (see the prune below).
 function detectAndPersistFuelEvents({ days = FUEL_EVENTS_SCAN_DAYS, persist = true } = {}) {
 	const { fromMs, toMs } = fuelEventsScanWindow(days);
-	const linked = db.prepare(
-		`SELECT unit_number, routemate_vehicle_id AS vid FROM trucks WHERE COALESCE(routemate_vehicle_id,'') <> ''`
-	).all();
+	// Under the forward-only link rule: every device the fleet held in the window, each event on its truck at its instant.
+	const units = fuelEventUnits();
+	const linked = units.link
+		? eldPayScope(units.link).devices(fromMs, toMs).map((vid) => ({ vid, unit_number: null }))
+		: db.prepare(
+			`SELECT unit_number, routemate_vehicle_id AS vid FROM trucks WHERE COALESCE(routemate_vehicle_id,'') <> ''`
+		).all();
 	const detected = [];
 	// The span each vehicle's telemetry ACTUALLY covers in this scan — not the
 	// requested window. This is what bounds the prune; see there for why.
@@ -24809,12 +26410,13 @@ function detectAndPersistFuelEvents({ days = FUEL_EVENTS_SCAN_DAYS, persist = tr
 				// positive, so the two can never collide.
 				id: -(detected.length + 1),
 				routemate_vehicle_id: t.vid,
-				unit: t.unit_number,
+				unit: units.link ? units.unitAt(t.vid, e.startMs) : t.unit_number,
 				start_ms: e.startMs,
 				end_ms: e.endMs,
-				// Business day (APP_TIMEZONE) — see the fuel_events DDL comment for why
+				// Business day, on the clock in force at the fill, so a re-scan after a
+				// switch keeps a past fill's day — see the fuel_events DDL comment for why
 				// this is NOT usTzForLongitude/truck-local.
-				local_day: appDay(new Date(e.startMs)),
+				local_day: appTime.businessDayOf(new Date(e.startMs), APP_TIMEZONE),
 				pct_before: e.pctBefore,
 				pct_after: e.pctAfter,
 				rise: e.rise,
@@ -24974,7 +26576,9 @@ function isDefReceipt(r) {
 // read-only inspection path can match without writing a single row. Without it a
 // dry run on a box that has never run the sweep matches against an empty table
 // and reports nothing — which looks identical to "nothing matches".
-function matchFuelEventsToReceipts({ days = FUEL_EVENTS_MATCH_DAYS, persist = true, writeReceipts = true, events: providedEvents = null } = {}) {
+// `includeRejected` (receipts auto-approve's shadow) matches Rejected receipts too,
+// in memory only: such a match is never stored.
+function matchFuelEventsToReceipts({ days = FUEL_EVENTS_MATCH_DAYS, persist = true, writeReceipts = true, events: providedEvents = null, includeRejected = false } = {}) {
 	// Two windows, and they must be nested this way round. Episodes are scoped to
 	// local_day >= sinceDay; receipts are loaded from ONE DAY EARLIER, because the
 	// +/-1 day rule means the oldest in-scope episode can legitimately be paid for
@@ -24986,18 +26590,28 @@ function matchFuelEventsToReceipts({ days = FUEL_EVENTS_MATCH_DAYS, persist = tr
 	const sinceDay = shiftDayKey(appDay(), -days);
 	const receiptSinceDay = shiftDayKey(sinceDay, -1);
 
+	const units = providedEvents ? { link: null } : fuelEventUnits();
 	const events = providedEvents
 		? providedEvents.filter((e) => e.local_day >= sinceDay)
 			.map((e) => ({ ...e, rise: e.rise != null ? e.rise : (e.pct_after - e.pct_before) }))
-		: db.prepare(`
-			SELECT fe.id, fe.routemate_vehicle_id, fe.start_ms, fe.end_ms, fe.local_day,
-			       fe.pct_before, fe.pct_after, fe.odometer, fe.odo_span, fe.latitude, fe.longitude,
-			       (fe.pct_after - fe.pct_before) AS rise, t.unit_number AS unit
-			FROM fuel_events fe
-			JOIN trucks t ON t.routemate_vehicle_id = fe.routemate_vehicle_id
-			WHERE fe.local_day >= ?
-			ORDER BY fe.start_ms ASC
-		`).all(sinceDay);
+		: units.link
+			? db.prepare(`
+				SELECT fe.id, fe.routemate_vehicle_id, fe.start_ms, fe.end_ms, fe.local_day,
+				       fe.pct_before, fe.pct_after, fe.odometer, fe.odo_span, fe.latitude, fe.longitude,
+				       (fe.pct_after - fe.pct_before) AS rise
+				FROM fuel_events fe
+				WHERE fe.local_day >= ?
+				ORDER BY fe.start_ms ASC
+			`).all(sinceDay).map((e) => ({ ...e, unit: units.unitAt(e.routemate_vehicle_id, e.start_ms) })).filter((e) => e.unit)
+			: db.prepare(`
+				SELECT fe.id, fe.routemate_vehicle_id, fe.start_ms, fe.end_ms, fe.local_day,
+				       fe.pct_before, fe.pct_after, fe.odometer, fe.odo_span, fe.latitude, fe.longitude,
+				       (fe.pct_after - fe.pct_before) AS rise, t.unit_number AS unit
+				FROM fuel_events fe
+				JOIN trucks t ON t.routemate_vehicle_id = fe.routemate_vehicle_id
+				WHERE fe.local_day >= ?
+				ORDER BY fe.start_ms ASC
+			`).all(sinceDay);
 
 	// truck_unit is compared case-insensitively: trucks.unit_number holds both
 	// 'LogisX-#33' and 'Logisx-#91' (lowercase x), and expenses.truck_unit is a
@@ -25013,7 +26627,7 @@ function matchFuelEventsToReceipts({ days = FUEL_EVENTS_MATCH_DAYS, persist = tr
 		       posted_period, created_at
 		FROM expenses
 		WHERE type = 'Fuel' AND COALESCE(date,'') <> '' AND date >= ?
-		  AND ${EXPENSE_PNL_FILTER}
+		  AND ${includeRejected ? "1 = 1" : EXPENSE_PNL_FILTER}
 		ORDER BY date ASC, id ASC
 	`).all(receiptSinceDay);
 
@@ -25079,7 +26693,7 @@ function matchFuelEventsToReceipts({ days = FUEL_EVENTS_MATCH_DAYS, persist = tr
 	// In-memory episodes carry synthetic negative ids that exist in no table, so
 	// they can never be persisted. Belt-and-braces against a future caller passing
 	// `events` and forgetting `persist: false`.
-	const canPersist = persist && !providedEvents;
+	const canPersist = persist && !providedEvents && !includeRejected;
 	let backfilled = 0;
 	let backfillSkippedLocked = 0;
 	// POSITIVE CONTROL, hoisted out of the write loop — the same probe the boot
@@ -25201,16 +26815,28 @@ function fuelEventsAnalytics({ days = FUEL_EVENTS_MATCH_DAYS } = {}) {
 	// below needs the tank's absolute LEVEL at both ends of the leg, not only how
 	// far the closing fill moved the needle. `rise` stays because the calibration
 	// filter reads it.
-	const rows = db.prepare(`
-		SELECT fe.routemate_vehicle_id, fe.start_ms, fe.local_day, fe.odometer, fe.odo_span,
-		       fe.pct_before, fe.pct_after,
-		       (fe.pct_after - fe.pct_before) AS rise, fe.matched_gallons, fe.match_basis,
-		       fe.match_distance_km, t.unit_number AS unit
-		FROM fuel_events fe
-		JOIN trucks t ON t.routemate_vehicle_id = fe.routemate_vehicle_id
-		WHERE fe.start_ms >= ? AND fe.expense_id IS NOT NULL AND fe.matched_gallons > 0
-		ORDER BY fe.routemate_vehicle_id, fe.start_ms ASC
-	`).all(sinceMs);
+	// Under the forward-only link rule each fill's truck is the one its device was on then (fuelEventUnits()).
+	const units = fuelEventUnits();
+	const rows = units.link
+		? db.prepare(`
+			SELECT fe.routemate_vehicle_id, fe.start_ms, fe.local_day, fe.odometer, fe.odo_span,
+			       fe.pct_before, fe.pct_after,
+			       (fe.pct_after - fe.pct_before) AS rise, fe.matched_gallons, fe.match_basis,
+			       fe.match_distance_km
+			FROM fuel_events fe
+			WHERE fe.start_ms >= ? AND fe.expense_id IS NOT NULL AND fe.matched_gallons > 0
+			ORDER BY fe.routemate_vehicle_id, fe.start_ms ASC
+		`).all(sinceMs).map((r) => ({ ...r, unit: units.unitAt(r.routemate_vehicle_id, r.start_ms) })).filter((r) => r.unit)
+		: db.prepare(`
+			SELECT fe.routemate_vehicle_id, fe.start_ms, fe.local_day, fe.odometer, fe.odo_span,
+			       fe.pct_before, fe.pct_after,
+			       (fe.pct_after - fe.pct_before) AS rise, fe.matched_gallons, fe.match_basis,
+			       fe.match_distance_km, t.unit_number AS unit
+			FROM fuel_events fe
+			JOIN trucks t ON t.routemate_vehicle_id = fe.routemate_vehicle_id
+			WHERE fe.start_ms >= ? AND fe.expense_id IS NOT NULL AND fe.matched_gallons > 0
+			ORDER BY fe.routemate_vehicle_id, fe.start_ms ASC
+		`).all(sinceMs);
 
 	// Every sizeable fill in the window, matched or not — needed to know whether a
 	// tank-to-tank leg has an unaccounted fill inside it (see below).
@@ -25248,6 +26874,8 @@ function fuelEventsAnalytics({ days = FUEL_EVENTS_MATCH_DAYS } = {}) {
 		const legs = [];
 		for (let i = 1; i < seq.length; i++) {
 			const a = seq[i - 1], b = seq[i];
+			// Two fills on two trucks (a device moved between them) measure no leg.
+			if (a.unit !== b.unit) continue;
 			const miles = b.odometer - a.odometer;
 			if (!(miles > 0) || miles > 3000) continue;
 			const gap = fills.some((f) => f.start_ms > a.start_ms && f.start_ms < b.start_ms && !f.expense_id);
@@ -25268,7 +26896,7 @@ function fuelEventsAnalytics({ days = FUEL_EVENTS_MATCH_DAYS } = {}) {
 			});
 		}
 		out[vid] = {
-			unit: seq[0].unit,
+			unit: seq[seq.length - 1].unit,
 			matchedFills: seq.length,
 			calibration: fuelModel.summarizeCalibration(calVals),
 			mpg: fuelModel.receiptDerivedMpg(legs),
@@ -25596,7 +27224,7 @@ function duplicateReceiptGroups() {
 // ═══════════════════════════════════════════════════════════════════════════
 // DUPLICATE-RECEIPT ALERTING
 //
-// Client ask (Desoren), verbatim: "make sure that the receipt doesn't have any
+// Client ask (Desilas), verbatim: "make sure that the receipt doesn't have any
 // duplicate and if it has duplicate just let it automatically send me a ping."
 // POST /api/expenses answers the first half at WRITE time. This answers the
 // second: the pairs that got in BEFORE the guard existed, the ones a conscious
@@ -26886,7 +28514,7 @@ async function runGallonsRecovery({ apply = false, ids = null, limit, req } = {}
 // anyone hits it rather than one surprise at a time.
 //
 // Measured 2026-08-19 against production: 50 of 421 loads have no file-name
-// match, 3 of them Bison (6990280, 7007279, 30080873).
+// match, 3 of them Bison (9900303, 9900304, 99000201).
 //
 // ⚠️ REPORT-ONLY BY DEFAULT — `{"apply": true}` in the BODY plus
 // RATECON_INDEX_APPLY_ENABLED is what writes. The proposal is the point: a bulk
@@ -26979,7 +28607,7 @@ app.post("/api/admin/ratecon-index", requireRole("Super Admin"), refuseCrossSite
 		const linked = loadsWithRateConOnFile();
 		// ⚠️ CANCELLED AND SOFT-DELETED LOADS ARE NOT CANDIDATES. This ran over the
 		// raw sheet, so a live production run proposed linking a rate-con to load
-		// 209875716 — a CANCELLED duplicate row of 30080873 (same commodity, same
+		// 990100905 — a CANCELLED duplicate row of 99000201 (same commodity, same
 		// 2,940 piece count, no payment, no truck, no owner) that can never be
 		// invoiced. excludeDroppedLoads() is the single place that answers "is this
 		// load live?" for every revenue aggregator; bypassing it here is the rule
@@ -27143,6 +28771,90 @@ app.post("/api/admin/fuel-gallons-recovery/apply", requireRole("Super Admin"), r
 		fuelGallonsRunning = false;
 	}
 });
+
+// <receipt-auto-approve-wiring>
+// Receipts auto-approve (lib/receipt-auto-approve-pass.js): an hourly pass approves a
+// Pending fuel receipt only when every rule v1 holds. The settings, read once at start:
+//   RECEIPT_AUTO_APPROVE_ENABLED  on only when exactly "true". Off: no timer, no pass, no
+//     OCR call, no review row; the report route answers mode "off".
+//   RECEIPT_AUTO_APPROVE_SHADOW  with the flag on, shadow unless exactly "false". Shadow
+//     records verdicts and writes no receipt; on also needs RECEIPT_STATUS_RECORDER_ENABLED.
+//   RECEIPT_AUTO_APPROVE_INTERVAL_MIN (60, 60-360), RECEIPT_AUTO_APPROVE_MAX_READS_PER_PASS
+//     (20, at most 40), RECEIPT_AUTO_APPROVE_MAX_READS_PER_DAY (30, at most 100).
+// Without FUEL_EVENTS_ENABLED or a Gemini key it doesn't start. A replica or an import
+// starts no timer (startsJob()). scripts/test-receipt-auto-approve-sweep.js lifts this block.
+const receiptAutoApprovePass = require("./lib/receipt-auto-approve-pass");
+const receiptAutoApproveConfig = receiptAutoApprovePass.readConfig(process.env, {
+	recorderOn: RECEIPT_STATUS_RECORDER_ENABLED,
+	fuelEventsOn: FUEL_EVENTS_ENABLED,
+	scannerConfigured: !!GEMINI_API_KEY,
+});
+receiptAutoApprovePass.ensureSchema(db);
+const receiptAutoApprove = receiptAutoApprovePass.create({
+	db,
+	config: receiptAutoApproveConfig,
+	fuel: {
+		take: () => {
+			if (fuelEventsRunning) return false;
+			fuelEventsRunning = true;
+			return true;
+		},
+		release: () => { fuelEventsRunning = false; },
+		// Links only: the odometer backfill and the "no receipt" alerts stay with the 6-hourly sweep.
+		detectAndMatch: () => {
+			detectAndPersistFuelEvents();
+			return matchFuelEventsToReceipts({ persist: true, writeReceipts: false });
+		},
+		matchWithRejected: () => matchFuelEventsToReceipts({ persist: false, writeReceipts: false, includeRejected: true }).matched,
+	},
+	closeRunning: () => periodCloseRunning,
+	expenseRowPeriodLocked,
+	periodLocksReadable,
+	monthDue: (period) => isPastGrace(period, settlementGraceDays()),
+	expensePostedPeriod,
+	band: fuelCpgBandFromFleet,
+	personalLiveIds: personalLiveExpenseIds,
+	receiptUri: receiptDataUriForOcr,
+	readReceipt: runReceiptOcr,
+	normalizeDriverName,
+	logAudit,
+	matchDays: FUEL_EVENTS_MATCH_DAYS,
+	log: console,
+});
+console.log(receiptAutoApprovePass.startLine(receiptAutoApproveConfig));
+receiptAutoApprove.mount(app, { requireRole });
+if (receiptAutoApproveConfig.runs && startsJob("receipt auto-approve pass")) receiptAutoApprove.start({ setTimeout, setInterval });
+// </receipt-auto-approve-wiring>
+// <receipt-sort-wiring>
+// AI receipt sorting: an in-app switch (Off / Suggest / On, Super Admin, app_settings
+// "receiptSort.settings", ships Off). Suggest records one receipt_sorts row per Pending receipt and
+// writes nothing else; On is refused until an `apply` is wired. The timer reads the switch each tick.
+const receiptSortPass = require("./lib/receipt-sort-pass");
+const receiptSortRules = require("./lib/receipt-sort-rules");
+const receiptSortRead = require("./lib/receipt-sort-read");
+const receiptSort = receiptSortPass.create({
+	db,
+	judge: receiptSortRules.judge,
+	readReceiptLines: (uri) => receiptSortRead.readReceiptLines(uri),
+	ensureSortSchema: receiptSortRead.ensureSchema,
+	closeRunning: () => periodCloseRunning,
+	receiptUri: receiptDataUriForOcr,
+	expenseRowPeriodLocked,
+	expensePostedPeriod,
+	monthDue: (period) => isPastGrace(period, settlementGraceDays()),
+	personalLiveIds: personalLiveExpenseIds,
+	normalizeDriverName,
+	logAudit,
+	notifyChange,
+	findDuplicateGroups: receiptDuplicates.findDuplicateGroups,
+	log: console,
+});
+console.log(receiptSortPass.startLine(receiptSort.settings()));
+receiptSort.mount(app, { requireRole, refuseCrossOrigin });
+if (startsJob("receipt sort pass")) receiptSort.start({ setTimeout });
+// </receipt-sort-wiring>
+// What GET /api/expenses/all carries of the pass: its mode, and each verdict in on mode only.
+const receiptAutoApproveList = require("./lib/receipt-auto-approve-list");
 
 // Validate + normalize the line-item/deduction rows of a manual invoice.
 // Returns { items } on success or { error } with a user-facing message.
@@ -27745,11 +29457,11 @@ app.get("/api/invoices/report/pdf", requireRole("Super Admin"), async (req, res)
 		const fmtMoney = (n) =>
 			"$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		const fmtDay = (s) => (s ? String(s).slice(0, 10) : "—");
-		// `paid_at` is an ISO instant, not a bare day: its APP_TIMEZONE day, where
-		// its first ten characters would be the UTC day.
+		// `paid_at` is an ISO instant, not a bare day: its business day (on the clock
+		// in force when it was paid), where its first ten characters would be the UTC day.
 		const fmtPaidDay = (s) => {
 			const ms = Date.parse(s || "");
-			return Number.isFinite(ms) ? appTime.dayInZone(new Date(ms), APP_TIMEZONE) : fmtDay(s);
+			return Number.isFinite(ms) ? appTime.businessDayOf(new Date(ms), APP_TIMEZONE) : fmtDay(s);
 		};
 		const dateStr = appTime.dateTextInZone(new Date(), APP_TIMEZONE, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 		const payeeDisplay = report.payee.toUpperCase();
@@ -27842,7 +29554,7 @@ app.get("/api/invoices/report/pdf", requireRole("Super Admin"), async (req, res)
 // ⚠️ `invoices.driver` case is a WATERMARK, not rename drift. Both INSERT paths
 // write `driverName.toLowerCase()` / `payee.toLowerCase()`, but rows written
 // before that convention landed kept display case — production carries exactly
-// one (#40, "Soren King", Paid) against 13 lowercase rows for the same driver.
+// one (#40, "Silas Knox", Paid) against 13 lowercase rows for the same driver.
 // The old check was `invoice.driver !== (user.driverName || "").toLowerCase()`,
 // a ONE-SIDED fold: the session name was lowercased and the stored value was
 // compared raw, so the only currently active driver got a 403 on his own paid
@@ -27861,8 +29573,8 @@ app.get("/api/invoices/report/pdf", requireRole("Super Admin"), async (req, res)
 // has zero such invoice rows, so this costs no real access — it just stops the
 // fold from being an authorization bypass if one is ever written.
 //
-// Whole-value `===`, so the "Soren King" ⊂ "Desoren King" substring trap that
-// bites the dispatch_notifications rewrites cannot apply here.
+// Whole-value `===`, so the substring-name trap (one driver's name inside
+// another's) that bites the dispatch_notifications rewrites cannot apply here.
 function driverOwnsInvoice(user, invoice) {
 	const sessionName = normalizeDriverName(user && user.driverName);
 	if (!sessionName) return false;
@@ -28019,7 +29731,33 @@ app.put("/api/invoices/:id/submit", requireAuth, async (req, res) => {
 //   Approved → Processing (or Paid)
 //   Processing → Paid
 // Every successful transition fires an email to the driver.
-app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res) => {
+// The assistant's signed approval names the invoice's total due (invoiceTotalDue(): adjustment,
+// Personal and correction lines included, the figure approving it approves), payee and week while it
+// is Submitted; the guard reads the row without an await, so nothing can change it before the write below.
+// A signed approval is good for "approve" only: any other action in the body is refused as a mismatch.
+// The assistant (not the browser) is refused an invoice whose week touches a closed month, or whose
+// month can't be confirmed open, before its nonce is spent: 409 MONTH_CLOSED, or PERIOD_LOCK_UNREADABLE.
+const invoiceApproveMoneyGuard = assistantMoney.route({
+	action: "invoice.approve",
+	targetOf: (req) => (req.body && req.body.action === "approve" && /^\d{1,12}$/.test(String(req.params.id)) ? `invoice:${Number(req.params.id)}` : ""),
+	figure: (req) => {
+		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
+		if (!invoice || invoice.deleted_at || invoice.status !== "Submitted") return null;
+		const lock = invoiceMonthLockBlockers(invoice);
+		if (lock.unreadable) {
+			return { refuse: { status: 409, code: "PERIOD_LOCK_UNREADABLE", error: "The period lock table could not be read, so no month can be confirmed open. The assistant's approval is held until that is fixed." } };
+		}
+		if (lock.blockers.length) {
+			const months = [...new Set(lock.blockers.flatMap((b) => b.periods || []).filter(Boolean))].sort();
+			return { refuse: { status: 409, code: "MONTH_CLOSED", extra: { months },
+				error: months.length
+					? `${months.join(", ")} ${months.length === 1 ? "is" : "are"} closed, so the assistant can't approve this invoice.`
+					: "This invoice's week can't be resolved to a month, so the assistant can't confirm it is open and won't approve it." } };
+		}
+		return { cents: Math.round(invoiceTotalDue(invoice) * 100), extra: { payee: String(invoice.driver || ""), week: String(invoice.week_start || "") } };
+	},
+});
+app.put("/api/invoices/:id/approve", requireRole("Super Admin"), assistantBodyRule, invoiceApproveMoneyGuard, async (req, res) => {
 	try {
 		const invoice = db.prepare("SELECT * FROM invoices WHERE id = ?").get(parseInt(req.params.id));
 		if (!invoice || invoice.deleted_at) return res.status(404).json({ error: "Invoice not found" });
@@ -28088,6 +29826,11 @@ app.put("/api/invoices/:id/approve", requireRole("Super Admin"), async (req, res
 			newStatus = "Approved";
 			db.prepare("UPDATE invoices SET status = 'Approved', approved_at = ?, approved_by = ? WHERE id = ?")
 				.run(now, adminName, invoice.id);
+			// The assistant's approval is on the record beside its signed statement; a browser's writes none, as before.
+			if (req.assistant) {
+				logAudit(req, "approve_invoice", "invoice", invoice.id,
+					`approved ${invoice.invoice_number || `invoice #${invoice.id}`} (${invoice.driver || "no driver"}, ${invoice.week_start || "?"} — ${invoice.week_end || "?"}, $${Number(invoice.total_earnings || 0).toFixed(2)}, status ${currentStatus} -> Approved)`);
+			}
 		} else if (action === "reject") {
 			newStatus = "Rejected";
 			db.prepare("UPDATE invoices SET status = 'Rejected', rejection_note = ?, approved_at = ?, approved_by = ? WHERE id = ?")
@@ -28490,12 +30233,12 @@ app.put("/api/invoices/:id/restore", requireRole("Super Admin"), (req, res) => {
 			// The driver in ANY stored spelling — liveWeeklyInvoicesForDriverWeek(),
 			// the same question generateInvoiceHandler() and its write ask.
 			// `invoices.driver` holds more than one spelling of the same driver (see
-			// driverOwnsInvoice()). Restoring a soft-deleted "soren king" row for a
-			// week already covered by the live display-case "Soren King" row found
+			// driverOwnsInvoice()). Restoring a soft-deleted "silas knox" row for a
+			// week already covered by the live display-case "Silas Knox" row found
 			// no clash and produced TWO live weekly invoices for one driver-week —
 			// the exact double-billing idx_invoices_driver_week exists to prevent.
 			// That index now folds case but not spacing, so a spacing variant
-			// ("soren  king") is caught here, not by the index.
+			// ("silas  knox") is caught here, not by the index.
 			const clash = liveWeeklyInvoicesForDriverWeek(String(invoice.driver || ""), invoice.week_start)
 				.find((r) => r.id !== invoice.id);
 			if (clash) {
@@ -29721,7 +31464,7 @@ function personalLeftForRegenerate(row, nowMs) {
 	const left = db.prepare("SELECT week_start, deleted_at FROM invoices WHERE id = ?").get(row.invoice_id);
 	if (!left || !left.deleted_at || left.week_start !== row.week_start) return false;
 	const at = Date.parse(left.deleted_at);
-	return Number.isFinite(at) && nowMs < personalSweepDueMs(getWeekRange(appDay(new Date(at))).weekStart);
+	return Number.isFinite(at) && nowMs < personalSweepDueMs(getWeekRange(appTime.businessDayOf(new Date(at), APP_TIMEZONE)).weekStart);
 }
 
 // Whether a week touches a finalized month (or none can be confirmed open).
@@ -30099,6 +31842,12 @@ function personalFollowsCharge(row, inv) {
 	return !!charge && charge.invoice_id === inv.id;
 }
 
+// What personalLineSummary() reads: each ledger row with its invoice's number,
+// kind, state and week, and its receipt's driver.
+const PERSONAL_SUMMARY_SELECT = `SELECT ep.*, i.invoice_number AS inv_number, i.is_correction AS inv_is_correction, i.deleted_at AS inv_deleted_at,
+	 i.status AS inv_status, i.week_start AS inv_week_start, i.week_end AS inv_week_end, e.driver AS receipt_driver
+	 FROM expense_personal ep LEFT JOIN invoices i ON i.id = ep.invoice_id LEFT JOIN expenses e ON e.id = ep.expense_id`;
+
 // Each receipt's live Personal deduction, for the screens: { [expenseId]:
 // { line_id, cents, share_cents, week_start, state, invoice_id, invoice_number,
 // in_place, cost_period } }, state one of pending, invoiced, correction,
@@ -30113,37 +31862,40 @@ function personalSummaryByExpense(ids) {
 	for (let i = 0; i < list.length; i += 500) {
 		const chunk = list.slice(i, i + 500);
 		const rows = db.prepare(
-			`SELECT ep.*, i.invoice_number AS inv_number, i.is_correction AS inv_is_correction, i.deleted_at AS inv_deleted_at,
-			 i.status AS inv_status, i.week_start AS inv_week_start, i.week_end AS inv_week_end, e.driver AS receipt_driver
-			 FROM expense_personal ep LEFT JOIN invoices i ON i.id = ep.invoice_id LEFT JOIN expenses e ON e.id = ep.expense_id
+			`${PERSONAL_SUMMARY_SELECT}
 			 WHERE ep.expense_id IN (${chunk.map(() => "?").join(",")}) AND ep.kind = 'deduct' AND ep.voided_at = '' ORDER BY ep.id`
 		).all(...chunk);
-		for (const r of rows) {
-			const onInvoice = r.invoice_id != null && r.inv_number != null && !r.inv_deleted_at;
-			const state = r.reversed_by_id != null ? "reversed"
-				: onInvoice ? (r.inv_is_correction ? "correction" : "invoiced")
-					: r.needs_correction_since ? (PERSONAL_RECEIPT_WEEK_ENABLED ? "carried" : "needs_correction") : "pending";
-			out[r.expense_id] = {
-				line_id: r.id, cents: r.cents, share_cents: r.share_cents, week_start: r.week_start, state,
-				invoice_id: onInvoice ? r.invoice_id : null, invoice_number: onInvoice ? r.inv_number : "",
-				in_place: r.in_place, cost_period: r.cost_period,
-				amount_text: personalExpense.formatMoney(r.cents),
-				week_label: /^\d{4}-\d{2}-\d{2}$/.test(String(r.week_start || "")) ? personalWeekLabel(r.week_start, getWeekRange(r.week_start).weekEnd) : "",
-			};
-			if (PERSONAL_RECEIPT_WEEK_ENABLED) {
-				Object.assign(out[r.expense_id], {
-					wait_text: state === "carried" && /^\d{4}-\d{2}-\d{2}$/.test(String(r.week_start || ""))
-						? personalCarryReason(personalWeekState(String(r.receipt_driver || ""), r.week_start), r).text
-						: state === "reversed" && !onInvoice ? personalReversedWait(r) : "",
-					invoice_week_label: onInvoice && r.inv_week_start && r.inv_week_end ? personalWeekLabel(r.inv_week_start, r.inv_week_end) : "",
-					final: onInvoice && state !== "reversed" && !PERSONAL_OPEN_STATUSES.has(r.inv_status),
-				});
-			}
-			// The row itself, for personalSummaryForRole()'s Undo test; not enumerable,
-			// so it never reaches a response.
-			Object.defineProperty(out[r.expense_id], "row", { value: r, enumerable: false });
-		}
+		for (const r of rows) out[r.expense_id] = personalLineSummary(r);
 	}
+	return out;
+}
+
+// One deduction row (PERSONAL_SUMMARY_SELECT) as the screens show it: the
+// summary personalSummaryByExpense() describes.
+function personalLineSummary(r) {
+	const onInvoice = r.invoice_id != null && r.inv_number != null && !r.inv_deleted_at;
+	const state = r.reversed_by_id != null ? "reversed"
+		: onInvoice ? (r.inv_is_correction ? "correction" : "invoiced")
+			: r.needs_correction_since ? (PERSONAL_RECEIPT_WEEK_ENABLED ? "carried" : "needs_correction") : "pending";
+	const out = {
+		line_id: r.id, cents: r.cents, share_cents: r.share_cents, week_start: r.week_start, state,
+		invoice_id: onInvoice ? r.invoice_id : null, invoice_number: onInvoice ? r.inv_number : "",
+		in_place: r.in_place, cost_period: r.cost_period,
+		amount_text: personalExpense.formatMoney(r.cents),
+		week_label: /^\d{4}-\d{2}-\d{2}$/.test(String(r.week_start || "")) ? personalWeekLabel(r.week_start, getWeekRange(r.week_start).weekEnd) : "",
+	};
+	if (PERSONAL_RECEIPT_WEEK_ENABLED) {
+		Object.assign(out, {
+			wait_text: state === "carried" && /^\d{4}-\d{2}-\d{2}$/.test(String(r.week_start || ""))
+				? personalCarryReason(personalWeekState(String(r.receipt_driver || ""), r.week_start), r).text
+				: state === "reversed" && !onInvoice ? personalReversedWait(r) : "",
+			invoice_week_label: onInvoice && r.inv_week_start && r.inv_week_end ? personalWeekLabel(r.inv_week_start, r.inv_week_end) : "",
+			final: onInvoice && state !== "reversed" && !PERSONAL_OPEN_STATUSES.has(r.inv_status),
+		});
+	}
+	// The row itself, for personalSummaryForRole()'s Undo test; not enumerable,
+	// so it never reaches a response.
+	Object.defineProperty(out, "row", { value: r, enumerable: false });
 	return out;
 }
 
@@ -30680,13 +32432,36 @@ const personalListLimiter = rateLimit({
 	message: { error: "Too many requests for the Personal lines waiting for a correction. Try again in a few minutes." },
 	standardHeaders: true,
 });
+// The Personal tab's list (GET /api/expenses/personal/lines): its own read-sized
+// count, so the tab never uses up the waiting list's.
+const personalLinesLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 600,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many requests for the Personal lines. Try again in a few minutes." },
+	standardHeaders: true,
+});
 
 // POST /api/expenses/:id/personal { amount?, reason? } — mark all or part of a
 // receipt Personal. amount is dollars (absent = the whole receipt). A Pending
 // receipt in an open month is approved in the same write; a receipt in a
 // finalized month keeps its status and its month: its credit books to the open
 // month (in_place 0). 201 { personal }; the same mark again 200 alreadyMarked.
-app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {
+// The assistant's signed approval names the cents this request would deduct, read as the route reads them.
+const personalMoneyGuard = assistantMoney.route({
+	action: "expense.personal",
+	targetOf: (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? `expense:${Number(req.params.id)}` : ""),
+	figure: (req) => {
+		const expense = personalExpenseById(req);
+		if (!expense) return null;
+		const amount = personalExpense.parseAmountCents(req.body ? req.body.amount : undefined, personalExpense.receiptCents(expense.amount));
+		return amount.code ? null : { cents: amount.cents, extra: {} };
+	},
+});
+app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalMoneyGuard, personalRouteLimiter, async (req, res) => {
 	try {
 		if (!PERSONAL_EXPENSE_DEDUCTIONS_ENABLED) {
 			return res.status(403).json({ error: "Marking receipts Personal is switched off on this server.", code: "PERSONAL_DISABLED" });
@@ -30704,6 +32479,8 @@ app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOr
 		const receiptCents = personalExpense.receiptCents(expense.amount);
 		const amount = personalExpense.parseAmountCents(req.body ? req.body.amount : undefined, receiptCents);
 		if (amount.code) return res.status(400).json({ error: amount.error, code: amount.code });
+		// The rate limiter ran after the assistant's guard: its signed figure must still be this one.
+		if (req.assistantMoney && amount.cents !== req.assistantMoney.expectedCents) return req.assistantMoney.stale(res);
 		const user = req.session.user;
 		const existing = livePersonalDeduct(id);
 		if (existing) return personalAlreadyMarked(res, existing, amount.cents, user);
@@ -30726,6 +32503,12 @@ app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOr
 			created_at: new Date().toISOString(), created_by: user.username || "", created_by_id: Number(user.id) || 0, created_role: user.role || "",
 		};
 		const approve = inPlace && String(expense.status || "") === "Pending";
+		// With the recorder on, its write (lib/receipt-status-recorder.js) also says
+		// whether the approval happened, for the audit row below.
+		let recorded = null;
+		const onCommit = RECEIPT_STATUS_RECORDER_ENABLED
+			? () => { recorded = receiptStatusRecorder.markPersonalWrite(db, { id, user, at: new Date().toISOString(), inPlace, approve, rowLocked: expenseRowPeriodLocked }); }
+			: approve ? () => { db.prepare("UPDATE expenses SET status = 'Approved' WHERE id = ? AND status = 'Pending'").run(id); } : null;
 		// The receipt's page image starts now, and the invoice render below joins it
 		warmReceiptImage(expense);
 		// So do a PDF receipt's page verdicts (driver privacy D9); the answer carries their counts (D8).
@@ -30733,10 +32516,7 @@ app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOr
 			? receiptPageVerdictsFor(expense) : null;
 		let placed;
 		try {
-			placed = await placePersonalLine({
-				row, receiptType: expense.type, driverName, actor: req,
-				onCommit: approve ? () => { db.prepare("UPDATE expenses SET status = 'Approved' WHERE id = ? AND status = 'Pending'").run(id); } : null,
-			});
+			placed = await placePersonalLine({ row, receiptType: expense.type, driverName, actor: req, onCommit });
 		} catch (err) {
 			const won = err && err.code === "SQLITE_CONSTRAINT_UNIQUE" ? livePersonalDeduct(id) : null;
 			if (won) return personalAlreadyMarked(res, won, amount.cents, user);
@@ -30749,7 +32529,7 @@ app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOr
 		logAudit(req, "mark_expense_personal", "expense", id,
 			`Personal ${personalExpense.formatMoney(row.cents)} of ${personalExpense.formatMoney(receiptCents)}, ${row.merchant}, ${receiptDay || "no date"}; driver ${driverName}; week ${row.week_start}${lineWeek.why ? ` (${lineWeek.why})` : ""}; ${where}; ${books}` +
 			(row.share_cents ? `; share returned ${personalExpense.formatMoney(row.share_cents)}` : "") + (reason ? `; reason: ${reason}` : ""));
-		if (approve) logAudit(req, "update_expense_status", "expense", id, `status Pending -> Approved (marked Personal; period ${row.cost_period})`);
+		if (RECEIPT_STATUS_RECORDER_ENABLED ? !!(recorded && recorded.approved) : approve) logAudit(req, "update_expense_status", "expense", id, `status Pending -> Approved (marked Personal; period ${row.cost_period})`);
 		if (placed.invoice && !placed.created) {
 			logAudit(req, "invoice_personal_lines", "invoice", placed.invoice.id, `${placed.invoice.invoice_number}: Personal line for receipt ${id} added (${personalExpense.formatMoney(row.cents)})`);
 		}
@@ -30978,7 +32758,7 @@ app.get("/api/expenses/personal/waiting-corrections", requireRole("Super Admin")
 					const wait = personalCarryReason(personalWeekState(String(r.receipt_driver || ""), r.week_start), r);
 					return {
 						line_id: r.id, expense_id: r.expense_id, driver: String(r.receipt_driver || "").trim(),
-						since_label: Number.isFinite(since) ? personalExpense.formatDay(appDay(new Date(since))) : "",
+						since_label: Number.isFinite(since) ? personalExpense.formatDay(appTime.businessDayOf(new Date(since), APP_TIMEZONE)) : "",
 						amount_text: personalExpense.signedMoney(personalExpense.netCents(r)),
 						reason: wait.reason, wait_text: wait.text,
 					};
@@ -31008,6 +32788,85 @@ app.get("/api/expenses/personal/waiting-corrections", requireRole("Super Admin")
 	} catch (err) {
 		console.error("Personal waiting-corrections error:", err.message);
 		res.status(500).json({ error: "Failed to list the Personal lines waiting for a correction invoice" });
+	}
+});
+
+// The most lines one read of the Personal tab takes: past it the tab asks for
+// shorter dates rather than show a cut list under a total that leaves lines out.
+const PERSONAL_LINES_MAX = 5000;
+
+// Every state but reversed counts (pending, carried, needs_correction, invoiced,
+// correction); reversed lines are summed apart, never netted into the total.
+function personalLinesTotals(summaries) {
+	let cents = 0;
+	let lines = 0;
+	let reversedCents = 0;
+	let reversedLines = 0;
+	for (const p of summaries) {
+		if (p.state === "reversed") {
+			reversedCents += Number(p.cents) || 0;
+			reversedLines++;
+		} else {
+			cents += Number(p.cents) || 0;
+			lines++;
+		}
+	}
+	return {
+		cents, text: personalExpense.formatMoney(cents), lines,
+		reversed_cents: reversedCents, reversed_text: personalExpense.formatMoney(reversedCents), reversed_lines: reversedLines,
+	};
+}
+
+// The driver box's names: one per driver as normalizeDriverName() reads it, in
+// the spelling on most of his lines, so a stray spelling never labels the box.
+function personalLineDrivers() {
+	const byKey = new Map();
+	const rows = db.prepare(`SELECT e.driver AS driver, COUNT(*) AS n FROM expense_personal ep JOIN expenses e ON e.id = ep.expense_id
+		WHERE ep.kind = 'deduct' AND ep.voided_at = '' GROUP BY e.driver ORDER BY n DESC, e.driver LIMIT 1000`).all();
+	for (const r of rows) {
+		const name = String(r.driver || "").trim();
+		const key = normalizeDriverName(name);
+		if (key && !byKey.has(key)) byKey.set(key, name);
+	}
+	return [...byKey.values()].sort((a, b) => a.localeCompare(b, "en-US"));
+}
+
+// GET /api/expenses/personal/lines?driver=&from=&to= — the Personal tab, read only:
+// one row per line (not per receipt) with the summary its receipt shows, so the
+// tab's tag and sentence match the receipts'; the driver in any spelling.
+app.get("/api/expenses/personal/lines", requireRole("Super Admin"), personalLinesLimiter, (req, res) => {
+	try {
+		const { driver = "", from = "", to = "" } = req.query;
+		if (typeof driver !== "string" || driver.length > 100) {
+			return res.status(400).json({ error: "Pick one driver.", code: "INVALID_DRIVER" });
+		}
+		for (const day of [from, to]) {
+			if (typeof day !== "string" || (day !== "" && !personalExpense.formatDay(day))) {
+				return res.status(400).json({ error: "Dates must be real days written YYYY-MM-DD.", code: "INVALID_DATE" });
+			}
+		}
+		if (!personalLedgerPresent()) return res.json({ lines: [], totals: personalLinesTotals([]), drivers: [] });
+		const where = ["ep.kind = 'deduct'", "ep.voided_at = ''"];
+		const params = [];
+		if (from) { where.push("ep.receipt_date >= ?"); params.push(from); }
+		if (to) { where.push("ep.receipt_date <= ?"); params.push(to); }
+		const rows = db.prepare(`${PERSONAL_SUMMARY_SELECT} WHERE ${where.join(" AND ")} ORDER BY ep.receipt_date DESC, ep.id DESC LIMIT ?`)
+			.all(...params, PERSONAL_LINES_MAX + 1);
+		if (rows.length > PERSONAL_LINES_MAX) {
+			return res.status(422).json({
+				error: `More than ${PERSONAL_LINES_MAX.toLocaleString("en-US")} Personal lines fall in these dates. Pick a shorter date range.`,
+				code: "PERSONAL_LINES_TOO_MANY",
+			});
+		}
+		const key = normalizeDriverName(driver);
+		const lines = rows.filter((r) => !key || normalizeDriverName(r.receipt_driver || "") === key).map((r) => ({
+			line_id: r.id, expense_id: r.expense_id, driver: String(r.receipt_driver || "").trim(),
+			receipt_date: r.receipt_date, merchant: r.merchant, personal: personalLineSummary(r),
+		}));
+		res.json({ lines, totals: personalLinesTotals(lines.map((l) => l.personal)), drivers: personalLineDrivers() });
+	} catch (err) {
+		console.error("Personal lines error:", err.message);
+		res.status(500).json({ error: "Failed to list the Personal lines" });
 	}
 });
 
@@ -32350,7 +34209,7 @@ app.post("/api/auth/setup", setupLimiter, async (req, res) => {
 			req.session.user = userSnapshot;
 			// appTimeZone: the same APP_TIMEZONE GET /api/auth/session hands over, for
 			// a browser that signed in on a fresh page without a session check.
-			req.session.save(() => res.json({ success: true, role: "Super Admin", appTimeZone: APP_TIMEZONE }));
+			req.session.save(() => res.json({ success: true, role: "Super Admin", appTimeZone: APP_TIMEZONE, ...APP_TIMEZONE_ERA }));
 		});
 	} catch (error) {
 		console.error("Error during setup:", error.message);
@@ -32378,10 +34237,18 @@ const SIGN_IN_AUDIT_ENABLED = process.env.SIGN_IN_AUDIT_ENABLED === "true";
 const NAMED_LOGINS_ENABLED = process.env.NAMED_LOGINS_ENABLED === "true";
 const signInLib = require("./lib/sign-in");
 try { signInLib.ensureSignInNetworkTable(db); } catch (err) { console.error("sign_in_network table setup failed:", err.message); }
+// New-feature notices for drivers: the list is lib/driver-releases.js, the routes lib/driver-release-routes.js.
+// A kill switch: it moves no money and changes no one's rights, so it is on unless set to false, and off,
+// every route answers 404 FEATURE_OFF and the driver app stays as it was.
+const driverReleaseNotices = require("./lib/driver-release-routes").mount(app, {
+	enabled: !/^(false|0|no|off)$/i.test(String(process.env.DRIVER_RELEASE_NOTICES_ENABLED ?? "").trim()),
+	requireRole, db,
+});
 // The account lookup and the sign-in rows, for the login and logout routes.
 const signIn = signInLib.createSignIn({
 	db, logAudit, logAuditRefusal, networkEvidence: signerNetworkEvidence,
 	auditEnabled: SIGN_IN_AUDIT_ENABLED, uniqueEmail: NAMED_LOGINS_ENABLED,
+	onSessionStart: driverReleaseNotices.startSession,
 });
 // The 90-day limit on the sign-in IP and browser records; audit rows are kept.
 function purgeOldSignInNetwork() {
@@ -32496,6 +34363,8 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
 			companyName: current.company_name || "",
 			mustChangePassword: !!current.must_change_password,
 		};
+		// A first-time Driver's tour offer (lib/driver-release-routes.js). Never throws.
+		signIn.sessionStarted(current);
 		try {
 			await new Promise((resolve, reject) => req.session.save((err) => (err ? reject(err) : resolve())));
 		} catch (saveErr) {
@@ -32528,6 +34397,7 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
 			// The same APP_TIMEZONE GET /api/auth/session hands over: a sign-in from
 			// a fresh /login page has not run a session check yet.
 			appTimeZone: APP_TIMEZONE,
+			...APP_TIMEZONE_ERA,
 		});
 	} catch (error) {
 		// Through refuse(), so an unexpected throw after rotation (the re-read,
@@ -32575,14 +34445,17 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 // Get current session. `appTimeZone` hands the browser the same APP_TIMEZONE the
-// server dates instants in, so a viewer's "today" never comes from their laptop.
+// server dates instants in, so a viewer's "today" never comes from their laptop;
+// `appTimeZoneEra`, once a switch is set, the clock before it (APP_TIMEZONE_ERA).
 app.get("/api/auth/session", (req, res) => {
 	if (req.session.user) {
 		// features: what the signed-in client may offer. voiceNotes is the record
 		// button (MESSAGE_VOICE_NOTES_ENABLED); notes already sent play either way.
-		res.json({ authenticated: true, user: req.session.user, appTimeZone: APP_TIMEZONE, features: { voiceNotes: MESSAGE_VOICE_NOTES_ENABLED } });
+		// podUploadNormalize and podUploadScanAll: the upload card's two POD and BOL
+		// switches (POD_UPLOAD_FEATURES).
+		res.json({ authenticated: true, user: req.session.user, appTimeZone: APP_TIMEZONE, ...APP_TIMEZONE_ERA, features: { voiceNotes: MESSAGE_VOICE_NOTES_ENABLED, ...POD_UPLOAD_FEATURES } });
 	} else {
-		res.json({ authenticated: false, appTimeZone: APP_TIMEZONE });
+		res.json({ authenticated: false, appTimeZone: APP_TIMEZONE, ...APP_TIMEZONE_ERA });
 	}
 });
 
@@ -32869,7 +34742,7 @@ app.post("/api/users", requireRole("Super Admin"), userCreatePasswordLimit, asyn
 		// with no check at all, so the guard was one route wide.
 		//
 		// It is also the front door on the pay-structure hijack. `driverName:
-		// "SOREN KING"` next to an existing "Soren King" used to reach
+		// "SILAS KNOX"` next to an existing "Silas Knox" used to reach
 		// syncDriverToCarrierSheet(action:"add") — an `INSERT OR IGNORE` that
 		// ignored nothing, because the directory's UNIQUE was BINARY — minting a
 		// second drivers_directory row with pay_daily 0 that then WON
@@ -33021,7 +34894,7 @@ app.get("/api/users", requireRole("Super Admin"), (req, res) => {
 // 1. `driverName: ""` STRANDS THE ROWS THE DELETE GUARD PROTECTS. The cascade
 //    below only fires `if (oldName && newName)`, so a blank writes
 //    `users.driver_name = ''` and touches nothing else — `expenses.driver` still
-//    reads "Hollis Renner". The delete then resolves its cascade name as
+//    reads "Hobart Rawley". The delete then resolves its cascade name as
 //    `user.driver_name || user.username`, which with the name blanked falls back
 //    to the USERNAME ("LogisX-0621"). That matches zero expense rows, so
 //    userDeleteLockBlockers() finds nothing to block on and the delete succeeds.
@@ -33955,7 +35828,7 @@ app.put("/api/users/:id", requireRole("Super Admin"), userPasswordResetLimiter, 
 			// ⚠️ ROWS UNDER ANOTHER SPELLING OF THE OLD NAME COUNT TOO whenever the
 			// cascade takes the driver's other spellings (`lock.widens`, the same
 			// answer the lock guard judged): it moves their directory row, truck and
-			// expenses to the new name, so a load left under "Soren  King" would
+			// expenses to the new name, so a load left under "Silas  Knox" would
 			// resolve to the default rates. A cell already spelled the new way needs
 			// no rewrite and is not counted.
 			const sheetRowsToRename = sheetRowsUnderOldName + (lock.widens === true ? sheetRowsUnderOldVariant : 0);
@@ -33983,7 +35856,7 @@ app.put("/api/users/:id", requireRole("Super Admin"), userPasswordResetLimiter, 
 			//
 			// ⚠️ TWO CARVE-OUTS, OR THIS REFUSES THE MOST ORDINARY RENAME.
 			// (1) caseOnly — the scan matches case-insensitively, so for
-			//     "soren king" -> "Soren King" the new-name query returns the very
+			//     "silas knox" -> "Silas Knox" the new-name query returns the very
 			//     rows being renamed. That is a self-match, not a merge;
 			//     fix-driver-name skips the scan for exactly this reason.
 			// (2) the account's OWN rows. The `users_full_name` leg is
@@ -34000,7 +35873,7 @@ app.put("/api/users/:id", requireRole("Super Admin"), userPasswordResetLimiter, 
 			//
 			// ⚠️ A SPACING-ONLY RE-SPELLING GETS THE SAME SELF-MATCH, row by row.
 			// When the cascade takes the driver's other spellings (`lock.widens`),
-			// every database row already under the new spelling — "Soren  King",
+			// every database row already under the new spelling — "Silas  Knox",
 			// the spelling the driver's own directory row carries — is one of this
 			// rename's own rows, so the scan leaves them out (`oldLower`) and they
 			// are no merge. When it does not (another account still holds that
@@ -34593,7 +36466,7 @@ app.get("/api/load-ratings/:loadId", requireRole("Super Admin", "Dispatcher"), (
 // no audit line.
 //
 // Measured against production on 2026-08-08 (15 periods locked, 2025-05 through
-// 2026-07 — only 2026-08 open): deleting the driver "Hollis Renner" would have
+// 2026-07 — only 2026-08 open): deleting the driver "Hobart Rawley" would have
 // hard-deleted 75 expense rows worth $18,381.23 across three finalized months,
 // two of which (2026-05, 2026-06) back payouts already marked PAID. `expenses`
 // has no deleted_at and no soft-delete table, so none of it is recoverable.
@@ -35453,7 +37326,7 @@ app.delete("/api/users/:id", requireRole("Super Admin"), (req, res) => {
 	//                            payout covers.
 	//  • job_applications      — its own soft-delete and its own route
 	//                            (DELETE /api/applications/:id). Bulk-matching it
-	//                            on `full_name` is the Desoren/Soren trap: two
+	//                            on `full_name` is the substring-name trap: two
 	//                            real people, one a substring of the other. An
 	//                            admin removes it deliberately, by id.
 	//  • load_ratings          — per-load feedback. Left for the same reason as
@@ -36050,6 +37923,11 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 		}
 	}
 
+	// Notes are the office's own: with "Investor document privacy" on, an Investor's list, and a Super
+	// Admin's preview of one, has no Notes key. When the switch can't be read they are left out too,
+	// and the list still answers.
+	const leaveOutNotes = (preview.isPreview || user.role === "Investor") && investorDocumentPrivacy.isOn() !== false;
+
 	const trucks = rows.map((t) => {
 		const unitLower = (t.unit_number || "").toLowerCase();
 		const driverLower = normalizeDriverName(t.assigned_driver);
@@ -36071,7 +37949,7 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 			Status: t.status,
 			AssignedDriver: t.assigned_driver,
 			OwnerId: t.owner_id || 0,
-			Notes: t.notes,
+			...(leaveOutNotes ? {} : { Notes: t.notes }),
 			CreatedAt: t.created_at,
 			// Bare 'YYYY-MM-DD' (or "" when unknown) — deliberately NOT run through
 			// TRUCK_CREATED_AT's strftime. This is a calendar date, not a UTC
@@ -36116,7 +37994,8 @@ app.get("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), asy
 	});
 	// dailyRateRule: while the daily-rate rule is on, the Driver Pay field is
 	// shown read-only (a truck's rate no longer prices a driver's day).
-	res.json({ trucks, dailyRateRule: driverRateOnlyInfo() });
+	// readOnly only when true, and only to an Investor: their screens then drop the controls the server refuses.
+	res.json({ trucks, dailyRateRule: driverRateOnlyInfo(), ...(investorReadOnly.viewOnly(user) ? { readOnly: true } : {}) });
 });
 
 // GET /api/truck-assignments — current active truck↔driver assignments
@@ -37019,7 +38898,8 @@ function recordPeriodRefusal(audit, code, periods, subjectFallback) {
 // present, the same ranking dispatchWriteBlocker() and statusOverrideBlocker()
 // already use: "this would restate June" is the answer an operator can act on.
 //
-// `finalizedMessage` is optional (only PUT /api/invoices/:id/adjust passes it).
+// `finalizedMessage` is optional: PUT /api/invoices/:id/adjust passes it, and so do
+// the link routes for a date cell the stop can't read (eldLinkBlockedResponse()).
 // When the blockers name finalized months and nothing unresolved, it gets those
 // months' labels and returns the whole `error`. The rest of the body and the
 // audit row are the same either way.
@@ -37100,26 +38980,220 @@ function eldLinkRowMonths(headers, rows, unitNumber) {
 	}
 	return [...months].sort();
 }
-async function eldLinkLoadMonths(unitNumber) {
+// Job Tracking as the narrowed stop (check (5b')) reads it: a date cell holding only a time of day is blank, as the pay
+// paths read it (lib/eld-link-forward.js blankTimeOnlyCells()); every other cell as written. Check (5b) and every other
+// reader of these cells read them as written.
+function eldLinkStopRows(headers, rows) {
+	return eldLinkForward.blankTimeOnlyCells(headers, rows);
+}
+// The narrowed stop's rows (check (5b')): each row carrying the unit, as { months, lastDay, loadId } (with
+// `firstSheetRow`, rows[0]'s sheet row, also sheetRow and pickupDay). lastDay is the latest day a date cell holds, "" with
+// no end date (still running); null when a date cell can't be read, as eldLinkRowMonths() answers.
+function eldLinkRowReach(headers, rows, unitNumber, { firstSheetRow = 0 } = {}) {
+	const key = eldLinkUnitKey(unitNumber);
+	if (!key) return [];
+	const hs = Array.isArray(headers) ? headers : [];
+	const cols = [];
+	hs.forEach((h, i) => { if (ELD_LINK_TRUCK_COL_RE.test(String(h || ""))) cols.push(i); });
+	if (!cols.length) return [];
+	const loadIdCol = hs.findIndex((h) => /load.?id|job.?id/i.test(String(h || "")));
+	const list = rows || [];
+	const out = [];
+	for (let n = 0; n < list.length; n++) {
+		const vs = Array.isArray(list[n]) ? list[n] : [];
+		if (!cols.some((i) => eldLinkUnitKey(vs[i]) === key)) continue;
+		const months = loadRowAccountingMonths(hs, vs);
+		if (!months || !months.length) return null;
+		let lastDay = "";
+		let ends = false;
+		for (let i = 0; i < hs.length; i++) {
+			const h = String(hs[i] || "");
+			if (!/date|appo|appt/i.test(h) || !String(vs[i] == null ? "" : vs[i]).trim()) continue;
+			const d = sheetCellDate(vs[i]);
+			if (!d) return null;
+			const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+			if (day > lastDay) lastDay = day;
+			if (/drop.?off|delivery|completion|status.*update/i.test(h)) ends = true;
+		}
+		out.push({
+			months, lastDay: ends ? lastDay : "", loadId: loadIdCol >= 0 ? String(vs[loadIdCol] || "").trim() : "",
+			...(firstSheetRow ? eldLinkRowWhere(hs, vs, firstSheetRow + n) : {}),
+		});
+	}
+	return out;
+}
+
+// Where a Job Tracking row is, for words that must name a row with no Load ID: its sheet row and its pickup day ("" when
+// the pickup cell is blank or can't be read).
+function eldLinkRowWhere(headers, row, sheetRow) {
+	const col = headers.findIndex((h) => /pickup.*appo|pickup.*date/i.test(String(h || "")));
+	const d = col >= 0 && String(row[col] == null ? "" : row[col]).trim() ? sheetCellDate(row[col]) : null;
+	return { sheetRow, pickupDay: d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "" };
+}
+
+// The cell that makes eldLinkRowReach() answer null for this unit, in the order it reads: the first row of the unit whose
+// date cell can't be read, named as sheetRowUpdateBlocker() names one (its trimmed header and the cell as written), with
+// the row's Load ID, sheet row and pickup day. header "" when the row has no date at all. null when every row reads.
+function eldLinkBadCell(headers, rows, unitNumber, firstSheetRow) {
+	const key = eldLinkUnitKey(unitNumber);
+	if (!key) return null;
+	const hs = Array.isArray(headers) ? headers : [];
+	const cols = [];
+	hs.forEach((h, i) => { if (ELD_LINK_TRUCK_COL_RE.test(String(h || ""))) cols.push(i); });
+	if (!cols.length) return null;
+	const loadIdCol = hs.findIndex((h) => /load.?id|job.?id/i.test(String(h || "")));
+	const dateCols = [];
+	hs.forEach((h, i) => { if (/date|appo|appt/i.test(String(h || ""))) dateCols.push(i); });
+	const list = rows || [];
+	for (let n = 0; n < list.length; n++) {
+		const vs = Array.isArray(list[n]) ? list[n] : [];
+		if (!cols.some((i) => eldLinkUnitKey(vs[i]) === key)) continue;
+		const named = (i) => ({
+			loadId: loadIdCol >= 0 ? String(vs[loadIdCol] || "").trim() : "", ...eldLinkRowWhere(hs, vs, firstSheetRow + n),
+			header: i === null ? "" : String(hs[i]).trim(), value: i === null ? "" : String(vs[i] == null ? "" : vs[i]),
+		});
+		const months = loadRowAccountingMonths(hs, vs);
+		if (months === null) {
+			const i = dateCols.find((c) => sheetCellMonths(vs[c]) === null);
+			return named(i === undefined ? null : i);
+		}
+		if (!months.length) return named(null);
+		const i = dateCols.find((c) => String(vs[c] == null ? "" : vs[c]).trim() && !sheetCellDate(vs[c]));
+		if (i !== undefined) return named(i);
+	}
+	return null;
+}
+// One unit's rows as the narrowed stop reads them (`rows` through eldLinkStopRows()): { months, reach, cell }, each row
+// with its sheet row and pickup day, and `cell` naming the date that can't be read when reach is null.
+function eldLinkUnitReach(headers, rows, unit) {
+	const months = eldLinkRowMonths(headers, rows, unit);
+	const reach = months === null ? null : eldLinkRowReach(headers, rows, unit, { firstSheetRow: 2 });
+	return { months, reach, cell: reach === null ? eldLinkBadCell(headers, rows, unit, 2) : null };
+}
+// With `reach` (the narrowed stop), { months, reach, cell } as eldLinkUnitReach() reads them; without it, check (5b)'s
+// months from the cells as written.
+async function eldLinkLoadMonths(unitNumber, { reach = false } = {}) {
 	const sheets = await getSheets();
 	const response = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
 	const values = (response && response.data && response.data.values) || [];
-	return eldLinkRowMonths(values[0] || [], values.slice(1), unitNumber);
+	if (!reach) return eldLinkRowMonths(values[0] || [], values.slice(1), unitNumber);
+	return eldLinkUnitReach(values[0] || [], eldLinkStopRows(values[0] || [], values.slice(1)), unitNumber);
 }
 
 // The link/unlink routes' one await, run ABOVE every check they make (house rule:
 // no await between a check and its write). Returns the truck row re-read AFTER
 // the await, and eldLinkMonths = null — every finalized month — when the tab
-// could not be read or the unit was renamed while it was being read.
+// could not be read or the unit was renamed while it was being read. Under the
+// forward-only link rule also eldLinkForward (eldLinkForwardStop()), carrying the
+// `cell` that keeps its rows unknown (eldLinkBadCell()), or null.
 async function eldLinkPreflight(truckId, truck) {
+	const forward = eldLinkForwardRule().inForce;
 	let eldLinkMonths = null;
+	let reach = null;
+	let cell = null;
 	if (periodLocksReadable() && lockedPeriodsDesc().length) {
-		try { eldLinkMonths = await eldLinkLoadMonths(truck.unit_number); }
+		try {
+			const read = await eldLinkLoadMonths(truck.unit_number, { reach: forward });
+			if (forward) ({ months: eldLinkMonths, reach, cell = null } = read || {});
+			else eldLinkMonths = read;
+		}
 		catch (e) { console.warn(`ELD link guard: Job Tracking unreadable (${e.message}); guarding every finalized month`); }
 	}
 	const fresh = db.prepare("SELECT * FROM trucks WHERE id = ?").get(truckId);
-	if (fresh && eldLinkUnitKey(fresh.unit_number) !== eldLinkUnitKey(truck.unit_number)) eldLinkMonths = null;
-	return { truck: fresh, eldLinkMonths };
+	if (fresh && eldLinkUnitKey(fresh.unit_number) !== eldLinkUnitKey(truck.unit_number)) { eldLinkMonths = null; reach = null; cell = null; }
+	return forward ? { truck: fresh, eldLinkMonths, eldLinkForward: { ...eldLinkForwardStop(reach), cell } } : { truck: fresh, eldLinkMonths };
+}
+
+// Several units' reach from ONE Job Tracking read, so the two trucks of a move are judged on the same values: for each
+// unit { months, reach, cell } as eldLinkUnitReach() reads them, through the stop's view (eldLinkStopRows()).
+async function eldLinkLoadReaches(units) {
+	const sheets = await getSheets();
+	const response = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
+	const values = (response && response.data && response.data.values) || [];
+	const headers = values[0] || [];
+	const rows = eldLinkStopRows(headers, values.slice(1));
+	return units.map((unit) => eldLinkUnitReach(headers, rows, unit));
+}
+
+// Move device's one await: both units' reach from one read, both trucks re-read after it, one instant for both stops.
+// A side's `why` is "read" (the tab unreadable, or the unit renamed during the read), "row" (a date that can't be read,
+// named by `cell`), or null (rows known, or no finalized month to read them for).
+async function eldMovePreflight(source, target) {
+	const sides = [source, target].map(() => ({ months: null, reach: null, why: null, cell: null }));
+	if (periodLocksReadable() && lockedPeriodsDesc().length) {
+		try {
+			const read = await eldLinkLoadReaches([source.unit_number, target.unit_number]);
+			read.forEach((r, i) => { sides[i] = { months: r.months, reach: r.reach, why: r.reach === null ? "row" : null, cell: r.cell }; });
+		} catch (e) {
+			console.warn(`ELD move guard: Job Tracking unreadable (${e.message}); guarding every finalized month`);
+			sides.forEach((s) => { s.why = "read"; });
+		}
+	}
+	const fresh = [source, target].map((t) => db.prepare("SELECT * FROM trucks WHERE id = ?").get(t.id));
+	fresh.forEach((f, i) => {
+		const judged = i === 0 ? source : target;
+		if (f && eldLinkUnitKey(f.unit_number) !== eldLinkUnitKey(judged.unit_number)) sides[i] = { months: null, reach: null, why: "read", cell: null };
+	});
+	const atMs = Date.now();
+	return { source: fresh[0], target: fresh[1], atMs, sides: sides.map((s) => ({ ...s, stop: eldLinkForwardStop(s.reach, atMs) })) };
+}
+
+// What check (5b') reads, after the preflight's await: the instant the link changes (the route writes its history row
+// at it; a move hands both its stops one), its earliest US local day, the rows, and with the trip rule on each row's
+// last Delivered tap, whose 36-hour read can reach past the load's own days; a failed tap read holds every finalized month.
+function eldLinkForwardStop(reach, atMs = Date.now()) {
+	const stop = { atMs, at: new Date(atMs).toISOString(), day: eldLinkForward.earliestLocalDay(atMs), rows: reach, tripTail: !!TRIP_WORK_DAYS_FROM, unreadable: false };
+	if (!stop.tripTail || !Array.isArray(reach)) return stop;
+	try {
+		const tap = db.prepare("SELECT MAX(changed_at) AS at FROM load_status_history WHERE load_id = ? AND LOWER(TRIM(new_status)) = 'delivered'");
+		stop.rows = reach.map((r) => {
+			const key = String(r.loadId || "").trim().toLowerCase().replace(/^#/, "");
+			const at = key ? tap.get(key).at : null;
+			const ms = at ? Date.parse(String(at).trim().replace(" ", "T") + "Z") : null;
+			return { ...r, tapMs: Number.isFinite(ms) ? ms : null, noLoadId: !key };
+		});
+	} catch (err) {
+		console.warn(`ELD link guard: the Delivered taps could not be read (${err.message}); guarding every finalized month`);
+		stop.unreadable = true;
+	}
+	return stop;
+}
+
+// Check (5b'), the forward-only link rule's stop: a link change counts from its instant on, so only a finalized
+// month's load still running at it (or, with the trip rule, delivered in the 36 hours before it) can change. A row
+// that can't be read, or a tap read that failed, holds every finalized month, in (5b)'s own words.
+function eldLinkForwardBlocker(truck, was, now, locked, stop) {
+	const head = { field: "routemate_vehicle_id", from: was || "(unlinked)", to: now || "(unlinked)" };
+	const verb = was && now ? "re-pointing" : now ? "linking" : "unlinking";
+	if (!Array.isArray(stop.rows) || stop.unreadable) {
+		return { ...head, periods: locked.slice().sort(), detail: `${verb} the ELD device changes which days count as travelled for ${truck.unit_number}, re-deriving driver pay across ${locked.length} finalized month${locked.length === 1 ? "" : "s"}` };
+	}
+	const isLocked = new Set(locked);
+	const reaching = eldLinkForward.reachingRows(stop, locked);
+	if (!reaching.length) return null;
+	const months = [...new Set(reaching.flatMap(({ row }) => row.months.filter((m) => isLocked.has(m))))].sort();
+	const many = reaching.length > 1;
+	const when = reaching.some((r) => r.byDay)
+		? `${many ? "run" : "runs"} on or after ${eldLinkForward.dayLabel(stop.day)}`
+		: `${many ? "were" : "was"} delivered less than 36 hours before this change`;
+	return {
+		...head, periods: months, forward: true,
+		detail: `its ${many ? `${reaching.length} loads` : "load"} assigned in ${months.map(periodLabel).join(" and ")} ${when}, so this would change pay in a finalized month`,
+	};
+}
+
+// The link and unlink routes' refusal (`kind`: "link", "re-point" or "unlink"; `audit`, the route's audit descriptor).
+// When the stop's rows are unknown because of a date cell (stop.cell), the error alone is Move device's words for it
+// (lib/eld-link-forward.js linkCellRefusal()); the code, the periods, the blockers, the audit row and every other
+// refusal's words are as before.
+function eldLinkBlockedResponse(req, res, { kind, unit, blockers, stop, audit: linkAudit }) {
+	const what = `Cannot ${kind} the ELD device on ${unit}`;
+	const remedy = blockers.every((b) => b.forward) ? "Nothing was changed."
+		: "Closed months stay as recorded, and this would change which days count as worked in them. Nothing was changed.";
+	const cell = stop && stop.cell && !Array.isArray(stop.rows) ? stop.cell : null;
+	if (!cell) return periodBlockedResponse(req, res, what, blockers, remedy, linkAudit);
+	const words = eldLinkForward.linkCellRefusal({ kind, unit, cell });
+	return periodBlockedResponse(req, res, what, blockers, remedy, linkAudit, () => words.text);
 }
 
 // Everything a PUT /api/trucks/:id would restate inside a finalized month.
@@ -37348,7 +39422,8 @@ function truckEditLockBlockers(truck, changed, opts = {}) {
 	//       with no pings falls back to the FULL scheduled window. Renaming a
 	//       linked truck therefore silently RAISES driver pay in every closed month.
 	// A case-only rename is a no-op for both (both sides are LOWER()ed) and is not
-	// blocked. A truck with no ELD link and no fee rows can be renamed freely.
+	// blocked. A truck with no ELD link and no fee rows can be renamed freely; under
+	// the forward-only link rule any device history counts as a link (eldLinkHistoryHeld()).
 	//
 	// ⚠️ The ELD leg is measured over ALL locked months, NOT over `fixedMonths`.
 	// fixedMonths is "months this truck's FIXED COSTS are billed in", i.e. gated on
@@ -37362,7 +39437,7 @@ function truckEditLockBlockers(truck, changed, opts = {}) {
 	if (has("unit_number")) {
 		const fees = truckFeeLockedRows(truck.unit_number, locked);
 		const feeRows = [...fees.maintenance, ...fees.compliance];
-		const eldLinked = String(truck.routemate_vehicle_id || "").trim() !== "";
+		const eldLinked = String(truck.routemate_vehicle_id || "").trim() !== "" || eldLinkHistoryHeld(truck.id);
 		const months = [...feeRows.map((r) => r.m), ...(eldLinked ? locked : [])];
 		if (months.length) blockers.push({
 			field: "unit_number", from: truck.unit_number, to: changed.unit_number,
@@ -37390,7 +39465,12 @@ function truckEditLockBlockers(truck, changed, opts = {}) {
 	// Scoped to the finalized months this truck's own loads reach when the caller
 	// measured them (opts.eldLinkMonths, see eldLinkRowMonths()); a truck with no
 	// load in any closed month links freely.
-	if (has("routemate_vehicle_id")) {
+	// Under the forward-only link rule the link routes pass opts.eldLinkForward (eldLinkPreflight()), and (5b') runs in
+	// place of (5b): eldLinkForwardBlocker().
+	if (has("routemate_vehicle_id") && opts.eldLinkForward) {
+		const b = eldLinkForwardBlocker(truck, String(truck.routemate_vehicle_id || "").trim(), String(changed.routemate_vehicle_id || "").trim(), locked, opts.eldLinkForward);
+		if (b) blockers.push(b);
+	} else if (has("routemate_vehicle_id")) {
 		const was = String(truck.routemate_vehicle_id || "").trim();
 		const now = String(changed.routemate_vehicle_id || "").trim();
 		const scoped = Array.isArray(opts.eldLinkMonths);
@@ -37417,7 +39497,7 @@ function truckEditLockBlockers(truck, changed, opts = {}) {
 	// guard defeatable by sequencing, because assigned_driver is unguarded:
 	//     PUT {assignedDriver:""}      → 200 (unguarded by design)
 	//     PUT {driverPayDaily:900}     → driver is "" → months [] → 200  ← the hole
-	//     PUT {assignedDriver:"Hollis"} → 200
+	//     PUT {assignedDriver:"Hobart"} → 200
 	// Three allowed calls, and the rate is repriced across every locked month.
 	// So the driverless case falls back to the TRUCK's own assignment history: a
 	// truck that has ever carried a driver can have its rate re-applied to one.
@@ -37589,7 +39669,7 @@ function truckDeleteLockBlockers(truck) {
 	// (1)-(4) above all measure DOLLARS ON THE TRUCK, so a truck carrying none
 	// produces no blocker at all — and measured on production (read-only,
 	// 2026-08-08) three of the six do exactly that: INV-24-A ($0/mo, driver
-	// Leonora Johnson, resolved rate unchanged by the delete), LogisX-TEST ($0/mo)
+	// Lavinia Jamison, resolved rate unchanged by the delete), LogisX-TEST ($0/mo)
 	// and Logisx-#91 (which bills $3,105.83/mo but only from 2026-08, an open
 	// month). Every one of those deletes is currently refused ONLY by the
 	// TRUCK_REFERENCED foreign-key check further down, which exists for an
@@ -37626,6 +39706,16 @@ function truckDeleteLockBlockers(truck) {
 		}
 	}
 
+	// (6) check (5)'s ELD leg, while the forward-only link rule is in force: a past load finds its truck by the truck's
+	// unit, linked now or not, and reads its device history, so deleting a truck linked now or with any history row
+	// (eldLinkHistoryHeld(), fail closed) re-reads every finalized month. With the rule not in force, nothing here.
+	if (eldLinkForwardRule().inForce && (String(truck.routemate_vehicle_id || "").trim() !== "" || eldLinkHistoryHeld(truck.id))) {
+		blockers.push({
+			table: "trucks.routemate_vehicle_id", rows: 1, periods: locked.slice().sort(),
+			detail: `deleting ${truck.unit_number} breaks the ELD link every past load row resolves through, which re-derives driver pay in ${locked.length} finalized month${locked.length === 1 ? "" : "s"}`,
+		});
+	}
+
 	return { unreadable: false, blockers, openFees, legalDocuments };
 }
 
@@ -37648,7 +39738,9 @@ function truckDeleteLockBlockers(truck) {
 //                           both read it;
 //   eld_link                1 while an ELD device is linked: the loads naming the
 //                           unit pay their ELD days, and the whole scheduled
-//                           window without the link. No sheet read (TD8-2 (a));
+//                           window without the link. No sheet read (TD8-2 (a)).
+//                           Under the forward-only link rule, also 1 while the
+//                           truck has any device history row;
 //   financials_line_months  the open months its maintenance reserve or purchase
 //                           price is a Financials line in (financialsExtraItems():
 //                           in the fleet, charged that month), counted even
@@ -37707,7 +39799,9 @@ function truckDeleteOpenMonthHolds(truck) {
 	};
 	const fixed_cost_months = inFleet && truckMonthlyFixed(truck).total > 0 ? charged.length : 0;
 	const driver = normalizeDriverName(truck.assigned_driver) ? 1 : 0;
-	const eld_link = String(truck.routemate_vehicle_id || "").trim() ? 1 : 0;
+	// Under the forward-only link rule a truck's loads read its device history by its unit, linked now or not, so any
+	// history row holds too (eldLinkHistoryHeld(), fail closed). With the rule not in force it reads nothing.
+	const eld_link = String(truck.routemate_vehicle_id || "").trim() || eldLinkHistoryHeld(truck.id) ? 1 : 0;
 	const financials_line_months = inFleet && financialsLine ? charged.length : 0;
 	const lease_months = ownerId > 0 ? open.filter(leaseCovers).length : 0;
 	let last_truck_receipt_months = 0;
@@ -38726,6 +40820,7 @@ function truckCreateLockBlockers(truck, history) {
 
 // Truck Database: add a new truck
 app.post("/api/trucks", requireRole("Super Admin", "Dispatcher", "Investor"), async (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		// The nine amounts are read through parseTruckAmounts() below, not from here.
 		const { unitNumber, make, model, year, vin, licensePlate, status, assignedDriver, notes, ownerId, driverPayDaily, titleStatus,
@@ -39454,7 +41549,7 @@ app.put("/api/trucks/:id", requireRole("Super Admin", "Dispatcher"), async (req,
 			const before = parseFloat(truck.avg_mpg) || 0;
 			const after = amount.avg_mpg;
 			if (before !== after) {
-				const fmtMpg = (v) => (v > 0 ? `${v} mpg` : "unset (derived from ELD / receipts)");
+				const fmtMpg = (v) => (v > 0 ? `${v} mpg` : "unset (fuel receipts, else the fleet default)");
 				logAudit(req, "update_truck_avg_mpg", "truck", String(id),
 					`Average MPG for ${unitLabel}: ${fmtMpg(before)} → ${fmtMpg(after)}`);
 			}
@@ -39663,7 +41758,8 @@ app.delete("/api/trucks/:id", requireRole("Super Admin"), (req, res) => {
 			[holds.fixed_cost_months, "set its insurance, ELD fee, truck payment, HVUT and IRP to $0"],
 			[holds.financials_line_months, "set its maintenance reserve and purchase price to $0"],
 			[holds.driver, "clear its driver"],
-			[holds.eld_link, "unlink its ELD device"],
+			// Under the forward-only link rule the device history holds after an unlink too, so unlinking clears nothing.
+			[eldLinkForwardRule().inForce ? 0 : holds.eld_link, "unlink its ELD device"],
 			[holds.lease_months, "set its owner to the company"],
 			[trailerRows, "detach its trailer"],
 		].filter(([n]) => n > 0).map(([, step]) => step);
@@ -39896,6 +41992,10 @@ app.get("/api/admin/audit-trail", requireRole("Super Admin"), (req, res) => {
 	const params = [];
 	if (entity) { conditions.push("entity = ?"); params.push(entity); }
 	if (username) { conditions.push("LOWER(username) = LOWER(?)"); params.push(username); }
+	// ?via=assistant: the rows the assistant wrote (lib/assistant-auth.js viaOf()).
+	if (req.query.via === "assistant") conditions.push("via LIKE 'assistant:%'");
+	// ?action=: one action's rows, e.g. the accepted money approvals without their refusals.
+	if (typeof req.query.action === "string" && req.query.action) { conditions.push("action = ?"); params.push(req.query.action.slice(0, 100)); }
 	if (conditions.length) sql += " WHERE " + conditions.join(" AND ");
 	sql += " ORDER BY id DESC LIMIT ?";
 	params.push(parseInt(limit) || 100);
@@ -39948,13 +42048,13 @@ app.get("/api/admin/sign-ins", requireRole("Super Admin"), (req, res) => {
 // guard.
 //
 // ⚠️ BUT NOT EVERY NEAR-MATCH IS DRIFT, AND THE LIVE EXAMPLE IS A TRAP.
-// Job Tracking holds one 2026-04 row under "Desoren King" ($4,600, load
-// 350176308) and 45 rows under "Soren King". Only the latter has a
-// drivers_directory row, a users row and a truck, so every automated signal —
-// scan-driver-mismatches included — reads "Desoren" as a typo of "Soren".
-// IT IS NOT. Confirmed by the business owner 2026-08-08: Desoren King and
-// Soren King are TWO DIFFERENT PEOPLE. Soren King is the only currently active
-// driver; Desoren is a FORMER driver, which is exactly why he has no
+// Job Tracking holds one 2026-04 row ($4,600) under a former driver's name and
+// 45 rows under an active driver whose full name is a substring of it. Only the
+// latter has a drivers_directory row, a users row and a truck, so every
+// automated signal — scan-driver-mismatches included — reads the former
+// driver's name as a typo of the active driver's. IT IS NOT. Confirmed by the
+// business owner 2026-08-08: they are TWO DIFFERENT PEOPLE, and only the active
+// one still drives; the other is a FORMER driver, which is exactly why he has no
 // directory/user/truck row — not a data gap, just someone who left. That row is
 // correct history and must NOT be merged. Doing so would move one person's
 // $4,600 load, its revenue and its active day onto another person's pay record,
@@ -39971,9 +42071,9 @@ app.get("/api/admin/sign-ins", requireRole("Super Admin"), (req, res) => {
 //     0% — a percentage driver silently becomes a day-rate driver.
 //   • trucks.assigned_driver missed -> resolveDailyRate(undefined, undefined)
 //     -> the $250 legacy default.
-// On production both are live money: "Soren King" is fixed at pay_daily 300
+// On production both are live money: "Silas Knox" is fixed at pay_daily 300
 // while his truck reads 250 (a $50/day swing across 42 sheet rows in locked
-// months), and "Roland Brown" is a 20% percentage driver whose truck reads
+// months), and "Reuben Brant" is a 20% percentage driver whose truck reads
 // driver_pay_daily 20 (net × 20% vs activeDays × $20 are unrelated numbers).
 // Fifteen periods are locked (2025-05..2026-07); owner 5's 2026-05 and 2026-06
 // payouts are marked PAID. So the partial rename is the harm, not the rename.
@@ -40053,7 +42153,7 @@ const DRIVER_RENAME_TARGETS = [
 	// ⚠️ `match: "directory_row"` — the ROW findDirectoryRowForDriver() finds for
 	// the old name, by id: the row equal to it case aside, else the first that
 	// names the same driver through normalizeDriverName(). Matched with LOWER()
-	// alone, a row stored under a spacing variant of the old name ("Soren  King")
+	// alone, a row stored under a spacing variant of the old name ("Silas  Knox")
 	// was left behind, and the directory sync that follows a rename then found no
 	// row under the new name and ADDED one at the default terms — a second row
 	// for one driver, the shadow row that reprices pay (identity-collation.md).
@@ -40118,8 +42218,8 @@ const DRIVER_RENAME_TARGETS = [
 // it has always had. Every other target is name-matched for both callers.
 //
 // ⚠️ A "ci" LEG ALSO MATCHES THE DRIVER'S OTHER SPELLINGS. LOWER() folds case
-// (ASCII only), not spacing, so a row stored as "Soren  King" or " Soren King"
-// was left behind by a rename of "Soren King" — on the money legs too (trucks,
+// (ASCII only), not spacing, so a row stored as "Silas  Knox" or " Silas Knox"
+// was left behind by a rename of "Silas Knox" — on the money legs too (trucks,
 // truck_assignments, carrier_driver_history, users, expenses, invoices), while
 // every ownership check and the P&L's pay lookups read it as the same driver.
 // So each "ci" and "ci_driver_role" leg is `LOWER(col) = ?` OR the column is one
@@ -40156,7 +42256,7 @@ function driverRenameWhereArgs(t, nameLower, opts = {}) {
 // found only that way (driverRenameDirectoryRowId())? Only when no account the
 // rename leaves alone still holds a driver name that normalizes the same
 // (driverNameHeldByOtherAccount()): otherwise those rows are that account's — a
-// legacy account "Soren  King" beside the real "Soren King" must not take the
+// legacy account "Silas  Knox" beside the real "Silas Knox" must not take the
 // real driver's truck, invoices or pay terms with it, and renaming the real one
 // must not take the legacy account's. Rows equal to the name case aside move
 // either way, as the case-insensitive match always moved them.
@@ -40214,7 +42314,7 @@ function driverRenameDirectoryRowId(nameLower, opts = {}) {
 //   • ⚠️ The "directory_row" leg compares LOWER(TRIM()), the key the directory's
 //     money reader uses: getInvestorDriverSet() leg 2 reads each row (through
 //     getCarrierDBFromSQLite()) trimmed and lowercased. Renaming a row stored as
-//     "Soren  King" changes that key, so even a case-only rename can hand an
+//     "Silas  Knox" changes that key, so even a case-only rename can hand an
 //     investor the driver's loads in closed months. Counting the row is what
 //     stops fix-driver-name calling such a rename money-neutral. A row that
 //     differs only by edge spaces keeps its key.
@@ -40686,7 +42786,7 @@ function planDriverRenameSqlite(oldLower, opts = {}) {
 			// name) still gets the old-vs-old half.
 			// The old half is the rows the executor WRITES — `where`, the other
 			// spellings included — so two spellings of the driver sharing a week
-			// ("soren king" and "soren  king", which the NOCASE index lets in) are a
+			// ("silas knox" and "silas  knox", which the NOCASE index lets in) are a
 			// collision too: both would be written the same lowercase name.
 			try {
 				const collideSql = opts.newLower
@@ -40727,8 +42827,8 @@ function planDriverRenameSqlite(oldLower, opts = {}) {
 		//     precisely the database where this would throw.
 		//   • old-vs-NEW — a row already under the target name. fix-driver-name
 		//     PERMITS merges (isMerge only warns), so this is reachable on every
-		//     database, migrated or not. "Desoren King" → "Soren King" is exactly
-		//     this shape: two real, different people, both holding a directory row.
+		//     database, migrated or not. The substring-name pair (former → active)
+		//     is this shape: two real, different people, both holding a directory row.
 		// Bound as two parameters that may be equal — a case-only rename folds them
 		// to one predicate and correctly reports no collision, because the row it
 		// matches is the row being renamed.
@@ -40760,7 +42860,7 @@ function planDriverRenameSqlite(oldLower, opts = {}) {
 
 // Does the NEW name already own rows? Then this is a merge of two identities,
 // not a rename, and it cannot be undone by swapping the arguments. See the
-// merge note in the fix-driver-name handler — and the Desoren/Soren trap in the
+// merge note in the fix-driver-name handler — and the substring-name trap in the
 // header, which is precisely the case a similarity heuristic gets wrong.
 // ⚠️ The directory leg is asked case-insensitively here, as it always was, not
 // through findDirectoryRowForDriver() ("directory_row"): that would also find a
@@ -40774,7 +42874,7 @@ function planDriverRenameSqlite(oldLower, opts = {}) {
 // (`opts.oldLower`), a row the cascade moves for it — its other spellings and
 // its own directory row included (driverRenameWhereSql() with the rename's
 // driverRenameWidens() answer, `opts.widens` when the caller has it) — is not
-// counted. Without this, re-spelling "Soren King" to "Soren  King", the spelling
+// counted. Without this, re-spelling "Silas Knox" to "Silas  Knox", the spelling
 // the driver's own directory row already carries, read as a merge with that row.
 // A row is subtracted only when it is positively one of the rename's own: a NULL
 // comparison, or a directory row id of null, subtracts nothing.
@@ -40806,10 +42906,11 @@ function driverRenameMergeScan(newLower, opts = {}) {
 // Replace `oldName` with `newName` in free text, matching case-insensitively
 // but ONLY on a whole-word boundary.
 //
-// ⚠️ THIS IS THE DESOREN/SOREN GUARD, and it is not hypothetical: "Soren King"
-// is a literal substring of "Desoren King" — two DIFFERENT people, confirmed by
-// the business owner — so the plain SQL `REPLACE(title, 'Soren King', X)` this
-// replaces would rewrite a notification about Desoren to "DeX". Production
+// ⚠️ THIS IS THE SUBSTRING-NAME GUARD, and it is not hypothetical: an active
+// driver's full name is a literal substring of a former driver's — two DIFFERENT
+// people, confirmed by the business owner — so the plain SQL `REPLACE(title,
+// <active name>, X)` this replaces would rewrite a notification about the former
+// driver to "<prefix>X". Production
 // carries 0 such rows today, so the corruption is latent rather than live; it
 // becomes live the first time dispatch names the former driver in a
 // notification. SQLite's LIKE cannot express a word boundary and REPLACE() has
@@ -40828,7 +42929,7 @@ function replaceNameOnWordBoundary(text, oldName, newName) {
 	// replacement. Boundaries are read as whole CODE POINTS (codePointAt / the
 	// preceding pair) rather than s[i], because s[i] is a UTF-16 code unit and an
 	// astral letter next to the match would present as a lone surrogate, which no
-	// \p{...} class matches — so "𝐀Soren King" would read as a boundary and be
+	// \p{...} class matches — so "𝐀Silas Knox" would read as a boundary and be
 	// rewritten. Neither is exploitable; both are display-text corruption.
 	const WORDY = /[\p{L}\p{N}\p{M}]/u;
 	const charBefore = (idx) => {
@@ -40851,7 +42952,7 @@ function replaceNameOnWordBoundary(text, oldName, newName) {
 		const before = charBefore(at);
 		const after = charAt(end);
 		if (isWordChar(before) || isWordChar(after)) {
-			// Part of a longer name ("Desoren King"). Copy it through untouched.
+			// Part of a longer name (the former driver's). Copy it through untouched.
 			out += s.slice(i, end);
 		} else {
 			out += s.slice(i, at) + newName;
@@ -40988,7 +43089,7 @@ app.put("/api/admin/fix-driver-name", requireRole("Super Admin"), async (req, re
 		// can move. Tested on trim().toLowerCase() rather than
 		// normalizeDriverName() on purpose — normalizeDriverName also collapses
 		// INTERNAL whitespace, but getInvestorDriverSet does not, so
-		// "Hollis  Renner" -> "Hollis Renner" would move an investor's driver
+		// "Hobart  Rawley" -> "Hobart Rawley" would move an investor's driver
 		// set and must be treated as substantive. (getDeductibleExpensesByDriverMonth
 		// now keys through normalizeDriverName() and does collapse it, so the
 		// deduction would not move; the driver set still would.)
@@ -41080,7 +43181,7 @@ app.put("/api/admin/fix-driver-name", requireRole("Super Admin"), async (req, re
 		// SQLite. Any on the sheet or a money target and the rename is not
 		// money-neutral, even case-only: those rows change spelling, and the
 		// readers named beside `caseOnly` above do not fold spacing. That includes
-		// the driver's directory row stored as "Soren  King", which
+		// the driver's directory row stored as "Silas  Knox", which
 		// getInvestorDriverSet() reads by a key the rename changes
 		// (driverRenameSameNameSql()). One on a cosmetic target (a notification, a
 		// message) moves no figure.
@@ -41108,9 +43209,9 @@ app.put("/api/admin/fix-driver-name", requireRole("Super Admin"), async (req, re
 		// ⚠️ MERGE DETECTION — a rename INTO a name that already has rows is not a
 		// rename, it is a merge of two drivers, and it is NOT reversible by
 		// swapping the arguments. Verified end-to-end ON A SCRATCH COPY, using the
-		// real "Desoren King" / "Soren King" pair — who are TWO DIFFERENT PEOPLE
+		// real substring-name pair — who are TWO DIFFERENT PEOPLE
 		// (see the trap note above; that merge must never be run for real).
-		// Merging the one "Desoren King" row into "Soren King" and then re-issuing
+		// Merging the former driver's one row into the active driver and then re-issuing
 		// the call with the names swapped moved 44 sheet rows and 702 database
 		// rows instead of the 1 and 1
 		// it had changed — i.e. the obvious undo silently renames the OTHER
@@ -41120,7 +43221,7 @@ app.put("/api/admin/fix-driver-name", requireRole("Super Admin"), async (req, re
 		// decisions and used to look identical at the call site.
 		//
 		// Case-only is excluded because the match is case-insensitive: for
-		// "soren king" -> "Soren King" the new-name query returns the very rows
+		// "silas knox" -> "Silas Knox" the new-name query returns the very rows
 		// being renamed, which is a self-match, not a merge. The same holds for a
 		// re-spelling onto another spelling of the old name that this rename
 		// moves: the scan leaves the rename's own rows out (`oldLower`), and the
@@ -41210,7 +43311,7 @@ app.put("/api/admin/fix-driver-name", requireRole("Super Admin"), async (req, re
 		// disclosure could not be computed, and this route already holds that
 		// "consent to a disclosure that could not be computed is not consent" for
 		// PERIOD_LOCK_UNREADABLE. Note caseOnly is the MOST likely collision
-		// trigger, not the least: folding "Soren King" and "soren king" together is
+		// trigger, not the least: folding "Silas Knox" and "silas knox" together is
 		// precisely what puts two rows on one index entry.
 		const hardBlockers = blockers.filter((b) => DRIVER_RENAME_HARD_BLOCK_CODES.has(b.code));
 		if (hardBlockers.length) {
@@ -42969,6 +45070,8 @@ app.post("/api/admin/remove-rows", requireRole("Super Admin"), async (req, res) 
 			// genuinely ambiguous about whether the rows are gone. Dropping the
 			// snapshot on that path loses it exactly when it is needed most.
 			logAudit(req, "delete_sheet_rows_failed", "sheet_row", String(sheet), auditDetails("failed", { error: err.message }));
+			// The delete may have landed: a sent load's row is noted all the same (the job reads the sheet).
+			if (sheet === "Job Tracking") autoInvoiceRowsRemoved(headers, deletable.map((d) => allRows[d.rowIndex - 1] || []));
 			throw err;
 		}
 
@@ -42980,6 +45083,8 @@ app.post("/api/admin/remove-rows", requireRole("Super Admin"), async (req, res) 
 		auditWithheld(true);
 		// The 60s Job Tracking cache would otherwise keep serving the deleted rows.
 		if (guarded) jtCacheInvalidate();
+		// A load whose invoice the job sent is held as removed, not read as a month archived.
+		if (sheet === "Job Tracking") autoInvoiceRowsRemoved(headers, deletable.map((d) => allRows[d.rowIndex - 1] || []));
 
 		const lockedPeriods = [...new Set(skipped.flatMap((s) => s.periods))].sort();
 		res.json({
@@ -43464,6 +45569,30 @@ app.get("/api/data", requireRole("Super Admin"), async (req, res) => {
 
 // The Load ID rule a new Job Tracking row is held to (see the append below).
 const loadIdRule = require("./lib/load-id-rule");
+// The range both create routes append a new row with, and the check of where Google wrote it.
+const sheetAppendLanding = require("./lib/sheet-append-landing");
+
+// A new row Google wrote anywhere but column A on the row after its table: the audit
+// row, one email to the alert mailbox and one Super Admin notice, and the body of the
+// route's 500. Nothing is moved: repairing the sheet stays a person's call.
+function reportMisplacedSheetRow(req, { sheet, loadId, verdict }) {
+	const report = sheetAppendLanding.misplacedReport({ sheet, loadId, verdict });
+	logAudit(req, "create_sheet_row_misplaced", "sheet_row", report.audit.entityId, report.audit.details);
+	const to = alertChannels.mailbox(process.env);
+	if (to) {
+		Promise.resolve(sendEmail(to, report.email.subject, report.email.html))
+			.then((sent) => { if (!sent) console.error("[sheet-landing] the misplaced-row email was not sent"); })
+			.catch((e) => console.error("[sheet-landing] the misplaced-row email failed:", e && e.message));
+	}
+	try {
+		insertDispatchNotification.run(report.notice.type, report.notice.title, report.notice.body, JSON.stringify(report.notice.metadata));
+		if (io) io.to("super-admin").emit("dispatch-notification", report.notice);
+	} catch (e) {
+		console.error("[sheet-landing] the misplaced-row notice failed:", e && e.message);
+	}
+	console.error(`[sheet-landing] a new ${report.notice.metadata.sheet} row landed at ${verdict.updatedRange || "a range Google didn't name"} (${verdict.reason})`);
+	return report.answer;
+}
 
 // CREATE — Append a new row
 //
@@ -43530,12 +45659,15 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			// the one window where the tab identity is least certain.
 			const ownerErr = validateOwnerIdCell("Job Tracking", hdrs, values);
 			if (ownerErr) return res.status(400).json({ error: ownerErr.error });
+			// What the duplicate read found, for the deleted-load check after it; an unread header row finds no ID.
+			const dupRead = { loadId: "", rowIndex: null, read: false, headerRead: Array.isArray(hdrs) && hdrs.length > 0 };
 			try {
 				const lidIdx = hdrs.findIndex((h) => /load.?id|job.?id/i.test(h));
 				// The ID as the row will store it, edge whitespace trimmed (the Load ID
 				// rule below trims it before the append), so the warning quotes the ID
 				// the new row carries rather than the padding it was sent with.
 				const sentLid = lidIdx >= 0 ? loadIdRule.trimLoadId(values[lidIdx]) : "";
+				dupRead.loadId = sentLid;
 				if (sentLid) {
 					const newLid = sentLid.toLowerCase().replace(/^#/, "");
 					if (newLid) {
@@ -43544,16 +45676,22 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 							range: "Job Tracking",
 						});
 						const allRows = allResp.data.values || [];
+						dupRead.read = true;
 						for (let i = 1; i < allRows.length; i++) {
 							const existing = (allRows[i][lidIdx] || "").trim().toLowerCase().replace(/^#/, "");
 							if (existing === newLid) {
 								warning = `Load ID '${sentLid}' already exists (row ${i + 1}). A duplicate entry will be created.`;
+								dupRead.rowIndex = i + 1;
 								break;
 							}
 						}
 					}
 				}
 			} catch { /* non-critical: dup-check is best-effort */ }
+			// A Load ID an old delete still names is put to the Super Admin as a choice; "Create it as new" is checked
+			// here and cleared just before the append, after every refusal below (lib/deleted-load-restore.js).
+			const deletedLoadAnswer = deletedLoadRestore.onCreate(req, { ...dupRead, via: "POST /api/data" });
+			if (deletedLoadAnswer) return res.status(deletedLoadAnswer.status).json(deletedLoadAnswer.body);
 		}
 
 		// ⚠️ AN APPEND INTO A CLOSED MONTH IS THE SAME ACCOUNTING EVENT AS AN EDIT,
@@ -43644,9 +45782,12 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			offDutyConfirmed = offDuty && offDuty.confirmed;
 		}
 
+		// The "Create it as new" checked at the duplicate read: the old delete goes only now, after every refusal.
+		const deletedLoadClear = deletedLoadRestore.clearBeforeAppend(req);
+		if (deletedLoadClear) return res.status(deletedLoadClear.status).json(deletedLoadClear.body);
 		const response = await sheets.spreadsheets.values.append({
 			spreadsheetId: SPREADSHEET_ID,
-			range: `${sheetName}`,
+			range: sheetAppendLanding.anchorRange(sheetName),
 			valueInputOption: "USER_ENTERED",
 			requestBody: {
 				values: [values],
@@ -43665,6 +45806,15 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			})),
 			guardedChanged: appendHeaders ? changedGuardedCells(appendHeaders, [], values) : [],
 		}));
+		// Google's answer says where the row went. Anywhere but column A on the row after
+		// its table is told to the office now and answered 500 below, so the load isn't
+		// created again; the bookkeeping between still runs, the row being in the sheet.
+		const landing = sheetAppendLanding.landingVerdict(response.data);
+		const misplaced = landing.ok ? null : reportMisplacedSheetRow(req, {
+			sheet: sheetName,
+			loadId: appendHeaders && Array.isArray(values) ? loadIdRule.trimLoadId(values[appendHeaders.findIndex((h) => /load.?id|job.?id/i.test(h))]) : "",
+			verdict: landing,
+		});
 		// PERSON EDIT HOLD: a new Job Tracking row's dates are a person's (decision 7).
 		// The record never fails the save.
 		if (appendHeaders) {
@@ -43685,6 +45835,7 @@ app.post("/api/data", requireRole("Super Admin"), async (req, res) => {
 			} catch { /* non-critical */ }
 		}
 
+		if (misplaced) return res.status(500).json(misplaced);
 		res.json({
 			success: true,
 			updatedRange: response.data.updates.updatedRange,
@@ -44090,6 +46241,14 @@ app.put("/api/data/:rowIndex", requireRole("Super Admin", "Dispatcher"), async (
 		if (!cellWrites.length) {
 			return res.json({ success: true, updatedCells: 0, unchanged: true });
 		}
+		// A factoring mark goes by the Load ID's text, so a marked load keeps its ID, for every role and
+		// whatever the settings say. Last before the write, so no await comes between them.
+		const idChange = guarded ? changes.find((c) => /load.?id|job.?id/i.test(c.column)) : null;
+		const idSave = idChange ? factoringRoutes.loadIdSave(idChange) : null;
+		if (idSave && !idSave.ok) {
+			logAuditRefusal(req, "update_sheet_row_blocked", "sheet_row", `${sheetName}!${rowIndex}`, sheetAuditWithCode(auditDetails("blocked", { code: idSave.code }), idSave.code), idSave.code);
+			return res.status(idSave.http).json(idSave.json);
+		}
 		let response;
 		try {
 			response = await sheets.spreadsheets.values.batchUpdate({
@@ -44101,8 +46260,10 @@ app.put("/api/data/:rowIndex", requireRole("Super Admin", "Dispatcher"), async (
 			// genuinely unknown whether the row changed, and that is precisely when
 			// the before/after values are worth having.
 			logAudit(req, "update_sheet_row_failed", "sheet_row", `${sheetName}!${rowIndex}`, auditDetails("failed", { error: err.message }));
+			if (idSave) idSave.done();
 			throw err;
 		}
+		if (idSave) idSave.done();
 
 		logAudit(req, "update_sheet_row", "sheet_row", `${sheetName}!${rowIndex}`, auditDetails("updated"));
 		if (offDutyConfirmed) recordOffDutyConfirmation(req, offDutyConfirmed);
@@ -44247,8 +46408,8 @@ const DISPATCH_COMPLETED_RE = /^(delivered|completed|pod received)$/i;
 //
 // ⚠️ IT IS NOT THE "DOES THIS ROW CONTRIBUTE TODAY?" PREDICATE statusOverrideBlocker()
 // warns against, and the difference is load-bearing. That predicate asks only
-// about the BEFORE state, so it answers "no" for the 25 Cancelled rows sitting
-// in locked months ($29,166.25) and waves through the flip to Delivered that
+// about the BEFORE state, so it answers "no" for Cancelled rows sitting
+// in locked months and waves through the flip to Delivered that
 // injects them. This asks about BOTH sides — `completed(before) || completed(after)`
 // — so the injection is material by the AFTER state and the erasure by the
 // BEFORE state, and both refuse. Reviving a cancelled load is allowed (it moves
@@ -44460,10 +46621,10 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 //      load_status_history window 2026-06-15 .. 2026-08-06: of 199 real manual
 //      status changes, 195 (98.0%) bind cleanly, 0 hit LOAD_ID_REQUIRED, 0 hit
 //      LOAD_NOT_ON_SHEET — and 4 hit AMBIGUOUS_LOAD. Those 4 are not stray
-//      traffic: they are Hollis Renner advancing load 7052901 through Heading
+//      traffic: they are one driver advancing one load through Heading
 //      to Shipper → In Transit → At Receiver → Delivered on 2026-07-11..14. The
-//      id is duplicated because row 383 holds the live load and row 388 holds a
-//      "#7052901" copy that was CANCELLED. A blanket rung 4 would have refused
+//      id is duplicated because one row holds the live load and a later row holds
+//      a "#"-prefixed copy that was CANCELLED. A blanket rung 4 would have refused
 //      a driver in the cab, four times, on his own load, with the only remedy
 //      (delete the stale row) being Super-Admin-only — the exact shape of guard
 //      #211 warns gets switched off, after which it protects nothing.
@@ -44498,15 +46659,15 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 //   5. THE ID IS ON EXACTLY ONE ROW, AND IT IS NOT THE CALLER'S → refuse, and
 //      name the row it IS on so the caller can refresh rather than guess.
 //
-// ⚠️ MATCH ON THE NORMALISED ID. Job Tracking stores both "513987502" and
-// "#513987502" — 93 of 412 rows on the local copy carry the '#' — so a raw
+// ⚠️ MATCH ON THE NORMALISED ID. Job Tracking stores both "990100020" and
+// "#990100020" — a fair share of rows on the local copy carry the '#' — so a raw
 // string compare would refuse a large slice of legitimate cancels. normLoadKey()
 // is the app's single normaliser (defined beside getLoadCoordsRow(), which
 // exists for this same inconsistency); a second copy here would be free to drift
 // from the one every other load lookup uses.
 //
 // ⚠️ THE REFUSAL NEVER ECHOES WHAT THE TARGET ROW ACTUALLY HOLDS. Saying "row 14
-// holds load 562787563" would turn this into a load-id oracle for the one caller
+// holds load 990100330" would turn this into a load-id oracle for the one caller
 // who can reach it without being an admin — a Driver on POST /api/driver/respond
 // — who could sweep rowIndex 2..N with their own load id and read the whole
 // sheet's ids back. Load ids are not inert: GET /api/public/track/:loadId is
@@ -44527,7 +46688,7 @@ async function readJobTrackingSnapshot(sheets, rowIndex) {
 // keep byte-identical behaviour; only PUT /api/driver/status opts in.
 function resolveLoadBinding(headers, rows, rowIndex, loadId, opts) {
 	// ⚠️ TYPE FIRST, because normLoadKey() goes through String() and JS array
-	// coercion is not the identity: String(["562620213"]) === "562620213", so a
+	// coercion is not the identity: String(["990100320"]) === "990100320", so a
 	// one-element array would bind exactly as the bare id does. That is not a
 	// binding bug — it resolves to the right row — but the same value then flows
 	// on to logAudit(), insertNotification.run() and a `db.prepare(...).run()`,
@@ -44536,7 +46697,7 @@ function resolveLoadBinding(headers, rows, rowIndex, loadId, opts) {
 	// case-by-case audit of every sink, and mirrors PR #246's `typeof newStatus
 	// !== "string"` on the sibling route.
 	// ⚠️ LENGTH IS PART OF THE TYPE GATE, and it is not cosmetic. `.trim()` strips
-	// SP/TAB/NBSP/ZWNBSP/LS, so `" ".repeat(200000) + "#562620213"` normalises to
+	// SP/TAB/NBSP/ZWNBSP/LS, so `" ".repeat(200000) + "#990100320"` normalises to
 	// a real load id and BINDS — after which the routes hand the *raw* value
 	// (never the normalised one) to insertLoadResponse.run, insertNotification.run,
 	// insertDispatchNotification.run, logAudit and io.emit, none of which cap it,
@@ -44767,11 +46928,13 @@ function recordOffDutyConfirmation(req, c) {
 	}
 }
 
-// POST /api/dispatch — Assign driver to a load and notify via Socket.IO
+// POST /api/dispatch — Assign driver to a load and notify via Socket.IO. Its handler, named so
+// the C.H. Robinson plan-email job (lib/plan-email-assign.js) assigns through this same code,
+// in-process as a system account; the route registers it below.
 //
 // ⚠️ PERIOD-GUARDED — see dispatchWriteBlocker() above for where the line is
 // drawn and why it is not a blanket refusal.
-app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+async function dispatchAssign(req, res) {
 	try {
 		const { rowIndex: rawRowIndex, driver: rawDriver, origin, destination } = req.body;
 		// A Dispatcher's key reads as the stored ID; every reply names it as shown
@@ -44835,6 +46998,16 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		if (driverColIdx === -1) {
 			return res.status(400).json({ error: "Driver column not found" });
+		}
+
+		// A system assign (the C.H. Robinson plan-email job runs this handler in-process) never replaces a
+		// driver or takes a load past Unassigned, judged on this read, the one the write follows. Only server
+		// code can set the mark: no request body, query or header carries a Symbol key.
+		if (req[Symbol.for("logisx.dispatchOnlyUnassigned")] === true) {
+			const cellAt = (i) => (i === -1 ? "" : String(snapshot.row[i] == null ? "" : snapshot.row[i]).trim());
+			if (cellAt(driverColIdx) || !/^(?:unassigned)?$/i.test(cellAt(statusColIdx))) {
+				return res.status(409).json({ error: "This load already has a driver or is past Unassigned, so it was left as it is.", code: "LOAD_HAS_DRIVER" });
+			}
 		}
 
 		// NO FORMULAS, for every caller but a Super Admin: the rule PUT
@@ -44971,6 +47144,9 @@ app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, 
 		console.error("Error dispatching load:", error.message);
 		res.status(500).json({ error: error.message });
 	}
+}
+app.post("/api/dispatch", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
+	await dispatchAssign(req, res);
 });
 
 // POST /api/dispatch/reassign — Reassign a load to a different driver
@@ -45356,15 +47532,47 @@ app.post("/api/dispatch/cancel", requireRole("Super Admin"), async (req, res) =>
 	}
 });
 
+// <investor-document-privacy-switch-wiring>
+// The in-app switch "Investor document privacy" (lib/investor-document-privacy-switch.js), set by a
+// Super Admin on Investor Portals. INVESTOR_DOCUMENT_PRIVACY_OFF forces it off and never on.
+// Read by investorDocumentScope() (GET /api/investor/documents and the uploads root-file guard),
+// guardLegalDocument() (the files under uploads/legal/) and GET /api/trucks (its Notes), and nowhere else.
+// Arvin approves turning it on.
+const investorDocumentPrivacy = require("./lib/investor-document-privacy-switch").create({
+	db,
+	logAudit,
+	notifyChange,
+	envOff: /^(true|1|yes|on)$/i.test(String(process.env.INVESTOR_DOCUMENT_PRIVACY_OFF ?? "").trim()),
+});
+investorDocumentPrivacy.mount(app, { requireRole, refuseCrossOrigin });
+// </investor-document-privacy-switch-wiring>
+
+// <investor-read-only-switch-wiring>
+// "Investors can't change trucks or legal files" (lib/investor-read-only-switch.js): a Super Admin sets it, Arvin approves
+// turning it on, and INVESTOR_READ_ONLY_OFF only forces it off. Read only by POST /api/trucks and the legal
+// upload and delete (refuse an Investor), and GET /api/trucks (their screens drop those controls).
+const investorReadOnly = require("./lib/investor-read-only-switch").create({
+	db,
+	logAudit,
+	notifyChange,
+	envOff: /^(true|1|yes|on)$/i.test(String(process.env.INVESTOR_READ_ONLY_OFF ?? "").trim()),
+});
+investorReadOnly.mount(app, { requireRole, refuseCrossOrigin });
+// </investor-read-only-switch-wiring>
+
 // GET /api/admin/cancelled-loads: the loads whose status is cancelled, for the
 // Super Admin "Cancelled loads" page, with when, who and why from the app's own
 // records (lib/cancelled-loads-view.js). A list only; it writes nothing.
-// Off, it answers 404 FEATURE_OFF after the role gate and before any read.
-const CANCELLED_LOADS_PAGE_ENABLED = process.env.CANCELLED_LOADS_PAGE_ENABLED === "true";
+// Off, it answers 404 FEATURE_OFF after the role gate and before any sheet or
+// record read. The switch is a Super Admin's, on Data issues, asked per request.
+// <cancelled-loads-switch-wiring>
+const cancelledLoadsSwitch = require("./lib/cancelled-loads-switch").create({ db, logAudit, notifyChange });
+cancelledLoadsSwitch.mount(app, { requireRole, refuseCrossOrigin });
+// </cancelled-loads-switch-wiring>
 const cancelledLoadsView = require("./lib/cancelled-loads-view");
 app.get("/api/admin/cancelled-loads", requireRole("Super Admin"), async (req, res) => {
 	try {
-		if (!CANCELLED_LOADS_PAGE_ENABLED) {
+		if (!cancelledLoadsSwitch.isOn()) {
 			return res.status(404).json({ error: "The cancelled loads list is switched off on this server.", code: "FEATURE_OFF" });
 		}
 		let jobTracking;
@@ -45480,9 +47688,8 @@ function sendPeriodRefusal(req, res, kind, periods, extra, audit) {
 // (the drift figure printed beside the frozen one) and page 1 of the statement
 // PDF. Reopening a period also re-links an `owed` row to live earnings, so a
 // month reopened after such a delete settles at a different number with nothing
-// recording why. Measured on production 2026-08-08: 381 of 391 live loads sit in
-// a locked month, $313,922.93 of completed revenue, and the single largest
-// (load 553198052, $4,800, 2026-05) sits in a month already marked PAID.
+// recording why. Most live loads sit in a locked month, some of them in months
+// already marked PAID.
 //
 // Ungated on PERIOD_FINALIZE_ENABLED, like every other lock guard: with the flag
 // off period_locks is empty, isLocked() is false for everything, and this costs
@@ -45575,7 +47782,10 @@ app.delete("/api/loads/:loadId", requireRole("Super Admin"), async (req, res) =>
 		const rowIndex = (matches[0] && matches[0]._rowIndex) || 0;
 
 		const deletedBy = req.session.user.username || req.session.user.full_name || "";
-		db.prepare("INSERT INTO deleted_loads (load_id, row_index, deleted_by) VALUES (?, ?, ?)").run(lid, rowIndex, deletedBy);
+		// The delete's id, and a digest of each row it hides so a later row with this ID can be told from them
+		// (nothing with the flag off).
+		const tombstone = db.prepare("INSERT INTO deleted_loads (load_id, row_index, deleted_by) VALUES (?, ?, ?)").run(lid, rowIndex, deletedBy);
+		deletedLoadRestore.recordDigests(tombstone.lastInsertRowid, jobTracking, lid);
 
 		// The most destructive load action in the app previously left NO audit row —
 		// only a dispatch notification, which is a feed item that ages out, not a
@@ -45653,12 +47863,28 @@ app.get("/api/admin/deleted-loads", requireRole("Super Admin"), async (req, res)
 			isLocked,
 			timeZone: APP_TIMEZONE,
 		});
-		res.json({ loads, count: loads.length });
+		res.json({ loads, count: loads.length, ...deletedLoadRestore.listFields() });
 	} catch (error) {
 		console.error("Error listing deleted loads:", error.message);
 		res.status(500).json({ error: "The deleted loads could not be listed." });
 	}
 });
+
+// RESTORING A DELETED LOAD (lib/deleted-load-restore.js), on only when DELETED_LOAD_RESTORE_ENABLED is exactly
+// "true": the Super Admin restore route, the create routes' check for a Load ID an old delete still names, and a
+// step in front of GET /api/dashboard that tells a Super Admin of a live row such a delete hides.
+require("./lib/deleted-load-restore").ensureSchema(db);
+const deletedLoadRestore = require("./lib/deleted-load-restore").create({ db, enabled: process.env.DELETED_LOAD_RESTORE_ENABLED === "true", auditText });
+deletedLoadRestore.mount(app, {
+	requireRole, refuseCrossSite, periodLocksReadable, getJobTrackingCached, jobTrackingMonthCols, tripDayLockCover,
+	loadRowPeriods, lockedAmong, periodLabel, notifyChange, jtCacheInvalidate, pickAddressColumn, excludeDroppedLoads,
+	// Stored as a Super Admin-only dispatch notice (SUPER_ADMIN_ONLY_NOTICE_TYPES) and sent live to that room only.
+	notifySuperAdmins: (notice) => {
+		insertDispatchNotification.run(notice.type, notice.title, notice.body, JSON.stringify(notice.metadata || {}));
+		if (io) io.to("super-admin").emit("dispatch-notification", notice);
+	},
+});
+console.log(`[deleted-load-restore] ${deletedLoadRestore.enabled ? "on" : "off"}`);
 
 // WHICH settlement months does one (driver, date, action) override move?
 //
@@ -45722,7 +47948,11 @@ app.get("/api/admin/deleted-loads", requireRole("Super Admin"), async (req, res)
 // (loadRowPeriods(), the cover included) join the answer. A driver's load whose
 // trip history or ELD could not be read makes the answer null: the gate refuses
 // as unresolved.
-function excludedDayPeriods({ driver, date, action, jobTracking, blankDropoffFrom = null, tripCover = null }) {
+//
+// `arrivalCover` is arrivalDayLockCover()'s answer (null while the arrival pickup
+// date is off), added the same way: a load also covers the date when its arrival
+// window does, and a status history that can't be read makes the answer null.
+function excludedDayPeriods({ driver, date, action, jobTracking, blankDropoffFrom = null, tripCover = null, arrivalCover = null }) {
 	// ⚠️ `own` is deliberately NOT run through LOCKABLE_MONTH_KEY, because
 	// filtering it would DROP it from the array, which is a PERMIT. The producers
 	// below need the test because they build their keys from arbitrary sheet cells;
@@ -45753,6 +47983,11 @@ function excludedDayPeriods({ driver, date, action, jobTracking, blankDropoffFro
 			const trip = tripCover.daysFor(row);
 			if (trip.error) return null;
 			covers = covers || trip.days.includes(date);
+		}
+		if (arrivalCover) {
+			const arrival = arrivalCover.daysFor(row);
+			if (arrival.error) return null;
+			covers = covers || arrival.days.includes(date);
 		}
 		if (!covers) continue;
 		loadRowPeriods(row, cols).periods.forEach((m) => months.add(m));
@@ -45802,9 +48037,11 @@ async function excludedDayGate({ driver, date, action }) {
 	// The blank drop-off fallback's FROM, read as the payout ledger reads it
 	// (gatherLedgerScopeFacts()), so the lock covers the days the ledger pays.
 	const blankDropoffFrom = financialsCalc.loadPayDays.blankFallbackFromEnv(process.env, "dropoff");
-	// The trip work-day rule's days (null while it is off): see excludedDayPeriods().
+	// The trip work-day rule's days and the arrival pickup date's (each null while
+	// it is off): see excludedDayPeriods().
 	const tripCover = action !== "add" && jobTracking ? tripDayLockCover(jobTracking.headers) : null;
-	const periods = excludedDayPeriods({ driver, date, action, jobTracking, blankDropoffFrom, tripCover });
+	const arrivalCover = action !== "add" && jobTracking ? arrivalDayLockCover(jobTracking.headers) : null;
+	const periods = excludedDayPeriods({ driver, date, action, jobTracking, blankDropoffFrom, tripCover, arrivalCover });
 	if (periods === null) return { refuse: "unresolved", periods: [] };
 	const locked = lockedAmong(periods);
 	return locked.length ? { refuse: "finalized", periods: locked } : { refuse: null, periods };
@@ -46339,12 +48576,16 @@ app.delete("/api/data/:rowIndex", requireRole("Super Admin"), async (req, res) =
 			// deliberately not retried on timeout, so a timeout leaves it genuinely
 			// unknown whether the row is gone. See the same note in remove-rows.
 			logAudit(req, "delete_sheet_row_failed", "sheet_row", `${sheetName}!${rowIndex}`, auditDetails("failed", { error: err.message }));
+			// The delete may have landed: a sent load's row is noted all the same (the job reads the sheet).
+			if (sheetName === "Job Tracking") autoInvoiceRowsRemoved(headers, [row]);
 			throw err;
 		}
 
 		logAudit(req, "delete_sheet_row", "sheet_row", `${sheetName}!${rowIndex}`, auditDetails("deleted"));
 		// The 60s Job Tracking cache would otherwise keep serving the deleted row.
 		if (guarded) jtCacheInvalidate();
+		// A load whose invoice the job sent is held as removed, not read as a month archived.
+		if (sheetName === "Job Tracking") autoInvoiceRowsRemoved(headers, [row]);
 
 		res.json({ success: true });
 	} catch (error) {
@@ -46356,6 +48597,34 @@ app.delete("/api/data/:rowIndex", requireRole("Super Admin"), async (req, res) =
 // ============================================================
 // DASHBOARD — Aggregated data from multiple sheets
 // ============================================================
+// `_pickupArrival` (lib/arrival-pickup-display.js) on request-local rows, before any
+// sanitizing, each cell read as the weekly invoice reads it. No key while the rule is off.
+function annotatePickupArrival(headers, rows) {
+	const cols = invoiceWeekColumns(headers);
+	const assignedCol = jobTrackingMonthCols(headers).dateCol;
+	const cell = (row, col) => (col ? row[col] : "");
+	return arrivalPickupDisplay.annotateRows({
+		db, env: process.env, rows, zone: APP_TIMEZONE, tripFrom: TRIP_WORK_DAYS_FROM, payTypes: getDriverPayStructures,
+		read: {
+			loadId: (row) => cell(row, cols.loadIdCol),
+			completed: (row) => /delivered|completed|pod received/i.test(cell(row, cols.statusCol) || ""),
+			driverKey: (row) => normalizeDriverName(cell(row, cols.driverCol)),
+			assigned: (row) => (cell(row, assignedCol) ? moneySheetDate(cell(row, assignedCol)) : null),
+			scheduled: (row) => {
+				const d = cell(row, cols.pickupCol) ? parseInvoiceDate(cell(row, cols.pickupCol)) : null;
+				return d && !isNaN(d) ? fmtLocalDate(d) : "";
+			},
+		},
+		log: (msg) => console.warn(`[arrival-pickup] ${msg}`),
+	});
+}
+
+// "Dispatchers don't receive revenue totals", set by a Super Admin on Data issues; off by default.
+// <dispatcher-revenue-switch-wiring>
+const dispatcherRevenueSwitch = require("./lib/dispatcher-revenue-switch").create({ db, logAudit, notifyChange });
+dispatcherRevenueSwitch.mount(app, { requireRole, refuseCrossOrigin });
+// </dispatcher-revenue-switch-wiring>
+
 app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		// Use shared 60s Job Tracking cache (invalidated by mutations) instead of
@@ -46474,10 +48743,12 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// uncategorized rows (status matches none of the four regexes) are
 		// excluded from all three totals so the cards match the breakdown
 		// modal content exactly.
+		// With the switch on, only a Super Admin's totals are computed and sent.
+		const sendRevenue = req.session.user.role === "Super Admin" || !dispatcherRevenueSwitch.isOn();
 		let revTotal = 0,
 			revPaid = 0,
 			revPending = 0;
-		jobTracking.data.filter(hasLoadId).forEach((r) => {
+		if (sendRevenue) jobTracking.data.filter(hasLoadId).forEach((r) => {
 			const amt = parseAmount(jtPayCol ? r[jtPayCol] : 0);
 			if (!amt) return;
 			const status = statusCol ? (r[statusCol] || "").trim() : "";
@@ -46517,7 +48788,7 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// mid-trip (heading-to-shipper..unloading); a driver whose only loads are
 		// Dispatched (queued, unaccepted) or Assigned (accepted, not started) is
 		// "Queued" — distinguish them in the fleet pill so dispatchers see the
-		// difference between "Hollis is driving" and "Hollis has work waiting."
+		// difference between "Hobart is driving" and "Hobart has work waiting."
 		const inProgressRe = /^(heading to shipper|at shipper|loading|in transit|at receiver|unloading)$/i;
 		// A Driver cell that reads as a built-in property name counts toward a
 		// directory driver exactly as a blank one does (driverNameForTotals()) —
@@ -46597,7 +48868,7 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 
 		// Pre-resolve origin/destination address columns so we can enrich every
 		// job row with plain "City, ST ZIP" strings that the new Pickup/Drop-off
-		// table columns render. Desoren asked for this 2026-04-20 because the
+		// table columns render. Desilas asked for this 2026-04-20 because the
 		// raw "Pickup Info" sheet column carries broker-facing references like
 		// "Brothers WMS RDC - MPS REF/PU#: 29284990" that are useless for
 		// scanning the dispatch board.
@@ -46621,6 +48892,7 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// Needs Review codes (`_review`, lib/load-review-flags.js): on these raw rows, before
 		// sanitizing, so a withheld Load ID still gets its code (nothing with the flag off)
 		annotateDashboardPickupReview(jobTracking.headers, loadIdCol, [...unassignedJobs, ...activeJobs, ...completedJobs]);
+		annotatePickupArrival(jobTracking.headers, [...unassignedJobs, ...activeJobs, ...completedJobs]);
 
 		// Sanitize broker contact data for non-Admin roles
 		// A Dispatcher's rows also carry `_loadKey` beside a withheld Load ID
@@ -46651,20 +48923,31 @@ app.get("/api/dashboard", requireRole("Super Admin", "Dispatcher"), async (req, 
 		// The automatic invoice drafts' status on the completed loads (`_autoInvoice`, codes
 		// only): a Super Admin's rows, while real drafts are on (lib/auto-invoice-job.js).
 		autoInvoice.annotateCompletedRows({ rows: respCompleted, headers: jobTracking.headers, isSuperAdmin: req.session.user.role === "Super Admin" });
+		// One invoice status on each completed load (`_invoiceStatus`, codes only): a Super
+		// Admin's rows, after the job's own chip (lib/invoice-evidence.js).
+		invoiceEvidence.annotateCompletedRows({ rows: respCompleted, headers: jobTracking.headers, isSuperAdmin: req.session.user.role === "Super Admin" });
+		// Factored loads (`_factoring`) and button drafts that may be in Gmail
+		// (`_draftInflight`): a Super Admin's rows, only where a row exists or
+		// marking is on for a listed account (lib/factoring-routes.js).
+		factoringRoutes.annotateDashboard(req, { headers: jobTracking.headers, active: respActive, completed: respCompleted });
 
 		res.json({
 			timestamp: new Date().toISOString(),
+			// While Google refuses the app's Gemini key: the banner's cause and text, else null.
+			aiOutage: geminiOutage.status(),
 			kpis: {
 				activeLoads: activeJobs.length,
 				unassignedLoads: unassignedJobs.length,
 				completedThisWeek,
 				completedThisMonth,
 				fleetUtilization: { assigned: assignedTrucks, total: totalTrucks },
-				revenue: {
-					total: Math.round(revTotal * 100) / 100,
-					paid: Math.round(revPaid * 100) / 100,
-					pending: Math.round(revPending * 100) / 100,
-				},
+				...(sendRevenue ? {
+					revenue: {
+						total: Math.round(revTotal * 100) / 100,
+						paid: Math.round(revPaid * 100) / 100,
+						pending: Math.round(revPending * 100) / 100,
+					},
+				} : {}),
 			},
 			unassignedJobs: respUnassigned,
 			jobTrackingHeaders: jobTracking.headers,
@@ -46941,7 +49224,7 @@ function emitLoadEventToDispatch(event, payload, { row = null, index = currentSh
 // lib/withheld-load-key.js). A Load ID that holds broker contact reaches a
 // Dispatcher as its shown text only, so since #525 a Dispatcher could see such a
 // load but not open, edit, assign or override it. With WITHHELD_LOAD_REFS_ENABLED
-// on (off by default; on after the replica check and Arvin's yes), a Dispatcher
+// on (off by default; on after the replica check and the developer's yes), a Dispatcher
 // is also served an opaque key beside each withheld ID (`_loadKey` on a load row,
 // `loadKey` beside a `loadId`, `CurrentLoadKey`, `QueuedLoadKeys`, `load_key`),
 // and may name the load by it wherever a route takes a Load ID:
@@ -47438,7 +49721,7 @@ function findDriverNameClash(name, opts = {}) {
 // directory sync does not delete it (syncDriverToCarrierSheet(), after its own
 // account is gone), and a driver's profile-picture upload does not replace its
 // picture (POST /api/drivers-directory/:id/profile-picture, excepting the
-// uploader). A legacy account "Soren  King" beside the real "Soren King" must not
+// uploader). A legacy account "Silas  Knox" beside the real "Silas Knox" must not
 // act on the real driver's row.
 function driverNameHeldByOtherAccount(name, exceptUserIds = []) {
 	return findDriverNameClashes(name, { directory: false, exceptUserIds })
@@ -47487,7 +49770,7 @@ function findTruckForDriverAccount(name, exceptUserIds = []) {
 // assignDriverToTruck()'s release fold it only while no other account holds the
 // name under another spelling, and other name-keyed truck reads still compare
 // case-insensitively, which does not fold spacing. Assigning
-// "Soren  King" to a truck therefore resolves to "Soren King", the driver it
+// "Silas  Knox" to a truck therefore resolves to "Silas Knox", the driver it
 // names, rather than starting a second spelling of one driver. The account's
 // spelling wins because it is the one a driver's own session looks the truck up
 // by; a directory spelling is used for a driver with no account. Usernames and
@@ -47635,8 +49918,8 @@ async function driverOwnsAnyLoad(loadIds, driverName) {
 // a driver (or a stale driver app) moving a cancelled load to Delivered — back
 // into revenue, driver pay and the investor payout — or declining it back onto
 // the board as Unassigned. It is a rule now, judged on the BOUND row the write
-// lands on and never on the deduplicated view: load 7052901 has a live row
-// above a cancelled "#7052901" copy, and its driver must keep advancing the
+// lands on and never on the deduplicated view: a load can have a live row
+// above a cancelled "#"-prefixed copy, and its driver must keep advancing the
 // live one. Driver role only. Returns true when it has answered.
 function sentIfDriverWriteOnCancelledRow(req, res, headers, row, action, loadId) {
 	if (req.session?.user?.role !== "Driver") return false;
@@ -47659,7 +49942,7 @@ function sentIfDriverWriteOnCancelledRow(req, res, headers, row, action, loadId)
 // cache no longer filtered in place, a cancelled bottom copy naming driver B
 // makes B the "owner" of the id every time — and B could then rewrite driver
 // A's earlier copy (Delivered → Dispatched in an open month moves A's weekly
-// pay). Load 7052901 is unaffected: its live row names its own driver. Driver
+// pay). The duplicated load above is unaffected: its live row names its own driver. Driver
 // role only. Returns true when it has answered.
 function sentIfDriverWriteOnOthersRow(req, res, headers, row, driverName, action, loadId) {
 	if (req.session?.user?.role !== "Driver") return false;
@@ -47700,7 +49983,7 @@ function excludeDroppedLoads(rows, headers, deletedIds) {
 	const loadIdCol = findCol(headers || [], /load.?id|job.?id/i);
 	const statusCol = findCol(headers || [], /^(job[\s._-]?)?status$/i) || findCol(headers || [], /status/i);
 	// normalizeLoadId() on BOTH sides. The delete route stores "#X" as "x", and
-	// the sheet spells a load both ways ("#540935268" beside "540935268"), so the
+	// the sheet spells a load both ways ("#990100150" beside "990100150"), so the
 	// old raw-lowercase compare left a soft-deleted "#X" row in revenue and pay.
 	// loadKeySet() is below; the weekly invoice uses the same pair.
 	const ids = loadKeySet(deletedIds instanceof Set ? deletedIds : getDeletedLoadIds());
@@ -47798,7 +50081,7 @@ function tripDayResolver(fromMonth = TRIP_WORK_DAYS_FROM) {
 }
 
 // THE MONTH-END LOCK OVER THE TRIP RULE'S DAYS (pay plan 2026-10-21, section 2;
-// Arvin's e). The trip work-day rule pays days outside a load's window (the
+// the developer's e). The trip work-day rule pays days outside a load's window (the
 // drive to the pickup, an unloading day after the Drop-off Appointment, a load
 // with a blank window), each settling in the load's Assigned month, or in its
 // own month when the load has none. The lock guards ask which months a load
@@ -47817,14 +50100,14 @@ function tripDayLockCover(headers) {
 	if (!resolver) return null;
 	const invoiceCols = invoiceWeekColumns(headers);
 	const monthCols = jobTrackingMonthCols(headers);
-	const vidOf = invoiceTruckVidReader(headers);
+	const eldOf = invoiceTruckEldReader(headers);
 	const completionCol = findCol(headers || [], /completion.*date|status.*update.*date/i);
 	return {
 		daysFor(row) {
 			const loadId = monthCols.loadIdCol ? String(row[monthCols.loadIdCol] || "").trim() : "";
 			if (!loadId) return { days: [] };
 			const settleMonth = loadAssignedMonthKey(row, monthCols);
-			const vid = vidOf(row);
+			const eld = eldOf(row);
 			// The ledger's window, read as ledgerLoadRows() and computeLedgerScope() read it.
 			const assigned = monthCols.dateCol && row[monthCols.dateCol] ? moneySheetDate(row[monthCols.dateCol]) : null;
 			const pickup = moneySheetDate(monthCols.pickupDateCol ? row[monthCols.pickupDateCol] : null);
@@ -47839,11 +50122,33 @@ function tripDayLockCover(headers) {
 			];
 			const days = new Set();
 			for (const window of windows) {
-				const answer = resolver.forLoad({ loadId, settleMonth, vid, window });
+				const answer = resolver.forLoad({ loadId, settleMonth, ...eld, window });
 				if (answer && answer.error) return { days: [], error: answer.error };
 				for (const d of tripWorkDays.tripDaysOrNull(answer) || []) days.add(d);
 			}
 			return { days: [...days].sort() };
+		},
+	};
+}
+
+// The override gate's cover for the arrival pickup date (null while off): an arrival
+// window can start before the Pickup Appointment, so excludedDayPeriods() also asks
+// daysFor(row), status- and pay-type-blind like the trip cover; { error } refuses.
+function arrivalDayLockCover(headers) {
+	const fromDay = financialsCalc.arrivalPickup.ruleFromEnv(process.env);
+	const resolver = fromDay ? financialsCalc.arrivalPickup.createArrivalResolver({ db, fromDay }) : null;
+	if (!resolver) return null;
+	const cols = jobTrackingMonthCols(headers);
+	return {
+		daysFor(row) {
+			const loadId = cols.loadIdCol ? String(row[cols.loadIdCol] || "").trim() : "";
+			if (!loadId) return { days: [] };
+			const assigned = cols.dateCol && row[cols.dateCol] ? moneySheetDate(row[cols.dateCol]) : null;
+			const answer = resolver.forLoad({ loadId, assigned, completed: true });
+			if (answer && answer.error) return { days: [], error: answer.error };
+			if (!answer || !answer.start) return { days: [] };
+			const win = loadPayDays.payWindow({ dropoff: moneySheetDate(cols.dropoffDateCol ? row[cols.dropoffDateCol] : null), arrival: answer });
+			return { days: win ? jtExpandDateRange(win.start, win.end || win.start) : [] };
 		},
 	};
 }
@@ -47891,6 +50196,20 @@ function warnTruckChargeFromClosedMonth() {
 	if (msg) console.warn(`[truck-charge] ${msg}`);
 }
 warnTruckChargeFromClosedMonth();
+// The arrival pickup date at boot: its state and FROM, a warning for a FROM that is no
+// date or for the recorder off, and the closed-month notice. The pay paths read the
+// same two settings through lib/arrival-pickup.js on each request.
+function warnArrivalPickupFromClosedMonth() {
+	const arrival = financialsCalc.arrivalPickup;
+	const notes = [];
+	const fromDay = arrival.ruleFromEnv(process.env, (msg) => notes.push(msg));
+	console.log(`[arrival-pickup] ${arrival.stateLine(fromDay)}`);
+	if (fromDay && !ARRIVAL_PICKUP_RECORDER_ENABLED) notes.push(arrival.RECORDER_OFF_WARNING);
+	const closed = fromDay ? arrival.fromMonthClosedWarning(fromDay, financialsCalc.ledgerDayOnce.latestClosedMonth(db)) : null;
+	if (closed) notes.push(closed);
+	for (const msg of notes) console.warn(`[arrival-pickup] ${msg}`);
+}
+warnArrivalPickupFromClosedMonth();
 // While the rule is on, every start brings invoice_paid_days up to the live
 // invoices (backfillInvoicePaidDays(), idempotent), so an invoice made while the
 // rule was off is never paid twice. Review its dry run first
@@ -48129,7 +50448,7 @@ function loadAssignedMonthKey(row, cols) {
 // pickup is not monotone the way widening the drop-off is:
 //
 //   1. IT SHIFTS THE WINDOW'S START, so the window can LOSE a day rather than only
-//      gain one. Measured on production 2026-08-09: load 529227269's Pickup
+//      gain one. Measured on production 2026-08-09: load 990100120's Pickup
 //      Appointment is "2025/09/23 23:59", which the strict parser cannot read, so
 //      today the fallback below starts the window at the ASSIGNED date 2025-09-22.
 //      Reading the cell moves the start to 09-23 and drops 09-22 — and a start that
@@ -48497,654 +50816,21 @@ const driverPositionLimiter = rateLimit({
 	standardHeaders: true,
 });
 
-// ⚠️ requireRole BEFORE the limiter, matching the order stated beside
-// crossSiteGuard and used by fuelEventsLimiter / fuelGallonsLimiter: a request we
-// are going to refuse anyway must not first consume the budget of the session it
-// is not authenticated as. Reversed, an unauthenticated caller could spend a real
-// driver's window on 403s.
-app.get(["/api/driver/position", "/api/driver/me/position"], requireRole("Driver", "Super Admin"), driverPositionLimiter, (req, res) => {
-	try {
-		const user = req.session.user;
-		const driverName = (user.driverName || user.driver_name || "").trim();
-		// A Super Admin using the driver app (/driver permits the role) usually has
-		// no linked driver name, and a Driver whose account is not linked to a
-		// carrier row is an admin-side gap. Both degrade to the same honest empty
-		// answer rather than an error: the map renders its no-pin state, which is
-		// also what it does for a truck with no ELD. A 404 here would surface a
-		// linkage gap as a broken driver screen.
-		if (!driverName) return res.json({ ok: true, position: null, reason: "no_driver_name" });
-
-		// The widened resolver the fuel endpoints use: active truck_assignments
-		// row first, falling back to trucks.assigned_driver, matching on
-		// normalizeDriverName() rather than SQL TRIM(LOWER()). Reusing it keeps this
-		// route from becoming a fourth spelling of "which truck is this driver in".
-		const truck = resolveTruckForDriverName(driverName);
-		const vehicleId = (truck && truck.routemate_vehicle_id) || "";
-		if (!vehicleId) {
-			return res.json({
-				ok: true, position: null,
-				unit: (truck && truck.unit) || "",
-				reason: truck ? "truck_not_eld_linked" : "no_truck_assigned",
-			});
-		}
-
-		// Two rows: the latest clean fix, and the one before it as a heading
-		// fallback. idx_rm_tel_clean covers (routemate_vehicle_id, dropped_reason,
-		// id DESC) exactly, so this is two index reads.
-		const rows = db.prepare(
-			`SELECT latitude, longitude, speed, bearing, fuel_pct, location_date_ms,
-			        source, engine_hours, geocoded_location
-			   FROM routemate_telemetry
-			  WHERE routemate_vehicle_id = ? AND dropped_reason = ''
-			  ORDER BY id DESC LIMIT 2`
-		).all(vehicleId);
-		const rm = rows[0] || null;
-		const prev = rows[1] || null;
-
-		// Same 14-day visibility window dispatch gets, deliberately: an ELD pings
-		// only while the truck is powered, so a 5-minute freshness gate threw away
-		// the position of every parked truck and hid it entirely (owner report,
-		// 2026-07-27). RECENCY is published as lastPingAge and left to the UI to
-		// render as Online/Dormant/Offline — visibility and freshness are different
-		// questions. Making this window narrower than dispatch's would put the
-		// driver and the dispatcher looking at contradicting maps.
-		const STALE_SHOW_MS = 14 * 24 * 60 * 60 * 1000;
-		// A linked truck whose ELD has lost GPS reports NULL/0 coordinates. Letting
-		// that through pins the truck at the equator, which is worse than no pin.
-		const hasFix = rm
-			&& Number.isFinite(rm.latitude) && Number.isFinite(rm.longitude)
-			&& (rm.latitude !== 0 || rm.longitude !== 0)
-			&& Number.isFinite(rm.location_date_ms)
-			&& Date.now() - rm.location_date_ms < STALE_SHOW_MS;
-		if (!hasFix) {
-			return res.json({ ok: true, position: null, unit: (truck && truck.unit) || "", reason: "no_recent_fix" });
-		}
-		// No fix the device took before it was linked to this truck: it was taken
-		// on another vehicle, or wherever the unit sat (B11; the rule
-		// /api/locations/latest applies, lib/eld-position.js).
-		const linkedSince = eldDeviceLinkedSinceMs(truck.id, vehicleId);
-		if (eldPosition.fixPredatesLink(rm.location_date_ms, linkedSince)) {
-			return res.json({ ok: true, position: null, unit: (truck && truck.unit) || "", reason: "no_fix_since_link" });
-		}
-
-		// Heading: the device's own bearing (numeric degrees or a compass string),
-		// else the rhumb-line bearing from the previous clean fix, when that one
-		// was taken since the link too. Same two-step, and the same helper, as
-		// /api/locations/latest — a driver's camera should point where the
-		// dispatcher's arrow points.
-		let heading = parseRoutemateBearing(rm.bearing);
-		if (heading == null && prev
-			&& Number.isFinite(prev.latitude) && Number.isFinite(prev.longitude)
-			&& (prev.latitude !== rm.latitude || prev.longitude !== rm.longitude)
-			&& !eldPosition.fixPredatesLink(prev.location_date_ms, linkedSince)) {
-			heading = geolib.getRhumbLineBearing(
-				{ latitude: prev.latitude, longitude: prev.longitude },
-				{ latitude: rm.latitude, longitude: rm.longitude },
-			);
-		}
-
-		const speedMps = Number.isFinite(rm.speed) ? rm.speed : 0;
-		const lastPingAge = Date.now() - rm.location_date_ms;
-		// Voice notes' driver-safety gate (lib/voice-note-gate.js): since when the
-		// truck has been stopped, from its recent clean fixes taken since the
-		// link: the last fix above the moving threshold, else the oldest one read
-		// (stopped at least since then). Null while the latest fix is moving.
-		// Bounded: at most 120 rows of the same index read as above.
-		let stoppedSinceMs = null;
-		if (!(speedMps > voiceNoteGate.MOVING_MPS)) {
-			const recent = db.prepare(
-				`SELECT speed, location_date_ms FROM routemate_telemetry
-				  WHERE routemate_vehicle_id = ? AND dropped_reason = ''
-				  ORDER BY id DESC LIMIT 120`
-			).all(vehicleId).filter((f) => !eldPosition.fixPredatesLink(f.location_date_ms, linkedSince));
-			stoppedSinceMs = voiceNoteGate.stoppedSinceMs(recent);
-		}
-		res.json({
-			ok: true,
-			unit: (truck && truck.unit) || "",
-			position: {
-				latitude: rm.latitude,
-				longitude: rm.longitude,
-				// `speed` stays METRES PER SECOND, the column's unit and the unit
-				// /api/locations/latest publishes — the Linxup receiver converts
-				// mph->m/s on the way in and MOVEMENT_MOVING_MPS compares against it.
-				// speedMph is a convenience for the overlay's pill so the conversion
-				// is not re-derived (and mis-derived) per component.
-				speed: speedMps,
-				speedMph: Math.round((speedMps * 2.23694) * 10) / 10,
-				heading: heading == null ? null : heading,
-				timestamp: new Date(rm.location_date_ms).toISOString(),
-				lastPingAge,
-				// The provider that wrote this fix, by the rule /api/locations/latest
-				// uses — every Linxup fix used to be served as 'routemate'. The driver
-				// app reads any source but 'phone' as the truck's device.
-				source: eldFeedHealth.deviceProvider(rm) || "eld",
-				fuelPct: Number.isFinite(rm.fuel_pct) ? rm.fuel_pct : null,
-				// Same three-state classifier the tracking panel uses, computed here
-				// so the driver and the dispatcher cannot disagree about whether the
-				// truck is moving.
-				movement: classifyMovement({ lastPingAge, speed: speedMps }),
-				stoppedSinceMs,
-			},
-		});
-	} catch (err) {
-		console.error("driver position error:", err.message);
-		res.status(500).json({ ok: false, error: "Failed to read position" });
-	}
-});
-
 // Driver training videos, default OFF (true/1/yes/on turns it on). On, the driver app's payload carries
 // `trainingVideos` (lib/driver-training-videos.js); off, no key and the app shows nothing new.
 const DRIVER_TRAINING_VIDEOS_ENABLED = /^(true|1|yes|on)$/i.test(String(process.env.DRIVER_TRAINING_VIDEOS_ENABLED ?? "").trim());
 const driverTrainingVideos = require("./lib/driver-training-videos");
 
-// GET /api/driver/:driverName — All data for one driver (single batchGet)
-//
-// ⚠️ SUPER ADMIN (ANY DRIVER) OR THE NAMED DRIVER, AND NO OTHER ROLE.
-// requireRole answers a Dispatcher or an Investor 403 "Forbidden" before the
-// handler runs, so a refused caller costs no sheet or database read. This is the
-// driver app's payload: the driver's loads, messages, expenses and invoice
-// totals, their carrier-directory row and their documents. Its only caller is
-// the driver app (client/src/stores/driver.js, reached from the /driver view,
-// which admits Driver and Super Admin). Dispatch reads driver data through its
-// own routes. If a dispatch screen ever needs this payload, strip what that
-// role does not see BEFORE adding it here: `invoices`, `expenses` and the rate
-// columns are financial.
-//
-// The self check folds BOTH sides through normalizeDriverName(), the rule every
-// other ownership check here uses (driverOwnsInvoice, loadBelongsToDriver,
-// resolveDriverActor), and refuses a blank session name outright rather than
-// comparing it, the narrowing driverOwnsInvoice() made so "" never matches "".
-// It tests `!== "Super Admin"`, not `=== "Driver"`, so it still holds if the
-// role list is ever widened; the column strip and the roster below key on the
-// same test for the same reason. Pinned by scripts/test-driver-page-role-gate.js.
-app.get("/api/driver/:driverName", requireRole("Super Admin", "Driver"), async (req, res) => {
-	try {
-		const driverName = decodeURIComponent(req.params.driverName).trim();
+// The driver stepper's GPS phases, off unless exactly "true" (lib/gps-phases.js). On, each active
+// load in the driver app's payload carries `_gpsPhases` { pickup, drop }; off, no key and no lookup.
+const DRIVER_STEPPER_GPS_PHASES_ENABLED = process.env.DRIVER_STEPPER_GPS_PHASES_ENABLED === "true";
+const driverGpsPhases = require("./lib/gps-phases").create({ enabled: DRIVER_STEPPER_GPS_PHASES_ENABLED, readers: () => gpsPhasesReaders() });
 
-		// Super Admin reads any driver; every other caller reads only themself.
-		if (req.session.user.role !== "Super Admin") {
-			const sessionName = normalizeDriverName(req.session.user.driverName);
-			if (!sessionName || normalizeDriverName(driverName) !== sessionName) {
-				return res.status(403).json({ error: "Forbidden" });
-			}
-		}
-		// Use the shared 60s in-memory cache so the driver endpoint matches the
-		// rest of the load-aggregating endpoints (/api/dashboard, /api/investor,
-		// /api/financials, /api/public/track). Cold reads still hit Sheets, but
-		// warm reads now respond in ~10ms instead of 2-5s, and drop cancelled +
-		// soft-deleted rows the same way the admin KPIs do. A request-local copy:
-		// the _docCount / _queuePosition annotations below must not land on the
-		// shared cache (see liveJobTrackingView()).
-		const jobTracking = liveJobTrackingView(await getJobTrackingCached());
-		const carrierDB = getCarrierDBFromSQLite();
-
-		// Find driver column in Job Tracking. Regex covers the common
-		// labels we've actually seen ("Driver", "Driver Name", "Assigned Driver")
-		// plus "Operator" as a defensive fallback. If a sheet is ever renamed
-		// outside these patterns, log it loudly — silent regex misses used to
-		// return zero loads with no signal to the driver or the operator.
-		const driverCol = findCol(jobTracking.headers, /driver|operator/i);
-		if (!driverCol) {
-			console.error(`[driver-data] No driver column matched in Job Tracking headers for driverName=${driverName}. Headers: ${JSON.stringify(jobTracking.headers)}`);
-		}
-		const carrierDriverCol =
-			findCol(carrierDB.headers, /driver|operator/i) || carrierDB.headers[0];
-
-		// Filter loads for this driver. normalizeDriverName tolerates internal
-		// whitespace variants in the sheet so a typo'd row doesn't silently
-		// drop loads from the driver's app.
-		const driverNameNorm = normalizeDriverName(driverName);
-		const loads = driverCol
-			? jobTracking.data.filter(
-					(r) => normalizeDriverName(r[driverCol]) === driverNameNorm,
-				)
-			: [];
-
-		// Build a diagnostic payload for the two empty-load failure modes we've
-		// actually seen in production: (1) the Job Tracking sheet header drifts
-		// outside the /driver|operator/i regex, (2) the column matches but the
-		// session driver name doesn't match any row. Both manifest as "the
-		// driver app shows zero loads" with no on-screen signal. Surfacing the
-		// reason here lets an admin curl /api/driver/<name> and see what broke
-		// without having to tail server logs. Built for Super Admin only: no other
-		// caller receives it (scripts/test-documents-role-gates.js).
-		const diagnostic = {};
-		const buildDiagnostic = req.session.user.role === "Super Admin";
-		if (buildDiagnostic && !driverCol) {
-			diagnostic.warning = "driver_column_not_matched";
-			diagnostic.sheetHeaders = jobTracking.headers;
-		} else if (buildDiagnostic && jobTracking.data.length > 0 && loads.length === 0) {
-			diagnostic.warning = "no_loads_for_driver";
-			diagnostic.driverNameSearched = driverNameNorm;
-			diagnostic.sampleDriverNamesInSheet = [
-				...new Set(
-					jobTracking.data
-						.map((r) => (r[driverCol] || "").trim())
-						.filter(Boolean),
-				),
-			].slice(0, 5);
-		}
-
-		// Find driver info from Carrier Database
-		const driverInfo = carrierDB.data.find(
-			(r) =>
-				(r[carrierDriverCol] || "").trim().toLowerCase() ===
-				driverName.toLowerCase(),
-		);
-
-		// Messages from SQLite (fast indexed query). Attachments ride along, so the
-		// driver sees the photos and files Dispatch sends (served under /uploads/chat/
-		// to the conversation's participants only). Voice notes too, as the reader
-		// may play them (lib/voice-notes.js: by account id, never by name).
-		const nameLower = driverName.toLowerCase();
-		const driverMessages = voiceNotes.voiceThreadRows(req.session.user, db
-			.prepare(
-				`SELECT id, timestamp, "from", "to", message, load_id AS loadId, read, attachment_url, attachment_type, voice_file, voice_duration_ms, party_user_id
-				 FROM messages
-				 WHERE LOWER("from") = ? OR LOWER("to") = ?
-				 ORDER BY id ASC`,
-			)
-			.all(nameLower, nameLower));
-
-		// Notifications from SQLite
-		// SQLite's CURRENT_TIMESTAMP is UTC but serializes without a zone
-		// ("2026-04-20 14:30:00"), which JS parses as local time — every row
-		// then looks ~N hours in the future and the UI stuck on "just now".
-		// Force ISO-8601 with Z so `new Date(...)` parses it as UTC.
-		const driverNotifications = db
-			.prepare(
-				`SELECT id, type, title, body, metadata, read,
-				        strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS createdAt
-				 FROM notifications
-				 WHERE driver_name = ?
-				 ORDER BY id DESC
-				 LIMIT 100`,
-			)
-			.all(nameLower);
-
-		// Expenses from SQLite. photo_data is the receipt URL (per
-		// saveReceiptToDisk() — base64 is written to /uploads/expense-receipts/
-		// on submit and only the URL is stored), so the payload stays small
-		// even for drivers with hundreds of expenses. PDF receipts (admin/
-		// dispatcher-logged via savePdfReceiptToDisk) are blanked here, a legacy
-		// inline one too: their files are staff only (lib/receipt-files.js), and
-		// the driver app renders photoData in an <img>.
-		const driverExpenses = db
-			.prepare(
-				`SELECT id, timestamp, driver, load_id AS loadId, type, amount,
-				        description, date,
-				        CASE WHEN photo_data LIKE '%.pdf' OR photo_data LIKE 'data:application/pdf%' THEN '' ELSE photo_data END AS photoData,
-				        status,
-				        location_city AS locationCity, location_state AS locationState
-				 FROM expenses
-				 WHERE LOWER(driver) = ?
-				 ORDER BY id DESC`,
-			)
-			.all(nameLower);
-		// Each receipt's Personal line, if any (personalSummaryByExpense()): the
-		// amount, the week and the invoice it is on, from the server.
-		{
-			const personal = personalSummaryByExpense(driverExpenses.map((e) => e.id));
-			for (const e of driverExpenses) e.personal = personalSummaryForRole(personal[e.id], "Driver");
-		}
-
-		// Count each load's documents (total + per kind).
-		//
-		// _podCount is the LOAD's: every live POD on it, in any letter case and
-		// whoever it is filed under. It is the rule PUT /api/driver/status applies
-		// before Delivered, so the app's Delivered step (StatusStepper.vue, the
-		// only reader of these counts) offers what the server accepts after a
-		// reassignment too. A number only: no document reaches the driver by it.
-		//
-		// The other four count what his Documents panel lists: live, not a rate
-		// con (LOAD_PANEL_DOCUMENT_FILTER), and filed under him
-		// (documentFiledUnder()). Kinds are read without letter case; _otherCount
-		// is anything that isn't POD, BOL or Receipt.
-		const loadIdCol = findCol(jobTracking.headers, /load.?id|job.?id/i);
-		const loadIds = loads
-			.map((l) => (loadIdCol ? l[loadIdCol] : ""))
-			.filter(Boolean);
-		const docCounts = Object.create(null);
-		const podCounts = Object.create(null);
-		const bolCounts = Object.create(null);
-		const receiptCounts = Object.create(null);
-		const otherCounts = Object.create(null);
-		if (loadIds.length) {
-			const placeholders = loadIds.map(() => "?").join(",");
-			db.prepare(
-				`SELECT load_id, COUNT(*) AS n FROM documents
-				 WHERE load_id IN (${placeholders}) AND UPPER(type) = 'POD' AND deleted_at IS NULL
-				 GROUP BY load_id`,
-			).all(...loadIds).forEach((d) => { podCounts[d.load_id] = d.n; });
-			const bump = (counts, lid) => { counts[lid] = (counts[lid] || 0) + 1; };
-			const listed = db.prepare(
-				`SELECT load_id, driver, type FROM documents
-				 WHERE load_id IN (${placeholders}) AND ${LOAD_PANEL_DOCUMENT_FILTER}`,
-			).all(...loadIds).filter((d) => documentFiledUnder(d, driverName));
-			for (const d of listed) {
-				bump(docCounts, d.load_id);
-				const kind = String(d.type == null ? "" : d.type).toUpperCase();
-				if (kind === "BOL") bump(bolCounts, d.load_id);
-				else if (kind === "RECEIPT") bump(receiptCounts, d.load_id);
-				else if (kind !== "POD") bump(otherCounts, d.load_id);
-			}
-		}
-		loads.forEach((load) => {
-			const lid = loadIdCol ? load[loadIdCol] : "";
-			load._docCount = docCounts[lid] || 0;
-			load._podCount = podCounts[lid] || 0;
-			load._bolCount = bolCounts[lid] || 0;
-			load._receiptCount = receiptCounts[lid] || 0;
-			load._otherCount = otherCounts[lid] || 0;
-		});
-
-		// Strip rate/revenue columns for every caller but Super Admin, which
-		// in practice is the Driver reading their own loads.
-		let filteredLoads = loads;
-		let filteredHeaders = jobTracking.headers;
-		if (req.session.user.role !== "Super Admin") {
-			const rateRegex = /rate|amount|revenue|pay|charge|price|cost/i;
-			const hiddenCols = new Set(
-				jobTracking.headers.filter((h) => rateRegex.test(h)),
-			);
-			filteredHeaders = jobTracking.headers.filter(
-				(h) => !hiddenCols.has(h),
-			);
-			filteredLoads = loads.map((load) => {
-				const cleaned = { ...load };
-				hiddenCols.forEach((col) => delete cleaned[col]);
-				return cleaned;
-			});
-		}
-
-		// Sanitize broker contact data for non-Admin roles
-		if (req.session.user.role !== "Super Admin") {
-			filteredLoads = sanitizeBrokerColumns(filteredHeaders, filteredLoads);
-		}
-		// A Driver sees his OWN load's Load ID exactly as stored (Arvin's D1,
-		// 2026-10-21: he gives it at check-in), whatever it holds; never another
-		// driver's. Own is decided here, server-side: the session's driver name
-		// (the 403 above) against each row's own Driver cell. Only the Load ID cell
-		// is put back, from the same row (both copies above map the rows 1:1), and it
-		// leaves `_withheldCells`; every other cell stays as served (the Documents
-		// cell where n8n copies the Load ID included). Before the accepted badge,
-		// the queue position and the receipt window below, which key on it.
-		if (req.session.user.role === "Driver" && loadIdCol && driverCol) {
-			const self = normalizeDriverName(req.session.user.driverName);
-			filteredLoads = filteredLoads.map((load, i) => {
-				const row = loads[i];
-				if (!row || !self || normalizeDriverName(row[driverCol]) !== self || load[loadIdCol] === row[loadIdCol]) return load;
-				const own = { ...load, [loadIdCol]: row[loadIdCol] };
-				const still = (load._withheldCells || []).filter((h) => h !== loadIdCol);
-				if (still.length) own._withheldCells = still;
-				else delete own._withheldCells;
-				return own;
-			});
-		}
-
-		// Attach _accepted flag from load_responses
-		const acceptedRows = db.prepare(
-			`SELECT load_id FROM load_responses WHERE driver_name = ? AND response = 'accepted'`
-		).all(nameLower);
-		const acceptedSet = new Set(acceptedRows.map(r => r.load_id));
-		const acceptLoadIdCol = jobTracking.headers.find((h) => /load.?id|job.?id/i.test(h));
-		filteredLoads.forEach((load) => {
-			const lid = acceptLoadIdCol ? (load[acceptLoadIdCol] || "") : "";
-			load._accepted = acceptedSet.has(lid);
-		});
-
-		// Attach FIFO queue position for "Assigned" loads. Position is derived
-		// from load_responses.responded_at (oldest accept = position 1) by the
-		// shared computeDriverQueues helper so the driver app and the dispatch
-		// board agree on the ordering. Loads not in the "Assigned" state get no
-		// _queuePosition; the driver UI treats absence as "this isn't queued".
-		const driverQueueForName = computeDriverQueues(
-			jobTracking.data,
-			jobTracking.headers,
-		)[driverNameNorm] || [];
-		if (driverQueueForName.length > 0) {
-			const posByLoadId = new Map(
-				driverQueueForName.map((q) => [q.load_id, q]),
-			);
-			filteredLoads.forEach((load) => {
-				const lid = acceptLoadIdCol ? (load[acceptLoadIdCol] || "").toString().trim() : "";
-				const q = lid ? posByLoadId.get(lid) : null;
-				if (q) {
-					load._queuePosition = q.queue_position;
-					load._acceptedAt = q.accepted_at || null;
-				}
-			});
-		}
-
-		// May the driver still add a receipt to each load — active, or delivered
-		// in the last 7 days? `_expenseWindow` is the verdict the app renders the
-		// expense form from, and the one POST /api/expenses enforces. Fresh row
-		// copies; see withExpenseWindows().
-		filteredLoads = withExpenseWindows(filteredLoads, jobTracking.headers);
-		// Rate-con driver instructions (DRIVER_LOAD_INSTRUCTIONS_SCREEN_ENABLED):
-		// `_instructions` { state, highlights } per load, codes only, keyed by each
-		// row's own stored Load ID (lib/driver-instructions-runtime.js).
-		driverInstructions.annotateDriverLoads(filteredLoads, loads.map((r) => (loadIdCol ? r[loadIdCol] : "")));
-
-		// PRIVACY: do not expose other drivers' names to a Driver-role caller.
-		// Previously this returned the full carrier driver list to every
-		// /api/driver/:name response. The driver UI never consumed it; admin
-		// views fetch the list separately via /api/data?sheet=Carrier+Database.
-		const carrierDriverNames = req.session.user.role !== "Super Admin"
-			? []
-			: [
-				...new Set(
-					carrierDB.data
-						.map((r) => (r[carrierDriverCol] || "").trim())
-						.filter(Boolean),
-				),
-			].sort();
-
-		// Assigned truck from SQLite. `photo` is a base64 data URI that can
-		// run ~700KB+ for a single truck — we ship `has_photo` only and let
-		// the driver app fetch the image lazily from /api/driver/me/truck-photo
-		// when the Truck Details accordion expands. Keeps this endpoint small
-		// enough to land reliably on a flaky mobile connection. `has_photo` is 1
-		// when the first 200 characters of the stored value (read here, not
-		// returned) show a photo that route can serve (storedFileKind()); a legacy
-		// value whose data-URI header runs longer than that reads as no photo. The truck is found under any spelling of the
-		// driver's name (findTruckForDriver()), as the photo route finds it, so
-		// one stored under another spacing is still this driver's.
-		const truckMatch = findTruckForDriver(driverName);
-		const assignedTruckRow = truckMatch ? db.prepare(
-			`SELECT id, unit_number, make, model, year, vin, license_plate, status,
-			        substr(photo, 1, 200) AS photo_head
-			 FROM trucks WHERE id = ?`
-		).get(truckMatch.id) : null;
-		let assignedTruck = null;
-		if (assignedTruckRow) {
-			const { photo_head: photoHead, ...truckFields } = assignedTruckRow;
-			assignedTruck = { ...truckFields, has_photo: storedFileKind(photoHead) ? 1 : 0 };
-		}
-
-		// Truck-scoped legal documents the admin has explicitly marked as
-		// driver-visible. Only truck-scoped rows (truck_id > 0, no driver_id,
-		// no investor_id) participate. `file_url` is deliberately NOT returned
-		// — drivers only ever get the row id and hit the view endpoint, which
-		// re-checks the active assignment at request time.
-		let truckDocuments = [];
-		if (assignedTruck && assignedTruck.id > 0) {
-			truckDocuments = db.prepare(
-				`SELECT id, doc_type, file_name, notes, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at
-				 FROM legal_documents
-				 WHERE truck_id = ?
-				   AND visible_to_driver = 1
-				   AND (driver_id IS NULL OR driver_id = 0)
-				   AND (investor_id IS NULL OR investor_id = 0)
-				 ORDER BY uploaded_at DESC`
-			).all(assignedTruck.id);
-		}
-
-		// Onboarding data (if driver has an onboarding record).
-		// IMPORTANT: drivers must NOT see their own drug test result — legal
-		// requirement. We explicitly enumerate the columns returned here and
-		// omit drug_test_result / drug_test_file_url / drug_test_uploaded_at.
-		// Super Admin / Dispatcher still sees them via /api/drivers-directory/:id/documents.
-		const userId = req.session.user.id;
-		const onboarding = db.prepare(
-			"SELECT id, user_id, application_id, driver_name, status, onboarded_at, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at FROM driver_onboarding WHERE user_id = ?"
-		).get(userId) || null;
-		// With ONBOARDING_RESIGN_ENABLED on, each document also says whether a fresh
-		// signature is asked for (yes or no only; never the reason or who asked).
-		const onboardingDocs = onboarding
-			? onboardingResign.driverDocs(db.prepare("SELECT * FROM onboarding_documents WHERE user_id = ? ORDER BY id").all(userId), { enabled: ONBOARDING_RESIGN_ENABLED, strip: stripSigningEvidence })
-			: [];
-		// Also fetch the original application so the driver Kit can display
-		// the documents and qualifications the applicant submitted. SSN is
-		// stripped. The CDL/medical card base64 uploads (~2.5MB each, ~8MB
-		// total for a typical driver) used to ship inline here, which is what
-		// turned a routine /api/driver/* response into an 8MB+ payload and
-		// caused drivers on weak signal to see a stale-or-empty loads tab
-		// (the fetch would stall or partially-fail before it could refresh
-		// the loads list). We now ship a *_type metadata field per file and
-		// let the Kit tab lazy-load actual bytes from
-		// /api/driver/me/identity-file/:fileType when it renders.
-		let application = null;
-		if (onboarding?.application_id) {
-			const fullApp = db.prepare(
-				"SELECT *, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at FROM job_applications WHERE id = ?"
-			).get(onboarding.application_id);
-			if (fullApp) {
-				const { ssn: _drop, cdl_front, cdl_back, medical_card, ...safeApp } = fullApp;
-				// Which kind each file is, from its bytes (storedFileKind()) and never
-				// the stored label, so the Kit offers exactly the files
-				// GET /api/driver/me/identity-file/:fileType serves: "pdf", "image",
-				// or null for none.
-				const detectMime = (b64) => {
-					const kind = storedFileKind(b64, { pdf: true });
-					return kind === "application/pdf" ? "pdf" : kind ? "image" : null;
-				};
-				application = {
-					...safeApp,
-					cdl_front_type: detectMime(cdl_front),
-					cdl_back_type: detectMime(cdl_back),
-					medical_card_type: detectMime(medical_card),
-				};
-			}
-		}
-		// Recent invoices (soft-deleted ones are hidden from drivers) — this
-		// driver's in any stored spelling, the same normalizeDriverName() match
-		// this route applies to its loads above. `driver` is read only to match
-		// and is not returned. `adjustment` is returned: the driver already sees
-		// it on the invoice PDF. `total_due` is the invoice's total with that
-		// adjustment and its Personal lines (invoiceTotalDue(), the PDF's "Total
-		// Due"): the figure the driver app shows. personal_total and
-		// personal_share_total are returned with it (invoiceTotalDue() refuses a row
-		// without them). personal_lines: the Personal lines each carries, with their
-		// receipts (personalLinesForInvoices()). scripts/test-driver-invoice-total-due.js
-		// pins the exact fields a row carries.
-		const driverInvoices = db.prepare(
-			`SELECT id, invoice_number, driver, week_start, week_end, loads_count, total_earnings, adjustment, personal_total, personal_share_total, correction_lines_total, expenses_total, status, submitted_at,
-			        strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at
-			 FROM invoices WHERE deleted_at = '' ORDER BY created_at DESC`
-		).all()
-			.filter((r) => normalizeDriverName(r.driver) === driverNameNorm)
-			.slice(0, 20)
-			.map(({ driver: _driver, ...rest }) => ({ ...rest, total_due: invoiceTotalDue(rest) }));
-		const driverInvoiceLines = personalLinesForInvoices(driverInvoices.map((r) => r.id));
-		for (const inv of driverInvoices) inv.personal_lines = driverInvoiceLines.get(inv.id) || [];
-		// correction_lines: the label and amount of each correction line a row
-		// carries (only rows that carry one), never who added it or why.
-		const driverCorrections = correctionLinesForInvoices(driverInvoices.map((r) => r.id), { driverView: true });
-		for (const inv of driverInvoices) if (driverCorrections.has(inv.id)) inv.correction_lines = driverCorrections.get(inv.id);
-		// pay_basis: what the card's loads_count holds (days, loads or line items;
-		// invoicePayBasis()), read for these rows only.
-		const driverInvoiceBases = invoicePayBasesOf(driverInvoices.map((r) => r.id));
-		for (const inv of driverInvoices) inv.pay_basis = driverInvoiceBases.get(inv.id) || "daily";
-
-		// Geocode enrichment from the local cache. Lets the driver-mobile-view
-		// pre-fill its navigation handoff and render static-map thumbnails
-		// without paying for re-geocoding. Lookup key is the lowercased,
-		// single-spaced address (same shape geocode_cache stores).
-		const pickupAddrCol = findCol(filteredHeaders, /pickup.*address/i);
-		const dropAddrCol = findCol(filteredHeaders, /drop.?off.*address|delivery.*address|receiver.*address/i);
-		if (filteredLoads.length && (pickupAddrCol || dropAddrCol)) {
-			const geoRows = db.prepare("SELECT address, lat, lng FROM geocode_cache").all();
-			const geoMap = new Map(
-				geoRows.map((r) => [(r.address || "").toLowerCase().replace(/\s+/g, " ").trim(), { lat: r.lat, lng: r.lng }]),
-			);
-			const lookupGeo = (addr) => {
-				if (!addr) return null;
-				const norm = String(addr).toLowerCase().replace(/\n/g, " ").replace(/\s+/g, " ").trim();
-				return geoMap.get(norm) || null;
-			};
-			filteredLoads.forEach((load) => {
-				if (pickupAddrCol) {
-					const geo = lookupGeo(load[pickupAddrCol]);
-					if (geo) load._pickupGeo = geo;
-				}
-				if (dropAddrCol) {
-					const geo = lookupGeo(load[dropAddrCol]);
-					if (geo) load._dropGeo = geo;
-				}
-			});
-		}
-
-		// Shared documents — files Super Admin uploaded to this driver via /drivers detail modal.
-		// Lookup keyed on drivers_directory.id (resolved by driver_name). Guard against id=0 sentinel
-		// collision so drivers without a directory row return [] instead of every truck/investor doc.
-		let sharedDocuments = [];
-		let profilePictureUrl = "";
-		let driverDirectoryId = 0;
-		// The row is found as the directory sync finds it, so one stored under
-		// another spacing of the name is still this driver's (findDirectoryRowForDriver()).
-		const directoryMatch = findDirectoryRowForDriver(driverName);
-		const directoryRow = directoryMatch ? db.prepare("SELECT id, profile_picture_url FROM drivers_directory WHERE id = ?").get(directoryMatch.id) : null;
-		if (directoryRow && directoryRow.id > 0) {
-			driverDirectoryId = directoryRow.id;
-			profilePictureUrl = directoryRow.profile_picture_url || "";
-			sharedDocuments = db.prepare(
-				`SELECT id, doc_type, file_name, notes, uploaded_by, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at
-				 FROM legal_documents WHERE driver_id = ? ORDER BY uploaded_at DESC`
-			).all(directoryRow.id);
-		}
-
-		res.json({
-			loads: filteredLoads,
-			driverInfo: driverInfo || null,
-			truck: assignedTruck,
-			messages: driverMessages,
-			notifications: driverNotifications,
-			expenses: driverExpenses,
-			drivers: carrierDriverNames,
-			headers: {
-				jobTracking: filteredHeaders,
-				carrierDB: carrierDB.headers,
-			},
-			onboarding: onboarding ? {
-				...onboarding,
-				documents: onboardingDocs,
-				totalDocs: ONBOARDING_DOCS.length,
-			} : null,
-			application,
-			invoices: driverInvoices,
-			sharedDocuments,
-			truckDocuments,
-			profilePictureUrl,
-			driverDirectoryId,
-			...(Object.keys(diagnostic).length ? { diagnostic } : {}),
-			// The driver's own time off (R11 follow-up), only while the screen
-			// sub-flag is on: a non-Super-Admin's rows by his SESSION's name,
-			// never the URL's; a Super Admin's by the URL's. The only availability
-			// read in this route (scripts/test-driver-availability-guards.js).
-			...(DRIVER_TIME_OFF_SCREEN_ENABLED ? { timeOff: driverOwnTimeOff(req.session.user.role !== "Super Admin" ? req.session.user.driverName : driverName) } : {}),
-			// How many emergency contacts the driver has on file (never the contacts), by his
-			// session's account id, only while the flag is on; a Super Admin's payload has none.
-			...(EMERGENCY_CONTACTS_ENABLED && req.session.user.role !== "Super Admin" ? { emergencyContacts: { required: emergencyContactRules.MIN_CONTACTS, maximum: emergencyContactRules.MAX_CONTACTS, onFile: emergencyContactsCount(req.session.user.id) } } : {}),
-			// Where the training videos show, from the session's own onboarding status (never the drug-test columns).
-			...(DRIVER_TRAINING_VIDEOS_ENABLED ? { trainingVideos: driverTrainingVideos.trainingVideoPlacement(onboarding ? onboarding.status : null) } : {}),
-		});
-	} catch (error) {
-		console.error("Error fetching driver data:", error.message);
-		res.status(500).json({ error: error.message });
-	}
-});
+// A driver's alerts (lib/driver-alerts-sent.js): the payload below reads them through
+// alertRows(), and GET /api/drivers-directory/:id/alerts-sent shows a Super Admin the same
+// rows, read-only, under the spelling his account holds (findDriverAccountSpelling()).
+const driverAlertsSent = require("./lib/driver-alerts-sent");
+driverAlertsSent.mount(app, { requireRole, db, accountSpelling: findDriverAccountSpelling });
 
 // A file stored as a base64 data URI (a truck photo, a driver's identity file),
 // as the two routes below serve it: { contentType, body }, or null when there is
@@ -49233,177 +50919,6 @@ function truckPhotoForStorage(value) {
 	return { value: `data:${file.contentType};base64,${file.body.toString("base64")}` };
 }
 
-// GET /api/driver/me/emergency-contacts — the signed-in driver's own contacts. Two
-// path segments under /api/driver/, so /api/driver/:driverName never captures it.
-app.get("/api/driver/me/emergency-contacts", emergencyContactsFlagGate, requireRole("Driver"), (req, res) => {
-	res.set("Cache-Control", "private, no-store");
-	try {
-		const account = emergencyContactsOwnAccount(req);
-		if (!account) return res.status(403).json({ error: "Only a driver's own account has emergency contacts here.", code: "DRIVER_ACCOUNT_REQUIRED" });
-		res.json(emergencyContactsBody(account.id));
-	} catch (err) {
-		console.error("[emergency-contacts] read failed:", err.code || "ERROR");
-		res.status(500).json({ error: "Your emergency contacts could not be read.", code: "READ_FAILED" });
-	}
-});
-
-// PUT /api/driver/me/emergency-contacts — replace the signed-in driver's list. Body
-// { contacts: [{ id?, name, relationship, phone }] }, 2 to 5. 400 INVALID_BODY; 422
-// EMERGENCY_CONTACTS_MIN / _MAX, CONTACT_*_INVALID or CONTACT_PHONE_DUPLICATE with the
-// entry's index; 409 CONTACT_NOT_FOUND for an id not on his list. A save can finish his
-// onboarding signing step (emergencyContactsAfterSave()).
-app.put("/api/driver/me/emergency-contacts", emergencyContactsFlagGate, requireRole("Driver"), emergencyContactsWriteLimiter, async (req, res) => {
-	res.set("Cache-Control", "private, no-store");
-	try {
-		const account = emergencyContactsOwnAccount(req);
-		if (!account) return res.status(403).json({ error: "Only a driver's own account has emergency contacts here.", code: "DRIVER_ACCOUNT_REQUIRED" });
-		const out = saveEmergencyContacts(req, account.id, auditText(account.driver_name || account.username, 120), req.body);
-		if (out.status === 200) await emergencyContactsAfterSave(req, account.id);
-		res.status(out.status).json(out.body);
-	} catch (err) {
-		console.error("[emergency-contacts] save failed:", err.code || "ERROR");
-		res.status(500).json({ error: "Your emergency contacts could not be saved.", code: "SAVE_FAILED" });
-	}
-});
-
-// GET /api/driver/me/identity-file/:fileType — Stream the requesting driver's
-// own CDL Front / CDL Back / Medical Card. Companion to the application_*_type
-// metadata in /api/driver/:driverName: the main endpoint advertises which
-// files exist (and their MIME type), and this one serves the bytes lazily so
-// the Driver Kit only pays the ~2.5MB-per-file cost when the user actually
-// opens the Kit tab. Super Admin can also call this against their own session
-// (debug).
-// Served as what the bytes are — a JPEG, PNG, WebP or PDF — and 404 otherwise
-// (storedFileForServing()). A PDF is sent as a download under the name the
-// Driver Kit's link already gives it (Content-Disposition: attachment;
-// filename="CDL-Front.pdf", "CDL-Back.pdf" or "Medical-Card.pdf"); an image
-// stays inline, because the Kit shows it as a CSS background.
-app.get("/api/driver/me/identity-file/:fileType", requireAuth, (req, res) => {
-	try {
-		const user = req.session.user;
-		if (user.role !== "Driver" && user.role !== "Super Admin") {
-			return res.status(403).json({ error: "Forbidden" });
-		}
-		const colMap = {
-			"cdl-front": "cdl_front",
-			"cdl-back": "cdl_back",
-			"medical-card": "medical_card",
-		};
-		// The name each PDF downloads under: the Driver Kit's own for that file
-		// (its label with spaces as hyphens, DriverKit.vue), so the header renames
-		// nothing a driver already gets.
-		const pdfDownloadName = {
-			"cdl-front": "CDL-Front.pdf",
-			"cdl-back": "CDL-Back.pdf",
-			"medical-card": "Medical-Card.pdf",
-		};
-		// One of the three names above, and nothing else: any other is a 400.
-		const col = Object.prototype.hasOwnProperty.call(colMap, req.params.fileType) ? colMap[req.params.fileType] : null;
-		if (!col) return res.status(400).json({ error: "Invalid file type" });
-		const onboarding = db.prepare(
-			"SELECT application_id FROM driver_onboarding WHERE user_id = ?"
-		).get(user.id);
-		if (!onboarding?.application_id) return res.status(404).json({ error: "Not found" });
-		const row = db.prepare(`SELECT ${col} AS data FROM job_applications WHERE id = ?`).get(onboarding.application_id);
-		const file = storedFileForServing(row?.data, { pdf: true });
-		if (!file) return res.status(404).json({ error: "Not found" });
-		res.setHeader("Content-Type", file.contentType);
-		// `fileType` is one of the three colMap names by now, so its name is one
-		// of the three fixed strings above.
-		if (file.contentType === "application/pdf") {
-			res.setHeader("Content-Disposition", `attachment; filename="${pdfDownloadName[req.params.fileType]}"`);
-		}
-		// Not kept by the browser: every use is fetched from the server.
-		res.setHeader("Cache-Control", "private, no-store");
-		res.setHeader("X-Content-Type-Options", "nosniff");
-		res.end(file.body);
-	} catch (err) {
-		console.error("identity-file error:", err.message);
-		res.status(500).json({ error: err.message });
-	}
-});
-
-// GET /api/driver/me/truck-photo — Stream the photo of the truck currently
-// assigned to the requesting driver. Paired with truck.has_photo in
-// /api/driver/:driverName, this lets LoadDetail render the truck image only
-// when the Truck Details accordion is expanded. Served as what the bytes are —
-// a JPEG, PNG or WebP — and 404 otherwise (storedFileForServing()). Revalidated
-// with the server on every use: sent `private, no-cache` with an ETag taken
-// from the stored photo (storedFileETag()), and a request whose If-None-Match
-// names that ETag is answered 304 with no body (ifNoneMatchIncludes()).
-app.get("/api/driver/me/truck-photo", requireAuth, (req, res) => {
-	try {
-		const user = req.session.user;
-		if (user.role !== "Driver" && user.role !== "Super Admin") {
-			return res.status(403).json({ error: "Forbidden" });
-		}
-		// The truck GET /api/driver/:driverName names, found the same way
-		// (findTruckForDriver()): under any spelling of the driver's name.
-		const driverName = (user.driverName || user.driver_name || "").trim();
-		if (!driverName) return res.status(404).json({ error: "Not found" });
-		const truck = findTruckForDriver(driverName);
-		const row = truck ? db.prepare("SELECT photo FROM trucks WHERE id = ?").get(truck.id) : null;
-		const file = storedFileForServing(row?.photo);
-		if (!file) return res.status(404).json({ error: "Not found" });
-		// Revalidated with the server on every use: the browser may keep a copy
-		// (`no-cache`), but shows it again only once this route has answered 304
-		// for it. A different stored photo has a different ETag, so it is sent in
-		// full. The 304 carries the ETag and Cache-Control, and no Content-Type.
-		const etag = storedFileETag(row.photo);
-		res.setHeader("ETag", etag);
-		res.setHeader("Cache-Control", "private, no-cache");
-		res.setHeader("X-Content-Type-Options", "nosniff");
-		if (ifNoneMatchIncludes(req.headers["if-none-match"], etag)) return res.status(304).end();
-		res.setHeader("Content-Type", file.contentType);
-		res.end(file.body);
-	} catch (err) {
-		console.error("truck-photo error:", err.message);
-		res.status(500).json({ error: err.message });
-	}
-});
-
-// GET /api/driver/shared-documents/:id/download — Proxy download for driver shared docs
-// Ownership check: the requesting user must be the driver the document was uploaded to (or Super Admin).
-// Matches the invoice/investor signed-PDF proxy pattern. This is the only path drivers use to access
-// their files — the raw /uploads/legal/* route is protected by requireAuth but not by ownership,
-// so we deliberately don't expose the raw file_url to the driver's frontend.
-app.get("/api/driver/shared-documents/:id/download", requireAuth, (req, res) => {
-	try {
-		const docId = parseInt(req.params.id);
-		if (!docId || docId <= 0) return res.status(400).json({ error: "Invalid document id" });
-		const doc = db.prepare("SELECT * FROM legal_documents WHERE id = ?").get(docId);
-		if (!doc) return res.status(404).json({ error: "Document not found" });
-		if (!doc.driver_id || doc.driver_id <= 0) {
-			return res.status(404).json({ error: "Not a driver shared document" });
-		}
-		const sessionUser = req.session.user;
-		if (sessionUser.role !== "Super Admin") {
-			// Ownership check: session user must be the driver this doc was uploaded
-			// to. Compared through normalizeDriverName(), so the driver whose
-			// directory row GET /api/driver/:driverName found under another spacing
-			// of their name (findDirectoryRowForDriver()) can download what it
-			// lists. A blank session name is refused, never compared.
-			const driverRow = db.prepare("SELECT driver_name FROM drivers_directory WHERE id = ?").get(doc.driver_id);
-			if (!driverRow) return res.status(403).json({ error: "Forbidden" });
-			const sessionDriver = normalizeDriverName(sessionUser.driver_name || sessionUser.driverName || "");
-			if (!sessionDriver || sessionDriver !== normalizeDriverName(driverRow.driver_name)) {
-				return res.status(403).json({ error: "Forbidden" });
-			}
-		}
-		if (!doc.file_url) return res.status(404).json({ error: "File missing" });
-		const filePath = path.join(DATA_DIR, doc.file_url);
-		if (!fs.existsSync(filePath)) return res.status(404).json({ error: "File missing" });
-		// Same headers the /uploads mount applies — this route bypasses it, and an
-		// admin can upload any ALLOWED_FILE_EXTS type here, so a bare sendFile would
-		// serve e.g. an .html shared doc as executable same-origin content.
-		setUploadServeHeaders(res, doc.file_name || filePath);
-		res.sendFile(filePath);
-	} catch (err) {
-		console.error("Shared doc download error:", err.message);
-		res.status(500).json({ error: err.message });
-	}
-});
-
 // GET /api/driver/truck-documents/:id/view — View-only inline preview for a
 // truck's driver-visible legal document. Works for the assigned driver, Super
 // Admin, and Dispatcher. No file_url is ever exposed to the driver client —
@@ -49416,63 +50931,6 @@ const truckDocViewLimiter = rateLimit({
 	max: 30,
 	message: { error: "Too many requests. Try again later." },
 	standardHeaders: true,
-});
-app.get("/api/driver/truck-documents/:id/view", requireAuth, truckDocViewLimiter, (req, res) => {
-	try {
-		const docId = parseInt(req.params.id);
-		if (!docId || docId <= 0) return res.status(400).json({ error: "Invalid document id" });
-		const doc = db.prepare(
-			"SELECT id, truck_id, driver_id, investor_id, visible_to_driver, file_url, file_name FROM legal_documents WHERE id = ?"
-		).get(docId);
-		if (!doc) return res.status(404).json({ error: "Document not found" });
-		// Only truck-scoped, driver-visible docs flow through here. Any other
-		// category (driver-shared, investor-profile) is rejected so this
-		// endpoint cannot be used to bypass the other auth paths.
-		if (!doc.truck_id || doc.truck_id <= 0 || doc.visible_to_driver !== 1
-			|| (doc.driver_id && doc.driver_id > 0) || (doc.investor_id && doc.investor_id > 0)) {
-			return res.status(403).json({ error: "Forbidden" });
-		}
-		const role = req.session.user.role;
-		if (role !== "Super Admin" && role !== "Dispatcher") {
-			if (role !== "Driver") return res.status(403).json({ error: "Forbidden" });
-			// Driver must be the one currently assigned to this truck. Names are
-			// compared through normalizeDriverName(), the comparison every
-			// ownership check uses, so a driver whose truck is stored under another
-			// spacing of their name opens the documents GET /api/driver/:driverName
-			// lists for that truck (findTruckForDriver()). A blank session name is
-			// refused, never compared.
-			const sessionDriver = normalizeDriverName(req.session.user.driverName || req.session.user.driver_name || "");
-			if (!sessionDriver) return res.status(403).json({ error: "Forbidden" });
-			const active = db.prepare(
-				"SELECT driver_name FROM truck_assignments WHERE truck_id = ? AND end_date = ''"
-			).all(doc.truck_id).some((a) => normalizeDriverName(a.driver_name) === sessionDriver);
-			if (!active) {
-				// Fallback: trucks.assigned_driver is kept in sync with the
-				// active assignment, so accept that too in case the history
-				// table lags.
-				const truck = db.prepare("SELECT assigned_driver FROM trucks WHERE id = ?").get(doc.truck_id);
-				if (!truck || normalizeDriverName(truck.assigned_driver) !== sessionDriver) {
-					return res.status(403).json({ error: "Forbidden" });
-				}
-			}
-		}
-		if (!doc.file_url) return res.status(404).json({ error: "File missing" });
-		const filePath = path.join(DATA_DIR, doc.file_url);
-		if (!fs.existsSync(filePath)) return res.status(404).json({ error: "File missing" });
-		// Shared rule (see setUploadServeHeaders): nosniff always, inline for the
-		// formats we deliberately render, attachment for everything else. This
-		// route used to hand-roll an UNCONDITIONAL inline, so an admin-uploaded
-		// .doc/.xls/.csv/.txt truck document stayed inline here while the same
-		// bytes downloaded everywhere else. Not exploitable — nosniff plus those
-		// Content-Types can't become HTML — but this is the widest audience in the
-		// app (every assigned driver), and the product decision that matters is
-		// "PDFs and images preview", which the shared rule keeps.
-		setUploadServeHeaders(res, doc.file_name || filePath);
-		res.sendFile(filePath);
-	} catch (err) {
-		console.error("Truck doc view error:", err.message);
-		res.status(500).json({ error: err.message });
-	}
 });
 
 // THE JOB STATUS VOCABULARY — the only values a human-driven route may write into
@@ -49532,403 +50990,6 @@ app.get("/api/driver/truck-documents/:id/view", requireAuth, truckDocViewLimiter
 // "Dispatched", to "Heading to Shipper" as the next step).
 const STATUS_OVERRIDE_ALLOWED = ["Dispatched", "Heading to Shipper", "At Shipper", "Loading", "In Transit", "At Receiver", "Delivered"];
 
-// PUT /api/driver/status — Update load status
-//
-// ⚠️ `requireRole`, NOT `requireAuth` — an INVESTOR could reach this route.
-// `requireAuth` only asserts that a session exists, and the ownership check
-// below is gated on `role === "Driver"`, so every other role skipped it: Super
-// Admin and Dispatcher legitimately, and **Investor** by omission. There are 3
-// Investor accounts on production. Every other Job Tracking surface is properly
-// scoped (`GET /api/data`, `/api/dashboard`, `/api/load/:loadId` are all
-// requireRole("Super Admin","Dispatcher")); this route was the hole.
-//
-// It mattered before this PR because an Investor could WRITE a status to an
-// arbitrary row. It matters differently now: the load binding below answers
-// "which row is load X on?" precisely (`ROW_LOAD_MISMATCH` names the row), so
-// leaving the route open would have converted a blind write into an accurate
-// row-location oracle for any load id an investor can already see on their own
-// portal. Narrowing the write while widening the read is the wrong trade — so
-// the role gate closes both at once.
-//
-// No client changes: both callers are Driver or admin surfaces
-// (client/src/stores/driver.js, client/src/stores/dashboard.js).
-// Mounted BEFORE driverWriteLimiter, matching the
-// convention on the fuel-events/fuel-gallons routes, so an unauthorized caller
-// cannot spend the rate-limit budget on 403s.
-app.put("/api/driver/status", requireRole("Super Admin", "Dispatcher", "Driver"), driverWriteLimiter, async (req, res) => {
-	try {
-		// `rowData` is deliberately NOT destructured any more — see the load-binding
-		// block below. Clients still send it and it is simply ignored, so no client
-		// needs a change.
-		let { rowIndex: rawRowIndex, newStatus } = req.body;
-		// A Dispatcher's key reads as the stored ID; every reply names it as shown
-		// (WITHHELD LOAD KEYS).
-		const loadId = loadIdFor(req, req.body.loadId);
-		const idText = loadIdShownFor(req, loadId);
-		const driverName = resolveDriverActor(req, res, req.body.driverName);
-		if (driverName === null) return;
-		// ⚠️ ROW 1 IS THE HEADER ROW. This route had NO rowIndex validation of any
-		// kind — which is why it survived PR #222's sweep for `if (!rowIndex)`,
-		// the shape its three siblings carried. The old row re-resolution was
-		// gated on `if (rowData && …)` and rowData is OPTIONAL, so `{rowIndex: 1}`
-		// with no rowData skipped re-resolution entirely and wrote the Job Tracking
-		// HEADER row. Every column in this app is resolved by matching header text,
-		// so that one request re-points the dashboard, the driver app,
-		// /api/financials, /api/investor, the payout ledger and invoicing at once —
-		// silently, with no data row touched and no period guard fired, because no
-		// data row WAS touched. Driver-reachable: this is the lowest-privilege
-		// write surface in the app. Same helper, status code and body as the
-		// siblings, so the four cannot answer differently.
-		//
-		// ⚠️ `const`, NOT `let` — and that is load-bearing, not tidiness. The whole
-		// defect this route carried was that `rowIndex` meant one thing on the way in
-		// and another by the time the write happened, because the re-resolution below
-		// reassigned it. Nothing reassigns it now, so "the row the caller named is the
-		// row that gets written" is true BY CONSTRUCTION rather than by inspection,
-		// and the load binding below is what decides whether that row is allowed.
-		const rowIndex = resolveSheetDataRow(res, rawRowIndex);
-		if (rowIndex === null) return; // 400 already sent
-
-		// ⚠️ `newStatus` WAS UNCONSTRAINED FREE TEXT, on the one status-writing route
-		// a **Driver** can reach. PR #223 constrained the admin-only override route and
-		// PR #230 closed the locked-month half here, but an OPEN month was unchanged:
-		// a driver could write any string at all into the column excludeDroppedLoads()
-		// and every completedStatuses branch read — including "Cancelled", which drops
-		// the load out of revenue, driver pay and every KPI with none of the reason,
-		// notification or `cancel_load` audit that POST /api/dispatch/cancel demands.
-		// See STATUS_OVERRIDE_ALLOWED above for why the two routes share one list.
-		//
-		// Placed AFTER the row guard and BEFORE the ownership check on purpose: it is
-		// request validation, not an authorization decision, so it reveals nothing
-		// about the load and must not cost an ownership lookup or a full sheet read.
-		if (!newStatus || typeof newStatus !== "string") {
-			return res.status(400).json({ error: "newStatus is required" });
-		}
-		// ⚠️ CAP THE LENGTH BEFORE trimming, lower-casing, or echoing it back. The
-		// body limit is 50mb and body-parser inflates by default, so a ~50 KB gzip
-		// payload expands to a 50 MB string; the INVALID_STATUS branch below echoes
-		// the value into the response and this route is Driver-reachable at
-		// driverWriteLimiter's 60/min. Refusing early keeps a bad request O(1) instead
-		// of several copies of a very large string. 64 clears the longest member of
-		// the list ("Heading to Shipper", 18) many times over. Deliberately does NOT
-		// echo the value — there is nothing useful to show a caller who sent 50 MB.
-		if (newStatus.length > 64) {
-			return res.status(400).json({
-				error: `That is not a status this route can set. Allowed: ${STATUS_OVERRIDE_ALLOWED.join(", ")}.`,
-				code: "INVALID_STATUS",
-				allowed: STATUS_OVERRIDE_ALLOWED,
-			});
-		}
-		const canonicalStatus = STATUS_OVERRIDE_ALLOWED.find((s) => s.toLowerCase() === newStatus.trim().toLowerCase());
-		if (!canonicalStatus) {
-			const cancelling = CANCELED_STATUS_RE.test(newStatus.trim());
-			// A cancel attempt lands in the audit trail; an ordinary typo does not —
-			// same split as PR #223. This one is a privilege-boundary event (cancel is
-			// Super-Admin-only and a Driver can reach this route), so it is worth a
-			// trace, while auditing every malformed string would bury that signal.
-			// Reuses this route's own `status_update_blocked` action, so a period
-			// refusal and a vocabulary refusal read from one place.
-			//
-			// ⚠️ Two things about this row. (a) `loadId` is caller-supplied and
-			// logAudit stores it unbounded, so it is capped here — see the 64-char
-			// note above for why a Driver-reachable route cannot trust a body string's
-			// length. (b) It is written BEFORE the ownership check below, so a
-			// `status_update_blocked` row naming load X is NOT evidence the actor
-			// could reach X. That ordering is deliberate (validation is not
-			// authorization, and the 400 is byte-identical either way, so it leaks
-			// nothing) — but do not read the trail as an access record.
-			if (cancelling) {
-				// Coalesced like every other refusal on this route — see
-				// logAuditRefusal(). A Driver can reach this 60x a minute, and the
-				// suppressed count preserves the burst, which is the signal here.
-				logAuditRefusal(
-					req, "status_update_blocked", "load", String(loadId || "").slice(0, 100),
-					`Blocked status write "${newStatus.trim()}" [CANCEL_NOT_A_STATUS_UPDATE] — ${JSON.stringify({ code: "CANCEL_NOT_A_STATUS_UPDATE", periods: [] })}`,
-					"CANCEL_NOT_A_STATUS_UPDATE"
-				);
-			}
-			return res.status(400).json({
-				error: cancelling
-					? "Cancelling a load is not a status update. Use POST /api/dispatch/cancel (Super Admin), which records the reason, notifies the driver and audits the cancellation — a cancelled load drops out of revenue and every KPI, so it must not be set silently."
-					: `'${newStatus}' is not a status this route can set. Allowed: ${STATUS_OVERRIDE_ALLOWED.join(", ")}.`,
-				// Twin of PR #223's CANCEL_NOT_AN_OVERRIDE: same policy, named for the
-				// route the operator actually called, since this one is not an override.
-				code: cancelling ? "CANCEL_NOT_A_STATUS_UPDATE" : "INVALID_STATUS",
-				allowed: STATUS_OVERRIDE_ALLOWED,
-			});
-		}
-		// Everything downstream — the one-active-job 409, the POD gate, the period
-		// guard, the sheet write, the socket event, the dispatch feed, the audit line
-		// and load_status_history — must see the CANONICAL spelling, never the raw
-		// request string. Reassigning the destructured binding (already `let`, like
-		// `rowIndex` below) is what makes that true by construction: it leaves no site
-		// that could still read the caller's version, which a separate variable would.
-		newStatus = canonicalStatus;
-
-		// SECURITY: drivers can only update loads assigned to them.
-		// Admin/Dispatcher use the /api/loads/:loadId/status-override flow,
-		// which has its own audit/reason gate, so this guard is Driver-only.
-		if (req.session.user.role === "Driver") {
-			const owned = await loadBelongsToDriver(loadId, driverName);
-			if (sentIfLoadOwnershipUnverified(res, owned)) return;
-			if (!owned) return res.status(403).json({ error: "This load is not assigned to you" });
-		}
-		const sheets = await getSheets();
-
-		// Headers + EVERY data row in one round trip. This route always read the
-		// whole tab; routing it through the shared helper means the binding below,
-		// the one-active-job scan and the period guard all judge one snapshot, and
-		// costs no extra Sheets call (the 300/min quota counts requests, not bytes).
-		const snapshot = await readJobTrackingSnapshot(sheets, rowIndex);
-		if (!snapshot) {
-			// The sheet could not be read, so the row cannot be confirmed to hold this
-			// load. Refusing is the only answer that is not a guess, and unlike a
-			// period refusal, retrying costs nothing once the read works.
-			return sendLoadBindRefusal(
-				req, res,
-				{
-					http: 503,
-					code: "SHEET_UNREADABLE",
-					error: "Job Tracking could not be read, so the server cannot confirm that this row holds the load you are updating. Nothing was changed. Try again in a moment.",
-				},
-				"status_update_blocked", loadId, `setting row ${rowIndex} to "${newStatus}"`
-			);
-		}
-		const headers = snapshot.headers;
-		const dataRows = snapshot.rows;
-
-		// ⚠️ LOAD BINDING — REPLACES A THREE-STEP `rowMatchesData` RE-RESOLUTION THAT
-		// WAS NOT A BINDING AT ALL. PR #248 fixed the four sibling routes and reported
-		// this one; it is the LIVE hole, because the POD gate, the audit line, the
-		// socket, the dispatch feed and load_status_history all key on the CLAIMED
-		// `loadId` while the sheet write went to the caller's `rowIndex` — so a Driver
-		// holding a genuine POD for their own load could stamp "Delivered" + a
-		// Completion Date onto an ARBITRARY row, including another driver's live load
-		// and including a completed one in a closed month.
-		//
-		// The old code failed on three independent counts, and all three are gone:
-		//   1. `rowData` WAS OPTIONAL and the whole re-resolution was gated on it
-		//      (`if (rowData && !rowMatchesData(...))`). Omit it and nothing was
-		//      re-resolved or compared — the write simply went to `rowIndex`. Not
-		//      hypothetical: the legacy public/driver.html (since removed) posted
-		//      `values`, NOT `rowData`, so that client always took the ungated path.
-		//   2. EVEN SUPPLIED IT WAS NOT A LOAD-ID CHECK. It compared only NON-EMPTY
-		//      expected values, so `{}` matched every row, and it need not contain the
-		//      Load ID column at all. `rowData` is caller-supplied, so this bound the
-		//      write to the caller's own assertion rather than to evidence about the
-		//      load — the thing a guard must never do.
-		//   3. ITS FALLBACK SILENTLY RETARGETED to the LAST row carrying the id,
-		//      last-match-wins across the 87 duplicated ids on this sheet — the guess
-		//      #223 refused. So `rowIndex` was advisory in one branch and authoritative
-		//      in the other: two trust models in one handler.
-		//
-		// `rowMatchesData` does NOT survive in any form, and that is deliberate rather
-		// than incidental. Once the binding has proved that `rowIndex` holds `loadId`,
-		// a rowData comparison could only ever move the write AWAY from a correctly
-		// bound row — and it would do so routinely, because rowData carries the status
-		// the client last saw and geofence auto-advance (live since 2026-08-05) rewrites
-		// that server-side behind the client's back. Keeping it would re-introduce the
-		// retarget under a guard built to stop retargeting.
-		//
-		// `rowData` is still ACCEPTED in the body and ignored, so no client needs a
-		// change; it is simply no longer consulted.
-		{
-			const unbound = resolveLoadBinding(headers, dataRows, rowIndex, loadId, loadIdBindingOpts(req, loadId, {
-				// ⚠️ See the rung-4 ⚠️ in resolveLoadBinding(): measured on the
-				// production sheet, a blanket AMBIGUOUS_LOAD would have refused 4 real
-				// driver taps on load 7052901 and stranded the driver mid-load. The
-				// caller's row must still carry the caller's own load id.
-				callerRowWinsAmongDuplicates: true,
-			}));
-			if (unbound) {
-				return sendLoadBindRefusal(
-					req, res, unbound, "status_update_blocked", loadId,
-					`setting row ${rowIndex} to "${newStatus}"`
-				);
-			}
-		}
-
-		const statusIdx = headers.findIndex((h) => /status/i.test(h));
-		const dateIdx = headers.findIndex((h) => /status.*update.*date|update.*date/i.test(h));
-
-		if (statusIdx === -1) {
-			return res.status(400).json({ error: "Status column not found in sheet" });
-		}
-
-		// A cancelled row is not a driver's to move — on the BOUND row, before the
-		// POD gate and every write. See sentIfDriverWriteOnCancelledRow().
-		if (sentIfDriverWriteOnCancelledRow(req, res, headers, dataRows[rowIndex - 2], "status_update_blocked", loadId)) return;
-		// ...and the bound copy must name this driver — see sentIfDriverWriteOnOthersRow().
-		if (sentIfDriverWriteOnOthersRow(req, res, headers, dataRows[rowIndex - 2], driverName, "status_update_blocked", loadId)) return;
-
-		// Enforce one active job at a time: block transition to "At Shipper" if another load is active
-		//
-		// ⚠️ "ANOTHER JOB" IS ANOTHER LOAD ID, NOT ANOTHER ROW. This scan used to
-		// exclude only the caller's own row index, which silently assumed one row per
-		// load — and `dataRows` comes from readJobTrackingSnapshot(), the RAW whole-tab
-		// read, so deduplicateLoads() has NOT run and duplicates are present by
-		// construction (87 of 288 distinct load ids sit on 2+ rows). A second live row
-		// for the caller's OWN load, same driver, active status therefore read as "you
-		// already have an active job" and 409'd the driver off their own load, with the
-		// only remedy — delete the stale row — being Super-Admin-only. That is the
-		// shape of guard #211 warns gets switched off, at which point it protects
-		// nothing.
-		//
-		// The policy is not invented here: it is the SAME one resolveLoadBinding() was
-		// given ten lines above via the callerRowWinsAmongDuplicates opt-in (spelled
-		// out there, and deliberately not repeated verbatim here — the family-coherence
-		// check in scripts/test-driver-status-row-binding.js counts that literal across
-		// the whole file to prove exactly one route opts in, and a prose copy would
-		// defeat it, which is the same trap its own "COMMENTS STRIPPED FIRST" note
-		// describes), and for the same measured reason (load 7052901: row 383 live,
-		// row 388 a cancelled "#7052901" copy). Having the binding accept a
-		// duplicated id and then having the very next guard refuse the caller
-		// BECAUSE it is duplicated is the two halves of one route disagreeing about
-		// what a load is.
-		//
-		// Skipping on the id is strictly NARROWER than "skip everything for this
-		// driver": a genuine second load still 409s, because its id differs. It cannot
-		// be widened by a blank cell either — `callerLoadKey` is guaranteed non-empty
-		// (resolveLoadBinding's rung 1 already refused a blank id), and it is tested
-		// explicitly so the skip is provably inert if that ever stops being true, since
-		// otherwise every id-less row would be skipped. `loadIdIdx` is likewise
-		// guaranteed >= 0 by the binding's rung 2; the check is defence in depth.
-		// The row-index test is kept as well — it costs nothing and is the only cover
-		// if a future edit moves this scan above the binding.
-		if (/^at shipper$/i.test(newStatus)) {
-			const driverCol = headers.findIndex((h) => /driver/i.test(h));
-			if (driverCol !== -1) {
-				const activeRe = /^(heading to shipper|at shipper|loading|in transit|at receiver)$/i;
-				const driverNameNorm = normalizeDriverName(driverName);
-				// normLoadKey(), not a raw compare: Job Tracking stores both "513987502"
-				// and "#513987502", so a raw compare would fail to recognise the caller's
-				// own duplicate exactly when it is spelled the other way — which is the
-				// commonest way a duplicate arises. Same normaliser the binding uses.
-				const loadIdIdx = headers.findIndex((h) => /load.?id|job.?id/i.test(h));
-				const callerLoadKey = normLoadKey(loadId);
-				const hasActive = dataRows.some((row, i) => {
-					const rIdx = i + 2;
-					if (rIdx === rowIndex) return false;
-					if (callerLoadKey && loadIdIdx !== -1
-						&& normLoadKey((row || [])[loadIdIdx]) === callerLoadKey) return false;
-					const drv = normalizeDriverName(row[driverCol]);
-					const sts = (row[statusIdx] || "").trim();
-					return drv === driverNameNorm && activeRe.test(sts);
-				});
-				if (hasActive) {
-					return res.status(409).json({
-						code: "ACTIVE_JOB_CONFLICT",
-						error: "You already have an active job. Complete it before starting another.",
-					});
-				}
-			}
-		}
-
-		// POD gate: require at least one POD document before allowing a delivered/completed transition.
-		// CEO requirement (2026-05-05): drivers and dispatchers cannot mark Delivered without proof.
-		// Backend enforcement covers the dispatcher dropdown bypass that the client-side gate misses.
-		// `deleted_at IS NULL` is load-bearing: without it a soft-deleted POD would
-		// still satisfy the gate, and the load could reach Delivered with no
-		// attachable proof — exactly the state DELETE /api/documents/:id refuses to create.
-		if (/^(delivered|completed|pod received)$/i.test((newStatus || "").trim())) {
-			const podRow = db
-				.prepare("SELECT COUNT(*) AS n FROM documents WHERE load_id = ? AND UPPER(type) = 'POD' AND deleted_at IS NULL")
-				.get(loadId || "");
-			if (!podRow || podRow.n === 0) {
-				return res.status(409).json({
-					code: "POD_REQUIRED",
-					error: "Upload a Proof of Delivery (POD) before marking this load as Delivered.",
-				});
-			}
-		}
-
-		// Read verified row to get old status for logging
-		const currentRow = dataRows[rowIndex - 2] || [];
-		const oldStatus = currentRow[statusIdx] || "";
-
-		// Build batch update for status column + date column
-		const now = new Date();
-		// Business wall-clock (APP_TIMEZONE), NOT server-local: this box runs UTC,
-		// so the old getter-based build stamped evening deliveries with tomorrow's date.
-		// See appStamp() — the date part here decides revenue month,
-		// invoice week, and driver-pay day.
-		const dateTime = appStamp(now);
-
-		// PERIOD GUARD — on the FINAL resolved row, after the re-resolution above,
-		// so it judges the row that actually gets written and not the one the
-		// caller claimed. This is the last unguarded path to a completed status:
-		// PUT /api/loads/:loadId/status-override got the same treatment in PR #223
-		// and is admin-only, so without this a Driver could book a load into a
-		// settled month by the route built for them. Mid-trip statuses (At
-		// Shipper, In Transit, At Receiver) move $0 and stay unblocked in any
-		// month; crossing the completed boundary in either direction does not.
-		{
-			const before = sheetRowToObject(headers, currentRow);
-			const edits = {};
-			if (headers[statusIdx]) edits[headers[statusIdx]] = newStatus;
-			// The dates this route stamps are part of the AFTER state — inert on
-			// production's header order, but see dispatchWriteBlocker() test 2.
-			if (dateIdx !== -1 && headers[dateIdx]) edits[headers[dateIdx]] = dateTime;
-			if (/^(delivered|completed|pod received)$/i.test(newStatus)) {
-				const cIdx = headers.findIndex((h) => /completion.*date/i.test(h));
-				if (cIdx !== -1 && headers[cIdx]) edits[headers[cIdx]] = dateTime;
-			}
-			const blocked = dispatchWriteBlocker(headers, before, edits, tripDayLockCover(headers));
-			if (blocked) {
-				return sendDispatchRefusal(
-					req, res, blocked, "status_update_blocked", loadId,
-					`Setting load ${idText || "(unknown)"} to "${newStatus}"`
-				);
-			}
-		}
-
-		const updateData = [
-			{ range: `Job Tracking!${colLetter(statusIdx)}${rowIndex}`, values: [[newStatus]] },
-		];
-		if (dateIdx !== -1) {
-			updateData.push({ range: `Job Tracking!${colLetter(dateIdx)}${rowIndex}`, values: [[dateTime]] });
-		}
-		// Write Completion Date when status is a completed status
-		if (/^(delivered|completed|pod received)$/i.test(newStatus)) {
-			const compDateIdx = headers.findIndex((h) => /completion.*date/i.test(h));
-			if (compDateIdx !== -1) {
-				updateData.push({ range: `Job Tracking!${colLetter(compDateIdx)}${rowIndex}`, values: [[dateTime]] });
-			}
-		}
-
-		await sheets.spreadsheets.values.batchUpdate({
-			spreadsheetId: SPREADSHEET_ID,
-			requestBody: {
-				valueInputOption: "USER_ENTERED",
-				data: updateData,
-			},
-		});
-
-		// Notify dispatch in real-time
-		jtCacheInvalidate();
-		emitLoadEventToDispatch("status-updated", { loadId, driverName, newStatus });
-		insertDispatchNotification.run(
-			'status-updated',
-			`${driverName}: ${newStatus}`,
-			`Load ${loadId}`,
-			JSON.stringify({ loadId, driverName, newStatus })
-		);
-		emitDispatchNotice({
-			type: 'status-updated',
-			title: `${driverName}: ${newStatus}`,
-			body: `Load ${loadId}`,
-		});
-
-		logAudit(req, 'update_status', 'load', loadId, `Status changed to "${newStatus}" for load ${loadId} (driver: ${driverName})`);
-		recordStatusChange({ loadId, oldStatus, newStatus, source: 'manual', actor: driverName, actorRole: req.session?.user?.role,
-			...arrivalRecorder.positionFacts({ enabled: ARRIVAL_PICKUP_RECORDER_ENABLED, newStatus, loadId, headers, row: currentRow, readers: arrivalRecorderReaders }) });
-		res.json({ success: true });
-	} catch (error) {
-		console.error("Error updating driver status:", error.message);
-		res.status(500).json({ error: error.message });
-	}
-});
-
 // May this status override be written? Returns null to allow, else the 409 body.
 //
 // ⚠️ THE UNION OF BEFORE AND AFTER, exactly as sheetRowUpdateBlocker() spells out
@@ -49936,18 +50997,15 @@ app.put("/api/driver/status", requireRole("Super Admin", "Dispatcher", "Driver")
 // Two things make it non-obvious that this route needs it:
 //
 //   • BEFORE covers the RESURRECTION, and it does so only because
-//     loadRowPeriods() is deliberately status-blind. 26 rows sit at
-//     "Cancelled"/"Canceled" and are dropped from every aggregate by
+//     loadRowPeriods() is deliberately status-blind. Rows at
+//     "Cancelled"/"Canceled" are dropped from every aggregate by
 //     excludeDroppedLoads(), so a guard phrased as "does this row contribute to a
 //     locked month TODAY?" answers *no* for all of them and waves the write
-//     through. 25 of those 26 are inside a locked month and carry $29,166.25
-//     between them (the 26th, load 512441414, sits in an unlocked 2025-04) — so
-//     flipping them to "Delivered" INJECTS that money into closed months,
-//     including load 554481641, $4,100, assigned 2026-06, a month whose payout is
-//     already `paid`. Asking loadRowPeriods() instead — which reads dates and
-//     never looks at the status — gets that right for free, and is why no
-//     status-aware predicate belongs here. (Counts measured 2026-08-09; recount
-//     the CANCELLED rows and you get 26, not 25. The gap is the unlocked one.)
+//     through. Most of them sit inside locked months, so flipping them to
+//     "Delivered" INJECTS their money into closed months, including months whose
+//     payout is already `paid`. Asking loadRowPeriods() instead — which reads
+//     dates and never looks at the status — gets that right for free, and is why
+//     no status-aware predicate belongs here.
 //   • AFTER covers the DATES THIS ROUTE ITSELF WRITES. It stamps Status Update
 //     Date and sets or clears Completion Date, and jobTrackingMonthCols().dateCol
 //     matches `status.*update.*date|completion.*date|assigned.*date` on the FIRST
@@ -50013,6 +51071,20 @@ function statusOverrideBlocker(headers, rows, edits, tripCover = null) {
 	return null;
 }
 
+// The Override's read after a write that reported failure: Job Tracking read again, and the status
+// on the load's one row (null for no row or several). The row read before the write still holds the
+// old status, so it is never reused here.
+async function statusOverrideReadBack(sheets, loadKey) {
+	const reread = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
+	const values = (reread && reread.data && reread.data.values) || [];
+	const headers = values[0] || [];
+	const statusIdx = headers.findIndex((h) => /status/i.test(h));
+	const loadIdIdx = headers.findIndex((h) => /load.?id|job.?id/i.test(h));
+	if (statusIdx === -1 || loadIdIdx === -1) return null;
+	const rows = values.slice(1).filter((r) => String((r || [])[loadIdIdx] || "").trim().toLowerCase().replace(/^#/, "") === loadKey);
+	return rows.length === 1 ? rows[0][statusIdx] || "" : null;
+}
+
 // PUT /api/loads/:loadId/status-override — Admin status reversion
 //
 // CEO requirement (2026-05-05): Super Admins and Dispatchers must be able to
@@ -50024,10 +51096,9 @@ function statusOverrideBlocker(headers, rows, edits, tripCover = null) {
 // ⚠️ PERIOD-GUARDED, same three fail-closed rungs as DELETE /api/loads/:loadId.
 // This was the last route that could rewrite a settled month: it writes Job
 // Status — the column excludeDroppedLoads() and every `completedStatuses` test
-// branch on — with no period check of any kind. Measured on production
-// 2026-08-09: 407 of 421 rows sit in locked periods, $313,922.93 of completed-load
-// revenue erasable from closed months, plus the $29,166.25 of resurrection
-// described on statusOverrideBlocker() above.
+// branch on — with no period check of any kind. Most rows sit in locked
+// periods, so without it completed-load revenue was erasable from closed months,
+// plus the resurrection described on statusOverrideBlocker() above.
 app.put("/api/loads/:loadId/status-override", requireRole("Super Admin", "Dispatcher"), async (req, res) => {
 	try {
 		// A Dispatcher's key reads as the stored ID; every reply names it as shown
@@ -50202,12 +51273,24 @@ app.put("/api/loads/:loadId/status-override", requireRole("Super Admin", "Dispat
 			});
 		}
 
+		// With the office switch on, an override to Delivered starts the load's invoice as the
+		// status route does (lib/auto-invoice-job.js): after every refusal, right before the write,
+		// whose failure it hears. No POD gate here: the job's own check stops a load with no POD.
+		const invoiceStart = autoInvoiceDriverStart(req, {
+			loadId,
+			oldStatus,
+			newStatus: canonicalStatus,
+			route: "Override",
+			readBack: () => statusOverrideReadBack(sheets, targetLid),
+		});
+
 		await sheets.spreadsheets.values.batchUpdate({
 			spreadsheetId: SPREADSHEET_ID,
 			requestBody: { valueInputOption: "USER_ENTERED", data: updateData },
-		});
+		}).catch(invoiceStart.writeFailed);
 
 		jtCacheInvalidate();
+		invoiceStart.written();
 		const overrideUser = req.session?.user?.username || "admin";
 		// canonicalStatus, never the raw `newStatus`: the socket event, the dispatch
 		// feed, the status history and the audit line must all say what actually
@@ -50341,7 +51424,7 @@ const exportLimiter = rateLimit({
 //
 // This used to convert to America/Chicago via localDayInTz(). It no longer calls
 // that (or any zone lookup) — the export has to land on the day the P&L already
-// used. Load 558865809 was the live case: stored 7/1, displayed Jun 30, revenue
+// used. Load 990100250 was the live case: stored 7/1, displayed Jun 30, revenue
 // counted in JULY, so a June export listed a load whose money was not in June.
 // Making the accounting convert instead would have moved revenue into a closed
 // month, which the client's rule forbids ("if it is already closed and locked by
@@ -50439,7 +51522,7 @@ function sheetDayKey(val) {
 		const at = new Date(`${literal}T${p2(iso[4])}:${iso[5]}:${iso[6] ? p2(iso[6]) : "00"}${tz}`);
 		// Degrade to the literal day, never to "". An unparseable oddity must not
 		// turn a dated row into an undated one on a path that pays people.
-		return Number.isNaN(at.getTime()) ? literal : appDay(at);
+		return Number.isNaN(at.getTime()) ? literal : appTime.businessDayOf(at, APP_TIMEZONE);
 	}
 
 	const us = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
@@ -50491,8 +51574,8 @@ function sheetDayKey(val) {
 //
 // MEASURED READ-ONLY ON PRODUCTION BEFORE SHIPPING (2026-08-08): of 421 Job
 // Tracking rows, 205 take this fallback. Against the previous behaviour this
-// changes the resolved DAY of exactly two rows (#521716147 Jul 15→14, $580;
-// 523642943 Aug 4→3, $500) and the resolved MONTH of NONE. Monthly revenue,
+// changes the resolved DAY of exactly two rows (#990100090 Jul 15→14, $580;
+// 990100110 Aug 4→3, $500) and the resolved MONTH of NONE. Monthly revenue,
 // per-load assigned month, per-truck first/last load date and every driver's
 // pay-day set all come out byte-identical, so no locked period is restated —
 // which is the only reason this was safe to change at all. Both moved rows take
@@ -50660,9 +51743,12 @@ app.get("/api/loads/completed/export", requireRole("Super Admin"), exportLimiter
 		// it. Unparseable cells pass through raw rather than silently blanking.
 		const dateCell = (r, col) => (col ? (sheetDayKey(r[col]) || oneLine(r[col])) : "");
 
+		// With INVOICE_STATUS_ENABLED off, null, and the file is as it always was.
+		const invoiceCols = invoiceEvidence.exportColumns({ headers });
 		const out = [[
 			"Load ID", "Job Status", "Driver", "Truck", "Pickup", "Drop-off",
 			"Assigned Date", "Delivery Date", "Payment",
+			...(invoiceCols ? invoiceCols.headers : []),
 		]];
 		for (const r of matched) {
 			const lid = loadIdCol ? (r[loadIdCol] || "").toString().trim() : "";
@@ -50689,6 +51775,7 @@ app.get("/api/loads/completed/export", requireRole("Super Admin"), exportLimiter
 				// Raw sheet value ("$1,800.00"), not a reformat — the export should
 				// reconcile to the sheet the invoices are billed from.
 				cell(r, paymentCol),
+				...(invoiceCols ? invoiceCols.cells(r) : []),
 			]);
 		}
 
@@ -51141,25 +52228,16 @@ app.post("/api/eld/linxup/webhook", async (req, res) => {
 	});
 });
 
-// GET /api/eld/linxup/health — Super Admin. Never echoes the token.
-//
-// ⚠️ lastReceived / lastWritten / messageCounts / unlinkedPositions ARE IN-MEMORY
-// AND RESET ON EVERY RESTART, and that is not a footnote — it is the mechanism by
-// which device 18000505841 went 54 days without writing a row while this endpoint
-// kept reporting a plausible-looking blank slate. `feeds` is DB-derived precisely
-// so a restart cannot launder a silence, and it is what you should read here.
-//
-// ⚠️ IT DELIBERATELY LISTS THE WHOLE FLEET, NOT A LINXUP-ONLY SLICE. Filtering on
-// routemate_telemetry.source would hide exactly the feeds this is for: a silent
-// device writes no rows, so its provenance is whatever its LAST row said — and in
-// production that column is '' on 1,032,272 rows and 'linxup' on ZERO, because
-// the webhook has not written since the column shipped. A source filter would
-// therefore return an empty list while two Linxup devices were dark. Provenance
-// is reported per feed instead, so neither endpoint lies by omission.
+// GET /api/eld/linxup/health — Super Admin; never echoes the token. The counters
+// are in memory and zero at every restart, so `feeds` and `storedPositions` come
+// from the database; `feeds` lists every device, as a silent one writes no row to filter on.
 app.get("/api/eld/linxup/health", requireRole("Super Admin"), (req, res) => {
 	let feedHealth = null;
 	try { feedHealth = eldFeedHealthReport(Date.now()); }
 	catch (e) { console.error("[eld-feed] health report failed:", e.message); }
+	let storedPositions = null;
+	try { storedPositions = linxupStored.linxupStoredPositions(db, Date.now()); }
+	catch (e) { console.error("[linxup] stored positions unreadable:", e.message); }
 	res.json({
 		provider: "linxup",
 		enabled: LINXUP_ENABLED,
@@ -51171,6 +52249,7 @@ app.get("/api/eld/linxup/health", requireRole("Super Admin"), (req, res) => {
 		messageCounts: linxupHealth.counts,
 		unlinkedPositions: linxupHealth.unlinked,
 		speedUnitCheck: linxupHealth.speedUnit,
+		storedPositions,
 		feeds: feedHealth ? feedHealth.feeds : [],
 		feedSummary: feedHealth ? feedHealth.summary : null,
 		feedThresholds: feedHealth ? feedHealth.thresholds : null,
@@ -51285,6 +52364,9 @@ app.get("/api/routemate/vehicles/unlinked", requireRole("Super Admin", "Dispatch
 				// its status comes out of the same lookup.
 				const suggested = suggestRoutemateVehicleForTruck(truck);
 				if (suggested) body.suggested = withStatus(suggested);
+				// The dialog offers Move device only when the move route would take it: the switch on, the forward-only
+				// rule in force and a Super Admin. Otherwise absent, so the body is as before.
+				if (ELD_MOVE_DEVICE_ENABLED && eldLinkForwardRule().inForce && req.session && req.session.user && req.session.user.role === "Super Admin") body.moveDevice = true;
 			}
 		}
 		res.json(body);
@@ -51308,7 +52390,7 @@ app.post("/api/trucks/:truckId/link-routemate", requireRole("Super Admin"), asyn
 		if (!found) return res.status(404).json({ error: "Truck not found" });
 		// Which finalized months this truck's loads reach — the handler's only
 		// await, above every check; `truck` is the row re-read after it.
-		const { truck, eldLinkMonths } = await eldLinkPreflight(truckId, found);
+		const { truck, eldLinkMonths, eldLinkForward: forwardStop = null } = await eldLinkPreflight(truckId, found);
 		if (!truck) return res.status(404).json({ error: "Truck not found" });
 
 		let target = (req.body && req.body.routemateVehicleId) || "";
@@ -51404,7 +52486,7 @@ app.post("/api/trucks/:truckId/link-routemate", requireRole("Super Admin"), asyn
 		// the truck PUT runs, so re-pointing a device cannot do what editing the
 		// unit number is refused for. See check (5b).
 		if (changing) {
-			const lock = truckEditLockBlockers(truck, { routemate_vehicle_id: target }, { eldLinkMonths });
+			const lock = truckEditLockBlockers(truck, { routemate_vehicle_id: target }, { eldLinkMonths, eldLinkForward: forwardStop });
 			// Mirrors the `routemate_link` success line. BOTH device ids are recorded:
 			// the link is the map historical loads resolve through to get their travel
 			// days, so which device it was moved FROM is as much of the story as which
@@ -51416,25 +52498,28 @@ app.post("/api/trucks/:truckId/link-routemate", requireRole("Super Admin"), asyn
 			};
 			if (lock.unreadable) return periodLockUnreadableResponse(req, res, "Linking an ELD device", linkAudit);
 			if (lock.blockers.length) {
-				return periodBlockedResponse(req, res,
-					`Cannot ${truck.routemate_vehicle_id ? "re-point" : "link"} the ELD device on ${truck.unit_number || `truck #${truckId}`}`,
-					lock.blockers,
-					"Closed months stay as recorded, and this would change which days count as worked in them. Nothing was changed.",
-					linkAudit);
+				return eldLinkBlockedResponse(req, res, {
+					kind: truck.routemate_vehicle_id ? "re-point" : "link", unit: truck.unit_number || `truck #${truckId}`,
+					blockers: lock.blockers, stop: forwardStop, audit: linkAudit,
+				});
 			}
 		}
 
 		// The link and its dated record land together (eld_device_assignments): the
 		// device's past miles stay on the truck it was on when it drove them. The
-		// seed runs first so the link this replaces is on record.
+		// seed runs first so the link this replaces is on record. Under the
+		// forward-only link rule the row starts at the instant (5b') judged.
 		db.transaction(() => {
 			ensureEldDeviceHistorySeeded();
 			db.prepare("UPDATE trucks SET routemate_vehicle_id = ? WHERE id = ?").run(target, truckId);
-			recordEldDeviceAssignment(truckId, target, (req.session && req.session.user && req.session.user.username) || "");
+			recordEldDeviceAssignment(truckId, target, (req.session && req.session.user && req.session.user.username) || "", forwardStop ? forwardStop.at : undefined);
 		})();
 		logAudit(req, 'routemate_link', 'truck', String(truckId), `Linked truck ${auditText(truck.unit_number, 100)} → Routemate ${target}`
 			+ (confirmedSilent ? ` (confirmed silent device: ${eldLastFixPhrase(targetStatus.last_fix_ms, Date.now())})` : ""));
-		res.json({ success: true, truckId, routemateVehicleId: target });
+		res.json({
+			success: true, truckId, routemateVehicleId: target,
+			...(forwardStop && changing ? eldLinkForward.linkAnswer({ kind: "link", atMs: forwardStop.atMs, unit: truck.unit_number || `truck #${truckId}`, device: target }) : {}),
+		});
 	} catch (err) {
 		console.error("routemate link error:", err.message);
 		res.status(500).json({ error: err.message });
@@ -51452,7 +52537,7 @@ app.delete("/api/trucks/:truckId/link-routemate", requireRole("Super Admin"), as
 		const found = db.prepare("SELECT * FROM trucks WHERE id = ?").get(truckId);
 		if (!found) return res.status(404).json({ error: "Truck not found" });
 		// Same preflight as the link route: the only await, above every check.
-		const { truck, eldLinkMonths } = await eldLinkPreflight(truckId, found);
+		const { truck, eldLinkMonths, eldLinkForward: forwardStop = null } = await eldLinkPreflight(truckId, found);
 		if (!truck) return res.status(404).json({ error: "Truck not found" });
 		const prev = truck.routemate_vehicle_id || "";
 		// Unlinking is the sharpest version of this whole class of bug: it removes
@@ -51461,7 +52546,7 @@ app.delete("/api/trucks/:truckId/link-routemate", requireRole("Super Admin"), as
 		// the FULL scheduled window instead of the days actually travelled. One
 		// call, driver pay up across every closed month. See check (5b).
 		if (prev) {
-			const lock = truckEditLockBlockers(truck, { routemate_vehicle_id: "" }, { eldLinkMonths });
+			const lock = truckEditLockBlockers(truck, { routemate_vehicle_id: "" }, { eldLinkMonths, eldLinkForward: forwardStop });
 			// Mirrors the `routemate_unlink` success line, and records the device id
 			// being detached — after a successful unlink the column is empty, so on a
 			// refusal this is the only place the intended target survives.
@@ -51471,23 +52556,149 @@ app.delete("/api/trucks/:truckId/link-routemate", requireRole("Super Admin"), as
 			};
 			if (lock.unreadable) return periodLockUnreadableResponse(req, res, "Unlinking an ELD device", unlinkAudit);
 			if (lock.blockers.length) {
-				return periodBlockedResponse(req, res,
-					`Cannot unlink the ELD device on ${truck.unit_number || `truck #${truckId}`}`,
-					lock.blockers,
-					"Closed months stay as recorded, and this would change which days count as worked in them. Nothing was changed.",
-					unlinkAudit);
+				return eldLinkBlockedResponse(req, res, {
+					kind: "unlink", unit: truck.unit_number || `truck #${truckId}`, blockers: lock.blockers, stop: forwardStop, audit: unlinkAudit,
+				});
 			}
 		}
 		// Same pairing as the link route: the unlink closes the device's dated record.
 		db.transaction(() => {
 			ensureEldDeviceHistorySeeded();
 			db.prepare("UPDATE trucks SET routemate_vehicle_id = '' WHERE id = ?").run(truckId);
-			recordEldDeviceAssignment(truckId, "", (req.session && req.session.user && req.session.user.username) || "");
+			recordEldDeviceAssignment(truckId, "", (req.session && req.session.user && req.session.user.username) || "", forwardStop ? forwardStop.at : undefined);
 		})();
 		logAudit(req, 'routemate_unlink', 'truck', String(truckId), `Unlinked truck ${auditText(truck.unit_number, 100)} (was ${prev || 'none'})`);
-		res.json({ success: true, truckId });
+		res.json({
+			success: true, truckId,
+			...(forwardStop && prev ? eldLinkForward.linkAnswer({ kind: "unlink", atMs: forwardStop.atMs, unit: truck.unit_number || `truck #${truckId}` }) : {}),
+		});
 	} catch (err) {
 		console.error("routemate unlink error:", err.message);
+		res.status(500).json({ error: err.message });
+	}
+});
+
+// Move device's checks, before the route's one await and again after it: the truck exists, the device is in the mirror,
+// exactly one OTHER truck holds it and it is `fromTruckId` (the truck the dialog showed), and a silent device is
+// confirmed. { refusal: { status, body } }, or { target, source, rv, label, status, confirmedSilent }.
+function eldMoveDeviceCheck(truckId, device, fromTruckId, body) {
+	const refuse = (status, out) => ({ refusal: { status, body: out } });
+	const unitOf = (t) => t.unit_number || `truck #${t.id}`;
+	const target = db.prepare("SELECT * FROM trucks WHERE id = ?").get(truckId);
+	if (!target) return refuse(404, { error: "Truck not found" });
+	const rv = db.prepare(
+		"SELECT routemate_vehicle_id, vehicle_id, make, model, year FROM routemate_vehicles WHERE routemate_vehicle_id = ?"
+	).get(device);
+	if (!rv) return refuse(404, { error: "Routemate vehicle not found in mirror — run sync-now first" });
+	// The name the picker shows the device by.
+	const label = String(rv.vehicle_id || "").trim() || device;
+	const holders = db.prepare("SELECT * FROM trucks WHERE routemate_vehicle_id = ? ORDER BY id").all(device);
+	if (!holders.length) return refuse(409, { error: eldLinkForward.moveWords.free, code: "ELD_MOVE_FREE_DEVICE" });
+	if (holders.length > 1) {
+		const words = eldLinkForward.moveWords.shared(label, holders.map(unitOf));
+		return refuse(409, { error: words.text, code: "ELD_MOVE_SHARED_DEVICE", lead: words.lead, paragraphs: words.paragraphs });
+	}
+	if (holders[0].id === target.id) return refuse(409, { error: eldLinkForward.moveWords.sameTruck(label, unitOf(target)), code: "ELD_MOVE_SAME_TRUCK" });
+	if (holders[0].id !== fromTruckId) {
+		const shown = db.prepare("SELECT id, unit_number FROM trucks WHERE id = ?").get(fromTruckId);
+		return refuse(409, { error: eldLinkForward.moveWords.movedSince(label, unitOf(holders[0]), shown ? unitOf(shown) : `truck #${fromTruckId}`), code: "ELD_MOVE_CHANGED" });
+	}
+	const status = eldDeviceStatus(eldLatestCleanFixByVehicle([device])[device], Date.now());
+	const confirmedSilent = !!(status.silent && body && body.confirmSilent === true);
+	if (status.silent && !confirmedSilent) {
+		return refuse(409, {
+			code: "ELD_DEVICE_SILENT",
+			error: `ELD ${eldFeedHealth.describeEldDevice(rv)} ${eldLastFixPhrase(status.last_fix_ms, Date.now())}.`
+				+ ` Linking it leaves ${unitOf(target)} with no live position.`
+				+ ` Confirm to link it anyway.`,
+			routemateVehicleId: device,
+			provider: status.provider,
+			lastFixMs: status.last_fix_ms,
+		});
+	}
+	return { target, source: holders[0], rv, label, status, confirmedSilent };
+}
+
+// POST /api/trucks/:truckId/move-eld — Move device: takes the device off the truck that holds it and puts it on this one
+// in one step, at one instant (ELD_MOVE_DEVICE_ENABLED, and only while the forward-only link rule is in force). Body:
+// { routemateVehicleId, confirmSilent }. Super Admin only, as linking is.
+app.post("/api/trucks/:truckId/move-eld", requireRole("Super Admin"), async (req, res) => {
+	try {
+		if (!ELD_MOVE_DEVICE_ENABLED) return res.status(404).json({ error: eldLinkForward.moveWords.switchedOff, code: "FEATURE_OFF" });
+		// Without the rule, check (5b) judges each truck over every finalized month its loads reach, and the move's one
+		// instant would not keep each earlier day on the device it had.
+		if (!eldLinkForwardRule().inForce) return res.status(409).json({ error: eldLinkForward.moveWords.needsForwardOnly, code: "MOVE_NEEDS_FORWARD_ONLY" });
+		const truckId = parseInt(req.params.truckId, 10);
+		if (!truckId) return res.status(400).json({ error: "Invalid truck id" });
+		const device = String((req.body && req.body.routemateVehicleId) || "");
+		if (!device) return res.status(400).json({ error: "routemateVehicleId required" });
+		// The truck the dialog showed the device on: the move takes it off that truck or not at all.
+		const fromTruckId = parseInt(req.body && req.body.fromTruckId, 10);
+		if (!fromTruckId) return res.status(400).json({ error: "fromTruckId required" });
+		// Refused here, before Job Tracking is read, when nothing could pass anyway.
+		const judged = eldMoveDeviceCheck(truckId, device, fromTruckId, req.body);
+		if (judged.refusal) return res.status(judged.refusal.status).json(judged.refusal.body);
+		// The handler's only await: both trucks' reach from one Job Tracking read, and the one instant of both stops.
+		const pre = await eldMovePreflight(judged.source, judged.target);
+		// Synchronous from here to the write, in order: the device checks again (still on fromTruckId), both units as
+		// judged, both stops, the write.
+		const now = eldMoveDeviceCheck(truckId, device, fromTruckId, req.body);
+		if (now.refusal) return res.status(now.refusal.status).json(now.refusal.body);
+		const { source, target, label } = now;
+		const unitOf = (t) => t.unit_number || `truck #${t.id}`;
+		if (eldLinkUnitKey(source.unit_number) !== eldLinkUnitKey(judged.source.unit_number) || eldLinkUnitKey(target.unit_number) !== eldLinkUnitKey(judged.target.unit_number)) {
+			return res.status(409).json({ error: eldLinkForward.moveWords.renamed(unitOf(judged.source), unitOf(judged.target)), code: "ELD_MOVE_CHANGED" });
+		}
+		const at = new Date(pre.atMs).toISOString();
+		const had = String(target.routemate_vehicle_id || "").trim();
+		const [off, onto] = pre.sides;
+		// The device's truck is judged as an unlink and this one as a link (a re-point when it holds a device), both at the
+		// one instant, so the move is refused or written whole.
+		const sourceLock = truckEditLockBlockers(source, { routemate_vehicle_id: "" }, { eldLinkMonths: off.months, eldLinkForward: off.stop });
+		const targetLock = truckEditLockBlockers(target, { routemate_vehicle_id: device }, { eldLinkMonths: onto.months, eldLinkForward: onto.stop });
+		const moveAudit = {
+			action: "routemate_move_blocked", entity: "truck", entityId: String(truckId),
+			subject: `move ELD ${auditText(device, 100)} from ${auditText(unitOf(source), 100)} to ${auditText(unitOf(target), 100)}`
+				+ ` (${auditText(unitOf(target), 100)} had ${auditText(had, 100) || "none"}) at ${at}`,
+		};
+		if (sourceLock.unreadable || targetLock.unreadable) return periodLockUnreadableResponse(req, res, "Moving an ELD device", moveAudit);
+		const held = [[sourceLock, off, "off", source], [targetLock, onto, "onto", target]].filter(([lock]) => lock.blockers.length);
+		if (held.length) {
+			const locked = lockedPeriodsDesc();
+			const words = eldLinkForward.moveRefusal({
+				device: label,
+				sides: held.map(([, side, dir, truck]) => ({ dir, unit: unitOf(truck), stop: side.stop, locked, why: side.why, cell: side.cell })),
+			});
+			const periods = [...new Set(held.flatMap(([lock]) => lock.blockers.flatMap((b) => b.periods)))].filter(Boolean).sort();
+			recordPeriodRefusal({ req, ...moveAudit, tail: `${words.audit.slice(0, 170)}; nothing was written` }, "PERIOD_FINALIZED", periods, moveAudit.subject);
+			return res.status(409).json({ error: words.text, code: "ELD_MOVE_BLOCKED", lead: words.lead, paragraphs: words.paragraphs });
+		}
+		// One transaction at the one instant: the device's truck cleared only where it still holds the device, this truck
+		// set, and ONE history call, which closes this truck's old device and the device's row on the other truck at the
+		// instant and opens this truck's row from it, so neither truck has a gap and no earlier day moves.
+		let raced = false;
+		try {
+			db.transaction(() => {
+				ensureEldDeviceHistorySeeded();
+				const cleared = db.prepare("UPDATE trucks SET routemate_vehicle_id = '' WHERE id = ? AND routemate_vehicle_id = ?").run(source.id, device);
+				if (cleared.changes !== 1) { raced = true; throw new Error("the device's truck changed before the move was written"); }
+				db.prepare("UPDATE trucks SET routemate_vehicle_id = ? WHERE id = ?").run(device, truckId);
+				recordEldDeviceAssignment(truckId, device, (req.session && req.session.user && req.session.user.username) || "", at);
+			})();
+		} catch (err) {
+			if (!raced) throw err;
+			return res.status(409).json({ error: eldLinkForward.moveWords.changedTrucks(label), code: "ELD_MOVE_CHANGED" });
+		}
+		logAudit(req, "routemate_move", "truck", String(truckId),
+			`Moved Routemate ${auditText(device, 100)} from truck ${auditText(unitOf(source), 100)} to truck ${auditText(unitOf(target), 100)} at ${at}`
+			+ ` (${auditText(unitOf(target), 100)} had ${auditText(had, 100) || "none"})`
+			+ (now.confirmedSilent ? ` (confirmed silent device: ${eldLastFixPhrase(now.status.last_fix_ms, pre.atMs)})` : ""));
+		res.json({
+			success: true, truckId, routemateVehicleId: device, fromTruckId: source.id,
+			...eldLinkForward.linkAnswer({ kind: "move", atMs: pre.atMs, unit: unitOf(target), device: label, from: unitOf(source) }),
+		});
+	} catch (err) {
+		console.error("routemate move error:", err.message);
 		res.status(500).json({ error: err.message });
 	}
 });
@@ -51829,7 +53040,13 @@ app.post("/api/messages", requireAuth, driverWriteLimiter, (req, res) => {
 			return res.status(400).json({ error: "That attachment can't be sent. Attach the file again.", code: attachmentRefusal });
 		}
 
-		const sent = sendChatMessage({ from, to: parties.to, message, loadId: messageLoadIdFor(req, loadId, parties.to, parties.partyUserId), attachmentUrl, attachmentType, assetRef });
+		const sentLoadId = messageLoadIdFor(req, loadId, parties.to, parties.partyUserId);
+		const sent = sendChatMessage({ from, to: parties.to, message, loadId: sentLoadId, attachmentUrl, attachmentType, assetRef });
+		// The assistant's message is on the record by id: the recipient's kind and the load, never the text.
+		if (req.assistant) {
+			const kind = parties.partyUserId ? (db.prepare("SELECT role FROM users WHERE id = ?").get(parties.partyUserId)?.role || "account") : "desk";
+			logAudit(req, "message_send", "message", String(sent.id), `Message #${sent.id} sent to a ${kind}${sentLoadId ? ` on load ${String(sentLoadId).slice(0, 64)}` : ""}`);
+		}
 		res.json({ success: true, id: sent.id });
 	} catch (error) {
 		console.error("Error sending message:", error.message);
@@ -52010,14 +53227,19 @@ app.put("/api/notifications/read", requireAuth, driverWriteLimiter, (req, res) =
 // (decision 37; lib/driver-instructions-runtime.js LOCK_NOTICE_TYPE, its live copy
 // sent to the super-admin room only), and a receipt page the pages-only path
 // could not take out of an invoice PDF (it names the invoice, and Dispatchers
-// are shown no invoices; sent live the same way). For every other role GET
+// are shown no invoices; sent live the same way), and a load an old delete hides
+// and a deleted load restored or its delete cleared, with the reason
+// (lib/deleted-load-restore.js, sent live the same way), and the Triumph submit job's
+// (TRIUMPH_NOTICE_TYPE in its wiring block, sent live the same way), and a new row a
+// create route's append wrote in the wrong place (reportMisplacedSheetRow(), sent live the
+// same way). For every other role GET
 // /api/dispatch-notifications leaves them out and PUT .../read can't mark them.
-const SUPER_ADMIN_ONLY_NOTICE_TYPES = Object.freeze(["driver-instructions-lock", "receipt-pages"]);
+const SUPER_ADMIN_ONLY_NOTICE_TYPES = Object.freeze(["driver-instructions-lock", "receipt-pages", "load-hidden-by-delete", "deleted-load-restored", "factoring", "sheet-row-misplaced"]);
 // The SQL that leaves them out for `user`, and its parameters.
 function noticeTypeScope(user) {
 	const types = user && user.role === "Super Admin" ? [] : SUPER_ADMIN_ONLY_NOTICE_TYPES;
-	// The automatic invoice drafts' notices too (the <auto-invoice-wiring> block).
-	const hidden = types.length ? [...types, AUTO_INVOICE_NOTICE_TYPE] : types;
+	// The automatic invoice drafts' and C.H. Robinson's notices too (their wiring blocks).
+	const hidden = types.length ? [...types, AUTO_INVOICE_NOTICE_TYPE, CHR_NOTICE_TYPE] : types;
 	return { sql: hidden.length ? `type NOT IN (${hidden.map(() => "?").join(",")})` : "1 = 1", params: [...hidden] };
 }
 
@@ -52240,7 +53462,7 @@ app.get("/api/messages/:driverName", requireRole("Super Admin", "Dispatcher"), (
 // ============================================================================
 // VOICE NOTES IN MESSAGES (MESSAGE_VOICE_NOTES_ENABLED, off by default)
 // ============================================================================
-// Anyone in a conversation records a voice note; the others play it. Arvin's
+// Anyone in a conversation records a voice note; the others play it. The developer's
 // V1-V13 (2026-10-21), plan 2026-10-22 Revision 2. The flag gates SENDING only:
 // notes already sent stay playable with it off.
 //
@@ -52342,7 +53564,7 @@ function voiceNoteBytesToday(userId) {
 		`SELECT timestamp, voice_bytes FROM messages
 		  WHERE sender_user_id = ? AND client_key <> '' AND timestamp >= ?`
 	).all(userId, since)
-		.filter((r) => appDay(new Date(r.timestamp)) === today)
+		.filter((r) => appTime.businessDayOf(new Date(r.timestamp), APP_TIMEZONE) === today)
 		.reduce((n, r) => n + (Number(r.voice_bytes) || 0), 0);
 }
 
@@ -53003,7 +54225,7 @@ app.post("/api/expenses", requireAuth, driverWriteLimiter, async (req, res) => {
 		const driverTruck = findTruckForDriverStamp(driver, { activeAssignment: true });
 		const expOwnerId = driverTruck ? driverTruck.owner_id : 0;
 		const expTruckUnit = driverTruck ? driverTruck.unit_number : '';
-		// DEDUP: Desoren bulk-uploads receipts drivers text him, and the same
+		// DEDUP: Desilas bulk-uploads receipts drivers text him, and the same
 		// photo routinely arrives twice. Hash the receipt payload (sha256 of the
 		// base64) and reject a re-upload before it double-books the P&L. Only a
 		// data-URI payload carries a receipt to hash; an already-stored URL/path
@@ -53317,17 +54539,21 @@ app.post("/api/expenses", requireAuth, driverWriteLimiter, async (req, res) => {
 			if (safeCity && safeState && GEOCODE_CITY_RE.test(safeCity) && spendGeocodeBudget()) {
 				const g = await geocodeAddress(`${safeCity}, ${safeState}`);
 				if (g) { locLat = g.lat; locLng = g.lng; locSource = "geocode"; }
-			} else if (!safeState && driverTruck?.routemate_vehicle_id) {
+			} else if (!safeState && (driverTruck?.routemate_vehicle_id || (driverTruck && eldLinkForwardRule().inForce))) {
 				// Window = user-entered day: [00:00Z − 6h, 00:00Z + 30h] covers the
 				// full local day in every US zone; pick the ping closest to 18:00Z
 				// (midday across the continental US zones) as the "midday" position.
+				// Under the forward-only link rule the device is the one the truck
+				// held at that midday, not today's link.
 				const dayMs = Date.parse(`${date}T00:00:00Z`);
-				if (Number.isFinite(dayMs)) {
+				const stateLink = eldPayLink();
+				const stateVid = stateLink && Number.isFinite(dayMs) ? stateLink.resolver.vehicleForTruckAt(driverTruck.id, dayMs + 18 * 3600e3) : driverTruck.routemate_vehicle_id;
+				if (Number.isFinite(dayMs) && stateVid) {
 					const pings = db.prepare(
 						`SELECT latitude, longitude, location_date_ms FROM routemate_telemetry
 						 WHERE routemate_vehicle_id = ? AND dropped_reason = ''
 						   AND location_date_ms BETWEEN ? AND ?`
-					).all(driverTruck.routemate_vehicle_id, dayMs - 6 * 3600e3, dayMs + 30 * 3600e3);
+					).all(stateVid, dayMs - 6 * 3600e3, dayMs + 30 * 3600e3);
 					const targetMs = Date.parse(`${date}T18:00:00Z`);
 					let best = null;
 					for (const p of pings) {
@@ -54180,6 +55406,36 @@ function queueReceiptOcr(documentId, imageBuffer) {
 // everything network/Sheets/Drive/SQLite stays here.
 const rateconLoad = require("./lib/ratecon-load");
 
+// <ratecon-stop-details-wiring>
+// EVERY RATE-CON DETAIL, PER STOP (lib/ratecon-stop-details-runtime.js): a Super Admin's in-app switch
+// on Data issues, off until turned on and only in effect while the carrier-number deny list is loaded.
+// On, the drag-and-drop extract asks Gemini for each stop's details in a second call of its own (the
+// 24-field request never changes), Pickup Info and Drop-off Info add the numbers it finds, and the
+// load's record is shown in dispatch's load details and to the load's driver.
+// The deny list is read through its one setting name (lib/driver-instructions-runtime.js).
+const rateconStopDetails = require("./lib/ratecon-stop-details-runtime").create({
+	db,
+	logAudit,
+	notifyChange,
+	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
+	readJobTracking: getJobTrackingCached,
+	withheldRe: BROKER_WITHHELD_RE,
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	loadIdFor,
+});
+rateconStopDetails.mount(app, { requireRole, refuseCrossOrigin });
+// The stop details' one Gemini call (lib/ratecon-stop-details-gemini.js), for every reader of them, on
+// server.js's own fetch (the replica's guarded one in a replica). A refused key or a spent quota pauses
+// the driver-instructions sweep, as a 24-field read's does.
+const rateconStopDetailsReader = require("./lib/ratecon-stop-details-gemini").createStopDetailsReader({
+	fetch,
+	apiKey: GEMINI_API_KEY,
+	model: GEMINI_OCR_MODEL,
+	onUnavailable: () => { rateConGeminiUnavailableAt = Date.now(); },
+});
+// </ratecon-stop-details-wiring>
+
 // Caps Gemini spend on PDF extraction the way expenseOcrLimiter caps vision
 // OCR. 60 / 15 min is roomy for a human dropping files one at a time (and for
 // a shared office IP) while still being a firm per-IP ceiling. The endpoints
@@ -54236,6 +55492,10 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// collapsed, phones tidied, "None"/"" → null) so warnings run on clean data
 			// and the review modal shows consistent values across broker layouts.
 			const normalizeOpts = rateConNormalizeOptions(base64);
+			// EVERY RATE-CON DETAIL (its switch on, lib/ratecon-stop-details-runtime.js): read below in a
+			// call of its own. The 24-field read is the same request whether the switch is on or off.
+			const stopDetailsOn = rateconStopDetails.isOn();
+			const stopDetailsBudget = stopDetailsOn ? rateconStopDetails.startBudget() : null;
 			let fields = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
 			// Second-pass nudge: if a critical field (Load #, Rate, pickup/drop address)
 			// is still missing, re-run once and fill the gaps — some broker formats need
@@ -54245,6 +55505,21 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 					const retry = rateconNormalize.normalizeRateConFields(await runRateConGemini(base64), normalizeOpts);
 					fields = rateconNormalize.mergeExtractions(fields, retry);
 				} catch { /* keep the first-pass fields if the retry fails */ }
+			}
+			// Switch on, with the 24 fields read: the stop details' own call, only while time is left in the
+			// dropzone's wait. It never changes the 24 fields; when it fails or finds nothing they go on
+			// alone, and the create writes today's cells. Read, the review gets the extra numbers' fields
+			// and the details are held for the create, deny-list numbers withheld.
+			let stopDetails = null;
+			let stopDetailsOutcome = "";
+			if (stopDetailsOn) {
+				const second = await rateconStopDetails.readAfterFields({
+					budget: stopDetailsBudget,
+					read: (timeoutMs) => rateconStopDetailsReader(base64, { timeoutMs }),
+				});
+				stopDetails = rateconStopDetails.fromReading(fields, second.details);
+				stopDetailsOutcome = second.outcome;
+				fields = stopDetails.fields;
 			}
 			// Every role but Super Admin (BROKER CONTACT BY VALUE): the broker fields
 			// (Broker Name, Phone, Email, Documents Email) null, whatever the kill
@@ -54257,6 +55532,7 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// person typed (brokerContact.rateConNumberStash).
 			const stashKey = brokerContact.rateConStashKey(base64);
 			brokerContact.rateConNumberStash.put(stashKey, { "Load Number": fields["Load Number"] });
+			if (stopDetails && stopDetails.details) rateconStopDetails.stash.put(stashKey, { details: stopDetails.details });
 			// NEEDS CONFIRMATION PICKUPS (flag on): the pickup reading and the extracted
 			// Pickup Appointment, for every role, for the create that follows; the modal
 			// gets one more line when the rate con marks the date "Needs Confirmation".
@@ -54270,14 +55546,23 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 				});
 				if (reading.needsConfirmation) warnOpts.pickupNeedsConfirmation = pickupConfirmation.MODAL_WARNING;
 			}
-			if (req.session.user.role !== "Super Admin") {
+			const warnings = rateconLoad.extractionWarnings(fields, warnOpts);
+			if (stopDetails && stopDetails.left) {
+				warnings.push(`${stopDetails.left} number(s) on the rate con were left out of the reference fields: each looked like an amount, a phone, an email or an account number.`);
+			}
+			if (stopDetails && !stopDetails.details) warnings.push(rateconStopDetails.missedWarning(stopDetailsOutcome));
+			// The stop details as this role may see them (switch on only; read-only in the review).
+			const role = req.session.user.role;
+			const stopDetailsAnswer = stopDetails ? { stopDetails: stopDetails.view(role) } : {};
+			if (role !== "Super Admin") {
 				brokerContact.rateConStash.put(stashKey, fields);
 				return res.json({
 					fields: brokerContact.redactRateConFields(fields, { withheldRe: BROKER_WITHHELD_RE, values: BROKER_CONTACT_VALUE_REDACTION_ENABLED }),
-					warnings: rateconLoad.extractionWarnings(fields, warnOpts),
+					warnings,
+					...stopDetailsAnswer,
 				});
 			}
-			return res.json({ fields, warnings: rateconLoad.extractionWarnings(fields, warnOpts) });
+			return res.json({ fields, warnings, ...stopDetailsAnswer });
 		} catch (err) {
 			// A rejected key or an exhausted quota is the same state as having no key
 			// at all, which this route already answers 503 for six lines above — so
@@ -54286,10 +55571,10 @@ app.post("/api/loads/ratecon/extract", requireRole("Super Admin", "Dispatcher"),
 			// to re-scan a PDF that was never the problem. This is the path that lost
 			// a $1,300 load: the rate-con arrived while credits were depleted and the
 			// 502 read as "bad PDF". `kind` is set by lib/gemini-errors.js; a request
-			// WE malformed stays a loud 502 below.
+			// WE malformed stays a loud 502 below. `cause` lets the drop zone say why.
 			if (err && err.kind === "unavailable") {
 				console.error(`Rate-con extract unavailable (Gemini ${err.status}${err.reason ? " " + err.reason : ""}):`, err.message);
-				return res.status(503).json({ error: "ratecon_extract_unavailable" });
+				return res.status(503).json({ error: "ratecon_extract_unavailable", cause: err.outage || "access" });
 			}
 			console.error("Rate-con extract failed after retries:", err && err.message);
 			return res.status(502).json({ error: "ratecon_extract_failed" });
@@ -54448,9 +55733,17 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		//      with "=" when no field does (Job Details' "Details" is two
 		//      cityStateZip() results, and either can begin mid-address). That body
 		//      adds `sheet`, since Job Tracking and Job Details both have "Details".
+		// EVERY RATE-CON DETAIL: with its switch on and a review read with it on, Pickup Info and Drop-off
+		// Info carry every number (rateconStopDetails.sheetCells(), each number through the deny check);
+		// null, and both cells are built exactly as before. The four new number fields are judged too.
+		const stopCells = rateconStopDetails.sheetCells(fields);
 		if (req.session.user.role !== "Super Admin") {
 			const formula = formulaCellRefusal(RATECON_SHEET_FIELDS, [], RATECON_SHEET_FIELDS.map((k) => fields[k]));
 			if (formula) return res.status(400).json(formula);
+		}
+		if (stopCells && req.session.user.role !== "Super Admin") {
+			const listed = formulaCellRefusal(rateconStopDetails.LIST_FIELDS, [], rateconStopDetails.LIST_FIELDS.map((k) => fields[k]));
+			if (listed) return res.status(400).json(listed);
 		}
 
 		// Claim this Load ID for the duration of the write so a double-submit
@@ -54475,6 +55768,9 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 			const one = blankedFromExtract.length === 1;
 			warnings.push(`${blankedFromExtract.join(", ")}: the value on this rate con could not be saved as read (the sheet would take it as a formula), so ${one ? "it was" : "they were"} left blank. A Super Admin can add ${one ? "it" : "them"}.`);
 		}
+		if (stopCells && stopCells.left) {
+			warnings.push(`${stopCells.left} number(s) were left out of Pickup Info or Drop-off Info: each looked like an amount, a phone, an email or an account number.`);
+		}
 		const sheets = await getSheets();
 
 		// ---- 2) Dedupe against Job Tracking (n8n "Check Existing Load") ----
@@ -54493,12 +55789,16 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		const existing = deduplicateLoads(data, headers).find(
 			(r) => rateconLoad.normalizeLoadId(r[loadIdCol]) === loadKey,
 		);
+		// Named as the row on the sheet is shown, its own contact counting too.
+		if (existing && loadIdWithheldFor(req)) {
+			const shownThere = shownLoadId(req, loadId, { row: existing, own: brokerContact.rateConOwnContact(fields, BROKER_WITHHELD_RE) });
+			if (shownThere !== loadId) hiddenNew = [{ raw: loadId, shown: shownThere }];
+		}
+		// A Load ID an old delete still names is refused, or put to a Super Admin as a choice; "Create it as new" is
+		// checked here and cleared just before the append, after every refusal below.
+		const deletedLoadAnswer = deletedLoadRestore.onCreate(req, { loadId, rowIndex: existing ? existing._rowIndex : null, via: "POST /api/loads/from-ratecon" });
+		if (deletedLoadAnswer) return res.status(deletedLoadAnswer.status).json(deletedLoadAnswer.body);
 		if (existing) {
-			// Named as the row on the sheet is shown, its own contact counting too.
-			if (loadIdWithheldFor(req)) {
-				const shownThere = shownLoadId(req, loadId, { row: existing, own: brokerContact.rateConOwnContact(fields, BROKER_WITHHELD_RE) });
-				if (shownThere !== loadId) hiddenNew = [{ raw: loadId, shown: shownThere }];
-			}
 			// Soft-deleted loads keep their sheet row, so "already exists" would
 			// otherwise be baffling — the dispatcher can't see the load anywhere.
 			const softDeleted = getDeletedLoadIds().has(loadKey);
@@ -54561,6 +55861,7 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 			pickupLng: pickupCoords ? pickupCoords.lng : null,
 			dropoffLat: dropoffCoords ? dropoffCoords.lat : null,
 			dropoffLng: dropoffCoords ? dropoffCoords.lng : null,
+			...(stopCells ? { pickupInfo: stopCells.pickupInfo, dropoffInfo: stopCells.dropoffInfo } : {}),
 		});
 		const ownerErr = validateOwnerIdCell("Job Tracking", headers, values);
 		if (ownerErr) return res.status(400).json({ error: ownerErr.error });
@@ -54593,9 +55894,13 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 			}
 		}
 
+		// The "Create it as new" checked at the dedupe step: the old delete goes only now, so a failed append leaves
+		// nothing hidden and a refusal above leaves the delete as it was.
+		const deletedLoadClear = deletedLoadRestore.clearBeforeAppend(req);
+		if (deletedLoadClear) return res.status(deletedLoadClear.status).json(deletedLoadClear.body);
 		const appendResp = await sheets.spreadsheets.values.append({
 			spreadsheetId: SPREADSHEET_ID,
-			range: "Job Tracking",
+			range: sheetAppendLanding.anchorRange("Job Tracking"),
 			valueInputOption: "USER_ENTERED",
 			requestBody: { values: [values] },
 		});
@@ -54604,6 +55909,11 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		const rowMatch = updatedRange.match(/![A-Z]+(\d+)/);
 		const rowIndex = rowMatch ? parseInt(rowMatch[1], 10) : null;
 		jtCacheInvalidate();
+		// Google's answer says where the row went. Anywhere but column A on the row after
+		// its table is told to the office now; the steps below still run, so the load is
+		// whole once the row is moved, and the answer is the 500 at the end.
+		const landing = sheetAppendLanding.landingVerdict(appendResp.data);
+		const misplaced = landing.ok ? null : reportMisplacedSheetRow(req, { sheet: "Job Tracking", loadId, verdict: landing });
 		// PERSON EDIT HOLD: a drag-and-drop create's dates are the rate con's (decision
 		// 5). The record never fails the create. NEEDS CONFIRMATION PICKUPS (flag on): a
 		// Pickup Appointment the person changed in the review modal is a person's date, and
@@ -54612,6 +55922,18 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		try { pickupCreate = rateConCreatePickup(req, pdfBase64, stashKey, headers, fields); } catch (e) { console.error("[ratecon-pickup] reading failed:", e && e.message); }
 		try { recordRateConCreateCellWrites(loadId, headers, values, pickupCreate ? pickupCreate.person : null); } catch (e) { console.error("[person-edit-hold] record failed:", e && e.message); }
 		if (pickupCreate) recordRateConCreatePickupReading(loadId, headers, values, pickupCreate.reading);
+		// EVERY RATE-CON DETAIL: the reading's stop details become this load's record (switch on); on any
+		// other create an older record under this Load ID is cleared. Never fails the create: the row is
+		// already written.
+		try {
+			const kept = rateconStopDetails.recordCreate({ loadId, stashKey, fields, by: req.session.user.username, active: !!stopCells });
+			if (kept === "expired") {
+				warnings.push("The rate con's stop details were not kept for this load (it was read more than 30 minutes ago, or the server restarted). Pickup Info and Drop-off Info have the numbers from the review.");
+			}
+		} catch (e) {
+			console.error("[ratecon-stop-details] record failed:", e && e.message);
+			if (stopCells) warnings.push("The rate con's stop details could not be saved for this load.");
+		}
 
 		// ---- 5/6) Payments Table + Job Details upserts ----
 		// Sheets v4 has no native appendOrUpdate (the n8n node fakes it the same
@@ -54913,14 +56235,18 @@ app.post("/api/loads/from-ratecon", requireRole("Super Admin", "Dispatcher"), ra
 		});
 		notifyChange("dashboard");
 
-		res.json({
-			success: true,
-			loadId,
-			rowIndex,
-			distanceMiles: rpm.distance_miles,
-			ratePerMile: rpm.rate_per_mile,
-			warnings,
-		});
+		if (misplaced) {
+			res.status(500).json(misplaced);
+		} else {
+			res.json({
+				success: true,
+				loadId,
+				rowIndex,
+				distanceMiles: rpm.distance_miles,
+				ratePerMile: rpm.rate_per_mile,
+				warnings,
+			});
+		}
 		// Driver instructions from the PDF just archived, read after the answer
 		// (lib/driver-instructions-runtime.js; inert while its flag is off).
 		if (rateconArchived) driverInstructions.afterDropzone({ loadId, base64: rawPdf, amounts: [fields["Rate"], fields["Total Rate"]], user: req.session.user });
@@ -54991,6 +56317,101 @@ if (driverInstructions.config().sweepConfigured && startsJob("rate-con driver-in
 }
 // </driver-instructions-wiring>
 
+// <ratecon-stop-details-reread-wiring>
+// RATE-CON STOP DETAILS FOR LOADS CREATED WITHOUT THEM (lib/ratecon-stop-details-reread-runtime.js): the
+// emailed rate cons' sweep, every 5 minutes while the stop-details switch is on, and the Super Admin's
+// re-read of loads in progress on Data issues (Preview keeps each reading pending; Apply publishes the
+// chosen ones, add-only and audited). The folder, its uploader check and the load match are the
+// driver-instructions sweep's; a reading is the stop details' own call (rateconStopDetailsReader), one
+// per rate con, never the 24-field request. It writes the stop-details records and its own ledgers only:
+// no sheet cell, no n8n change.
+// The months a load's dates fall in: its Assigned Date's (every column that names it) and the row's
+// accounting months (the money math's own reading); null where a date can't be placed.
+function rateconRereadRowMonths(headers, row) {
+	const cells = headers.map((h) => (row[h] == null ? "" : row[h]));
+	let assigned = [];
+	for (let i = 0; i < headers.length && assigned; i++) {
+		if (!assignedDateColumn(headers[i])) continue;
+		const months = sheetCellMonths(cells[i]);
+		assigned = months === null ? null : assigned.concat(months);
+	}
+	return { assigned, all: loadRowAccountingMonths(headers, cells) };
+}
+// Open only after the newest locked month and up to this one: a month before the newest lock is closed
+// even without a lock row of its own (not every closed month has one), and one that can't be told is closed.
+function rateconRereadMonthState(mk) {
+	if (periodWriteLocked(mk)) return "closed";
+	let newest = "";
+	try {
+		newest = lockedPeriodsDesc()[0] || "";
+	} catch {
+		return "closed";
+	}
+	if (newest && mk <= newest) return "closed";
+	return mk > appMonthKey() ? "future" : "open";
+}
+const rateconStopDetailsReread = require("./lib/ratecon-stop-details-reread-runtime").create({
+	db,
+	stopDetails: rateconStopDetails,
+	matching: driverInstructions.backfill,
+	denyList: () => process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING],
+	readStopDetails: (base64) => rateconStopDetailsReader(base64),
+	geminiConfigured: () => !!GEMINI_API_KEY,
+	getDrive,
+	driveConfig: () => driverInstructions.config(),
+	readJobTracking: getJobTrackingCached,
+	readJobTrackingFresh: async () => {
+		jtCacheInvalidate();
+		const fresh = await getJobTrackingCached();
+		return fresh;
+	},
+	rowMonths: rateconRereadRowMonths,
+	monthState: rateconRereadMonthState,
+	locksReadable: periodLocksReadable,
+	loadIdFor,
+	ingestionGeminiUnavailableAt: () => rateConGeminiUnavailableAt,
+	notifyChange,
+	uploadsDir: path.join(DATA_DIR, "uploads"),
+	log: console,
+});
+rateconStopDetailsReread.mount(app, { requireRole, refuseCrossOrigin });
+if (rateconStopDetails.denyLoaded() && startsJob("rate-con stop details: emailed rate cons and the re-read")) {
+	setInterval(() => { rateconStopDetailsReread.tick().catch(() => {}); }, rateconStopDetailsReread.tickMs);
+}
+// </ratecon-stop-details-reread-wiring>
+
+// <factoring-wiring>
+// FACTORED LOADS (Triumph, per load): the marker every path that hands a broker invoice
+// to Gmail reads, so a factored load is never emailed (lib/factoring-store.js, the
+// rules; lib/factoring-routes.js, the routes and the Draft Invoice button's steps).
+// The tables are made here whatever the settings, empty until a mark. Settings, read
+// once at start (off in a replica): TRIUMPH_FACTORING_ENABLED (marking, exactly
+// "true"), TRIUMPH_FACTOR_MARK_IDS (who may mark; unset means nobody), TRIUMPH_NOA_LINES
+// (what a factored invoice prints; unset refuses one) and the submit mode's settings
+// (lib/triumph-rules.js submitMode(): a factored draft can be confirmed only once live).
+// TRIUMPH_PROCESS_BUTTON_ENABLED (exactly "true"): Process with Triumph on a delivered C.H.
+// Robinson load whose automatic invoice went to the broker (lib/triumph-process.js); it works
+// only with marking on, submit live and RATECON_REISSUE_HOLD_ENABLED on, and while it is on the
+// plain mark is off. Its claims go through the Triumph job below (`triumph`, made later).
+require("./lib/factoring-store").ensureSchema(db);
+const factoringRoutes = require("./lib/factoring-routes").create({
+	db,
+	env: process.env,
+	replica: Boolean(REPLICA),
+	logAudit,
+	logAuditRefusal,
+	readJobTracking: getJobTrackingCached,
+	findDraftByMessageId: require("./lib/imap-draft").findDraftByMessageId,
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no mail leaves it
+	closedMonthsOf: integrityClosedMonthsOf,
+	reissueHoldOn: RATECON_REISSUE_HOLD_ENABLED,
+	triumphJob: () => triumph,
+	notifyChange: (domain) => notifyChange(domain),
+});
+factoringRoutes.mount(app, { requireRole, refuseCrossSite, assistantBodyRule, assistantMoneyGuard: assistantMoney.route });
+console.log(`[factoring] marking ${factoringRoutes.markingOn ? "on" : "off"}; listed accounts: ${factoringRoutes.markIds.state}; assignment lines ${factoringRoutes.noaLinesSet ? "set" : "unset"}; submit ${factoringRoutes.submitMode}; Process with Triumph ${factoringRoutes.processButtonOn ? (factoringRoutes.buttonWorks() ? "on" : "on, but idle until marking is on, submit is live and the re-issue hold is on") : "off"}`);
+// </factoring-wiring>
+
 // <auto-invoice-wiring>
 // AUTOMATIC BROKER INVOICE DRAFTS. Every 5 minutes a sweep of the cached Job Tracking
 // finds the loads that became Delivered and drafts each one's broker invoice into Gmail
@@ -55012,12 +56433,42 @@ if (driverInstructions.config().sweepConfigured && startsJob("rate-con driver-in
 //     shadow mode, never in a replica: the shadow also builds each ready load's email
 //     and invoice in memory (the engine, Drive, Gemini and the PDF renderer, as a
 //     real draft does) and keeps only their digest; still no number and no Gmail.
+//   AUTO_INVOICE_SEND_ENABLED  on only when exactly "true", with real drafts on, never
+//     in a replica: a load whose recipient's domain is on AUTO_INVOICE_SEND_DOMAINS
+//     (commas or spaces between; exact domains, a subdomain is not listed) is SENT to
+//     the broker by SMTP instead of drafted, unless sending is stopped (the Stop route,
+//     or an automatic stop; scripts/auto-invoice-send-resume.js resumes). Nothing
+//     listed sends nothing (lib/auto-invoice-send.js).
+//   AUTO_INVOICE_DRIVER_TRIGGER_ENABLED  a kill switch, counted only with real drafts on:
+//     only a Driver's own Delivered starts an invoice, at once, with no sweep (lib/auto-invoice-trigger.js).
+//     A 5-minute watch runs what a Super Admin's dashboard read runs, and starts no invoice.
+//     Set to false, the 5-minute sweep runs as described above.
+//   AUTO_INVOICE_HOLD_ONE_LOAD  a kill switch: a load changed after its invoice was sent is flagged
+//     alone when the change affects the invoice, and only logged otherwise; every other load keeps
+//     sending, however many are flagged. Set to false, any change to a sent load stops all sending,
+//     as before.
+//   AUTO_INVOICE_ALERT_TO  who a flag and a stop are emailed to, through sendEmail(). No default
+//     and no fallback: unset, nothing is mailed. Never read in a replica.
+//   AUTO_INVOICE_KNOWN_ADDRESS_ENABLED  a kill switch that fails safe: an automatic invoice to
+//     chrobinson.com goes only to an address a person has already invoiced on 3 loads
+//     (rules.knownAddressRefusal()). Set to false, every such load goes to a person.
+//   AUTO_INVOICE_ADVANCE_LINES_ENABLED  on only when exactly "true", with the advance lines
+//     themselves on: a load with advance lines is invoiced automatically for its balance due, its
+//     lines printed as the Draft Invoice button prints them (closed-list labels, no reference, rule
+//     7's check on what it composes, the lines read again right before the hand-off). Off, such a
+//     load goes to a person (ADVANCE_LINES), as before.
+//   AUTO_INVOICE_OFFICE_DELIVERED_ENABLED  on only when exactly "true", counted only with the driver's
+//     trigger on: a Super Admin's or a Dispatcher's Delivered, from the Status dropdown or the
+//     Override, starts the same invoice, with every check, and looks in the mailbox first; never on a
+//     load once cancelled or completed before (lib/auto-invoice-office.js). Off, as before.
 // Real drafts also need GMAIL_USER and its app password (without them the job pauses
 // and logs it once). A replica or an import starts no timer (startsJob()).
 // scripts/test-auto-invoice-wiring.js lifts this block.
 const AUTO_INVOICE_NOTICE_TYPE = "auto-invoice";
 const AUTO_INVOICE_TICK_MS = 5 * 60 * 1000;
 const autoInvoiceImap = require("./lib/imap-draft");
+const autoInvoiceSend = require("./lib/auto-invoice-send");
+const autoInvoiceLook = require("./lib/invoice-mailbox-search");
 const autoInvoice = require("./lib/auto-invoice-job").create({
 	db,
 	env: process.env,
@@ -55044,22 +56495,210 @@ const autoInvoice = require("./lib/auto-invoice-job").create({
 		io.to("super-admin").emit("dispatch-notification", notice);
 	},
 	geminiUnavailableAt: () => rateConGeminiUnavailableAt,
+	savedInvoiceEvidence: (key) => require("./lib/invoice-evidence").savedInvoice(db, key),
 	shadowRenders: !REPLICA && String(process.env.AUTO_INVOICE_SHADOW_RENDERS_ENABLED ?? "").trim() === "true",
+	send: autoInvoiceSend.readSettings(process.env, { replica: Boolean(REPLICA) }),
+	sendMail: autoInvoiceSend.createSmtpSender({ nodemailer }),
+	invalidateJobTracking: () => jtCacheInvalidate(),
+	// Try again's look: read-only, and only the job's own run calls it.
+	lookInMailbox: autoInvoiceLook.searchMailboxForLoad,
+	readPaymentsTable: async () => {
+		const sheets = await getSheets();
+		return (await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Payments Table" })).data.values || [];
+	},
+	rateConTextOf: (bytes) => brokerInvoice.extractPdfText(bytes),
+	alertTo: REPLICA ? "" : String(process.env.AUTO_INVOICE_ALERT_TO ?? "").trim(),
+	sendAlertMail: sendEmail,
 	log: console,
 });
-if (autoInvoice.mode !== "off") autoInvoice.mount(app, { requireRole, refuseCrossSite });
+// The status routes' and the document routes' calls into the job: nothing here may fail
+// those routes (the job logs its own failures). A status write names its account, from the
+// session, and its route, for the row an office user's Delivered writes.
+const AUTO_INVOICE_NO_START = Object.freeze({ written() {}, writeFailed(e) { throw e; } });
+function autoInvoiceDriverStart(req, args) {
+	try {
+		const user = (req.session && req.session.user) || {};
+		return autoInvoice.driverDelivered({ ...args, role: user.role, by: { id: user.id, username: user.username, route: args.route }, req });
+	} catch {
+		return AUTO_INVOICE_NO_START;
+	}
+}
+function autoInvoicePodChanged(loadId) {
+	try {
+		autoInvoice.podChanged(loadId);
+	} catch {
+		// the next Super Admin read checks the load
+	}
+}
+// Job Tracking rows the Data Manager or the duplicate scanner removed (headers, then each row's cells):
+// a load whose invoice the job sent is held as removed, not read as a month moved to the archive.
+function autoInvoiceRowsRemoved(headers, rows) {
+	try {
+		autoInvoice.rowsRemoved({ headers, rows });
+	} catch {
+		// the next check reads the row as gone from the sheet
+	}
+}
+if (autoInvoice.mode !== "off") {
+	autoInvoice.mount(app, {
+		requireRole,
+		refuseCrossSite,
+		stopLimiter: rateLimit({ windowMs: 60 * 1000, max: 10, message: { error: "Too many requests. Try again in a minute." }, standardHeaders: true, legacyHeaders: false }),
+	});
+}
+if (autoInvoice.sending) console.log(`[auto-invoice] sending on for ${autoInvoiceSend.readSettings(process.env).domains.length} domain(s)`);
 if (autoInvoice.mode !== "off" && startsJob("automatic invoice drafts")) {
-	// One tick at a time: a draft can take minutes, and a slow tick is never overlapped.
-	let autoInvoiceTicking = false;
-	setInterval(() => {
-		if (autoInvoiceTicking) return;
-		autoInvoiceTicking = true;
-		autoInvoice.tick()
-			.catch((e) => console.error(`[auto-invoice] tick failed: ${(e && e.code) || "ERROR"}`))
-			.finally(() => { autoInvoiceTicking = false; });
-	}, AUTO_INVOICE_TICK_MS);
+	if (autoInvoice.triggerMode) {
+		// Before the app listens; server.listen's callback runs the rest (finishStartUp()).
+		if (autoInvoice.startTrigger()) console.log("[auto-invoice] trigger on; the watch runs every 5 minutes");
+		console.log(`[auto-invoice] office Delivered ${autoInvoice.status().office ? "on" : "off"}`);
+		// The watch: what a Super Admin's dashboard read runs, so a sheet edit is seen with nobody
+		// reading, and the alert emails waiting. It starts no invoice. Started whatever startTrigger()
+		// answered: finishStartUp() tries that again, and the watch does nothing until it has.
+		setInterval(() => autoInvoice.watch(), AUTO_INVOICE_TICK_MS);
+	} else {
+		// One tick at a time: a draft can take minutes, and a slow tick is never overlapped.
+		let autoInvoiceTicking = false;
+		setInterval(() => {
+			if (autoInvoiceTicking) return;
+			autoInvoiceTicking = true;
+			autoInvoice.tick()
+				.catch((e) => console.error(`[auto-invoice] tick failed: ${(e && e.code) || "ERROR"}`))
+				.finally(() => { autoInvoiceTicking = false; });
+		}, AUTO_INVOICE_TICK_MS);
+	}
 }
 // </auto-invoice-wiring>
+
+// <invoice-status-wiring>
+// ONE INVOICE STATUS ON EVERY COMPLETED LOAD, for a Super Admin only: `_invoiceStatus` on
+// /api/dashboard's completed rows and three columns in the Completed Loads CSV
+// (lib/invoice-status.js, lib/invoice-evidence.js). Nothing here sends mail or writes a sheet.
+//   INVOICE_STATUS_ENABLED  a kill switch, on unless false, 0, no or off: statuses from the
+//     app's own rows, with no Gmail. A load it holds no record of reads "Couldn't check".
+//   INVOICE_MAILBOX_PASS_ENABLED  on only when exactly "true", with the status on, never in a
+//     replica: a read-only search of the company mailbox and one read of the Payments Table,
+//     at most 20 loads every 10 minutes. Only it can say "No invoice found".
+// scripts/test-invoice-evidence.js lifts this block.
+const invoiceEvidence = require("./lib/invoice-evidence").create({
+	db,
+	env: process.env,
+	replica: Boolean(REPLICA),
+	readCompletedLoads: async () => {
+		const jt = await getJobTrackingCached();
+		const headers = jt.headers || [];
+		return { headers, rows: excludeDroppedLoads(jt.data || [], headers) };
+	},
+	readPaymentsTable: async () => {
+		const sheets = await getSheets();
+		return (await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Payments Table" })).data.values || [];
+	},
+	closedMonthsOf: integrityClosedMonthsOf,
+	dayKeyOf: sheetDayKey,
+	sweepOn: () => autoInvoice.mode === "on" && !autoInvoice.triggerMode,
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no mailbox is read
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(AUTO_INVOICE_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: AUTO_INVOICE_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	setInterval,
+	log: console,
+});
+console.log(`[invoice-status] status ${invoiceEvidence.statusOn ? "on" : "off"}; mailbox pass ${invoiceEvidence.passOn ? "on" : "off"}`);
+if (invoiceEvidence.passOn && startsJob("invoice mailbox pass")) invoiceEvidence.start();
+// </invoice-status-wiring>
+
+// <triumph-wiring>
+// FACTORED LOADS SENT TO TRIUMPH BY SFTP (lib/triumph-job.js, -ledger.js, -transfer.js). A load
+// marked factored starts only on the driver's own Delivered (the status route's
+// triumphDriverStart()), as the email invoice does; the job builds its batch with the Draft
+// Invoice button's engine and, once live, sends it to Triumph's SFTP. Nothing goes by email.
+// The settings, read once at start, all off in a replica:
+//   the submit mode, lib/triumph-rules.js submitMode() (their one reader): off unless
+//     TRIUMPH_SUBMIT_ENABLED is exactly "true" (no timer, no table); then a dry run, which
+//     stages each batch under DATA_DIR/triumph-batches and connects to nothing, unless
+//     TRIUMPH_SUBMIT_DRY_RUN is exactly "false" and TRIUMPH_LIVE_CONFIRMED_ON holds the date of
+//     Triumph's go-live email;
+//   the connection, lib/triumph-rules.js transportSettings(): TRIUMPH_HOST, TRIUMPH_PORT (22),
+//     TRIUMPH_USER, TRIUMPH_KEY_FILE, TRIUMPH_HOST_FINGERPRINT, TRIUMPH_HOST_KEY_TYPE,
+//     TRIUMPH_SUBMIT_DIR, TRIUMPH_REPORTS_DIR, with no default: unset, nothing can connect, and
+//     a start that needs them logs one warning naming them, never a value;
+//   TRIUMPH_MAX_PER_HOUR (12) and TRIUMPH_MAX_PER_DAY (60); TRIUMPH_NOA_LINES, the lines every
+//     factored invoice prints; the carrier deny list rule 7 checks every composed value against;
+//   TRIUMPH_STOP_RECORD_ENABLED (exactly "true"): a stop for a person recorded (its row, its notice
+//     and a size stop's numbers), read by the job itself.
+// Its notices are Super Admin only (SUPER_ADMIN_ONLY_NOTICE_TYPES). A claim that moves sends
+// dashboard:changed, so every open dashboard follows by itself. A replica or an import starts
+// no timer (startsJob()). scripts/test-triumph-wiring.js lifts this block.
+const TRIUMPH_NOTICE_TYPE = "factoring";
+const triumphTransport = require("./lib/triumph-transfer").create({ db, env: process.env, replica: Boolean(REPLICA) });
+const triumphDeny = require("./lib/chr-events").createRedactor({ denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "" });
+// A load's documents for its batch, either spelling of its ID, deleted rows left out, each
+// with its bytes (null when they can't be read, which stops the batch).
+async function triumphLoadDocuments(loadId) {
+	const key = require("./lib/auto-invoice-rules").loadKey(loadId);
+	const rows = db.prepare("SELECT id, load_id, type, file_name, drive_file_id, drive_url, uploaded_at FROM documents WHERE LOWER(TRIM(load_id)) IN (?, ?) AND deleted_at IS NULL ORDER BY uploaded_at, id").all(key, `#${key}`);
+	const out = [];
+	for (const doc of rows) {
+		if (require("./lib/triumph-rules").documentKind(doc.type)) out.push({ ...doc, buffer: await fetchDocumentBytes(doc) });
+	}
+	return out;
+}
+const triumph = require("./lib/triumph-job").create({
+	db,
+	env: process.env,
+	replica: Boolean(REPLICA),
+	readJobTracking: getJobTrackingCached,
+	closedMonthsOf: integrityClosedMonthsOf,
+	dayKeyOf: sheetDayKey,
+	uploadsRoot: path.join(DATA_DIR, "uploads"),
+	batchDir: path.join(DATA_DIR, "triumph-batches"),
+	// The engine is created further down, beside the Draft Invoice route.
+	engine: {
+		prepare: (args) => brokerInvoiceDraft.prepare(args),
+		render: (ctx, opts) => brokerInvoiceDraft.render(ctx, opts),
+		record: (ctx, rendered, opts) => brokerInvoiceDraft.record(ctx, rendered, opts),
+	},
+	nextInvoiceNumber,
+	loadDocuments: triumphLoadDocuments,
+	transport: triumphTransport,
+	noaLines: require("./lib/factoring-routes").readSettings(process.env, { replica: Boolean(REPLICA) }).noaLines,
+	denyHits: triumphDeny.count > 0 ? triumphDeny.hits : null,
+	savedInvoiceEvidence: (key) => require("./lib/invoice-evidence").savedInvoice(db, key),
+	processButtonOn: require("./lib/triumph-rules").processButtonEnabled(process.env, { replica: Boolean(REPLICA) }),
+	logAudit,
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(TRIUMPH_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: TRIUMPH_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	// A claim that moved: every open dashboard reads it again (no payload).
+	changed: () => notifyChange("dashboard"),
+	log: console,
+});
+// Process with Triumph's columns (the broker invoice's number and date on the mark, where a claim's
+// number came from): made only with its switch on and the job on, so a deploy with it off changes no table.
+if (triumph.mode !== "off" && require("./lib/triumph-rules").processButtonEnabled(process.env, { replica: Boolean(REPLICA) })) require("./lib/triumph-process").ensureSchema(db);
+// The status route's one call into the job: nothing here may fail that route.
+const TRIUMPH_NO_START = Object.freeze({ written() {}, writeFailed(e) { throw e; } });
+function triumphDriverStart(req, args) {
+	try {
+		return triumph.deliveredByDriver({ ...args, role: req.session && req.session.user && req.session.user.role });
+	} catch {
+		return TRIUMPH_NO_START;
+	}
+}
+console.log(`[triumph] submit ${triumph.mode}; connection settings ${triumphTransport.configured ? "set" : "unset"}`);
+// TRIUMPH_BATCH_DEDUPE_ENABLED (exactly "true", lib/triumph-rules.js batchDedupeEnabled()): said only while the job runs.
+if (triumph.mode !== "off" && require("./lib/triumph-rules").batchDedupeEnabled(process.env)) console.log("[triumph] a batch sends each identical BOL or POD once");
+// TRIUMPH_BATCH_IMAGE_RECOMPRESS_ENABLED (exactly "true", lib/triumph-rules.js batchRecompressEnabled()): said only while the job runs.
+if (triumph.mode !== "off" && require("./lib/triumph-rules").batchRecompressEnabled(process.env)) console.log("[triumph] a batch over the limit re-compresses its POD and BOL photos at the same size");
+if (triumph.mode !== "off" && !triumphTransport.configured) {
+	console.warn(`[triumph] the connection's settings are missing or invalid (${[...triumphTransport.missing, ...triumphTransport.invalid].join(", ")}): nothing can be sent to Triumph`);
+}
+if (triumph.mode !== "off" && !triumphDeny.count) console.warn("[triumph] the carrier deny list isn't set, so every batch stops for a person (DENY_LIST_UNSET)");
+// A tick every 5 minutes, one at a time (the job guards it), the first soon after start.
+if (triumph.mode !== "off" && startsJob("Triumph submissions")) triumph.startTimers({ setTimeout, setInterval });
+// </triumph-wiring>
 
 // POST /api/loads/pickup-confirmed: "Mark pickup confirmed" (the Needs Confirmation pickup
 // plan, decision 10). A Super Admin or Dispatcher keeps a flagged load's Pickup Appointment
@@ -55233,10 +56872,13 @@ app.get("/api/documents/:loadId", requireRole("Super Admin", "Dispatcher", "Driv
 		// driver's documents, OCR text included, stay with the office, and so
 		// does a row filed under no one. Super Admin and Dispatcher get every row.
 		// The column list is explicit: who uploaded a row (uploaded_by_*) is
-		// office-only and never sent here.
+		// office-only and never sent here. The upload_* counts are a shaped POD or
+		// BOL upload's (null on every other row).
 		const rows = db
 			.prepare(
-				`SELECT id, load_id, driver, type, file_name, drive_file_id, drive_url, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at, ocr_text
+				`SELECT id, load_id, driver, type, file_name, drive_file_id, drive_url, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at, ocr_text,
+				        upload_pages, upload_page_sources, upload_pages_scanned, upload_pages_not_scanned, upload_pages_recompressed,
+				        upload_bytes_before, upload_bytes_after, upload_pages_left_large
 				 FROM documents
 				 WHERE load_id = ? AND ${LOAD_PANEL_DOCUMENT_FILTER}
 				 ORDER BY uploaded_at DESC`,
@@ -55375,6 +57017,7 @@ app.delete("/api/documents/:id", requireRole("Super Admin"), async (req, res) =>
 		);
 		notifyChange("dashboard"); // _podCount on the load card just changed
 		res.json({ success: true, id, loadId, type: doc.type || "", fileName: doc.file_name || "" });
+		if (isPod) autoInvoicePodChanged(loadId);
 	} catch (err) {
 		console.error("Document soft-delete failed:", err.message);
 		res.status(500).json({ error: "Delete failed. Please try again." });
@@ -55463,7 +57106,7 @@ async function fetchDocumentBytes(doc) {
 // Resolve the rate-con bytes + display name for a load. Order of preference:
 //   1. The rate-con Drive folder (RATECON_DRIVE_FOLDER_ID) BY FILE NAME — the
 //      n8n dispatch workflow drops every emailed rate-con there, named with the
-//      raw email subject ("...Bison Transport Order #7007280"). Cheap: one
+//      raw email subject ("...Bison Transport Order #9900305"). Cheap: one
 //      list call, no downloads. Needs drive.readonly.
 //   2. A rate-con document row in the documents table — written by
 //      POST /api/loads/from-ratecon, and by step 4 below once it has resolved a
@@ -55479,11 +57122,11 @@ async function fetchDocumentBytes(doc) {
 // ⚠️ WHY STEP 4 EXISTS — step 1 rests on an assumption that is not a rule.
 // This comment used to say "We match on the order number (== loadId for
 // Bison)". Measured 2026-08-19 against the live folder (697 files) and sheet
-// (421 rows): 50 loads have NO file-name match, 3 of them Bison. Load 30080873
-// is filed as "Subject: Bison Transport Order #7101850" — Bison's order number
+// (421 rows): 50 loads have NO file-name match, 3 of them Bison. Load 99000201
+// is filed as "Subject: Bison Transport Order #9900310" — Bison's order number
 // reached the subject line, ours did not. Step 1 found nothing, extraction
 // returned all-empty, and the invoice went to Bison AP with our load id
-// standing in for Order #7101850 and no PO # at all. The document was in the
+// standing in for Order #9900310 and no PO # at all. The document was in the
 // folder the whole time and contains both numbers.
 //
 // Step 4 reads the documents instead of trusting their names, then REMEMBERS
@@ -55529,7 +57172,8 @@ async function getRateConBytes(loadId, body, loadCtx = null, opts = {}) {
 						{ responseType: "arraybuffer" },
 					);
 					const buffer = Buffer.from(resp.data);
-					if (buffer && buffer.length) candidates.push({ buffer, fileName: `${orderNumber}.pdf`, label: (f.name || "").replace(/^Subject:\s*/i, "").replace(/\.pdf$/i, "").trim().slice(0, 70) || "Rate-con", source: "drive" });
+					// driveFileName: the whole name, since `label` is cut for the review. The automatic job's known-address check tests it.
+					if (buffer && buffer.length) candidates.push({ buffer, fileName: `${orderNumber}.pdf`, label: (f.name || "").replace(/^Subject:\s*/i, "").replace(/\.pdf$/i, "").trim().slice(0, 70) || "Rate-con", source: "drive", driveFileName: f.name || "" });
 				} catch (e) {
 					console.error("Draft invoice: rate-con Drive file fetch failed:", e.message);
 				}
@@ -55543,7 +57187,7 @@ async function getRateConBytes(loadId, body, loadCtx = null, opts = {}) {
 	//
 	// ⚠️ TWO KEYS, and a rank — both were live bugs, not hypotheticals.
 	//
-	// (a) Job Tracking holds BOTH "513987502" and "#513987502" (getLoadCoordsRow()
+	// (a) Job Tracking holds BOTH "990100020" and "#990100020" (getLoadCoordsRow()
 	//     below carries the same scar). This query used to pass the raw URL param
 	//     while the Drive branch above strips the "#", so the two halves of this
 	//     very function disagreed about what the load is called and a row that
@@ -55778,7 +57422,7 @@ function buildRateConLoadCtx(row, headers, loadId) {
 // A NEGATIVE cache for step 4, and it is not an optimization — it is what keeps
 // a load with no rate-con from re-downloading the whole window on every click.
 // The incident that prompted all of this shows why: the dispatcher pressed
-// Draft Invoice FOUR times in a row on load 30080873. Without this, that is
+// Draft Invoice FOUR times in a row on load 99000201. Without this, that is
 // four full scans. A positive result needs no cache — it is written to
 // `documents` and served by step 2 forever after.
 //
@@ -55973,7 +57617,7 @@ const INVOICE_TOTAL_MIN = 0.01;
 const INVOICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,39}$/;
 const INVOICE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9 ._\/#-]{0,39}$/;
 // The Order # is WIDER than the PO #, on purpose: dispatchers annotate it
-// ("7101850-$700 ADV"), so any printable character is allowed — `$ , ( ) : + &
+// ("9900310-$700 ADV"), so any printable character is allowed — `$ , ( ) : + &
 // ' @ %`, spaces, accented letters — up to 80. What it still refuses, and why:
 //   • `\p{C}` — control, format (zero-width, BIDI), private-use and unassigned
 //     characters.
@@ -55985,8 +57629,8 @@ const INVOICE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9 ._\/#-]{0,39}$/;
 //     n8n fallback ships orderNumber to a workflow template that lives outside
 //     this repo, and nothing here can prove that template escapes.
 //   • A first character that is not a letter or number — which keeps
-//     spreadsheet-formula leads (`=` `+` `-` `@`) out, and a pasted "#7101850"
-//     from printing as "Order: ##7101850".
+//     spreadsheet-formula leads (`=` `+` `-` `@`) out, and a pasted "#9900310"
+//     from printing as "Order: ##9900310".
 // Used for orderNumber ONLY. The PO # keeps INVOICE_REF_RE unchanged.
 const INVOICE_ORDER_RE = /^[\p{L}\p{N}][^\p{C}\p{Zl}\p{Zp}<>]{0,79}$/u;
 
@@ -56359,6 +58003,12 @@ const draftInvoiceLimiter = rateLimit({
 	standardHeaders: true,
 });
 
+// The in-app switch for C.H. Robinson invoices at the original rate (Super Admin, Data issues).
+// <invoice-chr-original-rate-wiring>
+const chrInvoiceOriginalRate = require("./lib/invoice-chr-original-rate").create({ db, logAudit, notifyChange });
+chrInvoiceOriginalRate.mount(app, { requireRole, refuseCrossOrigin });
+// </invoice-chr-original-rate-wiring>
+
 // The draft route's steps (prepare, render, record) live in
 // lib/broker-invoice-draft.js, so the automatic drafts run the same code.
 const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
@@ -56380,6 +58030,15 @@ const brokerInvoiceDraft = require("./lib/broker-invoice-draft").create({
 	safeAttachmentName,
 	logAudit,
 	sanitizeEvidenceText,
+	assignmentFor: (loadId) => factoringRoutes.assignmentFor(loadId),
+	// Rule 7 on an automatic invoice with advance lines: the carrier deny list as the C.H. Robinson
+	// redactor reads it, through the list's one spelling; null while it's unset.
+	denyHits: (() => {
+		const deny = require("./lib/chr-events").createRedactor({ denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "" });
+		return deny.count > 0 ? deny.hits : null;
+	})(),
+	// Read straight from app_settings on each draft (the switch's routes are mounted above).
+	chrOriginalRateOn: () => require("./lib/invoice-chr-original-rate").isOnIn(db),
 	env: process.env,
 });
 
@@ -56435,6 +58094,16 @@ app.post(
 			const linesOn = invoiceLines.linesEnabled(process.env);
 			const lineSel = linesOn ? invoiceLines.parseLineSelection(req.body) : null;
 			if (lineSel && !lineSel.ok) return res.status(400).json({ error: lineSel.error, code: lineSel.code, field: lineSel.field });
+			// 0c) A factored load (Triumph), a locked one, or a draft of this load still
+			//     in flight or maybe in Gmail: refused before anything is read or minted
+			//     (lib/factoring-routes.js draftEarly()).
+			const factoringCheck = factoringRoutes.draftEarly(req, loadId);
+			if (!factoringCheck.ok) return res.status(factoringCheck.http).json(factoringCheck.json);
+			// 0d) A load whose invoice the automatic job sent (or may have), unless the
+			//     press confirms a re-issue with a reason; while sending is on, a load
+			//     the job is working on (lib/auto-invoice-job.js draftButtonCheck()).
+			const sentCheck = autoInvoice.draftButtonCheck(req, loadId, { dryRun });
+			if (!sentCheck.ok) return res.status(sentCheck.http).json(sentCheck.json);
 
 			// 1)-6a-2) The load, its PODs and rate cons, every printed field, and
 			//    every refusal that must come before the invoice number:
@@ -56447,7 +58116,7 @@ app.post(
 				isBison, brokerName, effBrokerName, invoiceTo, resolvedEmail, resolvedInvoiceToName, recipientSource,
 				podAttachments, podMissing, podBuffer, rateconBuffer, rateconCandidates, rcFields, sheetTrailer, rcTrailerUsable, normTrailer,
 				orderNumber, derivedOrderNumber, orderNumberSource, needsOrderNumber, needsPoNumber,
-				derivedTotal, totalAmount, totalSource, needsTotal, total,
+				derivedTotal, totalAmount, totalSource, needsTotal, total, chrRate, needsTotalConfirm,
 				lineResolved, lineSummary, deliveryDate, derivedDeliveryDate, poNumber, derivedPoNumber, moveNumber, derivedMoveNumber,
 				notes, derivedNotes,
 			} = draft;
@@ -56531,7 +58200,21 @@ app.post(
 					// RAW number, not the formatted `total`, so the input starts as
 					// "3000" and not "$3,000.00". null when there is nothing to seed —
 					// an empty field the dispatcher must fill, which is the point.
-					totalAmount: needsTotal ? null : totalAmount,
+					// Blanked too while a held C.H. Robinson original rate waits for a typed total.
+					totalAmount: needsTotal || needsTotalConfirm ? null : totalAmount,
+					// Only when a C.H. Robinson original rate applies, so every other answer is as before:
+					// the figures the review's line names (lib/invoice-chr-original-rate.js).
+					...(chrRate ? {
+						needsTotalConfirm,
+						chrOriginalRate: {
+							verdict: chrRate.verdict,
+							originalTotal: brokerInvoice.formatMoney(chrRate.originalCents / 100),
+							rateconTotal: brokerInvoice.formatMoney(chrRate.rateconCents / 100),
+							dropTotal: brokerInvoice.formatMoney(chrRate.dropCents / 100),
+							dvirTotal: brokerInvoice.formatMoney(chrRate.dvirCents / 100),
+							dvirCount: chrRate.dvirCount,
+						},
+					} : {}),
 					invoiceDate,
 					invoiceDateIso: mdyToIso(invoiceDate),
 					deliveryDate,
@@ -56652,12 +58335,31 @@ app.post(
 			// modal can show "approved draft → recipient / invoice #": record() in
 			// lib/broker-invoice-draft.js. Best-effort — never fails the draft. Only
 			// called on a real (non-dryRun) success.
-			const recordDraft = (via) => brokerInvoiceDraft.record(draft, rendered, {
-				via, actor: req, invoiceId, mintedInvoiceId, editDiffs, emailApplied: editEmailApplied, lineAuditNotes, draftWarnings,
-			});
-
 			const gmailUser = process.env.GMAIL_USER;
 			const gmailPass = REPLICA ? "" : process.env.GMAIL_APP_PASSWORD; // none in a replica: no mail leaves it
+			const webhookUrl = REPLICA ? "" : process.env.N8N_INVOICE_WEBHOOK_URL; // none in a replica: no webhook is called
+			const webhookSecret = process.env.N8N_WEBHOOK_SECRET;
+			// After the render (the last await), before any hand-off: the marker's
+			// checks again and this draft's in-flight row (lib/factoring-routes.js
+			// draftHandoff()). A refusal voids the minted number. Nothing to hand off
+			// to (no mailbox, no webhook) writes no row.
+			const handoff = (gmailUser && gmailPass) || (webhookUrl && webhookSecret)
+				? factoringRoutes.draftHandoff(req, {
+					loadId, invoiceId, mintedInvoiceId, confirmed: factoringCheck.confirmed, reason: factoringCheck.reason,
+					path: gmailUser && gmailPass ? "imap" : "n8n", user: gmailUser, recipient: invoiceTo.email, total: rendered.total,
+					reissue: Boolean(sentCheck.reissue), printedAssignment: Boolean(draft.assignment),
+				})
+				: null;
+			if (handoff && !handoff.ok) return res.status(handoff.http).json(handoff.json);
+
+			// The in-flight row goes in record()'s own transaction; a draft it could
+			// not record leaves the row maybe drafted.
+			const settleDraft = handoff ? handoff.recorded : (recorded) => recorded;
+			const recordDraft = (via) => settleDraft(brokerInvoiceDraft.record(draft, rendered, {
+				via, actor: req, invoiceId, mintedInvoiceId, editDiffs, emailApplied: editEmailApplied, lineAuditNotes, draftWarnings,
+				settleInflight: handoff ? handoff.settle : null,
+			}));
+
 			let imapError = null;
 			if (gmailUser && gmailPass) {
 				try {
@@ -56669,20 +58371,26 @@ app.post(
 						subject: draftSubject,
 						html: draftHtml,
 						attachments: draftAttachments,
+						// So "Check Gmail" can find a draft whose answer never came.
+						messageId: handoff.messageId,
 					});
 					recordDraft("imap");
 					return res.json({ success: true, invoiceId, via: "imap", draftMailbox: "[Gmail]/Drafts", warnings: draftWarnings });
 				} catch (e) {
 					imapError = e;
+					handoff.imapFailed(e);
 					console.error("Draft invoice: IMAP draft failed:", e.message);
 					// fall through to the n8n fallback (if configured), else surface the error below
 				}
 			}
 
 			// FALLBACK: POST to the n8n webhook, only if explicitly configured.
-			const webhookUrl = REPLICA ? "" : process.env.N8N_INVOICE_WEBHOOK_URL; // none in a replica: no webhook is called
-			const webhookSecret = process.env.N8N_WEBHOOK_SECRET;
 			if (webhookUrl && webhookSecret) {
+				// After a failed IMAP append the checks run again before the POST.
+				if (imapError) {
+					const again = handoff.beforeN8n();
+					if (!again.ok) return res.status(again.http).json(again.json);
+				}
 				// ⚠️ The workflow does not use emailHtml (below): this path's draft
 				// carries the GENERATED message. An edited one must not vanish
 				// silently, so the answer warns and the audit line records the edit
@@ -56747,18 +58455,32 @@ app.post(
 					const txt = await r.text().catch(() => "");
 					let n8nResponse;
 					try { n8nResponse = txt ? JSON.parse(txt) : {}; } catch { n8nResponse = { raw: txt.slice(0, 500) }; }
-					if (!r.ok) return res.status(502).json({ error: `n8n webhook returned ${r.status}`, details: n8nResponse });
+					// The workflow may have made the draft before it failed: maybe drafted.
+					if (!r.ok) {
+						handoff.n8nFailed();
+						return res.status(502).json({ error: `n8n webhook returned ${r.status}. ${handoff.maybeWords}`, code: "DRAFT_MAYBE_SAVED", invoiceId, details: n8nResponse });
+					}
 					recordDraft("n8n");
 					return res.json({ success: true, invoiceId, via: "n8n", draftId: n8nResponse && (n8nResponse.draftId || n8nResponse.id), n8n: n8nResponse, warnings: draftWarnings });
 				} catch (e) {
 					console.error("Draft invoice: n8n webhook call failed:", e.message);
-					return res.status(502).json({ error: "Failed to reach the invoice-draft webhook." });
+					handoff.n8nFailed();
+					return res.status(502).json({ error: `Failed to reach the invoice-draft webhook. ${handoff.maybeWords}`, code: "DRAFT_MAYBE_SAVED", invoiceId });
 				}
 			}
 
 			// IMAP was configured but failed, and no n8n fallback handled it →
-			// surface the failure instead of pretending it worked.
+			// surface the failure instead of pretending it worked. Gmail got the
+			// message and never answered: it may be there, so say that instead.
+			if (imapError && handoff.maybe) {
+				return res.status(502).json({
+					error: `Invoice #${invoiceId} may have been saved as a Gmail draft: Gmail didn't answer. Use 'Check Gmail' on the load before drafting again.`,
+					code: "DRAFT_MAYBE_SAVED",
+					invoiceId,
+				});
+			}
 			if (imapError) {
+				handoff.noDraft("DRAFT_SAVE_FAILED");
 				return res.status(502).json({
 					error: `Invoice ${invoiceId} was generated, but saving the Gmail draft failed (${imapError.message}). No draft was created — please retry.`,
 					code: "DRAFT_SAVE_FAILED",
@@ -56850,6 +58572,10 @@ app.post(
 		const linesOn = invoiceLines.linesEnabled(process.env);
 		const lineSel = linesOn ? invoiceLines.parseLineSelection(req.body) : null;
 		if (lineSel && !lineSel.ok) return res.status(400).json({ error: lineSel.error, code: lineSel.code, field: lineSel.field });
+		// A factored load: refused as the approve refuses it, and with the confirmation the
+		// page prints what the approve would. Off the marker, this answers as before.
+		const factoring = factoringRoutes.previewCheck(req, loadId);
+		if (!factoring.ok) return res.status(factoring.http).json(factoring.json);
 
 		// ⚠️ 422 INVOICE_TOTAL_UNKNOWN keeps EXACTLY its existing meaning here —
 		// nothing derivable AND nothing supplied. On this route nothing is ever
@@ -56943,7 +58669,7 @@ app.post(
 				invoiceId, invoiceDate, brokerName, invoiceTo, orderNumber, poNumber, deliveryDate, total, notes,
 				invoiceLines: lineSummary,
 			});
-			const invoicePdf = await renderHtmlToPdf(invoiceHtml);
+			const invoicePdf = await renderHtmlToPdf(factoringRoutes.withAssignment(invoiceHtml, factoring.assignment));
 
 			// Return the DERIVED STRINGS too, so the client never re-implements a
 			// server template. The Email tab shows a message box and, read-only
@@ -56989,6 +58715,8 @@ app.post(
 				...(linesOn ? { invoiceLines: invoiceLines.previewEcho(lineSummary) } : {}),
 			});
 		} catch (err) {
+			// A factored page that still shows a bank number: its own words, as the approve answers.
+			if (err && err.code === "ASSIGNMENT_NOT_PRINTABLE") return res.status(err.http).json({ error: err.message, code: err.code });
 			console.error("Invoice preview error:", err.message);
 			return res.status(500).json({ error: "Failed to render the invoice preview." });
 		} finally {
@@ -57154,32 +58882,19 @@ app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, re
 				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id ORDER BY ld.uploaded_at DESC`).all();
 			}
 		} else {
-			const inv = db.prepare("SELECT id FROM investors WHERE user_id = ?").get(user.id);
-			const invId = inv ? inv.id : 0;
-			const owned = db.prepare("SELECT id FROM trucks WHERE owner_id = ?").all(user.id).map(t => t.id);
-			if (owned.length === 0 && !invId) return res.json({ documents: [] });
+			const scope = investorLegalDocumentScope(user.id);
+			if (!scope) return res.json({ documents: [] });
 
 			// Per-truck scope: when the investor requests a specific truck, only
 			// return docs for THAT truck (after verifying they own it). Previously
 			// this branch always returned every doc across every truck the
 			// investor owned, even when viewing a single-truck modal.
 			if (truckId) {
-				if (!owned.includes(truckId)) return res.json({ documents: [] });
+				if (!scope.truckIds.includes(truckId)) return res.json({ documents: [] });
 				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id WHERE ld.truck_id = ? ORDER BY ld.uploaded_at DESC`).all(truckId);
 			} else {
 				// Fleet-wide view: all owned-truck docs + investor-profile docs.
-				const conditions = [];
-				const params = [];
-				if (owned.length > 0) {
-					conditions.push(`ld.truck_id IN (${owned.map(() => '?').join(',')})`);
-					params.push(...owned);
-				}
-				if (invId) {
-					conditions.push(`ld.investor_id = ?`);
-					params.push(invId);
-				}
-				const where = conditions.length > 0 ? `WHERE (${conditions.join(' OR ')})` : '';
-				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id ${where} ORDER BY ld.uploaded_at DESC`).all(...params);
+				docs = db.prepare(`SELECT ld.*, t.make, t.model, strftime('%Y-%m-%dT%H:%M:%SZ', ld.uploaded_at) AS uploaded_at FROM legal_documents ld LEFT JOIN trucks t ON t.id = ld.truck_id WHERE ${scope.sql} ORDER BY ld.uploaded_at DESC`).all(...scope.params);
 			}
 		}
 		res.json({ documents: docs });
@@ -57198,6 +58913,7 @@ app.get("/api/legal-documents", requireRole("Super Admin", "Investor"), (req, re
 // the admin's driver screens do. Anything else is 403 NOT_OWNER and nothing is
 // stored. A Super Admin files against any of the three.
 app.post("/api/legal-documents/upload", requireRole("Super Admin", "Investor"), async (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		const { truckId, unitNumber, docType, fileData, fileName, notes, investorId, driverId, visibleToDriver } = req.body;
 		if (req.session.user.role === "Investor") {
@@ -57288,6 +59004,7 @@ app.patch("/api/legal-documents/:id/visibility", requireRole("Super Admin"), (re
 // is). Any other document answers 404 DOCUMENT_NOT_FOUND, the same body as a
 // missing id, and nothing is deleted.
 app.delete("/api/legal-documents/:id", requireRole("Super Admin", "Investor"), (req, res) => {
+	if (investorReadOnly.refuseWrite(req, res)) return;
 	try {
 		const id = parseInt(req.params.id);
 		const doc = db.prepare("SELECT * FROM legal_documents WHERE id = ?").get(id);
@@ -57511,7 +59228,7 @@ app.get("/api/investor/onboarding-documents", requireRole("Super Admin", "Invest
 	}
 });
 
-// GET /api/investor/documents — All documents for the investor's drivers
+// GET /api/investor/documents — the investor's load documents (investorDocumentScope())
 app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async (req, res) => {
 	try {
 		const preview = resolvePreviewUser(req);
@@ -57531,13 +59248,17 @@ app.get("/api/investor/documents", requireRole("Super Admin", "Investor"), async
 		} else {
 			// investorDocumentScope() is shared with the /uploads root-file guard,
 			// so every file listed here opens for this investor and no other does.
-			const scope = investorDocumentScope(user.id);
+			const scope = await investorDocumentScope(user.id);
 			if (!scope) return res.json({ documents: [] });
+			if (scope.unverified) return void sentIfLoadOwnershipUnverified(res, null);
+			// With a `keep` test the cap comes after it, so 500 rows of other loads
+			// never hide his own.
 			docs = db.prepare(
 				`SELECT id, load_id, driver, type, file_name, drive_url, strftime('%Y-%m-%dT%H:%M:%SZ', uploaded_at) AS uploaded_at
 				 FROM documents WHERE ${scope.sql}
-				 ORDER BY uploaded_at DESC LIMIT 500`
+				 ORDER BY uploaded_at DESC ${scope.keep ? "" : "LIMIT 500"}`
 			).all(...scope.params);
+			if (scope.keep) docs = docs.filter(scope.keep).slice(0, 500);
 		}
 		res.json({ documents: docs });
 	} catch (err) {
@@ -58576,6 +60297,30 @@ app.get("/api/investor/report", requireRole("Super Admin", "Investor"), investor
 	}
 });
 
+// POD and BOL photos shaped at upload (decision 59, lib/pod-upload-shape.js). Each switch is on only
+// when exactly "true", read once at start, and handed to the upload card in GET /api/auth/session:
+//   POD_UPLOAD_NORMALIZE_ENABLED: POST /api/documents/upload brings each photo of a POD or BOL image
+//     upload under the page budget and puts it on a Letter page; the card asks ScanKit for the
+//     photo's long edge (at most 1280) and gives such an upload the steps' time.
+//   POD_UPLOAD_SCAN_ALL_ENABLED: the card sends POD and BOL pictures added by Upload File, "+" and
+//     drag-and-drop through the scan as well, each such page with "Use the original photo".
+// Off, the route stores what imageToPdf() writes and the card asks ScanKit what it always asked.
+const podUploadShape = require("./lib/pod-upload-shape");
+const POD_UPLOAD_NORMALIZE_ENABLED = podUploadShape.normalizeEnabled(process.env);
+const POD_UPLOAD_SCAN_ALL_ENABLED = podUploadShape.scanAllEnabled(process.env);
+const POD_UPLOAD_FEATURES = Object.freeze({ podUploadNormalize: POD_UPLOAD_NORMALIZE_ENABLED, podUploadScanAll: POD_UPLOAD_SCAN_ALL_ENABLED });
+// The upload lane's image children (lib/image-child-slots.js): the receipt lane's slot is always
+// held for it, and way 1's while the Triumph job can run it.
+const podUploadShaper = podUploadShape.createShaper({
+	encode: podUploadShape.createEncoder({
+		slots: require("./lib/image-child-slots").createUploadSlots({
+			reserved: 1 + (triumph.mode !== "off" && require("./lib/triumph-rules").batchRecompressEnabled(process.env) ? 1 : 0),
+		}),
+	}),
+});
+if (POD_UPLOAD_NORMALIZE_ENABLED) console.log(`[pod-upload] POD and BOL photos are shaped at upload: at most ${podUploadShape.PAGE_BUDGET_BYTES} bytes a page where a step gets there (quality ${podUploadShape.STEPS.join(", ")}), each on a Letter page`);
+if (POD_UPLOAD_SCAN_ALL_ENABLED) console.log("[pod-upload] POD and BOL pictures added by Upload File, \"+\" and drag-and-drop go through the scan too");
+
 // The document type POST /api/documents/upload stores, or null when this role may
 // not upload it. A Dispatcher or a Driver picks from the four types its only
 // client offers — DocumentUpload.vue's type selector, which is the driver app's
@@ -58635,6 +60380,7 @@ app.post("/api/documents/upload", requireRole("Super Admin", "Dispatcher", "Driv
 		let fileBuffer;
 		let fileName;
 		let driveUrl = "";
+		let shaped = null;
 
 		// SECURITY — path traversal. `loadId` and `docType` are both request-body
 		// strings that get interpolated straight into a filename and then
@@ -58687,7 +60433,14 @@ app.post("/api/documents/upload", requireRole("Super Admin", "Dispatcher", "Driv
 				if (!verdict.ok) return res.status(verdict.status).json(imageLimits.refusalBody(verdict, "photo"));
 			}
 			try {
-				fileBuffer = await imageToPdf(imageBuffers);
+				// A POD or BOL with POD_UPLOAD_NORMALIZE_ENABLED on: each photo under the page budget,
+				// on a Letter page. Off, and every other type, as before.
+				if (POD_UPLOAD_NORMALIZE_ENABLED && podUploadShape.shapedType(docType)) {
+					shaped = await podUploadShaper.shape(imageBuffers, { sources: req.body.pageSources });
+					fileBuffer = shaped.pdf;
+				} else {
+					fileBuffer = await imageToPdf(imageBuffers);
+				}
 			} catch (pdfErr) {
 				// pdfkit throws plain strings for some malformed files, so log either shape.
 				console.error("Image-to-PDF error:", (pdfErr && pdfErr.message) || String(pdfErr));
@@ -58760,6 +60513,21 @@ app.post("/api/documents/upload", requireRole("Super Admin", "Dispatcher", "Driv
 			return res.status(500).json({ error: "Document was uploaded but could not be saved. Please try again." });
 		}
 
+		// A shaped upload's counts on its row, and one audit row: counts and fixed words only. The
+		// file and the row are saved already, so a failure here is logged and the upload stands.
+		if (shaped && documentId != null) {
+			try {
+				const c = shaped.counts;
+				db.prepare(
+					`UPDATE documents SET upload_pages = ?, upload_page_sources = ?, upload_pages_scanned = ?, upload_pages_not_scanned = ?,
+					 upload_pages_recompressed = ?, upload_bytes_before = ?, upload_bytes_after = ?, upload_pages_left_large = ? WHERE id = ?`,
+				).run(c.pages, c.sources, c.scanned, c.notScanned, c.recompressed, c.bytesBefore, c.bytesAfter, c.leftLarge, documentId);
+			} catch (countErr) {
+				console.error("Document upload counts not stored:", countErr.message);
+			}
+			logAudit(req, "document_upload_shaped", "documents", documentId, podUploadShape.auditText(docType, shaped.counts));
+		}
+
 		// Notify dispatch. The dispatch room holds Dispatchers, so a rate con's link
 		// stays out of the broadcast: rate cons are Super Admin only (owner,
 		// 2026-09-26). No client reads driveUrl from this event, and every role but
@@ -58792,6 +60560,7 @@ app.post("/api/documents/upload", requireRole("Super Admin", "Dispatcher", "Driv
 		if (req.session.user.role === "Dispatcher" && shownLoadId(req, loadId) !== loadId) driveUrl = undefined;
 		res.json({ success: true, driveUrl });
 		console.log(`[upload] 200 sent; deferring POD sheet update row ${rowIndex}`);
+		if (docType === "POD") autoInvoicePodChanged(loadId);
 
 		// Mark the POD column in the sheet AFTER the response is sent. This Sheets
 		// get+update adds 2–3s+ and used to block the response long enough that
@@ -59048,7 +60817,7 @@ const prevCleanFixStmt = db.prepare(`
 
 // load_coordinates keys are not written consistently — from-ratecon stores the
 // raw sheet value while /api/geocode/load stores it lowercased with a leading
-// '#' stripped, and the sheet contains both "513987502" and "#513987502" forms.
+// '#' stripped, and the sheet contains both "990100020" and "#990100020" forms.
 // Look both up rather than silently missing a row that exists.
 const normLoadKey = (id) => String(id || "").trim().toLowerCase().replace(/^#/, "");
 function getLoadCoordsRow(loadId) {
@@ -59149,10 +60918,9 @@ function resolveGeofencePoints(loadData, headers, loadId) {
 	};
 }
 
-// The arrival recorder's readers for a tap or an override (lib/arrival-recorder.js
-// positionFacts()): the load's truck as the Truck cell or the money stamps name it,
-// the device's link time, and the geofence's own pickup point, never the network
-// geocode in ensureLoadCoordinates().
+// The arrival recorder's readers for a tap or an override (positionFacts()): the
+// load's truck (Truck cell, else the money stamps), its link time, and the geofence's
+// own pickup point, never the network geocode in ensureLoadCoordinates().
 function arrivalRecorderReaders() {
 	return {
 		db,
@@ -59162,6 +60930,15 @@ function arrivalRecorderReaders() {
 		truckForDriver: (name) => findTruckForDriverStamp(name, { activeAssignment: true }),
 		linkedSinceMs: (truckId, vid) => eldDeviceLinkedSinceMs(truckId, vid),
 		pickupPoint: (headers, row, loadId) => resolveGeofencePoints(sheetRowToObject(headers, row), headers, loadId).origin,
+	};
+}
+
+// The driver stepper's GPS phases (lib/gps-phases.js): the recorder's readers above
+// and both of the geofence's own mapped points, never the network geocode.
+function gpsPhasesReaders() {
+	return {
+		...arrivalRecorderReaders(),
+		points: (headers, row, loadId) => resolveGeofencePoints(sheetRowToObject(headers, row), headers, loadId),
 	};
 }
 
@@ -59384,15 +61161,6 @@ async function tryGeofenceAdvance({ latitude, longitude, driverName, loadId, rou
 	}
 }
 
-// POST /api/location — Retired. Phone GPS was superseded by Routemate ELD
-// (see lib/routemate-client.js + routemateSyncTelemetry). Route kept so cached
-// driver clients on old phones receive a clear 410 instead of 404.
-app.post("/api/location", requireAuth, locationLimiter, (req, res) => {
-	res.status(410).json({
-		error: "Phone GPS is discontinued. Location is now sourced from Routemate ELD.",
-	});
-});
-
 // (Legacy phone-GPS POST /api/location body removed 2026-05-13. Geofence logic
 //  now lives in tryGeofenceAdvance() above and runs from the Routemate sync.)
 
@@ -59496,9 +61264,9 @@ app.get("/api/locations/latest", requireRole("Super Admin", "Dispatcher"), async
 		// is linked to a Routemate/Linxup device AND we have its LAST KNOWN fix
 		// within the lookback window, fill in lat/lng/speed/timestamp from the ELD
 		// and tag the source. Owner request 2026-07-27: an ELD pings whenever the
-		// truck is powered, but a parked/idle truck pings intermittently (Roland
+		// truck is powered, but a parked/idle truck pings intermittently (Reuben
 		// last pinged 4 h ago), so a 5-minute freshness gate was throwing the
-		// position away and hiding the truck ("I can't see where Roland's truck
+		// position away and hiding the truck ("I can't see where Reuben's truck
 		// is"). We now surface the last known position for up to 14 days; ping
 		// RECENCY (not visibility) is what the client turns into
 		// Online / Dormant / Offline. Trucks with no fix in the window stay noGps.
@@ -60457,6 +62225,13 @@ app.put("/api/load/:loadId", requireRole("Super Admin", "Dispatcher"), async (re
 		// audit line: there is no write to reverse.
 		const cellWrites = sheetRowCellWrites(a1, rowIndex, before, after);
 		if (cellWrites.length) {
+			// As PUT /api/data/:rowIndex: a marked load keeps its ID, last before the write.
+			const idChange = guarded ? changes.find((c) => /load.?id|job.?id/i.test(c.column)) : null;
+			const idSave = idChange ? factoringRoutes.loadIdSave(idChange) : null;
+			if (idSave && !idSave.ok) {
+				logAuditRefusal(req, "update_sheet_row_blocked", "sheet_row", `${sheetName}!${rowIndex}`, sheetAuditWithCode(auditDetails("blocked", { code: idSave.code }), idSave.code), idSave.code);
+				return res.status(idSave.http).json(idSave.json);
+			}
 			try {
 				await sheets.spreadsheets.values.batchUpdate({
 					spreadsheetId: SPREADSHEET_ID,
@@ -60467,8 +62242,10 @@ app.put("/api/load/:loadId", requireRole("Super Admin", "Dispatcher"), async (re
 				// genuinely unknown whether the row changed, and that is precisely when the
 				// before/after values are worth having.
 				logAudit(req, "update_sheet_row_failed", "sheet_row", `${sheetName}!${rowIndex}`, auditDetails("failed", { error: err.message }));
+				if (idSave) idSave.done();
 				throw err;
 			}
+			if (idSave) idSave.done();
 
 			logAudit(req, "update_sheet_row", "sheet_row", `${sheetName}!${rowIndex}`, auditDetails("updated"));
 			if (offDutyConfirmed) recordOffDutyConfirmation(req, offDutyConfirmed);
@@ -60853,6 +62630,10 @@ db.exec(`
 		updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)
 `);
+// The forward-only link rule decides here, at boot, once server_state exists (decideEldLinkForward()); Move device's
+// start-up line follows it, since the move works only while the rule is in force.
+eldLinkForwardRule();
+logEldMoveDeviceStart();
 function loadRouteCacheSnapshot() {
 	try {
 		const row = db.prepare("SELECT value FROM server_state WHERE key = ?").get("route_cache_snapshot");
@@ -61222,58 +63003,6 @@ const routeLimiter = rateLimit({
 	standardHeaders: true,
 });
 
-// GET /api/route — Lightweight rerouting: get driving route between two points.
-// ?alternatives=true requests up to 3 alternatives with traffic-aware ETAs,
-// per-route fuel + toll estimates, traffic congestion segments, and turn-by-turn
-// steps. Used by the driver's smart route guidance UI. Existing callers
-// (admin tracking map, public customer tracker) omit the flag and receive the
-// lean single-route payload unchanged.
-app.get("/api/route", requireRole("Super Admin", "Dispatcher", "Driver"), routeLimiter, async (req, res) => {
-	res.set('Cache-Control', 'private, max-age=300');
-	try {
-		const { fromLat, fromLng, toLat, toLng } = req.query;
-		if (!fromLat || !fromLng || !toLat || !toLng) {
-			return res.status(400).json({ error: "fromLat, fromLng, toLat, toLng required" });
-		}
-		const from = { latitude: parseFloat(fromLat), longitude: parseFloat(fromLng) };
-		const to = { latitude: parseFloat(toLat), longitude: parseFloat(toLng) };
-		const alternatives = req.query.alternatives === "true";
-		const route = await getRoute(from, to, { alternatives });
-		if (!route) {
-			// Return empty route instead of 500 (e.g. cross-ocean routes OSRM can't compute)
-			const distMiles = Math.round(geolib.getDistance(from, to) / 160.934) / 10;
-			if (alternatives) {
-				return res.json({ routes: [], recommendedIdx: 0, distanceMiles: distMiles, fallback: true });
-			}
-			return res.json({ route: null, distanceMiles: distMiles, etaMinutes: null, fallback: true });
-		}
-		if (alternatives) {
-			// Translate internal shape (points / durationMin) → client shape
-			// (route / etaMinutes) to match the rest of the API surface.
-			return res.json({
-				routes: route.routes.map(r => ({
-					route: r.points,
-					distanceMiles: r.distanceMiles,
-					etaMinutes: r.durationMin,
-					fuelLiters: r.fuelLiters,
-					tollPriceUsd: r.tollPriceUsd,
-					trafficSegments: r.trafficSegments,
-					steps: r.steps,
-				})),
-				recommendedIdx: route.recommendedIdx,
-			});
-		}
-		res.json({
-			route: route.points,
-			distanceMiles: route.distanceMiles,
-			etaMinutes: route.durationMin,
-		});
-	} catch (error) {
-		console.error("Error computing route:", error.message);
-		res.status(500).json({ error: error.message });
-	}
-});
-
 // ── Full haul for one load: the booked lane, and the miles actually driven ───
 //
 // Powers the "Full Route — Pickup -> Drop-off" section under the dispatch Route
@@ -61307,7 +63036,7 @@ const LOAD_HAUL_ELD_ENABLED = !/^(false|0|no|off)$/i.test(process.env.LOAD_HAUL_
 //
 // ⚠️ THE LOOKBACK IS THE LOAD-BEARING HALF AND IT IS DELIBERATELY LARGE. Status
 // timestamps are BUTTON PRESSES (the whole argument is in lib/load-haul.js), and
-// the drivers on this fleet batch-tap on arrival: load 564157463's entire
+// the drivers on this fleet batch-tap on arrival: load 990100380's entire
 // lifecycle sits inside 1 minute 54 seconds, at the END of the trip. A ping
 // window anchored tightly on those taps would begin AFTER the truck had already
 // driven the load, and the replay would find nothing to measure. Seven days
@@ -61377,6 +63106,22 @@ function buildHeldTruckIndex() {
 	return {
 		truckAt,
 		ownerAt(driver, day) { const t = truckAt(driver, day); return t ? (Number(t.owner_id) || 0) : null; },
+	};
+}
+
+// The owner of the truck a Job Tracking row's driver held on the load's day: the
+// dated rule for a row with a blank Owner ID. `held` is buildHeldTruckIndex(); null
+// when no dated assignment covers the day. The day is the one the payout ledger
+// uses (gatherLedgerScopeFacts() keeps its own copy; a runner pins the two equal).
+function blankOwnerRowResolver(headers, held) {
+	const driverCol = findCol(headers, /^driver$/i);
+	const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);
+	const dateCol = findCol(headers, /status.*update.*date|completion.*date|assigned.*date/i) || findCol(headers, /date/i);
+	const dayOf = (d) => (d && !isNaN(d) ? financialsCalc.fmtDate(d) : "");
+	return (r) => {
+		const driver = driverCol ? normalizeDriverName(driverNameForTotals(r[driverCol])) : "";
+		const day = dayOf(moneySheetDate(pickupCol ? r[pickupCol] : null)) || dayOf(moneySheetDate(dateCol ? r[dateCol] : null));
+		return held.ownerAt(driver, day);
 	};
 }
 
@@ -61552,7 +63297,7 @@ function haulRowInClosedMonth(headers, row) {
 //     rolls, so the repositioning leg has to start no earlier than the moment
 //     the truck finished with its previous load — otherwise a week of hauling
 //     other freight is reported as this load's deadhead. Measured on load
-//     563766270's neighbour 563166022: 449 mi of "deadhead" before the clamp.
+//     990100370's neighbour 990100340: 449 mi of "deadhead" before the clamp.
 //
 //  2. THE OVERLAP CAVEAT. An odometer cannot say which of two concurrent loads
 //     a mile belongs to — routemate_telemetry has no load_id and nothing in this
@@ -61944,6 +63689,26 @@ if (startsJob("load rate-con miles sync")) {
 	setInterval(() => { syncLoadRateconMiles(); }, 6 * 60 * 60 * 1000);
 }
 
+// Daily ELD activity (lib/eld-activity-daily.js), a kill switch, so ="true" is a no-op:
+// it moves no money and calls no provider. Off, it creates no table and starts no job.
+// Stored only, with the miles rollups' resolvers and purge boundary, staggered after them.
+const ELD_ACTIVITY_DAILY_ENABLED = !/^(false|0|no|off)$/i.test(String(process.env.ELD_ACTIVITY_DAILY_ENABLED ?? "").trim());
+const eldActivityRollup = ELD_ACTIVITY_DAILY_ENABLED
+	? require("./lib/eld-activity-daily").createEldActivityRollup({
+		db,
+		deviceResolver: () => buildEldDeviceResolver(),
+		driverResolver: (truckIds) => buildDriverAtResolver(truckIds),
+		// A ping's week is its business day's, on the clock in force at the ping.
+		weekStartOf: (ms) => getWeekRange(Number.isFinite(ms) && ms > 0 ? appTime.businessDayOf(new Date(ms), APP_TIMEZONE) : ms).weekStart,
+		driverIdFor: (name) => (findDirectoryRowForDriver(name) || { id: 0 }).id,
+		boundaryMs: ELD_STATE_MILES_BOUNDARY_MS,
+	})
+	: null;
+if (eldActivityRollup && startsJob("ELD activity daily rollup")) {
+	setTimeout(() => { eldActivityRollup.run(); }, 12 * 60 * 1000);
+	setInterval(() => { eldActivityRollup.run(); }, 6 * 60 * 60 * 1000);
+}
+
 const haulLimiter = rateLimit({
 	windowMs: 15 * 60 * 1000,
 	// A cache MISS on the lane costs one billed Routes call; every repeat for the
@@ -62129,7 +63894,8 @@ const FUEL_RESERVE_FRACTION = (() => {
 const FUEL_RESERVE_OPTS = { minMiles: FUEL_RESERVE_MILES, fraction: FUEL_RESERVE_FRACTION };
 
 // The driverFuel block on both fuel answers (lib/fuel-model.js planDriverFuel()).
-// An enable switch, off unless true/1/yes/on: off, both answers are as before.
+// An enable switch, off unless true/1/yes/on: off, no block, and the range answer
+// quotes the trip plan's own range (sharedFuelRangeFor()).
 const DRIVER_FUEL_GALLONS_ENABLED = /^(true|1|yes|on)$/i.test(String(process.env.DRIVER_FUEL_GALLONS_ENABLED ?? "").trim());
 // The lib's 10 is a floor: a bad value or one below it gives 10, so it can only add fuel.
 const DRIVER_FUEL_GALLONS_MARGIN_PCT = (() => {
@@ -62223,6 +63989,22 @@ function resolveCredibleFuelReading(vehicleId, rows, mpg, tank) {
 	return fuelModel.resolveFuelReading({ rows: [latest, anchor], mpg, tankGallons: tank, ...clock });
 }
 
+// The one range the trip plan and, with the driver gallons flag off, the chip and the
+// low-fuel alert quote (lib/fuel-model.js sharedFuelRange()). A newest fix from before the device's link
+// was taken on another vehicle (B11), so its level counts as no reading at all.
+function sharedFuelRangeFor({ truck, rows, receipt, burn }) {
+	const vehicleId = (truck && truck.routemate_vehicle_id) || "";
+	const beforeLink = rows.length > 0
+		&& eldPosition.fixPredatesLink(rows[0].location_date_ms, eldDeviceLinkedSinceMs(truck && truck.id, vehicleId));
+	return fuelModel.sharedFuelRange({
+		tankGallons: truck ? truck.fuel_tank_gallons : 0, avgMpg: truck ? truck.avg_mpg : 0,
+		receiptMpg: receipt ? receipt.mpg : null, burn, reserve: FUEL_RESERVE_OPTS,
+		// Flag on, the block's own cap covers it, and those answers stay as they were.
+		acceptAnyMpgOnFile: DRIVER_FUEL_GALLONS_ENABLED,
+		readingAt: (mpg, tank) => resolveCredibleFuelReading(vehicleId, beforeLink ? [] : rows, mpg, tank),
+	});
+}
+
 // --- low-fuel alert -------------------------------------------------------
 // ⚠️ NOTHING WARNED A DRIVER ABOUT FUEL BEFORE THIS. Verified across the whole
 // codebase: no socket event, no driver notification, no toast. The only fuel
@@ -62262,7 +64044,7 @@ function maybeAlertLowFuel(vehicleId, driverName) {
 		fuelLowAlertState.set(vehicleId, st);
 
 		const truck = db.prepare(
-			`SELECT unit_number AS unit, fuel_tank_gallons, avg_mpg
+			`SELECT id, routemate_vehicle_id, unit_number AS unit, fuel_tank_gallons, avg_mpg
 			 FROM trucks WHERE routemate_vehicle_id = ? LIMIT 1`).get(vehicleId);
 		if (!truck) return;
 		const rows = db.prepare(
@@ -62282,8 +64064,11 @@ function maybeAlertLowFuel(vehicleId, driverName) {
 		const receipt = receiptMpgForVehicle(vehicleId);
 		const mpg = receipt ? receipt.mpg : mpgBase;
 		const shown = fuelModel.computeRange({ fuelPct: reading.fuelPct, tankGallons: tank, mpg });
+		// Read once and reused by the words below: a second read can refresh the cache at a
+		// different moment from main's, and move a later bell.
+		const burn = burnRateForVehicle(vehicleId);
 		const interval = fuelModel.rangeInterval({
-			fuelPct: reading.fuelPct, burn: burnRateForVehicle(vehicleId), rangeMiles: shown.rangeMiles,
+			fuelPct: reading.fuelPct, burn, rangeMiles: shown.rangeMiles,
 		});
 		const planning = interval.planning;
 		if (planning == null) return;
@@ -62300,7 +64085,30 @@ function maybeAlertLowFuel(vehicleId, driverName) {
 		fuelLowAlertState.set(vehicleId, st);
 
 		const est = reading.fuelSource === "carried" ? " (estimated — fuel sensor not reporting)" : "";
-		const driverMsg = `About ${planning} miles of fuel left${est}. Plan a fuel stop now.`;
+		// The figure above alone decides when the bell rings. Flag off, only its words read
+		// the one range the chip and the load's Fuel section quote: the chip's figure, or its
+		// "Refuel now" at 0, and no miles while the chip is over the line or has no figure.
+		// Reading that range can't cost the bell: on a failure it still rings, in no miles.
+		let shared = null;
+		if (!DRIVER_FUEL_GALLONS_ENABLED) {
+			try {
+				shared = sharedFuelRangeFor({ truck, rows, receipt, burn });
+			} catch { shared = null; }
+		}
+		const chipPlanning = shared ? shared.interval.planning : planning;
+		const noMiles = (!DRIVER_FUEL_GALLONS_ENABLED && !shared) || chipPlanning == null || chipPlanning > FUEL_LOW_ALERT_MILES;
+		const said = shared ? shared.usableMiles : planning;
+		const refuelNow = !!shared && said === 0;
+		const miles = shared && said === 1 ? "mile" : "miles";
+		let driverMsg = `About ${said} ${miles} of fuel left${est}. Plan a fuel stop now.`;
+		if (refuelNow) driverMsg = `Refuel now${est}. Stop for fuel as soon as you can.`;
+		if (noMiles) driverMsg = "Low fuel. Check your fuel gauge.";
+		let dispatchWords = `has about ${said} ${miles} of fuel left${est}.`;
+		if (refuelNow) dispatchWords = `needs to refuel now${est}.`;
+		if (noMiles) dispatchWords = "is low on fuel. Check the truck's fuel gauge.";
+		let noticeWords = `about ${said} mi of fuel left${est}.`;
+		if (refuelNow) noticeWords = `refuel now${est}.`;
+		if (noMiles) noticeWords = "low fuel. Check the truck's fuel gauge.";
 		// The driver's bell and room: the spelling their account holds
 		// (findDriverAccountSpelling()), else the name the ping carried.
 		const key = String(findDriverAccountSpelling(driverName) || driverName).trim().toLowerCase();
@@ -62318,14 +64126,14 @@ function maybeAlertLowFuel(vehicleId, driverName) {
 		insertDispatchNotification.run(
 			"fuel-low",
 			`${driverName}: low fuel`,
-			`${driverName} (${truck.unit || "unknown truck"}) has about ${planning} miles of fuel left${est}.`,
+			`${driverName} (${truck.unit || "unknown truck"}) ${dispatchWords}`,
 			JSON.stringify({ driverName, unit: truck.unit, planningMiles: planning,
 				fuelPct: reading.fuelPct, fuelSource: reading.fuelSource })
 		);
 		emitDispatchNotice({
 			type: "fuel-low",
 			title: `${driverName}: low fuel`,
-			body: `${truck.unit || "unknown truck"} — about ${planning} mi of fuel left${est}.`,
+			body: `${truck.unit || "unknown truck"} — ${noticeWords}`,
 		});
 		console.log(`[fuel-low] ${driverName} (${truck.unit}) ${planning} mi, ${reading.fuelPct}% [${reading.fuelSource}]`);
 	} catch (err) {
@@ -62417,9 +64225,9 @@ app.get("/api/fuel/range", requireRole("Super Admin", "Dispatcher", "Driver"), (
 		const preTank = truck && truck.fuel_tank_gallons > 0
 			? truck.fuel_tank_gallons : fuelModel.DEFAULT_TANK_GALLONS;
 		const preMpg = truck && truck.avg_mpg > 0 ? truck.avg_mpg : fuelModel.DEFAULT_MPG;
-		const reading = resolveCredibleFuelReading(vehicleId, rows, preMpg, preTank);
+		let reading = resolveCredibleFuelReading(vehicleId, rows, preMpg, preTank);
 
-		const estimate = fuelModel.estimateRangeForVehicle({
+		let estimate = fuelModel.estimateRangeForVehicle({
 			fuelPct: reading.fuelPct,
 			tankGallons: truck ? truck.fuel_tank_gallons : 0,
 			avgMpg: truck ? truck.avg_mpg : 0,
@@ -62503,9 +64311,13 @@ app.get("/api/fuel/range", requireRole("Super Admin", "Dispatcher", "Driver"), (
 		// UI must render. Showing `typical` — never mind rangeMiles — is what put
 		// "449 mi" in front of a driver with 210 miles of fuel.
 		const burn = burnRateForVehicle(vehicleId);
-		const interval = fuelModel.rangeInterval({
+		let interval = fuelModel.rangeInterval({
 			fuelPct: estimate.fuelPct, burn, rangeMiles: estimate.rangeMiles,
 		});
+		// Flag off: the figures above give way to the range the load's Fuel section quotes,
+		// so the chip and the section can differ only by the reserve.
+		const shared = DRIVER_FUEL_GALLONS_ENABLED ? null : sharedFuelRangeFor({ truck, rows, receipt: receiptMpg, burn });
+		if (shared) ({ reading, estimate, interval } = shared);
 		const updatedAt = latest && latest.location_date_ms
 			? new Date(latest.location_date_ms).toISOString() : new Date().toISOString();
 		// SECURITY: the ELD vehicle id is dispatch-only and is OMITTED for the
@@ -62548,9 +64360,9 @@ app.get("/api/fuel/range", requireRole("Super Admin", "Dispatcher", "Driver"), (
 			// 'unknown' and there is no honest figure; a 0 here renders as "0 mi to
 			// dry", which reads as an empty tank rather than as no reading.
 			reserveMiles: FUEL_RESERVE_MILES,
-			rangeUsableMiles: interval.planning == null
+			rangeUsableMiles: shared ? shared.usableMiles : (interval.planning == null
 				? null
-				: Math.max(0, Math.round(interval.planning - FUEL_RESERVE_MILES)),
+				: Math.max(0, Math.round(interval.planning - FUEL_RESERVE_MILES))),
 			// Provenance of the FUEL READING itself, which is a separate axis from
 			// rangeBasis (that one describes the miles-per-point evidence). 'live' =
 			// the sensor answered; 'carried' = the sensor is dropping out and this is
@@ -62578,6 +64390,7 @@ app.get("/api/fuel/range", requireRole("Super Admin", "Dispatcher", "Driver"), (
 				reading: receiptMpg ? resolveCredibleFuelReading(vehicleId, rows, receiptMpg.mpg, preTank) : reading,
 				hasTruck: !!truck, hasDevice: !!vehicleId, tankSource: estimate.tankSource, tankGallons: preTank,
 				mpg: receiptMpg ? receiptMpg.mpg : preMpg, burn, reserve: FUEL_RESERVE_OPTS, marginPct: DRIVER_FUEL_GALLONS_MARGIN_PCT,
+				nowMs: Date.now(),
 			}) } : {}) });
 	} catch (err) {
 		console.error("[fuel/range]", err.message);
@@ -62780,8 +64593,9 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 		if (!loadId) return res.status(400).json({ ok: false, error: "loadId required" });
 
 		// The load's Job Tracking row. Hoisted out of the dispatcher branch because
-		// EVERY path needs it now: the status decides whether the run to the shipper
-		// is still ahead of the truck, and therefore whether its fuel counts.
+		// EVERY path needs it now: the status, with the truck's arrival at the
+		// shipper, decides whether the run to the shipper is still ahead of the
+		// truck, and therefore whether its fuel counts.
 		// getJobTrackingCached() is the 60 s cache, so this is not a new sheet read.
 		const jt = await getJobTrackingCached();
 		const jtHeaders = jt.headers || [];
@@ -62793,7 +64607,7 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 			: null;
 		const statusCol = findCol(jtHeaders, /^status$/i) || findCol(jtHeaders, /status/i);
 		const loadStatus = jtRow && statusCol ? String(jtRow[statusCol] || "").trim() : "";
-		const pickedUp = fuelModel.isPickedUp(loadStatus);
+		const statusPickedUp = fuelModel.isPickedUp(loadStatus);
 
 		let truck = null;
 		if (isDriver) {
@@ -62829,7 +64643,8 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 		const newest = vehicleId ? db.prepare(`
 			SELECT latitude, longitude, fuel_pct, odometer, location_date_ms FROM routemate_telemetry
 			WHERE routemate_vehicle_id = ? AND dropped_reason = '' ORDER BY id DESC LIMIT 1`).get(vehicleId) : null;
-		const latest = newest && !eldPosition.fixPredatesLink(newest.location_date_ms, eldDeviceLinkedSinceMs(truck && truck.id, vehicleId)) ? newest : null;
+		const linkedSinceMs = eldDeviceLinkedSinceMs(truck && truck.id, vehicleId);
+		const latest = newest && !eldPosition.fixPredatesLink(newest.location_date_ms, linkedSinceMs) ? newest : null;
 		const fixFresh = latest && latest.location_date_ms
 			&& Date.now() - latest.location_date_ms < 6 * 60 * 60 * 1000
 			&& Number.isFinite(latest.latitude) && Number.isFinite(latest.longitude);
@@ -62860,6 +64675,13 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 		const dest = { latitude: lc.dest_lat, longitude: lc.dest_lng };
 		const pickup = Number.isFinite(lc.origin_lat) && Number.isFinite(lc.origin_lng)
 			? { latitude: lc.origin_lat, longitude: lc.origin_lng } : null;
+		// The status alone can run ahead of the truck, so with an ELD device the ELD or
+		// the geofence must also have put it at the shipper in this run
+		// (lib/fuel-pickup-arrival.js tripPlanPickup()).
+		const pickupRead = fuelPickupArrival.tripPlanPickup({ statusPickedUp, db, loadId, vehicleId, pickup, dest, linkedSinceMs,
+			sheet: { headers: jtHeaders, rows: jt.data || [], row: jtRow }, normalizeName: normalizeDriverName,
+			radiusM: GEOFENCE_RADIUS, maxSpeedMps: GEOFENCE_ARRIVE_MAX_SPEED_MPS, nowMs: Date.now() });
+		const pickedUp = pickupRead.pickedUp;
 		// Post-pickup the approach leg is zero BY DEFINITION; the status gate is what
 		// stops a phantom second leg being added to a truck already loaded.
 		const planApproach = fuelModel.shouldPlanApproach({ fixFresh, pickedUp, hasPickup: !!pickup });
@@ -62902,14 +64724,23 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 		// is a dropout ~47% of the time on this fleet, and this is the endpoint whose
 		// answer a driver acts on. Without it, the 2026-08-17 run-dry returns
 		// verdict 'unknown' ("No verdict") instead of 'insufficient'.
-		const reading = resolveCredibleFuelReading(vehicleId, latest ? [latest] : [], mpg, tank);
-		const pct = reading.fuelPct;
-		const shown = fuelModel.computeRange({ fuelPct: pct, tankGallons: tank, mpg });
+		const shared = sharedFuelRangeFor({ truck, rows: latest ? [latest] : [], receipt, burn });
+		const { reading, planningPct: pct } = shared;
+		// Flag off the gallons rest on the range's own MPG, so the dispatch card's
+		// "Uses at least N gal" can't argue with the MPG row beside it.
+		const planMpg = DRIVER_FUEL_GALLONS_ENABLED ? mpg : shared.estimate.mpg;
 
 		const plan = fuelModel.planTripFuel({
-			routeMiles, fuelPct: pct, burn, rangeMiles: shown.rangeMiles, mpg,
+			routeMiles, fuelPct: pct, burn, rangeMiles: shared.rangeMiles, mpg: planMpg,
 			reserve: FUEL_RESERVE_OPTS,
+			// Before pickup, routeMiles holds the run to the shipper only when it was routed.
+			approachCounted: pickedUp || planApproach,
+			// Its clock reads after fixFresh's, so a live reading it trusts came with a fresh fix.
+			readingTrusted: fuelModel.tripReadingTrusted({ reading, nowMs: Date.now() }),
 		});
+		// A route of 0 gives the plan no refuel figure, but the truck still has its range.
+		// Flag off the section would fall back to the figure before the margin, beside the chip.
+		if (!DRIVER_FUEL_GALLONS_ENABLED && plan.refuelWithinMiles == null) plan.refuelWithinMiles = shared.usableMiles;
 
 		res.json({
 			ok: true,
@@ -62928,6 +64759,9 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 			leg: planApproach ? "to_pickup" : "to_delivery",
 			approachMiles: planApproach ? Math.round(approachMiles * 10) / 10 : 0,
 			laneMiles: Math.round(laneMiles * 10) / 10,
+			// The status says picked up, the truck's arrival isn't seen, and the plan
+			// includes the run to the shipper: the driver's panel says why.
+			...(pickupRead.unconfirmed && planApproach ? { pickupUnconfirmed: true } : {}),
 			loadStatus: loadStatus || null,
 			fuelPct: pct,
 			// See the same block on /api/fuel/range: provenance of the READING, which
@@ -62937,12 +64771,12 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 			fuelAnchorPct: reading.anchorPct,
 			fuelReadingAgeMinutes: reading.ageMinutes,
 			milesSinceFuelReading: reading.milesSinceReading,
-			mpg: Math.round(mpg * 100) / 100,
+			mpg: Math.round(planMpg * 100) / 100,
 			mpgSource: receipt ? "receipts" : "default",
 			...plan,
 			// The point estimate the old panel would have shown, kept beside the
 			// verdict so the gap is visible rather than silently corrected.
-			pointEstimateMiles: shown.rangeMiles,
+			pointEstimateMiles: shared.rangeMiles,
 			fuelStopsRecommended: plan.verdict === "tight" || plan.verdict === "insufficient",
 			updatedAt: latest && latest.location_date_ms
 				? new Date(latest.location_date_ms).toISOString() : null,
@@ -62954,6 +64788,8 @@ app.get("/api/fuel/trip-plan", requireRole("Super Admin", "Dispatcher", "Driver"
 				loadDone: fuelModel.isLoadFinished(loadStatus), extraStops: loadHasExtraStops(loadId, jtRow, jtHeaders),
 				afterAnotherLoad: !pickedUp && driverHasLoadUnderway(jt, jtRow, loadId), pickupUnmapped: !pickedUp && !pickup,
 				approachUncounted: !pickedUp && !fixFresh,
+				// Read after fixFresh's clock, so a reading it trusts came with a fresh fix.
+				nowMs: Date.now(),
 			}) } : {}),
 		});
 	} catch (err) {
@@ -63375,43 +65211,6 @@ app.get("/api/config/maps-key", mapsKeyLimiter, (req, res) => {
 	res.json({ key: GOOGLE_MAPS_BROWSER_KEY });
 });
 
-// GET /api/admin/maps-key-usage — Super Admin. Measured browser-side Maps
-// volume, so the Google console bill has something to be compared against.
-// ⚠️ Returns no key material of any kind — only whether the two keys differ.
-app.get("/api/admin/maps-key-usage", requireRole("Super Admin"), (req, res) => {
-	try {
-		const rows = db.prepare(
-			`SELECT key, value FROM server_state WHERE key LIKE ? ORDER BY key DESC LIMIT 30`,
-		).all(MAPS_KEY_HANDOUT_PREFIX + "%");
-		const days = rows.map((r) => ({
-			day: r.key.slice(MAPS_KEY_HANDOUT_PREFIX.length),
-			handouts: parseInt(r.value, 10) || 0,
-		}));
-		const today = appDay();
-		const total = days.reduce((a, d) => a + d.handouts, 0);
-		const perDay = days.length ? total / days.length : 0;
-		res.json({
-			today,
-			todayHandouts: (days.find((d) => d.day === today) || {}).handouts || 0,
-			days,
-			avgHandoutsPerDay: Math.round(perDay * 10) / 10,
-			// A proxy for billed Dynamic Maps loads — see the comment above.
-			estimatedBrowserUsdPerDay: Math.round((perDay / 1000) * MAPS_DYNAMIC_LOAD_USD_PER_1K * 100) / 100,
-			estimatedBrowserUsdPerMonth: Math.round((perDay * 30 / 1000) * MAPS_DYNAMIC_LOAD_USD_PER_1K * 100) / 100,
-			assumedUsdPer1kLoads: MAPS_DYNAMIC_LOAD_USD_PER_1K,
-			// ⚠️ false => the SERVER key is what every visitor receives, and it
-			// therefore cannot carry a referrer restriction without breaking
-			// every server-side Maps call.
-			browserKeyDistinct: GOOGLE_MAPS_BROWSER_KEY_IS_DISTINCT,
-			note: "Handouts are a PROXY for billed Dynamic Maps loads, not Google's own count. " +
-				"The Cloud console is authoritative. This endpoint does not restrict or cap anything — " +
-				"only a per-API quota cap in the console stops spend.",
-		});
-	} catch (e) {
-		res.status(500).json({ error: "Failed to read maps key usage" });
-	}
-});
-
 // --- Investor maintenance notice --------------------------------------------
 // Client ask: while the app is mid-update, investors should see (a) a one-shot
 // popup on login and (b) a persistent banner saying so — WITHOUT losing access
@@ -63639,264 +65438,6 @@ const geocodeLimiter = rateLimit({
 	standardHeaders: true,
 });
 
-// GET /api/geocode — reverse geocode via Google Geocoding API
-// ⚠️ NO requireAuth — /apply and /invest call this before a session exists. See above.
-app.get("/api/geocode", geocodeLimiter, async (req, res) => {
-	// ⚠️ Parsed as NUMBERS, not passed through. These were interpolated raw into the
-	// outbound Google URL, so a value carrying `&` could append arbitrary query
-	// parameters to a request made with our server key.
-	//
-	// ⚠️⚠️ THE EMPTINESS TEST IS EXPLICIT AND MUST STAY THAT WAY — `Number.isFinite`
-	// CANNOT DO IT. **`Number("") === 0`**, and so does `Number("   ")`, `Number("\t")`
-	// and `Number(null)`: the empty string coerces to ZERO, not NaN, so isFinite
-	// ACCEPTS it. An earlier revision of this comment claimed the opposite ("rejects
-	// the empty string") and the code behaved accordingly — `?lat=&lng=-99.5` silently
-	// became lat 0 and returned the Plus Code for a point in the Atlantic, turning a
-	// malformed request that the previous `if (!lat)` truthiness test had rejected for
-	// free into a BILLED Geocoding call on a deliberately public route.
-	// Emptiness must therefore be its own check on the RAW TEXT, ahead of the finite
-	// one — never delegated to the coercion. isFinite is still doing real work beside
-	// it: it rejects `NaN` ("abc"), `Infinity` and `-Infinity`, none of which the old
-	// truthiness test caught. ⚠️ An ABSENT param was always fine (`Number(undefined)`
-	// is NaN), so a "missing lat/lng -> 400" test passes either way; the bug needed the
-	// parameter PRESENT AND EMPTY, which is how it survived review.
-	// ⚠️ Test with `?lat=0&lng=0` before touching this. Zero is a LEGITIMATE coordinate
-	// (Null Island is a real request), so the guard must reject the empty STRING while
-	// admitting the number 0 — which is exactly why it tests the raw text, not the
-	// parsed value. The old truthiness test passed `"0"` for the same reason: a
-	// non-empty string is truthy regardless of what it coerces to.
-	const latRaw = String(req.query.lat ?? "").trim();
-	const lngRaw = String(req.query.lng ?? "").trim();
-	if (!latRaw || !lngRaw) {
-		return res.status(400).json({ error: "lat and lng required" });
-	}
-	const lat = Number(latRaw);
-	const lng = Number(lngRaw);
-	if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-		return res.status(400).json({ error: "lat and lng required" });
-	}
-	if (REPLICA) { REPLICA.off("Google geocoding"); return res.json({ status: "ERROR", results: [] }); }
-	try {
-		const resp = await fetch(
-			`https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${GOOGLE_MAPS_API_KEY}`
-		);
-		if (!resp.ok) return res.json({ status: "ERROR", results: [] });
-		const data = await resp.json();
-		if (data.status !== "OK" || !data.results || data.results.length === 0)
-			return res.json({ status: "OK", results: [] });
-		const r = data.results[0];
-		const comp = r.address_components || [];
-		res.json({
-			status: "OK",
-			results: [{
-				formatted_address: r.formatted_address,
-				address_components: [
-					{ long_name: (comp.find(c => c.types.includes("locality")) || {}).long_name || "", types: ["locality"] },
-					{ long_name: (comp.find(c => c.types.includes("sublocality")) || {}).long_name || "", types: ["sublocality"] },
-					{ short_name: (comp.find(c => c.types.includes("administrative_area_level_1")) || {}).short_name || "", types: ["administrative_area_level_1"] },
-					{ long_name: (comp.find(c => c.types.includes("postal_code")) || {}).long_name || "", types: ["postal_code"] },
-				],
-			}],
-		});
-	} catch {
-		res.json({ status: "ERROR", results: [] });
-	}
-});
-
-// GET /api/geocode/search — Forward geocode via Google Places API (New)
-// ⚠️ NO requireAuth — LocationPickerModal's search box runs on /apply and /invest
-// before a session exists. See the note on geocodeLimiter above.
-app.get("/api/geocode/search", geocodeLimiter, async (req, res) => {
-	const q = String(req.query.q ?? "").trim();
-	// Bounded with the shared ADDRESS_MAX_CHARS rather than a fresh number: `q` is
-	// interpolated into the outbound Places request, the same unbounded-string-into-a-
-	// query-string shape closed in geocodeAddress(). Symmetric with the `< 3` floor
-	// already here, and it degrades to the route's own empty-result contract rather
-	// than erroring — nothing is stored, so there is no truncation to be lossy about.
-	if (q.length < 3 || q.length > ADDRESS_MAX_CHARS) return res.json({ results: [] });
-	if (REPLICA) { REPLICA.off("Google Places search"); return res.json({ results: [] }); }
-	try {
-		const resp = await fetch("https://places.googleapis.com/v1/places:searchText", {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
-				"X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location",
-			},
-			body: JSON.stringify({ textQuery: q }),   // already trimmed + bounded above
-		});
-		if (!resp.ok) return res.json({ results: [] });
-		const data = await resp.json();
-		const results = (data.places || []).map(p => ({
-			lat: p.location?.latitude,
-			lng: p.location?.longitude,
-			displayName: p.formattedAddress || p.displayName?.text || "",
-		}));
-		res.json({ results });
-	} catch {
-		res.json({ results: [] });
-	}
-});
-
-// GET /api/geocode/load/:loadId — get coordinates for a load (SQLite lookup, geocodes on-demand if missing)
-app.get("/api/geocode/load/:loadId", requireAuth, async (req, res) => {
-	try {
-		// A Dispatcher's key reads as the stored ID (WITHHELD LOAD KEYS).
-		const loadId = String(loadIdFor(req, decodeURIComponent(req.params.loadId))).trim().toLowerCase().replace(/^#/, "");
-		// SECURITY: allow-list, not a deny-list for one role.
-		//
-		// This used to read `if (role === "Driver")`, which guarded the role
-		// someone had thought about and silently waved through every other
-		// authenticated role — including INVESTOR. And the payload below is not
-		// just coordinates: it returns `pickupAddress` and `dropoffAddress`, i.e.
-		// the shipper and receiver for any load id. That is the carrier's
-		// customer list, and load ids are visible and enumerable. An investor
-		// funds trucks; they are an outside party who happens to hold a login,
-		// and there is no reading of the product where they need it.
-		//
-		// Written as an explicit allow-list so a role added later is denied by
-		// default rather than inheriting access nobody decided to grant. No
-		// investor surface calls this endpoint — the only callers are the three
-		// dispatcher load tabs and the driver app.
-		const geoRole = req.session.user.role;
-		if (geoRole === "Driver") {
-			const owned = await loadBelongsToDriver(req.params.loadId, req.session.user.driverName);
-			if (sentIfLoadOwnershipUnverified(res, owned)) return;
-			if (!owned) return res.status(403).json({ error: "This load is not assigned to you" });
-		} else if (geoRole !== "Super Admin" && geoRole !== "Dispatcher") {
-			return res.status(403).json({ error: "Forbidden" });
-		}
-		let row = db.prepare("SELECT * FROM load_coordinates WHERE load_id = ?").get(loadId);
-
-		// On miss (or partial coverage): find addresses in the sheet, geocode, and cache
-		const needsGeocode = !row || !row.origin_lat || !row.dest_lat;
-		if (needsGeocode) {
-			try {
-				const sheets = await getSheets();
-				const headerResp = await sheets.spreadsheets.values.get({
-					spreadsheetId: SPREADSHEET_ID,
-					range: "Job Tracking!1:1",
-				});
-				const headers = (headerResp.data.values || [[]])[0];
-				const dataResp = await sheets.spreadsheets.values.get({
-					spreadsheetId: SPREADSHEET_ID,
-					range: "Job Tracking",
-				});
-				const rows = dataResp.data.values || [];
-				const loadIdCol = headers.find((h) => /load.?id|job.?id/i.test(h));
-				const pickupAddrCol = headers.find((h) => /pickup.*address|origin.*address|shipper.*address/i.test(h));
-				const dropoffAddrCol = headers.find((h) => /drop.?off.*address|dest.*address|receiver.*address|delivery.*address/i.test(h));
-				if (loadIdCol) {
-					for (let i = 1; i < rows.length; i++) {
-						const obj = {};
-						headers.forEach((h, idx) => { obj[h] = rows[i][idx] || ""; });
-						if ((obj[loadIdCol] || "").trim().toLowerCase() === loadId) {
-							// CLAMP — sheet-sourced, and this route's whole job is to fill in a
-							// missing geocode. A 400 on an over-long cell would leave the load
-							// permanently un-geocoded (and so un-geofenced) with no way to fix it
-							// from here. See boundAddressForStorage for the reject-vs-clamp split.
-							const pickupAddr = pickupAddrCol ? boundAddressForStorage(obj[pickupAddrCol]).value : "";
-							const dropoffAddr = dropoffAddrCol ? boundAddressForStorage(obj[dropoffAddrCol]).value : "";
-							const [origin, dest] = await Promise.all([
-								pickupAddr ? geocodeAddress(pickupAddr) : Promise.resolve(null),
-								dropoffAddr ? geocodeAddress(dropoffAddr) : Promise.resolve(null),
-							]);
-							upsertLoadCoordsStmt
-								.run(
-									loadId,
-									origin ? origin.lat : (row && row.origin_lat) || null,
-									origin ? origin.lng : (row && row.origin_lng) || null,
-									dest ? dest.lat : (row && row.dest_lat) || null,
-									dest ? dest.lng : (row && row.dest_lng) || null,
-									// Bound the FALLBACK too, not just the sheet value: this branch can
-									// rewrite an existing row's address, so a legacy over-long value
-									// would otherwise be re-persisted unchanged on every re-geocode.
-									boundAddressForStorage(pickupAddr || (row && row.pickup_address) || "").value,
-									boundAddressForStorage(dropoffAddr || (row && row.dropoff_address) || "").value,
-								);
-							row = db.prepare("SELECT * FROM load_coordinates WHERE load_id = ?").get(loadId);
-							break;
-						}
-					}
-				}
-			} catch (err) {
-				console.error("Lazy geocode failed for load", loadId, err.message);
-			}
-		}
-
-		if (!row) return res.json({});
-		const result = {};
-		if (row.origin_lat) { result.originLat = row.origin_lat; result.originLng = row.origin_lng; }
-		if (row.dest_lat) { result.destLat = row.dest_lat; result.destLng = row.dest_lng; }
-		// The addresses as the load was created with them can carry a phone: every
-		// role but Super Admin gets them with broker contact withheld (BROKER
-		// CONTACT BY VALUE).
-		const shownAddress = (a) => (geoRole !== "Super Admin" && BROKER_CONTACT_VALUE_REDACTION_ENABLED ? brokerContact.redactContactText(a).text : a);
-		result.pickupAddress = shownAddress(row.pickup_address);
-		result.dropoffAddress = shownAddress(row.dropoff_address);
-		res.json(result);
-	} catch (err) {
-		res.status(500).json({ error: err.message });
-	}
-});
-
-// GET /api/geocode/bulk — geocode all loads (Super Admin)
-app.get("/api/geocode/bulk", requireRole("Super Admin"), async (req, res) => {
-	try {
-		const sheets = await getSheets();
-		const resp = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
-		const rows = (resp.data.values || []);
-		if (rows.length < 2) return res.json({ geocoded: 0, skipped: 0 });
-		const headers = rows[0];
-		const loadIdIdx = headers.findIndex(h => /load.?id|job.?id/i.test(h));
-		const pickupIdx = headers.findIndex(h => /pickup.*address/i.test(h));
-		const dropoffIdx = headers.findIndex(h => /drop.?off.*address|dest.*address/i.test(h));
-		const addresses = new Set();
-		for (let i = 1; i < rows.length; i++) {
-			if (loadIdIdx !== -1 && !(rows[i][loadIdIdx] || "").trim()) continue;
-			if (pickupIdx !== -1) { const a = (rows[i][pickupIdx] || "").trim(); if (a) addresses.add(a); }
-			if (dropoffIdx !== -1) { const a = (rows[i][dropoffIdx] || "").trim(); if (a) addresses.add(a); }
-		}
-		let geocoded = 0, skipped = 0;
-		for (const addr of addresses) {
-			const cached = db.prepare("SELECT id FROM geocode_cache WHERE address = ?").get(addr.trim().toLowerCase());
-			if (cached) { skipped++; continue; }
-			await geocodeAddress(addr);
-			geocoded++;
-			await new Promise(r => setTimeout(r, 50)); // rate limit
-		}
-		res.json({ geocoded, skipped, total: addresses.size });
-	} catch (err) {
-		res.status(500).json({ error: err.message });
-	}
-});
-
-// GET /api/weather — current weather at coordinates proxy
-app.get("/api/weather", requireAuth, async (req, res) => {
-	const { lat, lng } = req.query;
-	if (!lat || !lng) return res.status(400).json({ error: "lat and lng required" });
-	if (REPLICA) { REPLICA.off("Google weather"); return res.json({ error: "unavailable" }); }
-	try {
-		const resp = await fetch(
-			`https://weather.googleapis.com/v1/forecast:lookup?location.latitude=${lat}&location.longitude=${lng}&unitsSystem=IMPERIAL&key=${GOOGLE_MAPS_API_KEY}`
-		);
-		if (!resp.ok) return res.json({ error: "unavailable" });
-		const data = await resp.json();
-		const current = data.currentConditions;
-		if (!current) return res.json({ error: "no data" });
-		res.json({
-			condition: current.weatherCondition?.description?.text || current.weatherCondition?.type || "",
-			tempF: current.temperature?.value ?? null,
-			feelsLikeF: current.feelsLikeTemperature?.value ?? null,
-			humidity: current.relativeHumidity ?? null,
-			windMph: current.wind?.speed?.value ?? null,
-			uvIndex: current.uvIndex ?? null,
-		});
-	} catch {
-		res.json({ error: "unavailable" });
-	}
-});
-
 // ============================================================
 // INVESTOR — Financial & Investor View (Read-Only)
 // ============================================================
@@ -63921,6 +65462,7 @@ let _jtCache = null;
 let _jtInflight = null;
 let _jtEpoch = 0;
 const JT_CACHE_TTL = 60_000;
+const { keepEveryRow, everyJobTrackingRow } = require("./lib/job-tracking-every-row");
 async function getJobTrackingCached() {
 	if (_jtCache && (Date.now() - _jtCache.at) < JT_CACHE_TTL) return _jtCache.data;
 	// Join the read already in flight rather than starting a second one.
@@ -63936,6 +65478,7 @@ async function getJobTrackingCached() {
 		const sheets = await getSheets();
 		const response = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
 		const parsed = parseSheet(response.data);
+		keepEveryRow(parsed, parsed.data);
 		parsed.data = deduplicateLoads(parsed.data, parsed.headers);
 		// The Load IDs as every role but Super Admin is served them, kept on this
 		// read before it is shared (shownLoadIdIndex()), and the latest only while
@@ -64311,7 +65854,9 @@ async function gatherLedgerScopeFacts({ user, isSuperAdmin, investorDriverSet, i
 			: "SELECT LOWER(unit_number) AS u, routemate_vehicle_id AS vid FROM trucks WHERE COALESCE(routemate_vehicle_id, '') != ''";
 		db.prepare(vidQuery).all(...(investorDriverSet ? [user.id] : [])).forEach(t => { unitToVid[t.u] = t.vid; });
 	}
-	const eldByVid = getEldTravelDaysByVehicleCached(Object.values(unitToVid), 0, Date.now() + 86400000);
+	// Under the forward-only link rule, the scope's trucks read through the history (an investor's own trucks only).
+	const eldLink = eldPayScope(eldPayLink(), investorDriverSet ? user.id : null);
+	const eldByVid = getEldTravelDaysByVehicleCached(eldLink ? eldLink.devices(0, Date.now() + 86400000) : Object.values(unitToVid), 0, Date.now() + 86400000);
 
 	const trucksByDriver = truckRatesByDriver(investorDriverSet ? user.id : null);
 
@@ -64426,6 +65971,7 @@ async function gatherLedgerScopeFacts({ user, isSuperAdmin, investorDriverSet, i
 		rows,
 		unitToVid,
 		eldByVid,
+		eldLink,
 		// The pre-dispatch rule (off unless enabled), the filter GET /api/investor
 		// and the weekly invoice pass to payDaysForLoad() too.
 		preDispatch: preDispatchPayDayFilter(),
@@ -64444,6 +65990,12 @@ async function gatherLedgerScopeFacts({ user, isSuperAdmin, investorDriverSet, i
 		blankDropoffFrom: Object.prototype.hasOwnProperty.call(rules, "blankDropoffFrom")
 			? (rules.blankDropoffFrom || null)
 			: financialsCalc.loadPayDays.blankFallbackFromEnv(process.env, "dropoff"),
+		// The arrival pickup date (off by default), read through financialsCalc like the
+		// rules above: `rules.arrivalFrom` is a report's candidate FROM, `rules.arrivalRule`
+		// the one reading computeFleetLedger() shares across its scopes.
+		arrivalRule: Object.prototype.hasOwnProperty.call(rules, "arrivalRule")
+			? rules.arrivalRule
+			: financialsCalc.arrivalPickup.ledgerResolver({ db, env: process.env, rules, log: (msg) => console.warn(`[arrival-pickup] ${msg}`) }),
 		driverDayOverrides: getAllExcludedDriverDays(),
 		// An admin-added day counts for the driver's investor: by the driver set,
 		// or under datedAttribution by the truck the driver held that day.
@@ -64633,7 +66185,14 @@ async function computeFleetLedger({ rules: given = payoutRules() } = {}) {
 	// One trip work-day reading (the status history) for every scope
 	// (gatherLedgerScopeFacts() takes it from rules.tripFacts), or the caller's
 	// (the work-days dry run reads each load's answer from it afterwards).
-	const rules = { ...given, tripFacts: given.tripFacts || financialsCalc.tripWorkDays.ledgerFacts({ db, env: process.env, rules: given }) };
+	const rules = {
+		...given,
+		tripFacts: given.tripFacts || financialsCalc.tripWorkDays.ledgerFacts({ db, env: process.env, rules: given }),
+		// The arrival pickup date's resolver, shared the same way.
+		arrivalRule: Object.prototype.hasOwnProperty.call(given, "arrivalRule")
+			? given.arrivalRule
+			: financialsCalc.arrivalPickup.ledgerResolver({ db, env: process.env, rules: given, log: (msg) => console.warn(`[arrival-pickup] ${msg}`) }),
+	};
 	// One Job Tracking snapshot for every scope, so they all read the same sheet.
 	const jobTracking = await getJobTrackingCached();
 	const carrierDB = getCarrierDBFromSQLite();
@@ -66044,10 +67603,10 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 		const driverMonthlyDays = Object.create(null);    // { driver: { "YYYY-MM": Set<"YYYY-MM-DD"> } }
 		// Per-driver per-month per-day → contributing load IDs. Surfaces in the
 		// "Driver Pay Explained" modal so an investor can see e.g. May 18 was
-		// covered by loads 553198052 AND 552854956 (one calendar day, two loads).
+		// covered by two loads at once (one calendar day, two loads).
 		const driverMonthlyDayLoads = Object.create(null); // { driver: { "YYYY-MM": { "YYYY-MM-DD": Set<loadId> } } }
-		// Preserve original sheet casing for display ("Hollis Renner" vs the
-		// lowercased "hollis renner" key used internally).
+		// Preserve original sheet casing for display ("Hobart Rawley" vs the
+		// lowercased "hobart rawley" key used internally).
 		const driverDisplayName = Object.create(null);    // { normalizedDriver: "Original Casing" }
 		// Per-driver per-month REVENUE (completed loads only). Used by the
 		// percentage-pay branch so owner-op pay = (monthRevenue − monthDeductible) × pct.
@@ -66083,7 +67642,9 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 				: "SELECT LOWER(unit_number) AS u, routemate_vehicle_id AS vid FROM trucks WHERE COALESCE(routemate_vehicle_id, '') != ''";
 			db.prepare(vidQuery).all(...(investorDriverSet ? [user.id] : [])).forEach(t => { unitToVid[t.u] = t.vid; });
 		}
-		const eldByVid = getEldTravelDaysByVehicleCached(Object.values(unitToVid), 0, Date.now() + 86400000);
+		// Under the forward-only link rule, the scope's trucks read through the history, as the ledger reads them.
+		const eldLink = eldPayScope(eldPayLink(), investorDriverSet ? user.id : null);
+		const eldByVid = getEldTravelDaysByVehicleCached(eldLink ? eldLink.devices(0, Date.now() + 86400000) : Object.values(unitToVid), 0, Date.now() + 86400000);
 		// The pre-dispatch rule (off unless enabled), shared with the ledger and
 		// the weekly invoice through payDaysForLoad().
 		const preDispatch = preDispatchPayDayFilter();
@@ -66092,7 +67653,10 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 		// unless enabled). The rule is asked first, for daily-rate drivers (their
 		// pay structures read once, only while it is on).
 		const { tripDays, dayOnceFrom } = financialsCalc.tripWorkDays.ledgerFacts({ db, env: process.env });
-		const tripPayStructures = tripDays ? getDriverPayStructures() : null;
+		// The arrival pickup date, as the payout ledger reads it (off by default),
+		// also for daily-rate drivers only.
+		const arrivalRule = financialsCalc.arrivalPickup.ledgerResolver({ db, env: process.env, log: (msg) => console.warn(`[arrival-pickup] ${msg}`) });
+		const tripPayStructures = tripDays || arrivalRule ? getDriverPayStructures() : null;
 		// The blank drop-off fallback, as the payout ledger reads it (off by default).
 		const blankDropoffFrom = financialsCalc.loadPayDays.blankFallbackFromEnv(process.env, "dropoff");
 		// Per-driver-per-month day-source flags for the UI badge: { driver: { "YYYY-MM": {eld,est,trip} } }.
@@ -66200,12 +67764,12 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 				});
 				// The trip work-day rule first, before the pickup gate (null when off,
 				// and for a load whose history or ELD it could not read).
-				const vid = truckUnit ? unitToVid[truckUnit] : null;
+				const vid = truckUnit && !eldLink ? unitToVid[truckUnit] : null;
 				const lid = loadIdCol ? (r[loadIdCol] || "").trim() : "";
 				// Daily-rate drivers only: a percentage driver's pay reads revenue, not days.
 				const trip = tripDays && (tripPayStructures[driver] || {}).payType !== "percentage"
 					? tripWorkDays.tripDaysOrNull(tripDays.forLoad({
-						loadId: lid, settleMonth: assignedMonthKey || "", vid,
+						loadId: lid, settleMonth: assignedMonthKey || "", vid, truck: eldLink ? eldLink.truckFor(truckUnit) : null,
 						window: loadPayDays.tripWindowOf(window, {
 							pickup: moneySheetDate(pickupDateCol ? r[pickupDateCol] : null),
 							assigned: jtDateCol && r[jtDateCol] ? moneySheetDate(r[jtDateCol]) : null,
@@ -66218,7 +67782,11 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 					const first = new Date(`${trip[0]}T12:00:00`);
 					if (!earliestDate || first < earliestDate) earliestDate = first;
 				}
-				const win = trip ? null : window;
+				// The arrival pickup date after the trip rule, as the ledger pays it.
+				const arrival = !trip && arrivalRule && (tripPayStructures[driver] || {}).payType !== "percentage"
+					? arrivalRule.forLoad({ loadId: lid, assigned: jtDateCol && r[jtDateCol] ? moneySheetDate(r[jtDateCol]) : null, completed: true })
+					: null;
+				const win = trip ? null : ((arrival && arrival.start && loadPayDays.payWindow({ dropoff, arrival })) || window);
 				if (trip || win) {
 					const windowDays = trip ? [] : expandDateRange(win.start, win.end || win.start);
 					const eld = vid ? eldByVid[vid] : null;
@@ -66228,9 +67796,11 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 					// isn't zeroed; a covered-but-parked window stays 0. The rule is
 					// lib/load-pay-days.js paidDaysForLoad(), shared with the ledger and
 					// the weekly invoice, the pre-dispatch and trip rules included.
-					const { covered, days: eldCounted, basis } = loadPayDays.paidDaysForLoad({
-						windowDays, eld, load: { loadId: lid, vid, settleMonth: assignedMonthKey || "" }, preDispatch, tripDays: trip,
-					});
+					const { covered, days: eldCounted, basis } = eldLink
+						? eldLink.paidDaysForLoad({ windowDays, unit: truckUnit, eldByVid, load: { loadId: lid, settleMonth: assignedMonthKey || "" }, preDispatch, tripDays: trip })
+						: loadPayDays.paidDaysForLoad({
+							windowDays, eld, load: { loadId: lid, vid, settleMonth: assignedMonthKey || "" }, preDispatch, tripDays: trip,
+						});
 					// Drop admin-removed days last. The ELD/estimated source flag
 					// still reflects the underlying day source — an override is a
 					// manual adjustment, not a change to how the day was originally
@@ -66369,7 +67939,7 @@ app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res
 
 		// ---- Driver Pay (branches on each driver's pay_type) ----
 		// Fixed drivers: activeDays × per-truck dailyRate (legacy logic).
-		// Percentage drivers (e.g. Roland): max(0, weekly load revenue − Fuel & Maintenance) × pct.
+		// Percentage drivers (e.g. Reuben): max(0, weekly load revenue − Fuel & Maintenance) × pct.
 		// Same formula their invoice uses, so the P&L matches reality.
 		const payStructures = getDriverPayStructures();
 		const expensesByDriverMonth = getDeductibleExpensesByDriverMonth();
@@ -68546,7 +70116,7 @@ app.post("/api/investor/payouts/:id/status", requireRole("Super Admin"), refuseC
 		// the settlement STATE — so old and new are equal by design; the value is in
 		// the transition itself. Without this the timeline would show a month's
 		// figure changing and then go silent about it being paid, which is the half
-		// of the story Desoren is most likely to be asking about.
+		// of the story Desilas is most likely to be asking about.
 		recordPayoutChange({
 			payoutId: id,
 			ownerId: payout.owner_id,
@@ -69025,10 +70595,12 @@ app.post("/api/periods/:period/finalize", requireRole("Super Admin"), refuseCros
 				});
 		}
 		const pending = pendingReceiptsInPeriod(period);
+		const autoApproved = autoApprovedReceiptsInPeriod(period);
 		const personalWaiting = personalWaitingInPeriod(period);
 		const correctionWaiting = correctionWaitingForClose();
 		logAudit(req, "period_finalize", "period", period,
 			`Finalized ${period} early (${result.stamped} payout row(s) frozen; ${pending.length} receipt(s) still Pending review: ${receiptIdList(pending) || "none"}` +
+			receiptAutoApproveWatch.closeAuditPart(autoApproved, receiptIdList) +
 			(personalWaiting.length ? `; ${personalWaiting.length} Personal line(s) on no invoice yet: receipt ${receiptIdList(personalWaiting.map((x) => ({ id: x.expense_id })))}` : "") +
 			(correctionWaiting.length ? `; ${correctionWaiting.length} correction line(s) waiting for a weekly invoice: line ${correctionWaiting.map((x) => x.id).join(", ")}` : "") + ")");
 		res.json({ success: true, period, ...result, pendingReceipts: pending, personalWaiting, ...(correctionWaiting.length ? { correctionWaiting } : {}) });
@@ -69697,6 +71269,33 @@ app.get("/api/admin/period-lock-issues", requireRole("Super Admin"), periodIssue
 	}
 });
 
+// GET /api/admin/job-tracking-stray-rows: the Data Issues list of Job Tracking rows out
+// of place (lib/job-tracking-stray-rows.js). Read-only, Super Admin; one whole-tab read
+// per call, so per-user limited after the role gate like the month-end queue.
+const jobTrackingStrayRows = require("./lib/job-tracking-stray-rows");
+const strayRowsLimiter = rateLimit({
+	windowMs: 15 * 60 * 1000,
+	max: 30,
+	keyGenerator: (req) => {
+		const id = req.session?.user?.id;
+		return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+	},
+	message: { error: "Too many checks of the Job Tracking rows. Try again in a few minutes." },
+	standardHeaders: true,
+});
+app.get("/api/admin/job-tracking-stray-rows", requireRole("Super Admin"), strayRowsLimiter, async (req, res) => {
+	try {
+		const sheets = await getSheets();
+		const resp = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: "Job Tracking" });
+		const found = jobTrackingStrayRows.findStrayRows((resp && resp.data && resp.data.values) || []);
+		if (!found.readable) return res.status(502).json({ error: found.error, code: found.code });
+		res.json(found);
+	} catch (err) {
+		console.error("GET /api/admin/job-tracking-stray-rows error:", err.message);
+		res.status(502).json({ error: "The Job Tracking sheet couldn't be read. Try again." });
+	}
+});
+
 // Everything a closing month's settled figures are computed from, as one string:
 // the receipts booked into the months (each one's figure and attribution), the
 // maintenance-fund and compliance rows and override days in them, the trucks,
@@ -69794,6 +71393,13 @@ function pendingReceiptsInPeriod(period) {
 		`SELECT id, date, amount, driver, truck_unit AS truck, type FROM expenses
 		 WHERE status = 'Pending' AND ${EXPENSE_PERIOD_EXPR} = ? ORDER BY id`
 	).all(period);
+}
+
+// The receipts booked into a month that the automatic pass approved; the close
+// counts them beside the Pending ones (lib/receipt-auto-approve-watch.js).
+const receiptAutoApproveWatch = require("./lib/receipt-auto-approve-watch");
+function autoApprovedReceiptsInPeriod(period) {
+	return receiptAutoApproveWatch.approvedInPeriod(db, period, EXPENSE_PERIOD_EXPR);
 }
 
 // Personal lines booked to `period` that no live invoice carries yet (waiting
@@ -70183,11 +71789,13 @@ async function maybeCloseFinishedPeriods() {
 		for (const period of result.periods) {
 			try {
 				const pending = pendingReceiptsInPeriod(period);
+				const autoApproved = autoApprovedReceiptsInPeriod(period);
 				const personalWaiting = personalWaitingInPeriod(period);
 				const correctionWaiting = correctionWaitingForClose();
 				// The audit row the manual close writes, for the close nobody pressed
 				logAudit(PERIOD_CLOSE_SYSTEM_ACTOR, "period_finalize", "period", period,
 					`Finalized ${period} at month end (${result.stamped} payout row(s) frozen; ${pending.length} receipt(s) still Pending review: ${receiptIdList(pending) || "none"}` +
+					receiptAutoApproveWatch.closeAuditPart(autoApproved, receiptIdList) +
 					(personalWaiting.length ? `; ${personalWaiting.length} Personal line(s) on no invoice yet: receipt ${receiptIdList(personalWaiting.map((x) => ({ id: x.expense_id })))}` : "") +
 					(correctionWaiting.length ? `; ${correctionWaiting.length} correction line(s) waiting for a weekly invoice: line ${correctionWaiting.map((x) => x.id).join(", ")}` : "") + ")");
 				insertDispatchNotification.run(
@@ -70195,10 +71803,12 @@ async function maybeCloseFinishedPeriods() {
 					`${periodLabel(period)} is closed`,
 					`Final settlement complete. Investor payouts for ${periodLabel(period)} are frozen at their final figure — statements are now available and payouts can be marked paid. Receipts dated in ${periodLabel(period)} that arrive from now on will be booked to the current open month.` +
 						(pending.length ? ` ${pending.length} receipt(s) booked to ${periodLabel(period)} were still Pending review when it closed; they count in its figures (receipt ${receiptIdList(pending)}).` : "") +
+						receiptAutoApproveWatch.closeNoticePart(autoApproved, periodLabel(period), receiptIdList) +
 						(personalWaiting.length ? ` ${personalWaiting.length} Personal line(s) booked to ${periodLabel(period)} are on no invoice yet; the driver has not been charged for them (receipt ${receiptIdList(personalWaiting.map((x) => ({ id: x.expense_id })))}).` : "") +
 						(correctionWaiting.length ? ` ${correctionWaiting.length} correction line(s) wait for a weekly invoice (line ${correctionWaiting.map((x) => x.id).join(", ")}).` : ""),
 					JSON.stringify({ period, stamped: result.stamped, investors: result.investors, pendingReceiptIds: pending.map((x) => x.id), personalWaitingLineIds: personalWaiting.map((x) => x.id),
-						...(correctionWaiting.length ? { correctionWaitingLineIds: correctionWaiting.map((x) => x.id) } : {}) }),
+						...(correctionWaiting.length ? { correctionWaitingLineIds: correctionWaiting.map((x) => x.id) } : {}),
+						...(autoApproved.length ? { autoApprovedReceiptIds: autoApproved.map((x) => x.id) } : {}) }),
 				);
 			} catch {}
 		}
@@ -71288,15 +72898,19 @@ app.put("/api/investor/config", requireRole("Super Admin"), refuseCrossOrigin, (
 app.get("/api/expenses/all", requireRole("Super Admin", "Dispatcher"), (req, res) => {
 	try {
 		const { driver, type, status, truck, from, to, state, region, q } = req.query;
+		const autoMode = receiptAutoApproveConfig.mode;
 		// posted_period is exposed so a receipt that was redirected out of a closed
 		// month is visible as such in the admin list — otherwise a March-dated row
 		// silently counting in August looks like a bug rather than the rule.
-		let sql = "SELECT id, timestamp, driver, load_id, type, amount, description, date, photo_data, status, gallons, odometer, truck_unit, owner_id, location_city, location_state, vendor, vendor_normalized, location_lat, location_lng, location_source, receipt_details, posted_period, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at FROM expenses";
+		let sql = "SELECT id, timestamp, driver, load_id, type, amount, description, date, photo_data, status, gallons, odometer, truck_unit, owner_id, location_city, location_state, vendor, vendor_normalized, location_lat, location_lng, location_source, receipt_details, posted_period, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at" +
+			receiptStatusRecorder.listColumns(RECEIPT_STATUS_RECORDER_ENABLED) + " FROM expenses";
 		const conditions = [];
 		const params = [];
 		if (driver) { conditions.push("LOWER(driver) = ?"); params.push(driver.toLowerCase()); }
 		if (type) { conditions.push("LOWER(type) = ?"); params.push(type.toLowerCase()); }
-		if (status) { conditions.push("LOWER(status) = ?"); params.push(status.toLowerCase()); }
+		const autoStatus = receiptAutoApproveList.statusCondition(autoMode, status);
+		if (autoStatus) { conditions.push(autoStatus.sql); params.push(...autoStatus.params); }
+		else if (status) { conditions.push("LOWER(status) = ?"); params.push(status.toLowerCase()); }
 		if (truck) { conditions.push("LOWER(truck_unit) = ?"); params.push(String(truck).toLowerCase()); }
 		if (from) {
 			if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return res.status(400).json({ error: "Invalid date" });
@@ -71354,109 +72968,89 @@ app.get("/api/expenses/all", requireRole("Super Admin", "Dispatcher"), (req, res
 		// Every role but Super Admin: each receipt's load named as shownLoadId() does.
 		const withholdIds = loadIdWithheldFor(req);
 		const loadIdIndex = withholdIds ? currentShownLoadIdIndex() : null;
+		const reviews = receiptAutoApproveList.reviewsFor(db, autoMode);
 		const expenses = rows.map((e) => {
 			const period = expensePostedPeriod(e);
 			return {
-				...e,
+				...(RECEIPT_STATUS_RECORDER_ENABLED ? receiptStatusRecorder.withStatusBy(e) : e),
 				...(withholdIds ? { load_id: shownLoadId(req, e.load_id, { index: loadIdIndex }) } : {}),
 				receipt_details: parseReceiptDetails(e.receipt_details), finalized_period: finalized.has(period) ? period : "", personal: personalSummaryForRole(personal[e.id], role),
+				...(reviews ? { auto_review: reviews.get(e.id) || null } : {}),
 			};
 		});
-		res.json({ expenses, personalEnabled: PERSONAL_EXPENSE_DEDUCTIONS_ENABLED, personalReceiptWeek: PERSONAL_RECEIPT_WEEK_ENABLED });
+		res.json({ expenses, personalEnabled: PERSONAL_EXPENSE_DEDUCTIONS_ENABLED, personalReceiptWeek: PERSONAL_RECEIPT_WEEK_ENABLED, ...receiptAutoApproveList.listMeta(autoMode) });
 	} catch (err) {
 		console.error("Error fetching all expenses:", err.message);
 		res.status(500).json({ error: err.message });
 	}
 });
 
-// GET /api/expenses/receipts-download — Super Admin downloads all receipts
-// for a specific truck within a date range as a ZIP bundle. Returns both the
-// receipt files (named by date + expense ID + load ID) and a manifest.csv
-// with all metadata. Used for monthly accounting / tax review.
+// GET /api/expenses/receipts-download — Super Admin downloads the receipts of
+// one truck (?truck=), several (?truck= repeated) or every truck (?all=1) in a
+// date range as a ZIP: the receipt files plus a manifest.csv listing every
+// expense, with or without a receipt. ?check=1 answers the counts as JSON, so
+// the page can show an error before it starts the download. Which expenses and
+// what each file is called: lib/receipt-export.js.
 app.get("/api/expenses/receipts-download", requireRole("Super Admin"), (req, res) => {
+	let freeSlot = null;
 	try {
-		const { truck, from, to } = req.query;
-		if (!truck || !from || !to) {
-			return res.status(400).json({ error: "truck, from, and to query params are required (YYYY-MM-DD)" });
-		}
-		// Basic date format sanity check (YYYY-MM-DD). Anything else gets rejected.
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-			return res.status(400).json({ error: "Dates must be YYYY-MM-DD" });
-		}
-		if (to < from) {
-			return res.status(400).json({ error: "'to' must be on or after 'from'" });
-		}
-		const expenses = db.prepare(
-			`SELECT id, date, driver, load_id, type, amount, description, photo_data, gallons, odometer
-			 FROM expenses
-			 WHERE LOWER(truck_unit) = LOWER(?) AND date >= ? AND date <= ?
-			 ORDER BY date ASC, id ASC`
-		).all(truck, from, to);
-
+		const ask = receiptExport.parseExportQuery(req.originalUrl);
+		if (ask.error) return res.status(400).json({ error: ask.error });
+		const expenses = receiptExport.exportExpenses(db, ask);
 		if (expenses.length === 0) {
-			return res.status(404).json({ error: "No expenses found for that truck and date range" });
+			return res.status(404).json({ error: "No expenses found for those trucks and dates" });
 		}
 
-		// Stream a zip directly to the response. Files referenced in
-		// photo_data live under /uploads/expense-receipts/ — any row that
-		// somehow points outside that directory is skipped for safety.
-		const archiver = require("archiver");
-		const safeTruck = truck.replace(/[^a-zA-Z0-9._-]/g, "_");
-		const filename = `${safeTruck}-receipts-${from}-to-${to}.zip`;
-		res.setHeader("Content-Type", "application/zip");
-		res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+		// A row whose photo_data points anywhere but at a file in the receipts
+		// folder has no file to send.
+		const receiptsDir = path.join(DATA_DIR, "uploads", "expense-receipts");
+		const prefix = receiptFiles.RECEIPT_URL_PREFIX;
+		const { files, rows } = receiptExport.planExport(expenses, ask, (photo) => {
+			const src = photo.startsWith(prefix) ? receiptFiles.resolveReceiptPath(receiptsDir, photo.slice(prefix.length)) : null;
+			return src && fs.existsSync(src) ? src : "";
+		});
 
-		const archive = archiver("zip", { zlib: { level: 9 } });
-		// Error handler has to be installed BEFORE pipe() so early failures
-		// surface as a JSON response. Once pipe() has flushed any bytes to
-		// the client the headers are already sent, so a mid-stream failure
-		// can only produce a truncated zip — we log it, but the client has
-		// no clean way to know. Acceptable for a Super-Admin-only export.
+		const busy = () => res.status(503).json({ error: "Another receipts download is still running. Try again when it finishes.", code: "RECEIPT_EXPORT_BUSY", retryable: true });
+		if (ask.countOnly) return receiptExport.exportRunning() ? busy() : res.json({ expenses: expenses.length, receipts: files.length });
+		freeSlot = receiptExport.takeExportSlot();
+		if (!freeSlot) return busy();
+
+		// Photos and PDFs are compressed already: the fastest level costs little
+		// and keeps the entry format every unzip tool reads.
+		const archive = require("archiver")("zip", { zlib: { level: 1 } });
+		// Installed BEFORE pipe() so an early failure answers as JSON. After the
+		// first bytes the connection is cut, so the browser reports a failed
+		// download instead of keeping half a ZIP.
 		archive.on("error", (err) => {
 			console.error("Receipt zip error:", err.message);
 			if (!res.headersSent) res.status(500).json({ error: "Failed to build receipt archive" });
+			else res.destroy();
 		});
+		// "close" comes after a finished download and after an abandoned one.
+		res.once("close", () => {
+			freeSlot();
+			if (!res.writableFinished) archive.abort();
+		});
+		// A reader that takes nothing for two minutes gives its slot up.
+		res.setTimeout(120_000, () => res.destroy());
+		res.setHeader("Content-Type", "application/zip");
+		res.setHeader("Content-Disposition", `attachment; filename="${receiptExport.zipFileName(ask)}"`);
 		archive.pipe(res);
 
-		// Manifest CSV — reviewer can open in Excel to reconcile the bundle.
-		// Escaping (quoting + the formula-injection guard) lives in lib/csv.js so
-		// this export and the completed-loads export can never drift apart.
-		const manifestRows = [["date", "expense_id", "driver", "load_id", "type", "amount", "description", "file_name"]];
-		const receiptsDir = path.join(DATA_DIR, "uploads", "expense-receipts");
-		let attachedCount = 0;
-		for (const exp of expenses) {
-			const p = exp.photo_data || "";
-			let fileName = "";
-			// Only accept photo_data rows that point at our expense-receipts
-			// directory. This prevents path traversal (../../etc/passwd) or
-			// any stray absolute path that might have been stored before the
-			// disk-migration landed.
-			if (p && p.startsWith("/uploads/expense-receipts/")) {
-				const srcPath = path.join(DATA_DIR, p.replace(/^\//, ""));
-				if (srcPath.startsWith(receiptsDir) && fs.existsSync(srcPath)) {
-					const ext = path.extname(srcPath).toLowerCase() || ".bin";
-					fileName = `${exp.date}_exp-${exp.id}${exp.load_id ? "_load-" + exp.load_id : ""}${ext}`.replace(/[^a-zA-Z0-9._-]/g, "_");
-					// The copy every receipt read gets: an image without its metadata,
-					// a PDF as stored (lib/receipt-files.js). Read one file at a time,
-					// as the archive reaches it; a file that cannot be sent is an
-					// empty entry, logged.
-					archive.append(receiptFiles.receiptFileStream(srcPath, {
-						onRefused: () => console.warn(`Receipt zip: expense ${exp.id} receipt could not be read; its entry is empty`),
-					}), { name: `receipts/${fileName}` });
-					attachedCount++;
-				}
-			}
-			// CSV row: always include, so rows without a receipt file are still accounted for.
-			manifestRows.push([
-				exp.date, exp.id, exp.driver, exp.load_id, exp.type,
-				Number(exp.amount || 0).toFixed(2),
-				exp.description, fileName || "(no file)"
-			]);
+		for (const f of files) {
+			// The copy every receipt read gets: an image without its metadata,
+			// a PDF as stored (lib/receipt-files.js). Read one file at a time,
+			// as the archive reaches it; a file that cannot be sent is an
+			// empty entry, logged.
+			archive.append(receiptFiles.receiptFileStream(f.path, {
+				onRefused: () => console.warn(`Receipt zip: expense ${f.expenseId} receipt could not be read; its entry is empty`),
+			}), { name: `receipts/${f.name}` });
 		}
-		archive.append(csvRows(manifestRows), { name: "manifest.csv" });
+		archive.append(csvRows(rows), { name: "manifest.csv" });
 		archive.finalize();
-		console.log(`Receipt zip: ${truck} ${from}..${to} — ${expenses.length} rows, ${attachedCount} files`);
+		console.log(`Receipt zip: ${ask.all ? "all trucks" : `${ask.trucks.length} truck(s)`} ${ask.from}..${ask.to} — ${expenses.length} rows, ${files.length} files`);
 	} catch (err) {
+		if (freeSlot) freeSlot();
 		console.error("GET /api/expenses/receipts-download error:", err.message);
 		if (!res.headersSent) res.status(500).json({ error: "Failed to download receipts" });
 	}
@@ -71628,7 +73222,10 @@ app.put("/api/expenses/:id/status", requireRole("Super Admin", "Dispatcher"), (r
 		}
 
 		const prevStatus = expense.status || "Pending";
-		db.prepare("UPDATE expenses SET status = ? WHERE id = ?").run(status, id);
+		// With the recorder on, the same write records who set it; off, today's statement.
+		const set = receiptStatusRecorder.statusSet(RECEIPT_STATUS_RECORDER_ENABLED, status, req.session.user, new Date().toISOString());
+		db.prepare(`UPDATE expenses SET ${set.sql} WHERE id = ?`).run(...set.params, id);
+		if (receiptAutoApproveConfig.enabled) receiptAutoApprovePass.markUndone(db, [id], status, req.session.user, new Date().toISOString());
 		// ⚠️ THIS IS A MONEY WRITE AND IT USED TO LEAVE NO TRACE. Rejecting an
 		// expense removes it from every P&L (EXPENSE_PNL_FILTER) and therefore from
 		// the investor payout deduction for that month — the same class of change as
@@ -71786,9 +73383,13 @@ app.put("/api/expenses/bulk-status", requireRole("Super Admin", "Dispatcher"), (
 		let changed = 0;
 		if (existingIds.length) {
 			const updatePh = existingIds.map(() => "?").join(",");
+			// With the recorder on, every row this writes records who set it, a row
+			// already at the target included: the click is a person's decision on each.
+			const set = receiptStatusRecorder.statusSet(RECEIPT_STATUS_RECORDER_ENABLED, status, req.session.user, new Date().toISOString());
 			changed = db
-				.prepare(`UPDATE expenses SET status = ? WHERE id IN (${updatePh})`)
-				.run(status, ...existingIds).changes;
+				.prepare(`UPDATE expenses SET ${set.sql} WHERE id IN (${updatePh})`)
+				.run(...set.params, ...existingIds).changes;
+			if (receiptAutoApproveConfig.enabled) receiptAutoApprovePass.markUndone(db, existingIds, status, req.session.user, new Date().toISOString());
 			// ⚠️ THIS IS THE ROUTE THAT MATTERS MOST, not the single-row one. The Data
 			// Issues page voids DUPLICATE receipts through THIS endpoint — so the
 			// operation "an admin rejects a duplicate, removing money from the P&L and
@@ -72835,6 +74436,25 @@ app.put("/api/compliance/fees/:id", requireRole("Super Admin", "Dispatcher"), (r
 	}
 });
 
+// Driver Performance (display only): each driver's own week, and the Super Admin's board and report.
+// Routes in lib/driver-performance-routes.js, rules in lib/driver-performance.js.
+// A kill switch: it moves no money and writes nothing, so it is on unless set to false, and off,
+// every route answers 404 FEATURE_OFF (scripts/test-driver-performance.js). The board's flag is a
+// separate one, on only when exactly "true": a driver sees no ranking until someone decides he should.
+// So is the hours flag: a past week's driving hours, and the only read of the daily ELD activity
+// rollup, wait until its estimate is checked, and need the rollup itself on.
+const driverPerformance = require("./lib/driver-performance-routes").mount(app, {
+	enabled: !/^(false|0|no|off)$/i.test(String(process.env.DRIVER_PERFORMANCE_ENABLED ?? "").trim()),
+	boardForDrivers: process.env.DRIVER_PERFORMANCE_BOARD_ENABLED === "true",
+	drivingHours: process.env.DRIVER_PERFORMANCE_HOURS_ENABLED === "true" && ELD_ACTIVITY_DAILY_ENABLED ? require("./lib/eld-activity-daily").driverWeekMinutesReader(db) : null,
+	driverAvailabilityByName: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
+	requireRole, db, getJobTrackingCached, liveJobTrackingView, everyJobTrackingRow, invoiceWeekColumns, invoiceWeekVerdict, invoiceCompletionDay,
+	loadKeySet, getDeletedLoadIds, normalizeDriverName, getWeekRange, appTodayKey, buildDriverAtResolver, shownLoadId, routeShownLoadIdIndex,
+});
+// The weekly invoice's performance page reads his week here (invoicePerformanceCopy(), above the
+// generate route), and nothing else of these routes.
+invoicePerformance.week = driverPerformance.invoiceWeek;
+
 // GET /api/compliance/ifta — Per-truck miles-by-state from Routemate ELD telemetry.
 // Each truck gets its own state breakdown; drivers attributed via truck_assignments
 // active at each point's timestamp.
@@ -73310,13 +74930,33 @@ function coverageNoteFor(r) {
 	return parts.join("; ");
 }
 
-// The IFTA routes' default From: midnight on the business clock (APP_TIMEZONE) on
-// the 1st, two business months back. The server's own month and midnight are UTC's,
-// a month ahead from 8 PM Eastern on a month's last day.
+// The IFTA routes' default From: midnight on the business clock (the clock in force
+// that midnight) on the 1st, two business months back. The server's own month and
+// midnight are UTC's, a month ahead from 8 PM Eastern on a month's last day.
 function iftaDefaultStartIso(now = new Date()) {
 	const [y, m] = appDay(now).split("-").map(Number);
 	const first = new Date(Date.UTC(y, m - 3, 1));
-	return new Date(appTime.wallClockToMs(APP_TIMEZONE, first.getUTCFullYear(), first.getUTCMonth() + 1, 1, 0, 0, 0)).toISOString();
+	return new Date(appTime.businessWallClockToMs(APP_TIMEZONE, first.getUTCFullYear(), first.getUTCMonth() + 1, 1, 0, 0, 0)).toISOString();
+}
+
+// IFTA's points under the forward-only link rule: each truck's own fixes in [startMs, endMs], from the device it held at
+// each instant (eldPayLink()), in time order per truck, each with its device so no hop joins two devices.
+function iftaTruckPoints(link, truckIds, startMs, endMs) {
+	const stmt = db.prepare(
+		`SELECT latitude, longitude, location_date_ms FROM routemate_telemetry
+		 WHERE routemate_vehicle_id = ? AND location_date_ms >= ? AND location_date_ms <= ? AND dropped_reason = ''
+		 ORDER BY location_date_ms ASC`
+	);
+	const out = [];
+	for (const id of truckIds) {
+		for (const run of link.resolver.truckRuns(id, startMs, endMs + 1)) {
+			const lo = Math.max(run.fromMs, startMs);
+			const hi = Math.min(run.toMs - 1, endMs);
+			if (!run.vid || hi < lo) continue;
+			for (const p of stmt.all(run.vid, lo, hi)) out.push({ ...p, truck_id: id, vid: run.vid });
+		}
+	}
+	return out;
 }
 
 app.get("/api/compliance/ifta", requireRole("Super Admin", "Dispatcher"), (req, res) => {
@@ -73331,16 +74971,22 @@ app.get("/api/compliance/ifta", requireRole("Super Admin", "Dispatcher"), (req, 
 		const MAX_HOP_MILES = 50;
 		const M_TO_MI = 0.000621371;
 
-		const eldRows = db.prepare(
-			`SELECT rt.latitude, rt.longitude, rt.location_date_ms,
-			        t.id AS truck_id, t.unit_number
-			 FROM routemate_telemetry rt
-			 JOIN trucks t ON t.routemate_vehicle_id = rt.routemate_vehicle_id
-			 WHERE rt.location_date_ms >= ? AND rt.location_date_ms <= ?
-			   AND t.routemate_vehicle_id != ''
-			   AND rt.dropped_reason = ''
-			 ORDER BY t.id, rt.location_date_ms ASC`
-		).all(startMs, endMs);
+		// Under the forward-only link rule, every truck's own points through the device history (iftaTruckPoints()).
+		const iftaLink = eldPayLink();
+		const iftaTrucks = iftaLink ? db.prepare("SELECT id, unit_number FROM trucks ORDER BY id").all() : null;
+		const iftaUnits = iftaLink ? new Map(iftaTrucks.map((t) => [t.id, t.unit_number])) : null;
+		const eldRows = iftaLink
+			? iftaTruckPoints(iftaLink, iftaTrucks.map((t) => t.id), startMs, endMs).map((p) => ({ ...p, unit_number: iftaUnits.get(p.truck_id) }))
+			: db.prepare(
+				`SELECT rt.latitude, rt.longitude, rt.location_date_ms,
+				        t.id AS truck_id, t.unit_number
+				 FROM routemate_telemetry rt
+				 JOIN trucks t ON t.routemate_vehicle_id = rt.routemate_vehicle_id
+				 WHERE rt.location_date_ms >= ? AND rt.location_date_ms <= ?
+				   AND t.routemate_vehicle_id != ''
+				   AND rt.dropped_reason = ''
+				 ORDER BY t.id, rt.location_date_ms ASC`
+			).all(startMs, endMs);
 
 		let driverAt = () => null;
 		if (eldRows.length > 0) {
@@ -73400,6 +75046,8 @@ app.get("/api/compliance/ifta", requireRole("Super Admin", "Dispatcher"), (req, 
 				const prev = pts[i - 1];
 				const curr = pts[i];
 				if (curr.location_date_ms - prev.location_date_ms > GAP_MS) continue;
+				// Two devices' points never make a hop (a swap mid-window).
+				if (curr.vid !== prev.vid) continue;
 				const distMeters = geolib.getDistance(
 					{ latitude: prev.latitude, longitude: prev.longitude },
 					{ latitude: curr.latitude, longitude: curr.longitude }
@@ -73461,7 +75109,9 @@ app.get("/api/compliance/ifta/state-detail", requireRole("Super Admin", "Dispatc
 		const truck = db.prepare(
 			"SELECT id, unit_number, routemate_vehicle_id FROM trucks WHERE id = ?"
 		).get(truckId);
-		if (!truck || !truck.routemate_vehicle_id) {
+		// Under the forward-only link rule a truck unlinked now is served for a window it held a device in.
+		const iftaLink = truck ? eldPayLink() : null;
+		if (!truck || (!iftaLink && !truck.routemate_vehicle_id)) {
 			return res.status(404).json({ error: "Truck not found or not linked to Routemate" });
 		}
 
@@ -73469,19 +75119,24 @@ app.get("/api/compliance/ifta/state-detail", requireRole("Super Admin", "Dispatc
 		const endDate = req.query.end || new Date().toISOString();
 		const startMs = new Date(startDate).getTime();
 		const endMs = new Date(endDate).getTime();
+		if (iftaLink && !iftaLink.resolver.truckRuns(truckId, startMs, endMs + 1).some((run) => run.vid)) {
+			return res.status(404).json({ error: "Truck not found or not linked to Routemate" });
+		}
 
 		const GAP_MS = 30 * 60 * 1000;
 		const MAX_HOP_MILES = 50;
 		const M_TO_MI = 0.000621371;
 
-		const rows = db.prepare(
-			`SELECT latitude, longitude, location_date_ms
-			 FROM routemate_telemetry
-			 WHERE routemate_vehicle_id = ?
-			   AND location_date_ms >= ? AND location_date_ms <= ?
-			   AND dropped_reason = ''
-			 ORDER BY location_date_ms ASC`
-		).all(truck.routemate_vehicle_id, startMs, endMs);
+		const rows = iftaLink
+			? iftaTruckPoints(iftaLink, [truckId], startMs, endMs)
+			: db.prepare(
+				`SELECT latitude, longitude, location_date_ms
+				 FROM routemate_telemetry
+				 WHERE routemate_vehicle_id = ?
+				   AND location_date_ms >= ? AND location_date_ms <= ?
+				   AND dropped_reason = ''
+				 ORDER BY location_date_ms ASC`
+			).all(truck.routemate_vehicle_id, startMs, endMs);
 
 		const days = {};
 		let totalMiles = 0;
@@ -73489,6 +75144,7 @@ app.get("/api/compliance/ifta/state-detail", requireRole("Super Admin", "Dispatc
 			const prev = rows[i - 1];
 			const curr = rows[i];
 			if (curr.location_date_ms - prev.location_date_ms > GAP_MS) continue;
+			if (curr.vid !== prev.vid) continue;
 			const distMeters = geolib.getDistance(
 				{ latitude: prev.latitude, longitude: prev.longitude },
 				{ latitude: curr.latitude, longitude: curr.longitude }
@@ -73499,9 +75155,10 @@ app.get("/api/compliance/ifta/state-detail", requireRole("Super Admin", "Dispatc
 			const midLng = (prev.longitude + curr.longitude) / 2;
 			if (getStateFromCoords(midLat, midLng) !== state) continue;
 
-			// The business day, as the screen's From/To bounds and the load dates
-			// matched below are; the UTC day is already tomorrow from 8 PM Eastern.
-			const day = appTime.dayInZone(new Date(curr.location_date_ms), APP_TIMEZONE);
+			// The business day (on the clock in force at the ping), as the screen's
+			// From/To bounds and the load dates matched below are; the UTC day is
+			// already tomorrow from 8 PM Eastern.
+			const day = appTime.businessDayOf(new Date(curr.location_date_ms), APP_TIMEZONE);
 			if (!days[day]) {
 				days[day] = { miles: 0, firstPing: curr.location_date_ms, lastPing: curr.location_date_ms };
 			}
@@ -73621,6 +75278,326 @@ app.get("/api/compliance/ifta/state-detail", requireRole("Super Admin", "Dispatc
 // GET /api/loads/:loadId/ratecon.pdf (Super Admin): above app.get("*") on purpose; scripts/test-ratecon-pdf-route.js pins it.
 require("./lib/ratecon-pdf-route").mount(app, { requireRole, db, getDrive, folderId: RATECON_DRIVE_FOLDER_ID, uploadsDir: path.join(DATA_DIR, "uploads"), docTypes: RATECON_DOC_TYPES, viewerGate: rateconViewGate });
 
+// Passenger authorizations (lib/passenger-authorization.js; PASSENGER_AUTHORIZATION_ENABLED, off:
+// every route answers 404). Above app.get("*"); scripts/test-passenger-authorization-routes.js pins it.
+const passengerAuthorization = require("./lib/passenger-authorization");
+passengerAuthorization.mount(app, {
+	db, enabled: passengerAuthorization.enabled(process.env), requireAuth, requireRole, refuseCrossSite,
+	renderPolicy, safeSignatureImage, writeSignedArtifact, readTransmittedConsent, signerNetworkEvidence,
+	cleanText: sanitizeEvidenceText, imageLimits, logAudit, insertDispatchNotification, emitDispatchNotice,
+	insertNotification, notifyChange, appDay,
+	emitToDriver: (name) => io.to(driverRoom(name)).emit("passenger-authorizations:changed"),
+	storageDir: path.join(DATA_DIR, "storage", "passenger-authorizations"),
+});
+
+// <chr-wiring>
+// C.H. ROBINSON UPDATES: the recorder of what LogisX would send CHR (lib/chr-integration.js).
+// No CHR connection exists (its transport has no CHR host yet), so nothing is sent. Its
+// four switches (the settings example) are read once and are off in a replica; off,
+// nothing runs but the daily prune once the tables exist. The connection settings have
+// no default; their names are provisional until CHR's docs, and a value is never logged.
+// scripts/test-chr-wiring.js lifts this block.
+const CHR_NOTICE_TYPE = "chr-attention";
+const chrConnection = {
+	baseUrl: String(process.env.CHR_API_BASE_URL ?? "").trim(),
+	tokenUrl: String(process.env.CHR_TOKEN_URL ?? "").trim(),
+	clientId: String(process.env.CHR_CLIENT_ID ?? "").trim(),
+	clientSecret: String(process.env.CHR_CLIENT_SECRET ?? "").trim(),
+	carrierCode: String(process.env.CHR_CARRIER_CODE_SECRET ?? "").trim(),
+};
+const chrIntegration = require("./lib/chr-integration");
+// The Job Tracking view the recorder read last. Its rows stay here, read only by
+// resolveGeofencePoints(): lib/chr-*.js gets projections only.
+let chrSheetView = chrIntegration.projectView(null);
+const chr = chrIntegration.create({
+	db,
+	config: chrIntegration.chrConfig({
+		updatesEnabled: /^(true|1|yes|on)$/i.test(String(process.env.CHR_UPDATES_ENABLED ?? "").trim()),
+		sendEnabled: /^(true|1|yes|on)$/i.test(String(process.env.CHR_SEND_ENABLED ?? "").trim()),
+		liveAllEnabled: /^(true|1|yes|on)$/i.test(String(process.env.CHR_LIVE_ALL_ENABLED ?? "").trim()),
+		locationEnabled: /^(true|1|yes|on)$/i.test(String(process.env.CHR_LOCATION_ENABLED ?? "").trim()),
+		geofenceRadiusM: GEOFENCE_RADIUS,
+		// Read through its one spelling (lib/driver-instructions-runtime.js).
+		denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+		connection: chrConnection,
+		replica: Boolean(REPLICA),
+	}),
+	readSheet: async () => {
+		chrSheetView = chrIntegration.projectView(liveJobTrackingView(await getJobTrackingCached()));
+		return chrSheetView.projections;
+	},
+	// The geofence's own rule: the row's coordinate cells, else load_coordinates
+	// under the Load ID as written.
+	stopPointsFor: (key) => {
+		const r = chrSheetView.rowOf.get(key);
+		return resolveGeofencePoints(r ? r.row : {}, chrSheetView.headers, r ? r.loadIdCell || key : key);
+	},
+	truckResolver: buildHaulTruckResolver,
+	deviceResolver: buildEldDeviceResolver,
+	instructionStopsFor: chrIntegration.instructionStopsReader(db),
+	logAudit,
+	// The page's live refresh: no payload, Super Admins' room only.
+	onChange: () => io.to("super-admin").emit("chr:changed"),
+	// Pauses and refused updates: an in-app notice to Super Admins only, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	// Who may choose Pilot or Live and test the connection: the listed accounts only (A3).
+	listedAccounts: RATECON_PDF_VIEWERS,
+	log: console,
+});
+chr.mount(app, { requireRole, refuseCrossOrigin });
+if (chr.config().sendEnabled && !chr.config().credentialsConfigured) {
+	const missing = [["CHR_API_BASE_URL", chrConnection.baseUrl], ["CHR_TOKEN_URL", chrConnection.tokenUrl], ["CHR_CLIENT_ID", chrConnection.clientId], ["CHR_CLIENT_SECRET", chrConnection.clientSecret]]
+		.filter(([, v]) => !v).map(([name]) => name);
+	console.warn(`[chr] sending is on but the connection is not configured (${missing.join(", ")} not set): nothing is sent`);
+}
+if (chr.jobs().sweep && startsJob("C.H. Robinson recorder")) {
+	setInterval(() => { chr.sweep().catch(() => console.error("[chr] sweep failed")); }, chr.sweepIntervalMs);
+}
+if (chr.jobs().prune && startsJob("C.H. Robinson prune (at boot, then daily)")) {
+	const chrPrune = () => { try { chr.prune(); } catch { console.error("[chr] prune failed"); } };
+	chrPrune();
+	setInterval(chrPrune, chr.pruneIntervalMs);
+}
+// </chr-wiring>
+
+// <eta-digest-wiring>
+// THE C.H. ROBINSON ETA DIGEST (lib/eta-digest-job.js). Its settings are read once; off, no tick
+// starts and the Super Admin preview answers 404. Above the KPI block, so the preview stays above
+// app.get("*"). scripts/test-eta-digest-job.js lifts this block.
+const etaDigestJob = require("./lib/eta-digest-job");
+const etaDigest = etaDigestJob.create({
+	db,
+	settings: etaDigestJob.readSettings(process.env, { replica: Boolean(REPLICA) }),
+	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
+	getJobTrackingCached,
+	liveJobTrackingView,
+	// The truck and device the CHR location updates read, and the position routes' link rule.
+	truckResolver: buildHaulTruckResolver,
+	deviceResolver: buildEldDeviceResolver,
+	linkedSinceMs: eldDeviceLinkedSinceMs,
+	stopPointsFor: resolveGeofencePoints,
+	instructionStopsFor: chrIntegration.instructionStopsReader(db),
+	route: getRoute,
+	sendMail: require("./lib/eta-digest-send").createSender({ nodemailer }),
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no mail leaves it
+	// The CHR notice: Super Admins only, in-app, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	logAudit,
+	log: console,
+});
+etaDigest.mount(app, {
+	requireRole,
+	// A preview build may ask Google Routes for every active CHR load; the role gate runs first.
+	limiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+});
+if (etaDigest.jobs().tick && startsJob("C.H. Robinson ETA digest")) etaDigest.start({ setTimeout, setInterval });
+// </eta-digest-wiring>
+
+// <customer-track-links-wiring>
+// THE CUSTOMER TRACKING LINK (lib/customer-track-links.js): C.H. Robinson's secret link to
+// /track-fleet, the ETA digest's rows built by etaDigest above, so the email and the page agree.
+// A link answers only once a Super Admin creates it; CUSTOMER_TRACK_LINK_ENABLED is the emergency
+// off-switch. Hours of service come from dispatch's RouteMate clocks, read only while the page's
+// in-app switch is on. Above app.get("*"); scripts/test-customer-track-link.js lifts this block.
+// Trucks without a load, built only while the page's second switch is on: judged from every row of
+// the digest's own Job Tracking read, this filter dropping cancelled and soft-deleted ones, a row's
+// Truck cell matched as the haul code matches it; a day off counts only while R11 is on.
+const fleetTrackIdle = require("./lib/fleet-track-idle").create({
+	db,
+	excludeDropped: excludeDroppedLoads,
+	timeOff: DRIVER_AVAILABILITY_ENABLED ? driverAvailabilityByName : null,
+	normalizeName: normalizeDriverName,
+	truckColRe: HAUL_TRUCK_COL_RE,
+	truckByUnit: (unit) => haulTruckByUnitStmt.get(unit),
+	log: console,
+});
+const customerTrackLinks = require("./lib/customer-track-links").create({
+	db,
+	enabled: !/^(false|0|no|off)$/i.test(String(process.env.CUSTOMER_TRACK_LINK_ENABLED ?? "").trim()),
+	digest: etaDigest,
+	hos: require("./lib/fleet-track-hos").create({
+		db,
+		configured: ROUTEMATE_ENABLED && Boolean(ROUTEMATE_API_KEY),
+		listHosClocks: (paging) => routemate.listHosClocks(routemateCreds(), paging),
+		log: console,
+	}),
+	idle: fleetTrackIdle,
+	logAudit,
+	notifyChange,
+	log: console,
+});
+customerTrackLinks.mount(app, {
+	requireRole,
+	refuseCrossOrigin,
+	// Per address, before the token is read; a request may build the page. Only refusals count,
+	// so an open page's once-a-minute refresh never locks its viewer out.
+	publicLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 60, skipSuccessfulRequests: true, message: { error: "rate_limited" }, standardHeaders: true }),
+	// Per address too, every request: room for about 40 open pages behind one office address.
+	answerLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: { error: "rate_limited" }, standardHeaders: true }),
+	// The Super Admin preview may build the page too; per signed-in user, after the role gate.
+	previewLimiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 10,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many previews. Try again in a minute.", code: "PREVIEW_RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+});
+// </customer-track-links-wiring>
+
+// <assistant-routes-wiring>
+// THE ASSISTANT, the Super Admin side (lib/assistant-routes.js): Settings > Assistant access, its
+// switch and its tokens, for a signed-in browser only. Above app.get("*").
+const assistantRoutes = require("./lib/assistant-routes").create({ db, auth: assistantAuth, logAudit, notifyChange, log: console });
+assistantRoutes.mount(app, { requireRole, refuseCrossOrigin });
+// Its money side (lib/assistant-money-routes.js): the money switch and the phone keys. Pairing a
+// phone starts from the assistant; approving it needs the key's own Super Admin on the web.
+const assistantMoneyRoutesLib = require("./lib/assistant-money-routes");
+const assistantMoneyRoutes = assistantMoneyRoutesLib.create({
+	db, auth: assistantAuth, logAudit, logAuditRefusal, notifyChange, log: console,
+	verifyPassword: (password, hash) => bcrypt.compare(password, hash),
+});
+assistantMoneyRoutes.mount(app, { requireRole, refuseCrossOrigin, approveLimiter: rateLimit(assistantMoneyRoutesLib.approveLimiterOptions()) });
+// </assistant-routes-wiring>
+
+// <load-track-links-wiring>
+// THE LOAD TRACKER'S LINKS (lib/load-track-links.js, made beside GET /api/public/track/:loadId):
+// the customer link's name check and shared ETA for that page, and the dashboard's "Copy
+// tracking link" and revoke (Super Admin, Dispatcher; the role gate before the limiter).
+// Above app.get("*").
+loadTrackLinks.connect(customerTrackLinks);
+loadTrackLinks.mount(app, {
+	requireRole,
+	refuseCrossOrigin,
+	logAudit,
+	// Per signed-in user: each copy writes a row.
+	limiter: rateLimit({
+		windowMs: 60 * 1000,
+		max: 30,
+		keyGenerator: (req) => {
+			const id = req.session?.user?.id;
+			return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip)}`;
+		},
+		message: { error: "Too many tracking links at once. Try again in a minute.", code: "RATE_LIMITED" },
+		standardHeaders: true,
+	}),
+	// The load as the tracker finds it (any Job Tracking row, keyed by `keyOf`), and whether its
+	// Load ID is served withheld to this user: the page is keyed on the ID itself.
+	findLoad: async (req, sent, keyOf) => {
+		const raw = loadIdFor(req, sent);
+		const jt = await getJobTrackingCached();
+		const col = findCol(jt.headers || [], /load.?id|job.?id/i);
+		const key = keyOf(raw);
+		const row = col && key ? (jt.data || []).find((r) => keyOf(r[col]) === key) : null;
+		if (!row) return { found: false };
+		const stored = String(row[col]).trim();
+		return { found: true, loadId: stored, withheld: shownLoadId(req, stored, { row, index: shownLoadIdIndex(jt) }) !== stored };
+	},
+});
+// </load-track-links-wiring>
+
+// <plan-email-assign-wiring>
+// C.H. ROBINSON PLAN EMAILS (lib/plan-email-assign.js): Off / Preview / On, a Super Admin's in-app switch on
+// Data issues (app_settings, audited), off until one sets it. Preview and On read the inbox read-only; On
+// assigns through dispatchAssign(), POST /api/dispatch's own handler, as a system account that never
+// replaces a driver (the no-replace mark) and never confirms "Assign anyway", and keeps the plan's first
+// line as the assigned driver's note. A replica starts no poll and holds no mailbox. Above app.get("*");
+// scripts/test-plan-email-assign.js lifts this block.
+const planEmailAssignLib = require("./lib/plan-email-assign");
+const planEmailAssign = planEmailAssignLib.create({
+	db,
+	replica: Boolean(REPLICA),
+	mailbox: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }), // none in a replica: no inbox is read
+	denyList: process.env[require("./lib/driver-instructions-runtime").DENY_LIST_SETTING] || "",
+	// Either may carry the carrier number (lib/replica-rules.js): matched like the deny list, in memory only.
+	denyExact: [chrConnection.carrierCode, chrConnection.clientId],
+	getJobTrackingCached,
+	liveJobTrackingView,
+	normalizeDriverName,
+	assign: (body) => planEmailAssignLib.runHandler(dispatchAssign, {
+		body,
+		session: { user: { ...planEmailAssignLib.SYSTEM_ACTOR } },
+		[Symbol.for(planEmailAssignLib.DISPATCH_MARK)]: true,
+	}),
+	// R11's rule as the assign routes ask it (approved, live rows), only while R11 is on.
+	timeOffConflict: ({ driver, row, headers }) => {
+		if (!DRIVER_AVAILABILITY_ENABLED) return null;
+		const today = appTodayKey();
+		const rows = driverAvailabilityByName(today).get(normalizeDriverName(driver)) || [];
+		if (!rows.length) return null;
+		const cols = jobTrackingMonthCols(headers);
+		const day = (col) => (col ? sheetDayKey(row[col]) : "");
+		return driverAvailability.offDutyConflict({ rows, pickupKey: day(cols.pickupDateCol), dropoffKey: day(cols.dropoffDateCol), todayKey: today });
+	},
+	loadBelongsToDriver,
+	sentIfLoadOwnershipUnverified,
+	// A plan left to a person: an in-app notice to Super Admins only, never an email.
+	notify: ({ title, body }) => {
+		insertDispatchNotification.run(CHR_NOTICE_TYPE, title, body, "{}");
+		io.to("super-admin").emit("dispatch-notification", { type: CHR_NOTICE_TYPE, title, body, metadata: {} });
+	},
+	onChange: () => io.to("super-admin").emit(planEmailAssignLib.CHANGED_EVENT),
+	logAudit,
+	log: console,
+});
+planEmailAssign.mount(app, { requireRole, refuseCrossOrigin });
+if (planEmailAssign.jobs().poll && startsJob("C.H. Robinson plan email read")) planEmailAssign.start({ setTimeout, setInterval });
+// </plan-email-assign-wiring>
+
+// <ratecon-stall-watchdog-wiring>
+// THE RATE-CON STALL WATCHDOG (lib/ratecon-stall-watchdog.js): mail n8n hasn't taken, told by a banner
+// and one email per stall while a Super Admin's in-app switch is on. It reads the reconcile job's label
+// with the same login; RATECON_STALL_WATCHDOG_ENABLED=false is the emergency off. Above app.get("*").
+const rateconStallWatchdog = require("./lib/ratecon-stall-watchdog").create({
+	db,
+	envOff: /^(false|0|no|off)$/i.test(String(process.env.RATECON_STALL_WATCHDOG_ENABLED ?? "").trim()),
+	// No password in a replica, so no mailbox is read there (an empty password is no login).
+	credentials: () => ({ user: process.env.GMAIL_USER || "", pass: REPLICA ? "" : process.env.GMAIL_APP_PASSWORD || "" }),
+	mailbox: RATECON_RECONCILE_MAILBOX,
+	scanFilenames: RATECON_RECONCILE_SCAN_FILENAMES,
+	selfAddress: () => process.env.GMAIL_USER,
+	// Every row of the live tab, cancelled and deleted loads too (that mail did become a load), then the
+	// aliases and the archive, as reconcileRateCons() matches.
+	loadIdSources: {
+		jobTracking: async () => {
+			const jt = await getJobTrackingCached();
+			const col = (jt.headers || []).find((h) => /load.?id|job.?id/i.test(h));
+			if (!col) throw new Error("Load ID column not found in Job Tracking");
+			return (jt.data || []).map((r) => r[col]);
+		},
+		aliases: () => db.prepare("SELECT alias FROM ratecon_load_aliases").all().map((r) => r.alias),
+		archive: () => getArchiveLoadIdsCached(),
+	},
+	alertMailbox: () => alertChannels.mailbox(process.env),
+	sendEmail,
+	notifyChange,
+	logAudit,
+	log: console,
+});
+rateconStallWatchdog.mount(app, { requireRole, refuseCrossOrigin });
+if (startsJob("rate-con stall watchdog")) rateconStallWatchdog.start({ setInterval, setTimeout });
+// </ratecon-stall-watchdog-wiring>
+
 // ============================================================
 // KPI BOT — nightly KPI snapshots, the admin KPI API and the weekly digest
 // ============================================================
@@ -73721,11 +75698,9 @@ db.exec(`
 		PRIMARY KEY (metric_key, period)
 	)
 `);
-// The weekly series (KPI_WEEKLY_ENABLED; lib/kpi-metrics.js): per weekly metric,
-// the 13 complete Saturday-to-Friday weeks before the run's week and that week to
-// date (partial 1); each complete week holds its comparison with the week before
-// (vs_*), worked out by the run. Replaced by every run with the flag on, never
-// read or written with it off. Created whatever the flag.
+// The weekly series (KPI_WEEKLY_ENABLED; lib/kpi-metrics.js): 13 complete weeks,
+// each with its comparison (vs_*), and the week to date (partial 1). Created
+// whatever the flag; replaced by each run with it on, never touched with it off.
 db.exec(`
 	CREATE TABLE IF NOT EXISTS kpi_series_weekly (
 		metric_key TEXT NOT NULL,
@@ -73813,7 +75788,7 @@ const KPI_DEADHEAD_ROUTES_ENABLED = kpiDeadheadRoutes.routesEnabled(process.env.
 // answer is as it was before weekly figures existed.
 const KPI_WEEKLY_ENABLED = process.env.KPI_WEEKLY_ENABLED === "true";
 const KPI_WEEKLY_SINCE_KEY = "kpi.weekly_since";
-const KPI_WEEKLY_VS_STATUSES = ["ok", "missing", "withheld"];
+const KPI_WEEKLY_VS_STATUSES = kpiCatalog.WEEK_COMPARE_STATUSES;
 console.log(`[kpi] weekly figures ${KPI_WEEKLY_ENABLED ? "on" : "off"} (KPI_WEEKLY_ENABLED)`);
 // The first start with weekly figures on records when they began, once, so an
 // approval given before weekly figures existed can be told from one given after.
@@ -73889,16 +75864,16 @@ function kpiSettingMonthOrDay(v) {
 	return kpiSettingDay(v) || (typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) && v >= "2020-01" && v <= "2100-12");
 }
 
-// The business day (APP_TIMEZONE) of a stored instant: SQLite's
-// "YYYY-MM-DD HH:MM:SS" (UTC, no zone) or an ISO string with Z or an offset.
-// null when the value is neither.
+// The business day of a stored instant, on the clock in force when it happened:
+// SQLite's "YYYY-MM-DD HH:MM:SS" (UTC, no zone) or an ISO string with Z or an
+// offset. null when the value is neither.
 function kpiInstantDay(value, timeZone) {
 	const s = String(value ?? "").trim().slice(0, 40);
 	const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?\s?(Z|[+-]\d{2}:?\d{2})?$/i);
 	if (!m) return null;
 	const zone = !m[5] ? "Z" : (/^[+-]\d{4}$/.test(m[5]) ? `${m[5].slice(0, 3)}:${m[5].slice(3)}` : m[5].toUpperCase());
 	const ms = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4] || "00"}${zone}`);
-	return Number.isFinite(ms) ? appTime.dayInZone(new Date(ms), timeZone) : null;
+	return Number.isFinite(ms) ? appTime.businessDayOf(new Date(ms), timeZone) : null;
 }
 
 function kpiYield() {
@@ -74580,7 +76555,7 @@ async function runKpiSnapshot(kind) {
 }
 
 // The schedule in words, for the admin page: the business zone only ("Eastern"
-// for the default, any other zone named as itself). One wording, in
+// or "Central", any other zone named as itself). One wording, in
 // lib/kpi-schedule.js scheduleText().
 function kpiScheduleText(tz) {
 	return kpiSchedule.scheduleText(tz);
@@ -74637,6 +76612,8 @@ function kpiEnforceApprovals(response, approvals, settings) {
 		const valid = Boolean(row) && kpiCatalog.approvalIsValid(row, m.key, settings);
 		if (!m.approval || typeof m.approval !== "object") m.approval = { approved: false, by: null, at: null, stale: false };
 		else if (!valid && m.approval.approved !== false) m.approval = { ...m.approval, approved: false };
+		// K29: a weekly approval rests on a valid monthly one.
+		if (!valid && "coversWeekly" in m.approval && m.approval.coversWeekly !== false) m.approval = { ...m.approval, coversWeekly: false };
 	}
 	if (response && response.settings && typeof response.settings === "object") {
 		response.settings.defaultRecipientConfigured = Boolean(ADMIN_NOTIFY_EMAIL);
@@ -74658,7 +76635,12 @@ function kpiResponse(nowMs) {
 	// R16: the stored weekly rows, only with the flag on; off, the builder gets
 	// exactly the arguments it got before weekly figures existed.
 	const weeklyArgs = KPI_WEEKLY_ENABLED
-		? { weekly: true, weeklyRows: db.prepare("SELECT metric_key, week_start, week_end, to_day, partial, label, value, display, coverage, vs_label, vs_display, vs_status FROM kpi_series_weekly ORDER BY metric_key, week_start").all() }
+		? {
+			weekly: true,
+			weeklyRows: db.prepare("SELECT metric_key, week_start, week_end, to_day, partial, label, value, display, coverage, vs_label, vs_display, vs_status FROM kpi_series_weekly ORDER BY metric_key, week_start").all(),
+			// K29: only an approval given after weekly figures began covers them.
+			weeklySince: (db.prepare("SELECT value FROM server_state WHERE key = ?").get(KPI_WEEKLY_SINCE_KEY) || {}).value || null,
+		}
 		: {};
 	const response = kpiMetrics.buildKpiResponse({
 		asOfDay: latestDay || appTime.dayInZone(new Date(nowMs), APP_TIMEZONE),
@@ -74916,6 +76898,145 @@ app.post("/api/admin/kpis/recompute", requireRole("Super Admin"), refuseCrossOri
 		res.status(500).json({ error: "The KPI run could not start.", code: "KPI_RUN_NOT_STARTED" });
 	}
 });
+
+// Route modules (routes/): mounted here, below every const they read and above the SPA catch-all,
+// so each route keeps its place in the match order. ROUTE_CONTEXT holds the names they take; both
+// are generated by scripts/split/move-routes.js (--context after a module's parameters change).
+const ROUTE_CONTEXT = {
+	ADDRESS_MAX_CHARS,
+	ARRIVAL_PICKUP_RECORDER_ENABLED,
+	BROKER_CONTACT_VALUE_REDACTION_ENABLED,
+	CANCELED_STATUS_RE,
+	DATA_DIR,
+	DRIVER_TIME_OFF_SCREEN_ENABLED,
+	DRIVER_TRAINING_VIDEOS_ENABLED,
+	EMERGENCY_CONTACTS_ENABLED,
+	GOOGLE_MAPS_API_KEY,
+	GOOGLE_MAPS_BROWSER_KEY_IS_DISTINCT,
+	LOAD_PANEL_DOCUMENT_FILTER,
+	MAPS_DYNAMIC_LOAD_USD_PER_1K,
+	MAPS_KEY_HANDOUT_PREFIX,
+	ONBOARDING_DOCS,
+	ONBOARDING_RESIGN_ENABLED,
+	REPLICA,
+	SPREADSHEET_ID,
+	STATUS_OVERRIDE_ALLOWED,
+	annotatePickupArrival,
+	app,
+	appDay,
+	appStamp,
+	appTodayKey,
+	arrivalRecorder,
+	arrivalRecorderReaders,
+	auditText,
+	autoInvoiceDriverStart,
+	availabilityAttempt,
+	availabilityFlagGate,
+	availabilityOverlap,
+	boundAddressForStorage,
+	brokerContact,
+	classifyMovement,
+	colLetter,
+	computeDriverQueues,
+	correctionLinesForInvoices,
+	db,
+	dispatchWriteBlocker,
+	documentFiledUnder,
+	driverAlertsSent,
+	driverAvailability,
+	driverGpsPhases,
+	driverInstructions,
+	driverOwnTimeOff,
+	driverPositionLimiter,
+	driverTrainingVideos,
+	driverWriteLimiter,
+	eldDeviceLinkedSinceMs,
+	eldFeedHealth,
+	eldPosition,
+	emergencyContactRules,
+	emergencyContactsAfterSave,
+	emergencyContactsBody,
+	emergencyContactsCount,
+	emergencyContactsFlagGate,
+	emergencyContactsOwnAccount,
+	emergencyContactsWriteLimiter,
+	emitDispatchNotice,
+	emitLoadEventToDispatch,
+	fetch,
+	findCol,
+	findDirectoryRowForDriver,
+	findTruckForDriver,
+	fs,
+	geocodeAddress,
+	geocodeLimiter,
+	geolib,
+	getCarrierDBFromSQLite,
+	getJobTrackingCached,
+	getRoute,
+	getSheets,
+	http,
+	ifNoneMatchIncludes,
+	insertDispatchNotification,
+	invoicePayBasesOf,
+	invoiceTotalDue,
+	io,
+	jtCacheInvalidate,
+	liveJobTrackingView,
+	loadBelongsToDriver,
+	loadIdBindingOpts,
+	loadIdFor,
+	loadIdShownFor,
+	locationLimiter,
+	logAudit,
+	logAuditRefusal,
+	markTimeOffRequestNotice,
+	normLoadKey,
+	normalizeDriverName,
+	notifyChange,
+	onboardingResign,
+	parseRoutemateBearing,
+	path,
+	personalLinesForInvoices,
+	personalSummaryByExpense,
+	personalSummaryForRole,
+	readJobTrackingSnapshot,
+	recordStatusChange,
+	requireAuth,
+	requireRole,
+	resolveDriverActor,
+	resolveLoadBinding,
+	resolveSheetDataRow,
+	resolveTruckForDriverName,
+	routeLimiter,
+	sanitizeBrokerColumns,
+	saveEmergencyContacts,
+	sendDispatchRefusal,
+	sendLoadBindRefusal,
+	sentIfDriverWriteOnCancelledRow,
+	sentIfDriverWriteOnOthersRow,
+	sentIfLoadOwnershipUnverified,
+	setUploadServeHeaders,
+	sheetRowToObject,
+	storedFileETag,
+	storedFileForServing,
+	storedFileKind,
+	stripSigningEvidence,
+	timeOffRequestDriver,
+	timeOffRequestLimiter,
+	timeOffRequestsFlagGate,
+	tripDayLockCover,
+	triumphDriverStart,
+	truckDocViewLimiter,
+	upsertLoadCoordsStmt,
+	voiceNoteGate,
+	voiceNotes,
+	withExpenseWindows,
+	require,
+};
+
+require("./routes/driver-app")(ROUTE_CONTEXT);
+
+require("./routes/maps")(ROUTE_CONTEXT);
 
 // ============================================================
 // SPA Catch-All — Serve Vue app for all non-API routes
@@ -75273,6 +77394,7 @@ const BIND_HOST = process.env.BIND_HOST || "127.0.0.1";
 if (!IMPORT_ONLY) server.listen(PORT, BIND_HOST, async () => {
 	console.log(`Server running at http://localhost:${PORT}`);
 	if (REPLICA) REPLICA.listening(server.address());
+	autoInvoice.finishStartUp();
 	// Tripwire for the umask set at the top of this file — the create-time half
 	// of the uploads/app.db permission fix. Re-applying returns the PREVIOUS
 	// mask, so this both re-asserts and reads back the effective value without

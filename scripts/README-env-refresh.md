@@ -346,6 +346,7 @@ because it produces a file everyone believes is clean):
 | Data | Treatment | Why |
 |---|---|---|
 | `sessions` | deleted | A session row caches the user record, so a survivor authenticates against the **old** hash — clearing them is what makes the re-hash below take effect. Forces re-login. |
+| `service_tokens`, `app_settings` `assistant.enabled` | deleted | The assistant's tokens sign in as a production Super Admin, like a session; a copy has none, and its assistant switch is off. |
 | `users.password_hash` | each replaced with a bcrypt hash of **its own** random 32-byte secret, which is then discarded | bcrypt is not reversible, but these *are* production's live credentials — a copy on a laptop is a copy of production authentication. A separate unknowable secret per account means the copy accepts **no** password anyone knows, and no secret could open a second account. Nothing prints or stores them. See [Signing in to a refreshed copy](#signing-in-to-a-refreshed-copy). |
 | `demo_viewer` | deleted | Super Admin role, password published in a public repo, gated only by a method check. Removed from production 2026-08-04; a copy is the same hole. |
 | Email — `users`, `drivers_directory`, `investors`, `investor_applications`, `investor_outreach_log`, `job_applications`, `sheet_job_tracking` | rewritten to `<id-or-username>@invalid` | `.invalid` is RFC 2606 reserved and **can never resolve**, so even a misconfigured mailer cannot deliver. Per-row rather than a single constant, so accounts stay distinguishable. |
@@ -355,9 +356,11 @@ because it produces a file everyone believes is clean):
 | Driver emergency contacts — `driver_emergency_contacts.contact_name`, `contact_phone` | `REDACTED` / `555-0100` | Third parties' names and numbers. `relationship` is kept: it identifies no one alone and keeps the copy testable. |
 | Owner-operators — his truck's VIN and plate (`owner_operator_applications.truck_vin`, `truck_plate`, and `trucks.vin`, `license_plate` on a truck linked in `owner_operator_trucks`); a toll notice's `plate_or_transponder` and `notice_number`, and its receipt's `expenses.receipt_details`; the registered owner, business names, labels, reasons and notes in the `owner_operator_*` tables | emptied / `REDACTED` | His truck is his own, so its VIN and plate identify a person where a company truck's do not (company trucks keep theirs); a toll notice and its OCR lines can carry the registered owner's name and address. None of it is email- or SSN-shaped, so each column has its own assertion (the linked-truck and toll-receipt rows by their link). |
 | `signature_text`, `signature_image` | `REDACTED` / emptied | A legal artefact, and as base64 the bulk of the onboarding tables. |
+| Passenger authorizations — `passenger_authorizations`: `passenger_name`, `guardian_name`, `guardian_relationship`, `trip_start`, `trip_end`, the typed signatures, `company_printed_name`, `decided_reason`; the three drawn signatures, the consent texts and both signers' `*_signed_ip`, `*_signed_ip_source`, `*_signed_user_agent` | `REDACTED` (where not empty) / emptied | A rider's identity (a minor's included), the trip, three signatures and the evidence about the signers. None of it is email- or SSN-shaped, so each column has its own assertion. The dates, the truck unit and the reference stay, so a copy still reads each authorization's status. The PDFs in `storage/` are never copied. |
 | Signing evidence — `signed_ip`, `signed_ip_source`, `signed_user_agent`, `consent_text` (both onboarding-document tables) | emptied | Personal data *about the signer*: an IP address and a browser fingerprint, plus free text off the wire. `evidence_version` and `artifact_sha256` are deliberately **kept** — the version is what marks a row as captured under the evidence regime, and a digest of a file this script never copies discloses nothing. |
 | `investor_applications.access_token` | regenerated | No route accepts these tokens since the token-gated public onboarding routes were removed (2026-09-30); they are regenerated anyway, so a copy carries none of production's. |
 | `driver_locations` | emptied | Retired 2026-05-13; no endpoint reads or writes it. Pure historical position PII. |
+| C.H. Robinson outbox — `chr_events`, `chr_loads`, `app_settings` `chr.settings`, `server_state` `chr.state` | every row not sent, dry-run or skipped → `skipped_refresh`; every payload emptied; holds, the cursor and the heartbeat cleared; both modes Off | A copy can never send production's backlog, and the positions in payloads stay on production. Nothing is created when the tables don't exist. |
 | **Free text — every text column of every table** (stage `3h`) | routable addresses → `<10 hex>@invalid`, `###-##-####` → `000-00-0000`, substituted **in place** | Everything above names a table and a column, so an address typed into a notes field, embedded in a JSON blob, or recorded in an audit line walked straight through. Measured on the 2026-08-13 production-shaped database: **21 routable third-party addresses survived a run that reported success** — `job_applications.reference_info` (6 of 8 rows: applicants' references and previous employers, third parties who never consented to anything — ⚠️ the address is stored under the key `relationship`, not `email`), `audit_trail.details` (8 of 1455), `load_invoice_drafts.recipient` (7 of 7, broker AP addresses). |
 
 ### Stage 3h — the free-text sweep, and what constrains it
@@ -410,7 +413,7 @@ not rewrite the deliberately-fake addresses in fixtures and documentation.
   always the point; a routable address was never part of it.
 - **Phone numbers in free text** — out of stage 3h's reach on purpose. The assertion sweep has
   never scanned for them, so there is no signal that any exist, and a phone pattern loose enough
-  to be useful also matches this system's 9-digit load ids (`562620213`) and dollar amounts.
+  to be useful also matches this system's 9-digit load ids (`990100320`) and dollar amounts.
   Neutralizing a load id inside an audit line would be a worse bug than the one being fixed.
 
 ### The assertions, and why they are tiered
@@ -522,7 +525,7 @@ The rule this yields: **if a column can hold personal data in a shape that is no
 address or an SSN, it needs an explicit list entry.** Assume stage 3h will not save you.
 
 ⚠️ **The sweep matches `###-##-####` only, never a bare 9-digit run.** Load ids in this system
-are exactly nine digits (`562620213`, `563593554`), so a 9-digit rule would flag the Job
+are exactly nine digits (`990100320`, `990100360`), so a 9-digit rule would flag the Job
 Tracking mirror on every single run — which is how a checker gets muted.
 
 ### The environment half

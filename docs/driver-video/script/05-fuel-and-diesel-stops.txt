@@ -16,5 +16,5 @@ Then the diesel stops along your route. These are truck stops — places you can
 --- ON-SCREEN CUES ---
 
 - tap "Active"
-- tap "566293352"
+- tap "990000777"
 - tap section "Fuel"

@@ -65,7 +65,7 @@ const manual = (world, payee, days, period = ["2026-10-05", "2026-10-06"]) => W.
 });
 
 // One driver with one W39 load: At Shipper Tue 9/29, Delivered Thu 10/1.
-const RAY = "Ray Vos";
+const RAY = "Ray Vub";
 function rayWorld(env = TRIP(), extra = {}) {
 	return W.startWorld({
 		env,
@@ -84,7 +84,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		const w = rayWorld();
 		const g = await W.generate(w, RAY, W39);
 		eq("invoice status", g.status, 200);
-		eq("claims for the invoice", claims(w, "WHERE invoice_id = ?", g.invoice && g.invoice.id), W39_DAYS.map((day) => ({ driver_norm: "ray vos", day, invoice_id: g.invoice && g.invoice.id })));
+		eq("claims for the invoice", claims(w, "WHERE invoice_id = ?", g.invoice && g.invoice.id), W39_DAYS.map((day) => ({ driver_norm: "ray vub", day, invoice_id: g.invoice && g.invoice.id })));
 		const w2 = rayWorld();
 		w2.fsFail.rename = true;
 		const bad = await W.generate(w2, RAY, W39);
@@ -105,8 +105,8 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		w2.renderHook = () => {
 			if (!W.hasTable(w2.db, "invoice_paid_days")) throw new Error("table invoice_paid_days does not exist yet (the fix adds it)");
 			const id = w2.db.prepare(`INSERT INTO invoices (invoice_number, driver, week_start, week_end, loads_count, rate_per_load, total_earnings, expenses_total, status, pdf_file_name, load_ids, expense_ids, render_data, is_manual, created_by)
-				VALUES ('INV-M-RV-2026W40-01', 'ray vos', '2026-10-01', '2026-10-01', 1, 0, 260, 0, 'Draft', 'INV-M-RV-2026W40-01.pdf', '[]', '[]', '{}', 1, 'super_admin')`).run().lastInsertRowid;
-			w2.db.prepare("INSERT INTO invoice_paid_days (driver_norm, day, invoice_id) VALUES ('ray vos', '2026-10-01', ?)").run(id);
+				VALUES ('INV-M-RV-2026W40-01', 'ray vub', '2026-10-01', '2026-10-01', 1, 0, 260, 0, 'Draft', 'INV-M-RV-2026W40-01.pdf', '[]', '[]', '{}', 1, 'super_admin')`).run().lastInsertRowid;
+			w2.db.prepare("INSERT INTO invoice_paid_days (driver_norm, day, invoice_id) VALUES ('ray vub', '2026-10-01', ?)").run(id);
 			w2.renderHook = null;
 		};
 		const race = await W.generate(w2, RAY, W39);
@@ -121,7 +121,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		eq("first Draft claims", claimDays(w, first.invoice && first.invoice.id), W39_DAYS);
 		w.addOverrides([{ driver: RAY, day: "2026-09-30", action: "remove" }]);
 		const second = await W.generate(w, RAY, W39);
-		eq("regenerated: every row is the new Draft's", claims(w), ["2026-09-29", "2026-10-01"].map((day) => ({ driver_norm: "ray vos", day, invoice_id: second.invoice && second.invoice.id })));
+		eq("regenerated: every row is the new Draft's", claims(w), ["2026-09-29", "2026-10-01"].map((day) => ({ driver_norm: "ray vub", day, invoice_id: second.invoice && second.invoice.id })));
 		const snapshot = claims(w);
 		w.renderHook = () => { throw new Error("render failed (test)"); };
 		const failed = await W.generate(w, RAY, W39);
@@ -162,29 +162,29 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		const withDays = await manual(w, RAY, ["2026-10-05", "2026-10-06"]);
 		eq("with days: 200", withDays.status, 200);
 		const id = withDays.body && withDays.body.invoice && withDays.body.invoice.id;
-		eq("with days: claimed", claims(w, "WHERE invoice_id = ?", id), ["2026-10-05", "2026-10-06"].map((day) => ({ driver_norm: "ray vos", day, invoice_id: id })));
+		eq("with days: claimed", claims(w, "WHERE invoice_id = ?", id), ["2026-10-05", "2026-10-06"].map((day) => ({ driver_norm: "ray vub", day, invoice_id: id })));
 		const without = await manual(w, RAY, null, ["2026-10-12", "2026-10-13"]);
 		eq("without days: 200 and no claim", [without.status, claimDays(w, without.body && without.body.invoice && without.body.invoice.id)], [200, []]);
 	});
 
-	await R.test("C7 \"Dana  Vale\" (double space) and \"dana vale\" are one key (normalizeDriverName()): the weekly invoice's rows carry \"dana vale\", and a manual invoice for \"dana vale\" naming a held day is refused", async ({ eq }) => {
-		const D = "Dana Vale";
+	await R.test("C7 \"Dana  Vurl\" (double space) and \"dana vurl\" are one key (normalizeDriverName()): the weekly invoice's rows carry \"dana vurl\", and a manual invoice for \"dana vurl\" naming a held day is refused", async ({ eq }) => {
+		const D = "Dana Vurl";
 		const w = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: D }],
 			rows: [loadRow({ id: "C701", driver: D, pickup: "2026-09-29 8:00", dropoff: "2026-09-30 18:00", assigned: "2026-09-29", done: "2026-09-30", truck: "T1" })],
 			status: [s("C701", "At Shipper", "2026-09-29 13:00:00"), s("C701", "Delivered", "2026-09-30 20:00:00")],
 		});
-		const g = await W.generate(w, "Dana  Vale", W39);
-		eq("weekly rows keyed dana vale", claims(w).map((r) => [r.driver_norm, r.day]), [["dana vale", "2026-09-29"], ["dana vale", "2026-09-30"]]);
-		const m = await manual(w, "dana vale", ["2026-09-30"], ["2026-09-30", "2026-09-30"]);
+		const g = await W.generate(w, "Dana  Vurl", W39);
+		eq("weekly rows keyed dana vurl", claims(w).map((r) => [r.driver_norm, r.day]), [["dana vurl", "2026-09-29"], ["dana vurl", "2026-09-30"]]);
+		const m = await manual(w, "dana vurl", ["2026-09-30"], ["2026-09-30", "2026-09-30"]);
 		eq("manual for the other spelling: refused", [m.status, m.body && m.body.code], [409, "INVOICE_DAY_ALREADY_PAID"]);
 		eq("the holder is the weekly invoice", claims(w).every((r) => r.invoice_id === (g.invoice && g.invoice.id)), true);
 	});
 
 	await R.test("C8 Backfill (scripts/backfill-invoice-paid-days.js): one row per paid grid day of every live weekly invoice, Rejected included, soft-deleted and manual skipped; --dry-run prints the rows and writes nothing; a second run writes nothing more", async ({ eq, ok }) => {
-		const A = "Abe Nolt";
-		const B = "Bev Orr";
+		const A = "Abe Nusk";
+		const B = "Bev Ovo";
 		const w = W.startWorld({
 			env: {},
 			drivers: [{ name: A }, { name: B }],
@@ -202,8 +202,8 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		w.db.prepare("UPDATE invoices SET status = 'Submitted' WHERE id = ?").run(live.invoice.id);
 		w.db.prepare("UPDATE invoices SET deleted_at = '2026-10-05T12:00:00.000Z', deleted_by = 'super_admin' WHERE id = ?").run(gone.invoice.id);
 		const want = [
-			["abe nolt", "2026-09-22", rejected.invoice.id], ["abe nolt", "2026-09-23", rejected.invoice.id],
-			["abe nolt", "2026-09-29", live.invoice.id], ["abe nolt", "2026-09-30", live.invoice.id],
+			["abe nusk", "2026-09-22", rejected.invoice.id], ["abe nusk", "2026-09-23", rejected.invoice.id],
+			["abe nusk", "2026-09-29", live.invoice.id], ["abe nusk", "2026-09-30", live.invoice.id],
 		];
 		const copy = W.saveCopy(w, TRIP());
 		const hashBefore = W.fileHash(copy.db);
@@ -228,7 +228,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		const warned = (g, day) => (g.warnings || []).some((x) => String(x).includes(day));
 		// (a) FROM=2026-10: a Sep-assigned load completed after W39 is refused; an Oct-assigned one is carried.
 		{
-			const D = "Sam Ure";
+			const D = "Sam Uvo";
 			const w = W.startWorld({
 				env: TRIP("2026-10"),
 				drivers: [{ name: D }],
@@ -254,7 +254,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		// longer limits (the floor is FROM's first week): 10/1 and 10/2 are named
 		// because their week, W39, has no invoice; the marker is not rewritten.
 		{
-			const D = "Tia Voss";
+			const D = "Tia Vesk";
 			const w = W.startWorld({
 				env: TRIP(),
 				drivers: [{ name: D }],
@@ -270,7 +270,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		}
 		// (c) a day a live manual invoice holds is refused; the next day is carried.
 		{
-			const D = "Uma West";
+			const D = "Uma Wolm";
 			const w = W.startWorld({
 				env: TRIP(),
 				drivers: [{ name: D }],
@@ -293,7 +293,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 		}
 		// (d) September closed: 9/30 is refused, 10/1 and 10/2 are carried.
 		{
-			const D = "Val Xu";
+			const D = "Val Xa";
 			const w = W.startWorld({
 				env: TRIP(),
 				drivers: [{ name: D }],
@@ -318,7 +318,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 	});
 
 	await R.test("C10 (N1) Reject, revert, next week: W39 pays Thu and Fri and is Rejected; W40's run puts them on no invoice and makes no correction (the Rejected invoice still holds them); W39 reverted to Submitted still pays them; Thu and Fri are each paid once", async ({ eq }) => {
-		const D = "Wes Yale";
+		const D = "Wes Yorn";
 		const w = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: D }],
@@ -349,7 +349,7 @@ const R = W.createRunner("B12 C: invoice_paid_days, the days each invoice pays")
 	});
 
 	await R.test("C11 The floor marker trip_work_days_started_at is written once, in the first rule invoice's transaction (2026-09-26 for W39): not by a failed render before it; never changed by a Draft regenerate, a later invoice or a later failed render", async ({ eq }) => {
-		const D = "Xia Zane";
+		const D = "Xia Zorb";
 		const w = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: D }],

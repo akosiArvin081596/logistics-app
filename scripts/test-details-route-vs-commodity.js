@@ -169,7 +169,7 @@ const JT_HEADERS = [
 	check("sentinel: Distance unavailable", splitRoute("Distance unavailable"), null);
 	check("sentinel: N/A placeholder (both sides)",
 		splitRoute("N/A, N/A, N/A - N/A, N/A, N/A"), null);
-	check("sentinel: half-N/A — load 550303758, whose Drop-off Address is empty",
+	check("sentinel: half-N/A — load 990100190, whose Drop-off Address is empty",
 		splitRoute("Hawkins, TX, 75765 - N/A, N/A, N/A"), null);
 
 	// Degenerate inputs.
@@ -254,7 +254,7 @@ const JT_HEADERS = [
 		resolveLoadRoute({ Details: "Tulsa, OK 74134 - JOPLIN, MO 64803" }, JT_HEADERS),
 		{ origin: "Tulsa, OK 74134", destination: "JOPLIN, MO 64803" });
 
-	// (d) Per-side fill. Load 550303758 really does have an empty Drop-off
+	// (d) Per-side fill. Load 990100190 really does have an empty Drop-off
 	// Address in production; a one-sided answer is the honest one.
 	check("resolve: one blank side stays blank rather than inventing a city",
 		resolveLoadRoute({

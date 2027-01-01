@@ -67,6 +67,13 @@
 //   him and a toll notice's plate, number and OCR lines are too. Section 17
 //   grades them on the artifact, --verify on planted survivors, and mutants O1-O3.
 //
+// WHY IT GREW A PASSENGER-AUTHORIZATIONS HALF
+//
+//   A passenger authorization (passenger_authorizations) holds a rider's name, a
+//   minor's guardian, the trip, three drawn signatures and the evidence about the
+//   signers, none of it email- or SSN-shaped. Section 18 grades the scrub on the
+//   artifact (blank stays blank), --verify on planted survivors, and mutants P1-P4.
+//
 // ⚠️ WHAT MAKES THIS TEST NON-VACUOUS, and what would quietly make it vacuous.
 //
 //   • collectLeaks() guards EVERY entry with has_(table, column). A column the
@@ -188,12 +195,34 @@ const FAKE = {
 	contactPhoneA: "+15125550161",
 	contactPhoneB: "+15125550162",
 };
+// A passenger authorization (section 18): a minor's, countersigned and then ended.
+// None is email- or SSN-shaped, so only the column lists reach them.
+const PAX = {
+	rider: "Rowan Passengersample",
+	rider2: "Ellis Passengersample",
+	guardian: "Avery Guardiansample",
+	relationship: "Legal guardian (sample)",
+	tripStart: "Quillfield Yard, TX",
+	tripEnd: "Brackenmoor Depot, TX",
+	company: "Morgan Q. Countersample",
+	reason: "Ended after the trip review (made-up)",
+	imgPassenger: "data:image/png;base64,UEFTU0VOR0VSX1NJR19NVVNUX05PVF9TVVJWSVZF",
+	imgDriver: "data:image/png;base64,UEFYX0RSSVZFUl9TSUdfTVVTVF9OT1RfU1VSVklWRQ==",
+	imgCompany: "data:image/png;base64,UEFYX0NPTVBBTllfU0lHX01VU1RfTk9UX1NVUlZJVkU=",
+	consentPassenger: "I, Avery Guardiansample, agree for the rider (made-up)",
+	consentDriver: "Driver agrees to the rider form (made-up consent)",
+	consentCompany: "Company signer agrees to the rider form (made-up)",
+	ipDriver: "203.0.113.91",
+	ipCompany: "203.0.113.92",
+	uaDriver: "PassengerTestPhone/2.0",
+	uaCompany: "PassengerTestDesk/3.0",
+};
 // An owner-operator (section 17). None is email- or SSN-shaped, so only the
 // column lists reach them; the company truck's VIN and plate are kept.
 const OO = {
-	truckVin: "1XKYDP9X8LJ385417",
+	truckVin: "1XKYDP9X8LJ990005",
 	truckPlate: "OOPLATE77",
-	appVin: "4V4NC9EH5LN227561",
+	appVin: "4V4NC9EH5LN990003",
 	appPlate: "APPLATE55",
 	ownerName: "Taylor Ownersample",
 	business: "Sampleton Freight Co",
@@ -210,7 +239,7 @@ const OO = {
 	tollPlate: "TOLLPL8",
 	tollDetails: "Registered owner Taylor Ownersample, 44 Notice Lane, Madeupville",
 	agency: "Example Toll Authority",
-	companyVin: "1FUJGHDV0CLBP8899",
+	companyVin: "1FUJGHDV0CL990006",
 	companyPlate: "CO12345",
 	keptDetails: "Pump 4, diesel, 82.1 gal",
 };
@@ -252,7 +281,7 @@ const FREE = {
 // ---------------------------------------------------------------------------
 const ORIG = {
 	// A message body: ordinary operational content around two addresses.
-	body: `Call ${FREE.agent} about load 562620213 before 17:00, and cc ${FREE.billing} on the POD.`,
+	body: `Call ${FREE.agent} about load 990100320 before 17:00, and cc ${FREE.billing} on the POD.`,
 
 	// ⚠️ THE HIGHEST-VALUE FIXTURE IN THIS FILE. Shaped exactly like
 	// periodRefusalDetail() (server.js): `<subject> WITHHELD [CODE] periods=… — …
@@ -271,7 +300,7 @@ const ORIG = {
 	// Production has ZERO rows of this shape today (the feature shipped
 	// 2026-08-13), so this fixture is the only thing that can ever prove the
 	// scrub does not break them.
-	prose: `Blocked update of load 562620213 for ${FREE.agent} [PERIOD_FINALIZED] periods=2026-04,2026-05 — reason: broker asked to restate`,
+	prose: `Blocked update of load 990100320 for ${FREE.agent} [PERIOD_FINALIZED] periods=2026-04,2026-05 — reason: broker asked to restate`,
 
 	// The OTHER shape, from buildSheetUpdateAudit(): a JSON body with the marker
 	// appended OUTSIDE it. That placement is deliberate (it survives the
@@ -370,6 +399,10 @@ const MUST_NOT_SURVIVE = [
 	OO.truckVin, OO.truckPlate, OO.appVin, OO.appPlate, OO.ownerName, OO.business, OO.linkReason, OO.chargeLabel,
 	OO.chargeReason, OO.chargeVoid, OO.lineLabel, OO.useNote, OO.useReason, OO.useVoid, OO.exitReason, OO.notice,
 	OO.tollPlate, OO.tollDetails,
+	// Passenger authorizations (section 18).
+	PAX.rider, PAX.rider2, PAX.guardian, PAX.relationship, PAX.tripStart, PAX.tripEnd, PAX.company, PAX.reason,
+	PAX.imgPassenger, PAX.imgDriver, PAX.imgCompany, PAX.consentPassenger, PAX.consentDriver, PAX.consentCompany,
+	PAX.ipDriver, PAX.ipCompany, PAX.uaDriver, PAX.uaCompany,
 ];
 
 // The two evidence columns refresh-env.js deliberately KEEPS. Asserted so that
@@ -444,6 +477,10 @@ function seedDatabase(dbPath) {
 		CREATE TABLE investor_onboarding_documents (id INTEGER PRIMARY KEY, signature_text TEXT, signature_image TEXT, signed_ip TEXT, signed_ip_source TEXT, signed_user_agent TEXT, consent_text TEXT, evidence_version TEXT, artifact_sha256 TEXT);
 		CREATE TABLE driver_locations (id INTEGER PRIMARY KEY, driver_name TEXT, latitude REAL, longitude REAL, recorded_at TEXT);
 		CREATE TABLE sign_in_network (id INTEGER PRIMARY KEY AUTOINCREMENT, audit_id INTEGER NOT NULL, user_id INTEGER NOT NULL, at TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', ip_source TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '');
+		CREATE TABLE service_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, acting_user_id INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '', revoked_by TEXT NOT NULL DEFAULT '', last_used_at TEXT NOT NULL DEFAULT '', last_used_ip TEXT NOT NULL DEFAULT '');
+		CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT, updated_by TEXT);
+		CREATE TABLE assistant_device_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, public_key TEXT NOT NULL, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, approved_at TEXT NOT NULL DEFAULT '');
+		CREATE TABLE assistant_used_nonces (id INTEGER PRIMARY KEY AUTOINCREMENT, nonce TEXT NOT NULL UNIQUE, key_id INTEGER NOT NULL, used_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 		CREATE TABLE routemate_telemetry (id INTEGER PRIMARY KEY, routemate_vehicle_id TEXT, latitude REAL, longitude REAL, speed REAL, dropped_reason TEXT DEFAULT '', geocoded_location TEXT, fetched_at TEXT);
 		CREATE TABLE messages (id INTEGER PRIMARY KEY, sender TEXT, body TEXT, created_at TEXT);
 		CREATE TABLE auto_invoice_shadow (load_key TEXT PRIMARY KEY, load_id TEXT NOT NULL DEFAULT '', first_seen_at TEXT NOT NULL, ready_at TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL, reason_code TEXT NOT NULL DEFAULT '', facts_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, render_digest_json TEXT NOT NULL DEFAULT '');
@@ -460,6 +497,7 @@ function seedDatabase(dbPath) {
 		CREATE TABLE owner_operator_escrow_uses (id INTEGER PRIMARY KEY, oo_id INTEGER NOT NULL, purpose TEXT NOT NULL, cents INTEGER NOT NULL, record_note TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, voided_at TEXT NOT NULL DEFAULT '', void_reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 		CREATE TABLE owner_operator_toll_notices (expense_id INTEGER PRIMARY KEY, agency TEXT NOT NULL, agency_key TEXT NOT NULL, notice_number TEXT NOT NULL DEFAULT '', plate_or_transponder TEXT NOT NULL DEFAULT '', toll_date TEXT NOT NULL, toll_cents INTEGER NOT NULL, created_at TEXT NOT NULL);
 		CREATE TABLE owner_operator_ledger_exits (id INTEGER PRIMARY KEY, oo_id INTEGER NOT NULL, item_kind TEXT NOT NULL, ref TEXT NOT NULL, reason TEXT NOT NULL, decided_by TEXT NOT NULL, decided_at TEXT NOT NULL);
+		CREATE TABLE passenger_authorizations (id INTEGER PRIMARY KEY AUTOINCREMENT, reference TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL UNIQUE, driver_user_id INTEGER NOT NULL, driver_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'awaiting_company', form_version TEXT NOT NULL, passenger_name TEXT NOT NULL, passenger_adult INTEGER NOT NULL, guardian_name TEXT NOT NULL DEFAULT '', guardian_relationship TEXT NOT NULL DEFAULT '', minor_attested INTEGER NOT NULL DEFAULT 0, truck_unit TEXT NOT NULL DEFAULT '', trip_start TEXT NOT NULL, trip_end TEXT NOT NULL, valid_from TEXT NOT NULL, expires_on TEXT NOT NULL, passenger_signature_text TEXT NOT NULL, passenger_signature_image TEXT NOT NULL, passenger_consent_text TEXT NOT NULL DEFAULT '', driver_signature_text TEXT NOT NULL, driver_signature_image TEXT NOT NULL, driver_consent_text TEXT NOT NULL DEFAULT '', driver_signed_at TEXT NOT NULL, driver_signed_on TEXT NOT NULL, driver_signed_ip TEXT NOT NULL DEFAULT '', driver_signed_ip_source TEXT NOT NULL DEFAULT '', driver_signed_user_agent TEXT NOT NULL DEFAULT '', driver_pdf_file TEXT NOT NULL, driver_pdf_sha256 TEXT NOT NULL, driver_pdf_bytes INTEGER NOT NULL, company_user_id INTEGER, company_account TEXT NOT NULL DEFAULT '', company_printed_name TEXT NOT NULL DEFAULT '', company_title TEXT NOT NULL DEFAULT '', company_signature_image TEXT NOT NULL DEFAULT '', company_consent_text TEXT NOT NULL DEFAULT '', company_signed_at TEXT NOT NULL DEFAULT '', company_signed_on TEXT NOT NULL DEFAULT '', company_signed_ip TEXT NOT NULL DEFAULT '', company_signed_ip_source TEXT NOT NULL DEFAULT '', company_signed_user_agent TEXT NOT NULL DEFAULT '', final_pdf_file TEXT NOT NULL DEFAULT '', final_pdf_sha256 TEXT NOT NULL DEFAULT '', final_pdf_bytes INTEGER NOT NULL DEFAULT 0, decided_reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 	`);
 
 	// super_admin starts with a forced password change pending: operator access
@@ -516,7 +554,7 @@ function seedDatabase(dbPath) {
 		.run(2, FAKE.mailC, FAKE.ssnB, FAKE.licence, "6 Applicant Way");
 
 	db.prepare("INSERT INTO sheet_job_tracking (id,load_id,email,phone_number) VALUES (?,?,?,?)")
-		.run(1, "562620213", FAKE.mailE, FAKE.phone);
+		.run(1, "990100320", FAKE.mailE, FAKE.phone);
 	db.prepare("INSERT INTO investor_payment_info (id,investor_id,routing_number,account_number,account_name,bank_name) VALUES (?,?,?,?,?,?)")
 		.run(1, 1, FAKE.routing, FAKE.accountA, "Example Fund LLC", "First Example Bank");
 	db.prepare("INSERT INTO driver_payment_info (id,driver,bank_routing,bank_account,bank_acct_name,bank_name,bank_address,bank_phone,check_name) VALUES (?,?,?,?,?,?,?,?,?)")
@@ -550,6 +588,18 @@ function seedDatabase(dbPath) {
 	// table wipe reaches them.
 	db.prepare("INSERT INTO sign_in_network (audit_id,user_id,at,ip,ip_source,user_agent) VALUES (?,?,?,?,?,?)")
 		.run(1, 1, "2026-10-28T12:00:00.000Z", "203.0.113.88", "proxy", "NamedLoginsTest/1.0 (made-up staff browser)");
+	// The assistant's token and its switch on: a copy keeps neither.
+	db.prepare("INSERT INTO service_tokens (name,token_hash,acting_user_id,created_by,created_at) VALUES (?,?,?,?,?)")
+		.run("Made-up phone", "0".repeat(64), 1, "made-up-admin", "2026-12-01T12:00:00.000Z");
+	db.prepare("INSERT INTO app_settings (key,value,updated_at,updated_by) VALUES (?,?,?,?)")
+		.run("assistant.enabled", JSON.stringify({ enabled: true }), "2026-12-01T12:00:00.000Z", "made-up-admin");
+	// The assistant's phone key, a used nonce and the money switch on: a copy keeps none of them.
+	db.prepare("INSERT INTO assistant_device_keys (user_id,label,public_key,fingerprint,created_at,approved_at) VALUES (?,?,?,?,?,?)")
+		.run(1, "Made-up phone", "TUFERS1VUC1LRVk=", "0123456789abcdef", "2026-12-01T12:00:00.000Z", "2026-12-01T12:05:00.000Z");
+	db.prepare("INSERT INTO assistant_used_nonces (nonce,key_id,used_at,expires_at) VALUES (?,?,?,?)")
+		.run("bWFkZS11cC1ub25jZQAAAA", 1, "2026-12-01T12:06:00.000Z", "2026-12-01T12:10:00.000Z");
+	db.prepare("INSERT INTO app_settings (key,value,updated_at,updated_by) VALUES (?,?,?,?)")
+		.run("assistant.money_approvals.enabled", JSON.stringify({ enabled: true }), "2026-12-01T12:00:00.000Z", "made-up-admin");
 
 	// Telemetry, so the trim has something to do and the artifact is realistic.
 	const tel = db.prepare("INSERT INTO routemate_telemetry (routemate_vehicle_id,latitude,longitude,speed,dropped_reason,geocoded_location,fetched_at) VALUES (?,?,?,?,'',?,?)");
@@ -584,8 +634,8 @@ function seedDatabase(dbPath) {
 	// The third column measured in production. A table nothing else in this
 	// script knows about, which is the point: stage 3h is a sweep, not a list.
 	const dr = db.prepare("INSERT INTO load_invoice_drafts (id,load_id,recipient,subject,created_at) VALUES (?,?,?,?,?)");
-	dr.run(1, "562620213", FREE.agent, "Invoice INV-SK-2026W19-01", "2026-08-02");
-	dr.run(2, "562620214", FREE.billing, "Invoice INV-SK-2026W19-02", "2026-08-02");
+	dr.run(1, "990100320", FREE.agent, "Invoice INV-SK-2026W19-01", "2026-08-02");
+	dr.run(2, "990100321", FREE.billing, "Invoice INV-SK-2026W19-02", "2026-08-02");
 
 	// One render shadow record (section 15b): hashes, a billing address on a
 	// reserved domain and attachment names, as lib/auto-invoice-job.js stores them.
@@ -619,6 +669,36 @@ function seedDatabase(dbPath) {
 	db.prepare("INSERT INTO owner_operator_toll_notices (expense_id, agency, agency_key, notice_number, plate_or_transponder, toll_date, toll_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 		.run(2, OO.agency, "example toll authority", OO.notice, OO.tollPlate, "2026-11-18", 2375, AT);
 	db.prepare("INSERT INTO owner_operator_ledger_exits (id, oo_id, item_kind, ref, reason, decided_by, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(1, 1, "load", "qa-oo-2", OO.exitReason, "made.up.admin", AT);
+
+	// sam.driver's passenger authorizations (section 18): a minor's, countersigned and
+	// then ended, so every scrubbed column holds a value; and an adult's still waiting,
+	// whose blank guardian, company and decision columns must stay blank.
+	const pa = (row) => {
+		const cols = Object.keys(row);
+		db.prepare(`INSERT INTO passenger_authorizations (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((c) => row[c]));
+	};
+	const PA_COMMON = {
+		driver_user_id: 3, driver_name: "Sam Driver", form_version: "PA-1", truck_unit: "T-0000", trip_start: PAX.tripStart, trip_end: PAX.tripEnd,
+		valid_from: "2026-11-02", expires_on: "2026-11-09", driver_signature_text: "Sam Driver", driver_signature_image: PAX.imgDriver,
+		driver_consent_text: PAX.consentDriver, driver_signed_at: "2026-11-02T15:00:00.000Z", driver_signed_on: "November 2, 2026",
+		driver_signed_ip: PAX.ipDriver, driver_signed_ip_source: "proxy", driver_signed_user_agent: PAX.uaDriver,
+		driver_pdf_sha256: "a".repeat(64), driver_pdf_bytes: 2048, created_at: "2026-11-02T15:00:00.000Z",
+	};
+	pa({
+		...PA_COMMON, reference: "PA-0000ABCD", request_id: "00000000-0000-4000-8000-000000000001", status: "revoked",
+		passenger_name: PAX.rider, passenger_adult: 0, guardian_name: PAX.guardian, guardian_relationship: PAX.relationship, minor_attested: 1,
+		passenger_signature_text: PAX.guardian, passenger_signature_image: PAX.imgPassenger, passenger_consent_text: PAX.consentPassenger,
+		driver_pdf_file: `pa-${"1".repeat(32)}-driver.pdf`, company_user_id: 1, company_account: "super_admin", company_printed_name: PAX.company,
+		company_title: "Safety Manager", company_signature_image: PAX.imgCompany, company_consent_text: PAX.consentCompany,
+		company_signed_at: "2026-11-03T15:00:00.000Z", company_signed_on: "November 3, 2026", company_signed_ip: PAX.ipCompany,
+		company_signed_ip_source: "proxy", company_signed_user_agent: PAX.uaCompany, final_pdf_file: `pa-${"2".repeat(32)}-final.pdf`,
+		final_pdf_sha256: "b".repeat(64), final_pdf_bytes: 3072, decided_reason: PAX.reason, decided_by: "super_admin", decided_at: "2026-11-04T15:00:00.000Z",
+	});
+	pa({
+		...PA_COMMON, reference: "PA-0000ABCE", request_id: "00000000-0000-4000-8000-000000000002", status: "awaiting_company",
+		passenger_name: PAX.rider2, passenger_adult: 1, passenger_signature_text: PAX.rider2, passenger_signature_image: PAX.imgPassenger.replace("UEFT", "UEFU"),
+		passenger_consent_text: PAX.consentPassenger, driver_pdf_file: `pa-${"3".repeat(32)}-driver.pdf`,
+	});
 
 	db.close();
 }
@@ -1129,6 +1209,26 @@ function extractFn(src, name) {
 			try { left = db.prepare("SELECT COUNT(*) c FROM sign_in_network").get().c; } finally { db.close(); }
 			check("the staff sign-in IP and browser records are emptied (sign_in_network)", left === 0, `${left} row(s) left`);
 		}
+		{
+			const db = openDb(artifactDb);
+			let left = [-1, -1];
+			try {
+				left = [db.prepare("SELECT COUNT(*) c FROM service_tokens").get().c,
+					db.prepare("SELECT COUNT(*) c FROM app_settings WHERE key = 'assistant.enabled'").get().c];
+			} finally { db.close(); }
+			check("the assistant's tokens are emptied and its switch is off (service_tokens, assistant.enabled)", left[0] === 0 && left[1] === 0, `${left.join(", ")} row(s) left`);
+		}
+		{
+			const db = openDb(artifactDb);
+			let left = [-1, -1, -1];
+			try {
+				left = [db.prepare("SELECT COUNT(*) c FROM assistant_device_keys").get().c,
+					db.prepare("SELECT COUNT(*) c FROM assistant_used_nonces").get().c,
+					db.prepare("SELECT COUNT(*) c FROM app_settings WHERE key = 'assistant.money_approvals.enabled'").get().c];
+			} finally { db.close(); }
+			check("the phone keys and used nonces are emptied and the money switch is off (assistant_device_keys, assistant_used_nonces, assistant.money_approvals.enabled)",
+				left.every((n) => n === 0), `${left.join(", ")} row(s) left`);
+		}
 
 		// ⚠️ THE OTHER DIRECTION, and it is not padding. A sanitizer graded only on
 		// what it removes passes perfectly by emptying the database, so what it must
@@ -1241,7 +1341,7 @@ function extractFn(src, name) {
 				check("…it still reads BOTH months", JSON.stringify(p.periods) === '["2026-04","2026-05"]', JSON.stringify(p.periods));
 				check("…it still reads the stated reason", p.note === "broker asked to restate", JSON.stringify(p.note));
 				check("…and what was attempted no longer names a routable address",
-					/^update of load 562620213 for [0-9a-f]{10}@invalid$/.test(p.attempted), p.attempted);
+					/^update of load 990100320 for [0-9a-f]{10}@invalid$/.test(p.attempted), p.attempted);
 			}
 		} finally { try { db.close(); } catch {} }
 	}
@@ -2164,7 +2264,7 @@ function extractFn(src, name) {
 		{
 			const pdb = new Database(planted);
 			try {
-				pdb.prepare("UPDATE trucks SET vin = ? WHERE id = 2").run("1XKYDP9X8LJ385499");
+				pdb.prepare("UPDATE trucks SET vin = ? WHERE id = 2").run("1XKYDP9X8LJ990004");
 				pdb.prepare("UPDATE expenses SET receipt_details = ? WHERE id = 2").run("Registered owner Plantedname Example");
 				pdb.prepare("UPDATE owner_operator_applications SET registered_owner = ? WHERE application_id = 7").run("Plantedname Example");
 			} catch { /* no table: the checks below fail by name */ }
@@ -2210,6 +2310,104 @@ function extractFn(src, name) {
 		ooMutant("O3", "the owner-operator free-text scrub dropped",
 			"for (const [t, c] of OWNER_OPERATOR_TEXT) secrets +=", "for (const [t, c] of []) secrets +=",
 			"sanitize", /registered owner name\(s\) survived un-replaced in owner_operator_applications\.registered_owner/);
+	}
+
+	// =======================================================================
+	section("18. Passenger authorizations — a rider's name, the guardian, the trip and three signatures never leave");
+	{
+		const Database = require("better-sqlite3");
+		let rows = [];
+		{
+			const db = openDb(artifactDb);
+			try { rows = db.prepare("SELECT * FROM passenger_authorizations ORDER BY id").all(); }
+			catch { rows = []; }
+			finally { db.close(); }
+		}
+		check("both authorizations are still in the artifact", rows.length === 2, `${rows.length} row(s)`);
+		const [minor, adult] = rows;
+		const TEXT = ["passenger_name", "guardian_name", "guardian_relationship", "trip_start", "trip_end", "passenger_signature_text",
+			"driver_signature_text", "company_printed_name", "decided_reason"];
+		const EMPTIED = ["passenger_signature_image", "driver_signature_image", "company_signature_image", "passenger_consent_text", "driver_consent_text",
+			"company_consent_text", "driver_signed_ip", "driver_signed_ip_source", "driver_signed_user_agent", "company_signed_ip", "company_signed_ip_source",
+			"company_signed_user_agent"];
+		check("the minor's names, trip, typed signatures, company signer and reason read REDACTED", !!minor && TEXT.every((c) => minor[c] === "REDACTED"),
+			minor ? JSON.stringify(TEXT.filter((c) => minor[c] !== "REDACTED")) : "no row");
+		check("...its drawn signatures, consent texts and both signers' IP and browser are emptied", !!minor && EMPTIED.every((c) => minor[c] === ""),
+			minor ? JSON.stringify(EMPTIED.filter((c) => minor[c] !== "")) : "no row");
+		const BLANK = ["guardian_name", "guardian_relationship", "company_printed_name", "decided_reason"];
+		check("the adult's blank guardian, company signer and reason stay blank (only a value is replaced)",
+			!!adult && BLANK.every((c) => adult[c] === "") && adult.passenger_name === "REDACTED", adult ? JSON.stringify(BLANK.map((c) => adult[c])) : "no row");
+		const KEPT = { reference: "PA-0000ABCD", status: "revoked", valid_from: "2026-11-02", expires_on: "2026-11-09", truck_unit: "T-0000", driver_name: "Sam Driver",
+			company_title: "Safety Manager", passenger_adult: 0, minor_attested: 1, driver_pdf_sha256: "a".repeat(64) };
+		check("its reference, status, dates, truck, driver, company title, age flags and digest are kept", !!minor && Object.entries(KEPT).every(([c, v]) => minor[c] === v),
+			minor ? JSON.stringify(Object.keys(KEPT).filter((c) => minor[c] !== KEPT[c])) : "no row");
+
+		// Planted survivors on the clean artifact, as a scrub that stopped matching would leave them.
+		const planted = path.join(readDir, "planted-passenger.db");
+		fs.copyFileSync(artifactDb, planted);
+		{
+			const pdb = new Database(planted);
+			try {
+				pdb.prepare("UPDATE passenger_authorizations SET passenger_name = ? WHERE reference = 'PA-0000ABCD'").run("Plantedrider Example");
+				pdb.prepare("UPDATE passenger_authorizations SET company_signature_image = ? WHERE reference = 'PA-0000ABCD'").run("data:image/png;base64,UExBTlRFRA==");
+			} catch { /* no table: the checks below fail by name */ }
+			finally { pdb.close(); }
+		}
+		const NAME_RE = /1 passenger name\(s\) survived un-replaced in passenger_authorizations\.passenger_name/;
+		const IMAGE_RE = /1 passenger authorization company signature image\(s\) survived in passenger_authorizations\.company_signature_image/;
+		const v = run(["--verify", planted]);
+		check("--verify refuses a planted rider's name and company signature, naming each column", v.code === 1 && NAME_RE.test(v.out) && IMAGE_RE.test(v.out),
+			v.code === 1 ? [NAME_RE, IMAGE_RE].map((re) => re.test(v.out)).join(",") : `exit ${v.code}`);
+
+		// P-series mutants: each edit must match once and still parse. A sanitize mutant must be
+		// refused by name; a verify mutant must stop naming its planted survivor; an artifact
+		// mutant must leave its mark on the copy it emits.
+		const paMutant = (id, label, from, to, mode, expect) => {
+			const dir = path.join(ROOT, "mutants", id);
+			fs.mkdirSync(dir, { recursive: true });
+			const src = fs.readFileSync(SCRIPT, "utf8");
+			const hits = src.split(from).length - 1;
+			check(`${id}: ${label} — actually mutated the shipped source`, hits === 1, hits === 1 ? "" : `anchor matched ${hits} time(s)`);
+			if (hits !== 1) { check(`${id}: ${label} — is caught`, false, "not evaluated"); return; }
+			const script = path.join(dir, "refresh-env.js");
+			fs.writeFileSync(script, src.replace(from, () => to));
+			try { fs.symlinkSync(NODE_MODULES, path.join(dir, "node_modules"), "dir"); } catch {}
+			const parsed = spawnSync(process.execPath, ["--check", script], { encoding: "utf8" });
+			check(`${id}: ${label} — the mutant still parses`, parsed.status === 0, parsed.status === 0 ? "" : "the mutation broke the syntax");
+			if (parsed.status !== 0) { check(`${id}: ${label} — is caught`, false, "not evaluated"); return; }
+			if (mode === "verify") {
+				const m = runScript(script, ["--verify", planted], dir);
+				check(`${id}: ${label} — is caught: its --verify no longer names the planted survivor`, !(m.code === 1 && expect.test(m.out)), `exit ${m.code}`);
+				return;
+			}
+			const out = path.join(dir, "mutant.db.gz");
+			const r = runScript(script, ["--sanitize-only", "--from", snapshot, "--emit", out, "--telemetry-days", "45"], dir);
+			if (mode === "sanitize") {
+				check(`${id}: ${label} — is caught, by name`, r.code !== 0 && !fs.existsSync(out) && expect.test(r.out), `exit ${r.code}, artifact ${fs.existsSync(out) ? "EMITTED" : "absent"}`);
+				return;
+			}
+			let marked = false;
+			if (r.code === 0 && fs.existsSync(out)) {
+				const mdb = openDb(gunzipToFile(out, path.join(dir, "mutant.db")));
+				try { marked = expect(mdb); } catch { marked = false; } finally { mdb.close(); }
+			}
+			check(`${id}: ${label} — is caught on the copy it emits`, marked, `exit ${r.code}`);
+		};
+		paMutant("P1", "the signature, consent and evidence scrub dropped",
+			"sigs += setCols(\"passenger_authorizations\", {\n\t\tpassenger_signature_image", "sigs += 0 && setCols(\"passenger_authorizations\", {\n\t\tpassenger_signature_image",
+			"sanitize", /passenger or guardian signature image\(s\) survived in passenger_authorizations\.passenger_signature_image/);
+		paMutant("P2", "the names, trip and free-text scrub dropped",
+			"for (const c of PASSENGER_AUTHORIZATION_TEXT) sigs +=", "for (const c of []) sigs +=",
+			"sanitize", /passenger name\(s\) survived un-replaced in passenger_authorizations\.passenger_name/);
+		paMutant("P3", "the rider's-name assertion dropped",
+			"\t[\"passenger_authorizations\", \"passenger_name\", \"REDACTED\", \"passenger name\"],\n", "",
+			"verify", NAME_RE);
+		paMutant("P4", "a blank column replaced too",
+			"sigs += setCols(\"passenger_authorizations\", { [c]: \"REDACTED\" }, `COALESCE(\"${c}\",'') <> ''`);", "sigs += setCols(\"passenger_authorizations\", { [c]: \"REDACTED\" });",
+			"artifact", (db) => db.prepare("SELECT guardian_name FROM passenger_authorizations WHERE reference = 'PA-0000ABCE'").get().guardian_name !== "");
+		paMutant("P5", "the company-signature assertion dropped",
+			"\t[\"passenger_authorizations\", \"company_signature_image\", \"passenger authorization company signature image\"],\n", "",
+			"verify", IMAGE_RE);
 	}
 
 	// =======================================================================

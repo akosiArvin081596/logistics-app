@@ -39,7 +39,8 @@
  *       Admin removes it, the row stays, one audit row
  *   §14 the retention sweep: report only until its date, then removes old notes
  *       and unnamed files older than an hour
- *   §15 GET /api/driver/position's stoppedSinceMs and the moving gate's table
+ *   §15 GET /api/driver/position's stoppedSinceMs, by speed and by whether the
+ *       distinct fixes stayed put over two minutes, and the moving gate's table
  *   §16 the label: "Voice note (0:42)"
  *   §17 deleting a user unlinks his voice files
  *   §18 the conversation list (GET /api/messages): each conversation's newest
@@ -79,8 +80,8 @@ const gate = tryLib("voice-note-gate");
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER = "Tamsin Vale";
-const DRIVER_B = "Orrin Cade";
+const DRIVER = "Thalia Vogt";
+const DRIVER_B = "Orrin Corb";
 const WITHHELD_ID = "5550100163";
 const CHROME = fx.chromeFixture();
 const U = {
@@ -327,8 +328,8 @@ function telemetry(db, { agoMs, speed }) {
 		ok("§3 an id that is not a number: 404", (await play(U.sa, "abc")).status === 404);
 		ok("§3 a text message's id: 404", (await play(U.sa, 1)).status === 404);
 		ok("§3 signed out: 401", (await play(null)).status === 401);
-		db.prepare("UPDATE users SET driver_name = ? WHERE id = ?").run("Tamsin Vale-Okoro", U.drv.id);
-		ok("§3 the driver renamed (same account): he still plays his note", (await play({ ...U.drv, driverName: "Tamsin Vale-Okoro" })).status === 200);
+		db.prepare("UPDATE users SET driver_name = ? WHERE id = ?").run("Thalia Vogt-Okoro", U.drv.id);
+		ok("§3 the driver renamed (same account): he still plays his note", (await play({ ...U.drv, driverName: "Thalia Vogt-Okoro" })).status === 200);
 		db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name) VALUES (12, 'drv_new', 'x', 'Driver', ?)").run(DRIVER);
 		ok("§3 a new Driver account given his old name: 404", (await play({ id: 12, role: "Driver", username: "drv_new", driverName: DRIVER })).status === 404);
 		ok("§3 an investor whose username is the driver's old name: 404", (await play({ id: 52, role: "Investor", username: DRIVER })).status === 404);
@@ -458,7 +459,7 @@ function telemetry(db, { agoMs, speed }) {
 		const parties = msgs.filter((e) => e.except.includes("dispatch"));
 		ok("§8 the rest of the dispatch room gets the load as \"[contact withheld]\", once", staff.length === 1 && staff[0].payload.loadId === "[contact withheld]", staff.map((e) => e.payload.loadId));
 		ok("§8 Super Admins get it as stored, once", admins.length === 1 && admins[0].payload.loadId === WITHHELD_ID);
-		ok("§8 the driver's own rooms get it as stored, without the dispatch room", parties.length === 1 && parties[0].payload.loadId === WITHHELD_ID && parties[0].rooms.some((x) => /tamsin vale/i.test(x)), parties.map((e) => e.rooms));
+		ok("§8 the driver's own rooms get it as stored, without the dispatch room", parties.length === 1 && parties[0].payload.loadId === WITHHELD_ID && parties[0].rooms.some((x) => /thalia vogt/i.test(x)), parties.map((e) => e.rooms));
 		ok("§8 every copy is typed voice, carries the measured duration and the label, no URL",
 			msgs.length === 3 && msgs.every((e) => e.payload.attachment_type === "voice" && e.payload.voice_duration_ms > 3000 && e.payload.message === "Voice note (0:03)" && e.payload.attachment_url === ""),
 			msgs.map((e) => e.payload));
@@ -601,12 +602,68 @@ function telemetry(db, { agoMs, speed }) {
 		ok("§15 GET /api/driver/position returns stoppedSinceMs from voiceNoteGate.stoppedSinceMs()", /stoppedSinceMs = voiceNoteGate\.stoppedSinceMs\(/.test(pos) && /\n\t\t\t\tstoppedSinceMs,\n/.test(pos));
 		if (gate) {
 			const now = 10_000_000;
-			const fix = (agoMs, speed) => ({ location_date_ms: now - agoMs, speed });
+			// A place this many metres north of a made-up spot; a degree of latitude is about 111,320 m.
+			const at = (metres) => ({ latitude: 29.7 + metres / 111320, longitude: -95.3 });
+			const fix = (agoMs, speed, place = at(0)) => ({ location_date_ms: now - agoMs, speed, ...place });
 			ok("§15 stoppedSinceMs: the last moving fix's time", gate.stoppedSinceMs([fix(30e3, 0), fix(90e3, 0), fix(150e3, 9), fix(300e3, 0)]) === now - 150e3);
 			ok("§15 ...null while the latest fix is moving", gate.stoppedSinceMs([fix(30e3, 9), fix(90e3, 0)]) === null);
 			ok("§15 ...the oldest fix read when none moved", gate.stoppedSinceMs([fix(30e3, 0), fix(600e3, 0)]) === now - 600e3);
 			ok("§15 ...null with no fix", gate.stoppedSinceMs([]) === null);
 			const g = (f, since) => gate.recordGate({ fix: f, stoppedSince: since, nowMs: now }).state;
+
+			// A feed that sends no speed: every speed below is the 0 the ingests store for it.
+			const noise = gate.GPS_NOISE_M;
+			ok("§15 GPS noise is the geofence's figure for ordinary scatter, not a second one", noise === require("../lib/load-haul").MIN_EFFECTIVE_RADIUS_M);
+			const onTheRoad = [fix(30e3, 0, at(3000)), fix(90e3, 0, at(2000)), fix(150e3, 0, at(1000)), fix(210e3, 0, at(0))];
+			ok("§15 fixes moving, no speed: no stopped time, so the gate reads stopping", gate.stoppedSinceMs(onTheRoad) === null && g(fix(30e3, 0), gate.stoppedSinceMs(onTheRoad)) === "stopping");
+			ok("§15 ...and it's blocked, in the voice note gate too", gate.recordGate({ fix: fix(30e3, 0), stoppedSince: null, nowMs: now }).allowed === false);
+			ok("§15 ...at the far side of GPS noise, moved", gate.stoppedSinceMs([fix(30e3, 0, at(noise + 5)), fix(600e3, 0)]) === null);
+			const still = [fix(30e3, 0, at(12)), fix(90e3, 0, at(-15)), fix(150e3, 0, at(25)), fix(600e3, 0, at(-8))];
+			ok("§15 fixes still, no speed, with scatter: stopped since the oldest", gate.stoppedSinceMs(still) === now - 600e3 && g(fix(30e3, 0), gate.stoppedSinceMs(still)) === "parked");
+			ok("§15 ...at the near side of GPS noise, still", gate.stoppedSinceMs([fix(30e3, 0, at(noise - 5)), fix(600e3, 0)]) === now - 600e3);
+			ok("§15 one fix only: nothing to compare, so no stopped time", gate.stoppedSinceMs([fix(30e3, 0)]) === null);
+			ok("§15 ...and one fix with a place among fixes with none", gate.stoppedSinceMs([fix(30e3, 0), fix(90e3, 0, { latitude: null, longitude: null }), fix(150e3, 0, { latitude: 0, longitude: 0 })]) === null);
+			ok("§15 ...and no place on any fix", gate.stoppedSinceMs([{ location_date_ms: now - 30e3, speed: 0 }, { location_date_ms: now - 600e3, speed: 0 }]) === null);
+			const home = at(0);
+			const bad = at(40000);
+			ok("§15 a jump from a bad fix, as the latest: no stopped time", gate.stoppedSinceMs([fix(30e3, 0, bad), fix(90e3, 0, home), fix(600e3, 0, home)]) === null);
+			ok("§15 ...and the good fix after it: still none", gate.stoppedSinceMs([fix(30e3, 0, home), fix(90e3, 0, bad), fix(150e3, 0, home), fix(600e3, 0, home)]) === null);
+			const afterBad = [fix(30e3, 0, home), fix(90e3, 0, home), fix(150e3, 0, bad), fix(600e3, 0, home)];
+			ok("§15 ...then none until the good fixes after it span two minutes, so the wait starts again", gate.stoppedSinceMs(afterBad) === null && g(fix(30e3, 0), gate.stoppedSinceMs(afterBad)) === "stopping");
+			const settled = [fix(30e3, 0, home), fix(90e3, 0, home), fix(150e3, 0, home), fix(210e3, 0, bad), fix(600e3, 0, home)];
+			ok("§15 ...and then it recovers by itself, dated from the first good fix after it", gate.stoppedSinceMs(settled) === now - 150e3 && g(fix(30e3, 0), gate.stoppedSinceMs(settled)) === "parked");
+			const atALight = [fix(10e3, 0, home), fix(70e3, 0, home), fix(130e3, 0, at(1000)), fix(190e3, 0, at(2000))];
+			ok("§15 no speed, a minute at a light: the fixes there don't span two minutes, so no stopped time", gate.stoppedSinceMs(atALight) === null && g(fix(10e3, 0), gate.stoppedSinceMs(atALight)) === "stopping");
+			const longerStop = [fix(10e3, 0, home), fix(70e3, 0, home), fix(130e3, 0, home), fix(190e3, 0, at(1000)), fix(250e3, 0, at(2000))];
+			ok("§15 no speed, over two minutes there: dated from the first fix there, not the oldest read", gate.stoppedSinceMs(longerStop) === now - 130e3 && g(fix(10e3, 0), gate.stoppedSinceMs(longerStop)) === "parked");
+			ok("§15 the span is the fixes' own: exactly two minutes counts", gate.stoppedSinceMs([fix(10e3, 0), fix(130e3, 0)]) === now - 130e3);
+			ok("§15 ...and a moment under doesn't, whatever the age of the last fix", gate.stoppedSinceMs([fix(170e3, 0), fix(289e3, 0)]) === null);
+			// A truck a device reports on, one fix a minute, at each speed: metres between fixes.
+			const creeping = (metresPerFix) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => fix((10 + 60 * i) * 1000, 0, at(metresPerFix * (7 - i))));
+			for (const [mph, metres] of [[3, 80], [4, 107], [5, 134]]) {
+				ok(`§15 no speed, creeping at ${mph} mph: no stopped time, though no two fixes in a row are apart`, gate.stoppedSinceMs(creeping(metres)) === null);
+			}
+			ok("§15 ...and so for a truck that sends a speed under the moving line", gate.stoppedSinceMs(creeping(134).map((f) => ({ ...f, speed: 2 }))) === null);
+			ok("§15 ...while one under about 3 mph stays inside GPS noise for two minutes and reads stopped: what's left of a crawl", gate.stoppedSinceMs(creeping(54)) === now - 130e3);
+			// The poller stores a device's last fix again every minute; a device can report far less often.
+			const again = (agoMs, place, times) => Array.from({ length: times }, () => fix(agoMs, 0, place));
+			const sparse = [...again(130e3, at(9000), 3), ...again(430e3, at(0), 5)];
+			ok("§15 rows aren't fixes: a truck at 65 mph with a device every 5 minutes, its last fix 130 s old and stored again each minute: no stopped time", gate.stoppedSinceMs(sparse) === null);
+			ok("§15 ...at 175 s old too", gate.stoppedSinceMs([...again(175e3, at(9000), 3), ...again(475e3, at(0), 5)]) === null);
+			ok("§15 one fix stored again and again is still one fix: no stopped time", gate.stoppedSinceMs(again(125e3, home, 3)) === null);
+			ok("§15 ...and repeats don't make a span", gate.stoppedSinceMs([...again(10e3, home, 4), ...again(70e3, home, 4)]) === null);
+			ok("§15 a truck that sends speed, fixes minutes apart, the last two apart: none, though the moving fix is minutes old", gate.stoppedSinceMs([fix(10e3, 0, home), fix(310e3, 9, at(1000))]) === null);
+			ok("§15 ...and a single stopped fix stored again and again doesn't hide that: none, until a second one comes in at the stop", gate.stoppedSinceMs([...again(10e3, home, 3), ...again(310e3, at(1000), 2).map((f) => ({ ...f, speed: 9 }))]) === null);
+			ok("§15 ...which then dates the stop from the moving fix, as ever", gate.stoppedSinceMs([...again(10e3, home, 3), ...again(310e3, home, 3), ...again(610e3, at(1000), 2).map((f) => ({ ...f, speed: 9 }))]) === now - 610e3);
+			ok("§15 a parked truck on such a device: its distinct fixes span the stop, repeats or not", gate.stoppedSinceMs([...again(130e3, home, 3), ...again(430e3, at(12), 5), ...again(730e3, at(-9), 5)]) === now - 730e3);
+			const lostGps = { latitude: 0, longitude: 0 };
+			ok("§15 a fix with no GPS is no evidence: it doesn't read as a move", gate.stoppedSinceMs([fix(30e3, 0), fix(90e3, 0, lostGps), fix(600e3, 0)]) === now - 600e3);
+			ok("§15 ...and it doesn't hide one", gate.stoppedSinceMs([fix(30e3, 0, at(3000)), fix(90e3, 0, lostGps), fix(150e3, 0, at(0))]) === null);
+			ok("§15 a truck that sends speed keeps its date: the last moving fix, though it was also elsewhere", gate.stoppedSinceMs([fix(30e3, 0, home), fix(90e3, 0, home), fix(150e3, 9, at(1000)), fix(300e3, 0, at(1000))]) === now - 150e3);
+			ok("§15 ...and a moving fix newer than the last fix elsewhere", gate.stoppedSinceMs([fix(30e3, 0, home), fix(150e3, 9, at(20)), fix(210e3, 0, at(30)), fix(270e3, 0, at(1000))]) === now - 150e3);
+			ok("§15 ...but a no-speed fix elsewhere, newer than the last moving one, moves the date up", gate.stoppedSinceMs([fix(30e3, 0, home), fix(90e3, 0, home), fix(150e3, 0, home), fix(210e3, 0, at(1000)), fix(600e3, 9, at(5000))]) === now - 150e3);
+			ok("§15 ...and a moving fix under two minutes behind the latest gives no stopped time yet", gate.stoppedSinceMs([fix(10e3, 0), fix(70e3, 0), fix(100e3, 9, at(50))]) === null);
+
 			ok("§15 the record gate: fresh and moving = moving (blocked)", g(fix(30e3, 9), null) === "moving" && !gate.recordGate({ fix: fix(30e3, 9), stoppedSince: null, nowMs: now }).allowed);
 			ok("§15 ...stopped under 2 minutes = stopping (blocked)", g(fix(30e3, 0), now - 60e3) === "stopping");
 			ok("§15 ...stopped 2 minutes or more = parked (allowed)", g(fix(30e3, 0), now - 150e3) === "parked" && gate.recordGate({ fix: fix(30e3, 0), stoppedSince: now - 150e3, nowMs: now }).allowed);
@@ -656,7 +713,7 @@ function telemetry(db, { agoMs, speed }) {
 			const names = ["vn_800_00000000000000a1.m4a", "vn_801_00000000000000b2.m4a", "vn_802_00000000000000c3.m4a", "vn_803_00000000000000d4.m4a"];
 			ins.run("Dispatch", DRIVER, names[0], "k-del-0000001", 2, U.drv.id);          // to him, by name
 			ins.run(DRIVER, "Dispatch", names[1], "k-del-0000002", U.drv.id, U.drv.id);   // from him, by name
-			ins.run("Dispatch", "Tamsin Vale-Old", names[2], "k-del-0000003", 2, U.drv.id); // his, under an old name
+			ins.run("Dispatch", "Thalia Vogt-Old", names[2], "k-del-0000003", 2, U.drv.id); // his, under an old name
 			ins.run("Dispatch", DRIVER_B, names[3], "k-del-0000004", 2, U.drvB.id);       // another driver's
 			for (const n of names) fs.writeFileSync(path.join(vdir, n), CHROME);
 			const files = fns.userVoiceNoteFiles(U.drv.id, DRIVER.toLowerCase());
@@ -674,7 +731,7 @@ function telemetry(db, { agoMs, speed }) {
 
 	// §18 the conversation list's last-message line
 	{
-		const ldb = oldDb(); // Tamsin Vale's General thread: five text messages already
+		const ldb = oldDb(); // Thalia Vogt's General thread: five text messages already
 		migrate(ldb);
 		const listDir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-note-list-"));
 		let t = 0;

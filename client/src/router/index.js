@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore, onSessionResolved, isLeavingPage } from '../stores/auth'
+import { failedPage, isChunkLoadError, recoverPage } from '../lib/chunkLoadRecovery'
 
 import LoginView from '../views/LoginView.vue'
 
@@ -35,6 +36,13 @@ const routes = [
     meta: { public: true, noSidebar: true, alwaysPublic: true },
   },
   {
+    // C.H. Robinson's fleet page: the secret token rides after the #, never in the path.
+    path: '/track-fleet',
+    name: 'track-fleet',
+    component: () => import('../views/FleetTrackView.vue'),
+    meta: { public: true, noSidebar: true, alwaysPublic: true },
+  },
+  {
     path: '/dashboard',
     name: 'dashboard',
     component: () => import('../views/DashboardView.vue'),
@@ -62,6 +70,13 @@ const routes = [
     path: '/invoices',
     name: 'invoices',
     component: () => import('../views/InvoicesView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
+    // GET /api/admin/payroll-check, read only, behind PAYROLL_CHECK_ENABLED. Linked from Invoices.
+    path: '/invoices/payroll-check',
+    name: 'invoices-payroll-check',
+    component: () => import('../views/PayrollCheckView.vue'),
     meta: { roles: ['Super Admin'] },
   },
   {
@@ -200,6 +215,13 @@ const routes = [
     meta: { roles: ['Super Admin'] },
   },
   {
+    // GET /api/admin/cancelled-loads, a list only. Linked from Active Loads.
+    path: '/admin/cancelled-loads',
+    name: 'admin-cancelled-loads',
+    component: () => import('../views/CancelledLoadsView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
     path: '/archive',
     name: 'archive',
     component: () => import('../views/ArchiveView.vue'),
@@ -218,9 +240,45 @@ const routes = [
     meta: { roles: ['Super Admin'] },
   },
   {
+    // Countersigning is the company's act: Super Admin only, as on the server.
+    path: '/admin/passenger-authorizations',
+    name: 'admin-passenger-authorizations',
+    component: () => import('../views/PassengerAuthorizationsView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
     path: '/admin/kpis',
     name: 'kpis',
     component: () => import('../views/KpisView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
+    path: '/admin/integrations/chr',
+    name: 'chr-integration',
+    component: () => import('../views/ChrIntegrationView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
+    // Create, regenerate and revoke a customer's tracking link; Super Admin only, as on the server.
+    path: '/admin/customer-tracking-links',
+    name: 'admin-customer-tracking-links',
+    component: () => import('../views/CustomerTrackLinksView.vue'),
+    meta: { roles: ['Super Admin'] },
+  },
+  {
+    // What the customer's active link shows, signed in; Super Admin only, as on the server. No
+    // sidebar, so it looks as the customer's own page does.
+    path: '/admin/customer-tracking-links/preview',
+    name: 'admin-customer-tracking-link-preview',
+    component: () => import('../views/FleetTrackView.vue'),
+    props: { preview: true },
+    meta: { roles: ['Super Admin'], noSidebar: true },
+  },
+  {
+    // The assistant: its switch and tokens; Super Admin only, as on the server.
+    path: '/admin/assistant-access',
+    name: 'admin-assistant-access',
+    component: () => import('../views/AssistantAccessView.vue'),
     meta: { roles: ['Super Admin'] },
   },
   {
@@ -282,6 +340,24 @@ router.beforeEach(async (to) => {
   }
 
   return true
+})
+
+// Runs after the guard above, so it holds the page the user is really being taken to.
+let latest = null
+router.beforeEach((to) => {
+  latest = to
+})
+
+// Registering a handler turns off the router's own console.error, so log here. A file that fails after the
+// user has moved on, or while stores/auth.js is loading a fresh page, must not move them again.
+router.onError((error, to) => {
+  console.error(error)
+  if (!isChunkLoadError(error) || to !== latest || isLeavingPage()) return
+  recoverPage(to)
+})
+
+router.afterEach((to, from, failure) => {
+  if (!failure) failedPage.value = ''
 })
 
 // When the first navigation could not reach the server, the session goes on being

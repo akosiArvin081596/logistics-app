@@ -25,8 +25,10 @@ export const useUsersStore = defineStore('users', {
   },
 
   actions: {
-    async loadUsers() {
-      this.isLoading = true
+    // A quiet load leaves isLoading alone: the page swaps the table for its
+    // skeleton on isLoading, and that unmounts an open Edit User dialog.
+    async loadUsers({ quiet = false } = {}) {
+      if (!quiet) this.isLoading = true
       try {
         const data = await api.get('/api/users')
         this.users = data.users || []
@@ -34,7 +36,7 @@ export const useUsersStore = defineStore('users', {
       } catch (err) {
         throw err
       } finally {
-        this.isLoading = false
+        if (!quiet) this.isLoading = false
       }
     },
 
@@ -73,6 +75,12 @@ export const useUsersStore = defineStore('users', {
     // successful save is never reported as a failed save.
     async updateUser(id, data) {
       await api.put(`/api/users/${id}`, data)
+    },
+
+    // The switch alone, like updateUser: `action` is 'disable' or 'enable'. Resolves
+    // with the server's answer; `unchanged` means the account was already that way.
+    async switchAccount(id, action, reason) {
+      return api.post(`/api/users/${id}/${action}`, action === 'disable' ? { reason } : {})
     },
 
     async rateUser(id, rating) {

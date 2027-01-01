@@ -137,7 +137,7 @@ function walksOwnItems(code) {
  *                (`return $input.all()` / `return $('X').all()`), where the
  *                returned items already carry their own tracing.
  *   violation  — emits output derived from its own input items with no
- *                pairedItem. This is the shape that lost load 563593554, and
+ *                pairedItem. This is the shape that lost load 990100360, and
  *                the only tier that fails the run.
  *   advisory   — emits a fixed item set built from `.first()` or constants, so
  *                its output length does not track its input. Latent rather than
@@ -306,7 +306,7 @@ function classifyPairedItem(src) {
 	// -----------------------------------------------------------------------
 	// 5. pairedItem on every Code node that emits items.
 	//
-	//    This lost load 563593554. C.H. Robinson sends the same confirmation
+	//    This lost load 990100360. C.H. Robinson sends the same confirmation
 	//    twice ~25s apart, so both land in one Gmail poll. `Prep PDF Base64`
 	//    pushed items with no pairedItem — which n8n tolerates at exactly ONE
 	//    item (it assumes everything pairs to item 0) and not at two. The item
@@ -329,7 +329,7 @@ function classifyPairedItem(src) {
 				"Latent — it only breaks if this node is ever reached with >1 input item, " +
 				"and it would drop the extras anyway. Advisory, not a failure.");
 		} else {
-			bad(`${n.name}: builds items from its input with NO pairedItem — this is the shape that lost load 563593554`);
+			bad(`${n.name}: builds items from its input with NO pairedItem — this is the shape that lost load 990100360`);
 		}
 	}
 

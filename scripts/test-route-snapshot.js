@@ -14,11 +14,13 @@
  *
  *   §1 the import: the child ran, found one app and Express's own first layers.
  *   §2 runtime and source agree: every layer came from an app registration
- *      call; each one in server.js is a column-0 `app.<method>(` line and every
- *      such line ran; the handlers as written match the handlers registered in
- *      number (a spread or an array takes the rest), and an inline handler's
- *      text is the registered function's text. Registrations from lib/ files
- *      are shown by runtime name only, marked "(lib mount)".
+ *      call; each one in server.js or a route module (routes/<name>.js) is a
+ *      column-0 `app.<method>(` line and every such line ran; the handlers as
+ *      written match the handlers registered in number (a spread or an array
+ *      takes the rest), and an inline handler's text is the registered
+ *      function's text. A route module's registration reads exactly as it did
+ *      in server.js, so a pure move leaves the fixture as it is. Registrations
+ *      from lib/ files are shown by runtime name only, marked "(lib mount)".
  *   §3 middleware that sees every path (no mount path, or a "*" route) sits
  *      before every route it can meet, or after all of them.
  *   §4 importing starts nothing: require() returns { app, server, io } (the
@@ -29,7 +31,9 @@
  *   §5 an import is refused without DATABASE_PATH (before any database opens)
  *      and with NODE_ENV=production. Both run on a scratch copy of server.js,
  *      so an older copy that ignores the flag opens a scratch database only.
- *   §6 the fixture matches.
+ *   §6 a made-up server, imported before and after scripts/split/move-routes.js
+ *      moves two of its routes into a module, gives the same lines.
+ *   §7 the fixture matches.
  *
  * The fixture, one line per registration:
  *   [routes] routes and path-scoped middleware, sorted by path then method, so
@@ -54,10 +58,11 @@
  *     A package's timers are listed once per kind, with no delay or count (a
  *     rate limiter's store starts one per limiter): they say nothing of the app.
  *
- *   --update        rewrite the fixture (only when §1-§5 pass).
+ *   --update        rewrite the fixture (only when §1-§6 pass).
  *   --print-order   print the registrations in stack order, with their lines.
- *   SERVER_JS=<file> import another copy of server.js (its lib/ folder and
- *                   node_modules beside it), e.g. a base copy, to see it fail.
+ *   SERVER_JS=<file> import another copy of server.js (its lib/ and routes/
+ *                   folders and node_modules beside it), e.g. a base copy, to
+ *                   see it fail.
  *
  * Starts no server and touches no network; the import writes only its scratch
  * folder. Run: node scripts/test-route-snapshot.js
@@ -73,6 +78,7 @@ const ROOT = path.join(__dirname, "..");
 const TARGET = path.resolve(process.env.SERVER_JS || path.join(ROOT, "server.js"));
 const BASE = path.dirname(TARGET);
 const LIB = path.join(BASE, "lib");
+const ROUTES = path.join(BASE, "routes");
 const CHILD = path.join(__dirname, "lib", "route-snapshot-child.js");
 const FIXTURE = path.join(__dirname, "fixtures", "route-snapshot.txt");
 const IMPORT_SETUP = path.join(__dirname, "fixtures", "route-snapshot-import.json");
@@ -94,6 +100,11 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "route-snapshot-"));
 process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
 const setup = JSON.parse(fs.readFileSync(IMPORT_SETUP, "utf8"));
 const libFiles = fs.readdirSync(LIB).filter((f) => f.endsWith(".js")).sort().map((f) => path.join(LIB, f));
+// The route modules beside a server file: app code, like lib/.
+const routeFiles = (target) => {
+	const dir = path.join(path.dirname(target), "routes");
+	return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort().map((f) => path.join(dir, f)) : [];
+};
 
 // One import of `target` in its own run folder; `changes` sets (or, with
 // undefined, removes) variables, and `settingsFile` is written as that folder's
@@ -104,7 +115,7 @@ function importServer(target, changes = {}, settingsFile = null) {
 	if (settingsFile !== null) fs.writeFileSync(path.join(dir, ".env"), settingsFile(dir));
 	const inputFile = path.join(dir, "input.json");
 	const reportFile = path.join(dir, "report.json");
-	fs.writeFileSync(inputFile, JSON.stringify({ server: target, sources: [target, ...libFiles], out: reportFile }));
+	fs.writeFileSync(inputFile, JSON.stringify({ server: target, sources: [target, ...routeFiles(target), ...libFiles], out: reportFile }));
 	const env = {
 		PATH: process.env.PATH || "/usr/bin:/bin",
 		...setup.env,
@@ -121,12 +132,13 @@ function importServer(target, changes = {}, settingsFile = null) {
 	try { report = JSON.parse(fs.readFileSync(reportFile, "utf8")); } catch { /* the caller reports it */ }
 	return { run, report, output };
 }
-// server.js copied into a scratch folder, with lib/ and node_modules linked
-// beside it: its own folder is the scratch one.
+// server.js copied into a scratch folder, with lib/, routes/ and node_modules
+// linked beside it: its own folder is the scratch one.
 function scratchCopy() {
 	const dir = fs.mkdtempSync(path.join(scratch, "copy-"));
 	fs.copyFileSync(TARGET, path.join(dir, "server.js"));
 	fs.symlinkSync(LIB, path.join(dir, "lib"));
+	if (fs.existsSync(ROUTES)) fs.symlinkSync(ROUTES, path.join(dir, "routes"));
 	fs.symlinkSync(path.join(BASE, "node_modules"), path.join(dir, "node_modules"));
 	return path.join(dir, "server.js");
 }
@@ -171,28 +183,36 @@ const meet = (e, f) => methodsMeet(e.methods, f.methods)
 // Sees every path: middleware with no mount path, or anything on a "*" path.
 const seesEverything = (e) => e.paths.some((p) => wild(p) || (e.kind === "use" && segments(p).length === 0));
 
-const scoped = entries.filter((e) => !seesEverything(e));
-const everywhere = entries.filter(seesEverything);
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-section("3. middleware that sees every path");
-const middlewareLines = [];
-for (const m of everywhere) {
-	const before = scoped.filter((e) => e.order < m.order && meet(m, e));
-	const after = scoped.filter((e) => e.order > m.order && meet(m, e));
-	const routesBefore = before.filter((e) => e.kind === "route");
-	ok(`${m.label} · ${m.chain.join(" · ")}: before every route it meets, or after all of them`, routesBefore.length === 0 || after.length === 0,
-		routesBefore.slice(0, 5).map((e) => e.label).join(", "));
-	const position = before.length === 0 ? "first" : after.length === 0 ? "last" : `after: ${before.map((e) => e.label).sort(byText).join(", ")}`;
-	middlewareLines.push(`${m.label} · ${m.chain.join(" · ")} | ${position}`);
+// A report's [routes] and [middleware] lines; with each middleware line, the
+// routes it meets that come before it, and whether it is placed (before every
+// route it meets, or after all of them).
+function snapshotLines(list) {
+	const scoped = list.filter((e) => !seesEverything(e));
+	const middleware = list.filter(seesEverything).map((m) => {
+		const before = scoped.filter((e) => e.order < m.order && meet(m, e));
+		const after = scoped.filter((e) => e.order > m.order && meet(m, e));
+		const routesBefore = before.filter((e) => e.kind === "route");
+		const position = before.length === 0 ? "first" : after.length === 0 ? "last" : `after: ${before.map((e) => e.label).sort(byText).join(", ")}`;
+		return { name: `${m.label} · ${m.chain.join(" · ")}`, placed: routesBefore.length === 0 || after.length === 0, routesBefore, line: `${m.label} · ${m.chain.join(" · ")} | ${position}` };
+	});
+	const routes = scoped.map((e) => {
+		const earlier = scoped.filter((f) => f.order < e.order && meet(e, f)).map((f) => f.label).sort(byText);
+		const line = `${e.label} · ${e.chain.join(" · ")}${e.lib ? " · (lib mount)" : ""}${earlier.length ? ` | after: ${earlier.join(", ")}` : ""}`;
+		const at = e.label.indexOf(" ");
+		return { line, key: [e.label.slice(at + 1), e.label.slice(0, at)] };
+	}).sort((a, b) => byText(a.key[0], b.key[0]) || byText(a.key[1], b.key[1]) || byText(a.line, b.line)).map((r) => r.line);
+	return { routes, middleware };
 }
 
-const routeLines = scoped.map((e) => {
-	const earlier = scoped.filter((f) => f.order < e.order && meet(e, f)).map((f) => f.label).sort(byText);
-	const line = `${e.label} · ${e.chain.join(" · ")}${e.lib ? " · (lib mount)" : ""}${earlier.length ? ` | after: ${earlier.join(", ")}` : ""}`;
-	const at = e.label.indexOf(" ");
-	return { line, key: [e.label.slice(at + 1), e.label.slice(0, at)] };
-}).sort((a, b) => byText(a.key[0], b.key[0]) || byText(a.key[1], b.key[1]) || byText(a.line, b.line)).map((r) => r.line);
+const snapshot = snapshotLines(entries);
+section("3. middleware that sees every path");
+for (const m of snapshot.middleware) {
+	ok(`${m.name}: before every route it meets, or after all of them`, m.placed, m.routesBefore.slice(0, 5).map((e) => e.label).join(", "));
+}
+const middlewareLines = snapshot.middleware.map((m) => m.line);
+const routeLines = snapshot.routes;
 const effectLines = [];
 for (const x of report.effects) {
 	const fromPackage = x.site.startsWith("node_modules/");
@@ -250,6 +270,65 @@ section("5. refused without a scratch database, and in production");
 	ok("with NODE_ENV=production the import is refused", Boolean(production.report && /refused with NODE_ENV=production/.test(production.report.error || "")), why(production));
 }
 
+section("6. a route module reads as server.js");
+{
+	// A made-up server, then the same server after the move tool takes two of
+	// its routes into routes/fx-made.js: what a request reaches must read the same.
+	const { planMove } = require("./split/move-routes");
+	const MADE_UP = [
+		'const express = require("express");',
+		'const http = require("http");',
+		"const app = express();",
+		"const server = http.createServer(app);",
+		"const FX_LIMIT = 3;",
+		"function fxGate(req, res, next) { next(); }",
+		"",
+		'app.use("/fx", fxGate);',
+		"",
+		"// GET /fx/alpha: a made-up route that moves.",
+		'app.get("/fx/alpha", fxGate, (req, res) => res.json({ limit: FX_LIMIT }));',
+		"",
+		'app.post("/fx/:id", fxGate, function fxPost(req, res) { res.json({ id: req.params.id }); });',
+		"",
+		'app.get("/fx/stays", (req, res) => res.end());',
+		"",
+		"// The SPA catch-all.",
+		'app.get("*", (req, res) => res.end());',
+		"",
+		"module.exports = { app, server, io: null };",
+		"",
+	].join("\n");
+	const spec = { "fx-made": { about: "Made-up routes.", moved: false, routes: ["GET /fx/alpha", "POST /fx/:id"] } };
+	const moved = planMove({ serverSrc: MADE_UP, spec, targets: [{ name: "fx-made", about: spec["fx-made"].about, routes: spec["fx-made"].routes }] });
+	ok("the move tool moves the made-up routes", !moved.refusals, (moved.refusals || []).join("; "));
+	const tree = (name, serverText, modules = {}) => {
+		const dir = path.join(scratch, name);
+		fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "server.js"), serverText);
+		for (const [m, text] of Object.entries(modules)) {
+			fs.mkdirSync(path.join(dir, "routes"), { recursive: true });
+			fs.writeFileSync(path.join(dir, "routes", `${m}.js`), text);
+		}
+		fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
+		return importServer(path.join(dir, "server.js")).report;
+	};
+	const before = tree("made-up-before", MADE_UP);
+	const after = moved.refusals ? null : tree("made-up-after", moved.serverSrc, moved.modules);
+	const readable = (r) => Boolean(r && !r.error && r.problems.length === 0);
+	ok("both imports trace every layer to its source", readable(before) && readable(after),
+		[before, after].map((r) => (r ? r.error || r.problems.join("; ") : "no report")).filter(Boolean).join(" | "));
+	if (readable(before) && readable(after)) {
+		const moduleOf = (r, label) => (r.entries.find((e) => e.label === label) || { where: "" }).where;
+		ok("after the move, the two routes register from the module",
+			/^routes\/fx-made\.js:\d+$/.test(moduleOf(after, "GET /fx/alpha")) && /^routes\/fx-made\.js:\d+$/.test(moduleOf(after, "POST /fx/:id")),
+			`${moduleOf(after, "GET /fx/alpha")}, ${moduleOf(after, "POST /fx/:id")}`);
+		const a = snapshotLines(before.entries);
+		const b = snapshotLines(after.entries);
+		eq("their route and middleware lines are the same before and after (no lib tag, the same chains and order)",
+			[...b.routes, ...b.middleware.map((m) => m.line)], [...a.routes, ...a.middleware.map((m) => m.line)]);
+	}
+}
+
 if (UPDATE) {
 	if (failed) fatal(`not writing the fixture: ${failed} check(s) above failed`);
 	fs.writeFileSync(FIXTURE, current);
@@ -257,7 +336,7 @@ if (UPDATE) {
 	process.exit(0);
 }
 
-section("6. the fixture");
+section("7. the fixture");
 const stored = fs.existsSync(FIXTURE) ? fs.readFileSync(FIXTURE, "utf8") : null;
 ok("the fixture exists", stored !== null, "run with --update to write it");
 if (stored !== null) {

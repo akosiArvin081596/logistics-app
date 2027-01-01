@@ -253,7 +253,7 @@ for (const spelling of ["Cancelled", "cancelled", "Canceled", "CANCEL", " cancel
 check("the cancel refusal points at the route that records a reason",
 	/POST \/api\/dispatch\/cancel/.test(judge("Cancelled").body.error), true);
 check("the cancel audit row carries the load id",
-	(judge("Cancelled", { loadId: "562620213" }).audits[0] || {}).entityId, "562620213");
+	(judge("Cancelled", { loadId: "990100320" }).audits[0] || {}).entityId, "990100320");
 // Every value CANCELED_STATUS_RE matches must take the cancel branch, not the
 // generic one — the two differ in privilege, not in tidiness.
 check("no cancel spelling can reach the generic INVALID_STATUS branch",
@@ -294,7 +294,7 @@ const longId = judge("Cancelled", { loadId: "9".repeat(5000) });
 check("a cancel attempt with a 5 KB loadId still audits", longId.audits.length, 1);
 check("...but the stored entity id is capped at 100", (longId.audits[0] || {}).entityId.length, 100);
 check("a normal load id is stored whole",
-	(judge("Cancelled", { loadId: "562620213" }).audits[0] || {}).entityId, "562620213");
+	(judge("Cancelled", { loadId: "990100320" }).audits[0] || {}).entityId, "990100320");
 
 section("4d. near-miss inputs");
 // "Delivered" inside a longer string must NOT match — the comparison is on the
@@ -383,8 +383,13 @@ for (const route of ['app.post("/api/dispatch"', 'app.post("/api/dispatch/reassi
 	'app.post("/api/dispatch/cancel"', 'app.post("/api/driver/respond"', 'app.put("/api/driver/status"']) {
 	const s = SRC.indexOf(route);
 	const e = SRC.indexOf("\napp.", s + 10);
+	// A route whose handler only hands (req, res) to a top-level function (POST /api/dispatch's
+	// dispatchAssign()) is read in that function.
+	const only = /^[^\n]*\n\tawait ([A-Za-z_$][\w$]*)\(req, res\);\n\}\);/.exec(SRC.slice(s, e));
+	const at = only ? SRC.indexOf(`\nasync function ${only[1]}(req, res) {\n`) : -1;
+	const text = at === -1 ? SRC.slice(s, e) : SRC.slice(at, SRC.indexOf("\n}\n", at));
 	check(`${route.slice(9, -1)} validates its rowIndex`,
-		SRC.slice(s, e).includes("resolveSheetDataRow(res, rawRowIndex)"), true);
+		text.includes("resolveSheetDataRow(res, rawRowIndex)"), true);
 }
 
 // ------------------------------------------------------------------ report

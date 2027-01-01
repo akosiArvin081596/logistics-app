@@ -64,7 +64,7 @@ function makeDb({ disableColumns = true } = {}) {
 	`);
 	const ins = db.prepare("INSERT INTO users (id, username, role, last_login_at) VALUES (?, ?, ?, ?)");
 	ins.run(7, "owner_named", "Super Admin", "2026-10-21T16:30:00.000Z");
-	ins.run(8, "arvin_named", "Super Admin", "2026-10-19T12:00:00.000Z");
+	ins.run(8, "devel_named", "Super Admin", "2026-10-19T12:00:00.000Z");
 	ins.run(9, "desk_sa", "Super Admin", "2026-10-21T09:00:00.000Z");
 	ins.run(20, "desk_one", "Dispatcher", "");
 	if (disableColumns) {

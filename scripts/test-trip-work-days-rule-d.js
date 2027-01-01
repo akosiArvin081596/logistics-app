@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Rule d runner: the trip work-day rule as decision d (Arvin, 2026-10-21) words it
+ * Rule d runner: the trip work-day rule as decision d (the developer, 2026-10-21) words it
  * and the pay plan's section 1 builds it (~/LogisX-replica/reports/
  * 2026-10-21-pay-plan.md, Revision 2; P1-P18 approved, P8 as (b)). Written before
  * the fix: every case fails on main except the controls D18, D19 and D20 (D27,
@@ -43,7 +43,7 @@ const W = require("./lib/work-days-world");
 
 const ZONE = "America/New_York";
 const lib = () => W.requireLib("trip-work-days");
-const T = (status, wall, source = "manual", actor = "Ana Dale") => ({ new_status: status, changed_at: W.et(wall), source, actor });
+const T = (status, wall, source = "manual", actor = "Ana Dobb") => ({ new_status: status, changed_at: W.et(wall), source, actor });
 const DISPATCH = (wall) => T("Dispatched", wall, "dispatch", "super_admin");
 const run = (events, opts = {}) => lib().tripDaysForLoad(events, { zone: ZONE, ...opts });
 const days = (t) => (t && Array.isArray(t.days) ? [...t.days].sort() : t);

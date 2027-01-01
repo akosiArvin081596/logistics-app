@@ -22,6 +22,7 @@
     </div>
 
     <div v-if="loading" class="empty-state">Loading documents...</div>
+    <div v-else-if="loadError" class="empty-state" role="alert">Couldn't load your documents. Try again.</div>
     <div v-else-if="filtered.length === 0" class="empty-state">No documents found.</div>
 
     <table v-else class="doc-table">
@@ -64,6 +65,7 @@ import { fmtTimestamp } from '../../utils/datetime'
 const api = useApi()
 const docs = ref([])
 const loading = ref(false)
+const loadError = ref(false)
 const activeFilter = ref('All')
 const search = ref('')
 
@@ -91,9 +93,12 @@ const filtered = computed(() => {
 
 async function load() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await api.get('/api/investor/documents')
     docs.value = res.documents || []
+  } catch {
+    loadError.value = true
   } finally {
     loading.value = false
   }

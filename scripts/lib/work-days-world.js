@@ -200,7 +200,7 @@ const NAMED_ROOTS = [
 ];
 const PROVIDED = ["db", "require", "console", "process", "__dirname", "Date", "app", "requireRole", "requireAuth", "refuseCrossOrigin",
 	"notifyChange", "logAudit", "getJobTrackingCached", "getSheets", "SPREADSHEET_ID", "REPLICA", "SHEET_TARGET", "renderPolicy", "fs",
-	"DATA_DIR", "fetch", "io", "sendEmail"];
+	"DATA_DIR", "fetch", "io", "sendEmail", "autoInvoice", "triumphDriverStart"];
 // One lift per set of extra routes (startWorld's `routes`, [[method, path]]): the
 // month-lock runner adds the routes its guards sit on. `extraRoots` (startWorld's
 // `expose`) are more top-level names to lift and hand back on world.api.
@@ -318,6 +318,8 @@ function startWorld(opts = {}) {
 	const world = {
 		db, L, rows: rows.map((r) => ({ ...r })), clock: { ms: now }, routes: {}, warnings: [], rendered: [], sheetWrites: [],
 		renderHook: null, fsFail: { rename: false },
+		// What the lifted code audits (logAudit()'s action and entity), for a case that checks a refusal's audit row.
+		audits: [],
 	};
 	world.addStatus = (list) => {
 		const st = db.prepare("INSERT INTO load_status_history (load_id, old_status, new_status, source, actor, changed_at) VALUES (?, '', ?, ?, ?, ?)");
@@ -368,7 +370,7 @@ function startWorld(opts = {}) {
 		requireAuth: pass(),
 		refuseCrossOrigin: pass(),
 		notifyChange: () => {},
-		logAudit: () => {},
+		logAudit: (req, action, entity, entityId, details) => { world.audits.push({ action, entity, entityId: String(entityId), details: String(details || "") }); },
 		getJobTrackingCached: null,
 		// A write is recorded in world.sheetWrites, never applied to the rows.
 		getSheets: async () => ({ spreadsheets: { values: {
@@ -389,6 +391,11 @@ function startWorld(opts = {}) {
 		fetch: () => { throw new Error("no network in a test"); },
 		io: null,
 		sendEmail: async () => undefined,
+		// The automatic invoice job (scripts/test-auto-invoice-wiring.js covers it): off here.
+		autoInvoice: { mode: "off" },
+		// The Triumph job's call in the status route (scripts/test-triumph-wiring.js covers it):
+		// nothing to start here.
+		triumphDriverStart: () => ({ written() {} }),
 	};
 	const body = [
 		'"use strict";',

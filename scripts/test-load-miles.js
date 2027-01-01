@@ -68,7 +68,7 @@ console.log("§1 lib/load-miles.js");
 {
 	const k = loadMilesLib.loadMilesKey;
 	check("§1.1 one key for #123, 123 and ' 123 '", [k("#123"), k("123"), k(" 123 "), k(" #ABC-9 ")], ["123", "123", "123", "abc-9"]);
-	check("§1.2 ...the same rule as normalizeLoadId()", k("#540935268"), require("../lib/ratecon-load").normalizeLoadId("#540935268"));
+	check("§1.2 ...the same rule as normalizeLoadId()", k("#990100150"), require("../lib/ratecon-load").normalizeLoadId("#990100150"));
 
 	const p = loadMilesLib.parseMilesCell;
 	check("§1.3 Distance cells as ingestion writes them",

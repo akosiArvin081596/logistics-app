@@ -70,7 +70,8 @@
  *      connection or write; with it, they go on against what was named.
  *      statement-cache-report.js (--db, --statements-dir and both hashes)
  *      exits 2 the same way before opening anything; named, it reads the
- *      named database.
+ *      named database. auto-invoice-send-drafted.js (--db, --sheet-id) exits 2
+ *      before opening anything or any Google, mail or network call.
  *   §9 the archive sheet: server.js's ARCHIVE_SPREADSHEET_ID, evaluated in
  *      each environment, is production's archive only for production's own
  *      process (lib/sheet-id.js) and nothing anywhere else (a local run, a
@@ -464,8 +465,8 @@ function withInvoiceEnv(values, fn) {
 const DRAFT_NEEDLE = '["/api/loads/:loadId/draft-invoice", "/api/loads/:loadId/draft-bison-invoice"],';
 const DRAFT_SHEET = [
 	["Load ID", "Status", "Email", "Broker Contact Name", "Driver", "Trailer", "Delivery Date", "  Payment  "],
-	["563367203", "Delivered", "dispatch@acme-freight.example.test", "Jane Agent", "Driver A", "", "09/28/2026", "3000"],
-	["30080873", "Delivered", "agent@bisontransport.com", "Bob Agent", "Driver B", "", "09/27/2026", "2500"],
+	["990100350", "Delivered", "dispatch@acme-freight.example.test", "Jane Agent", "Driver A", "", "09/28/2026", "3000"],
+	["99000201", "Delivered", "agent@bisontransport.com", "Bob Agent", "Driver B", "", "09/27/2026", "2500"],
 ];
 function liftDraftRoute(src) {
 	const lines = src.split("\n");
@@ -534,6 +535,11 @@ function draftHarness(L) {
 		console: QUIET,
 	};
 	scope.brokerInvoiceDraft = require(path.join(ROOT, "scripts", "lib", "broker-invoice-draft-lift.js")).loadEngine(L.engine, { ...scope, env: scope.process.env });
+	// The factoring marker's checks around the draft (shipped lib code; nothing marked).
+	require(path.join(ROOT, "lib", "factoring-store.js")).ensureSchema(db);
+	scope.factoringRoutes = require(path.join(ROOT, "lib", "factoring-routes.js")).create({ db, logAudit: scope.logAudit });
+	// The automatic job's check for a load it sent (shipped lib code; the job off, nothing sent).
+	scope.autoInvoice = require(path.join(ROOT, "lib", "auto-invoice-job.js")).create({ db, env: {}, logAudit: scope.logAudit, log: QUIET });
 	const registered = [];
 	new Function("app", ...Object.keys(scope), L.route)({ post: (...args) => registered.push(args) }, ...Object.values(scope));
 	if (registered.length !== 1) throw new Error(`expected 1 registration, got ${registered.length}`);
@@ -751,6 +757,21 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 			}
 			check(`§1 scripts/*.sh: no n8n instance or workflow in code, no production value as a \${VAR:-…} default (${[...new Set(shellBad)].join(", ") || "none"})`, shellBad.length === 0);
 
+			// A factored invoice's remit lines, the date Triumph went live, and where and how the
+			// app signs in to Triumph's SFTP drop (PR T2): settings with no default in code, so
+			// nothing can be printed or sent on a value not set here.
+			const triumphDefault = [];
+			for (const f of [...APP_FILES, ...SCRIPT_JS]) {
+				const { text, code } = lexed.get(f);
+				for (const m of code.matchAll(/\bTRIUMPH_(?:NOA_LINES|LIVE_CONFIRMED_ON|HOST|USER|KEY_FILE|HOST_FINGERPRINT|HOST_KEY_TYPE|SUBMIT_DIR|REPORTS_DIR)\b[)\]\s]*(?:\|\||\?\?)\s*["'`][^"'`]/g)) triumphDefault.push(`${f}:${lineOf(text, m.index)}`);
+			}
+			check(`§1 TRIUMPH_NOA_LINES, TRIUMPH_LIVE_CONFIRMED_ON and the SFTP drop's settings have no default in code (${triumphDefault.join(", ") || "none"})`, triumphDefault.length === 0);
+			// The connection's reader answers nothing at all without them: no host, folder or key.
+			const { transportSettings } = require(path.join(ROOT, "lib", "triumph-rules.js"));
+			const transport = typeof transportSettings === "function" ? transportSettings({}) : null;
+			check(`§1 FAILS ON THE OLD CODE: with none of the SFTP drop's settings, nothing can connect (${transport ? `${transport.missing.length} missing` : "no transportSettings()"})`,
+				Boolean(transport) && transport.ok === false && transport.settings === null && transport.missing.length === 6);
+
 			// The sheet by name: no --sheet-id default and no fallback to the
 			// production constant.
 			const argDefault = [];
@@ -794,6 +815,20 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 			check(`§1 lib/broker-invoice.js exports no AP inbox value (${exported.join(", ") || "none"})`, exported.length === 0);
 			check("§1 server.js passes ADMIN_NOTIFY_EMAIL to the investor RFI middleware",
 				SRC.includes("investorRfi.createInvestorRfiMiddleware({ sendEmail, to: ADMIN_NOTIFY_EMAIL })"));
+
+			// The day-off note to C.H. Robinson's contact (plan B PR 5): its one recipient has no default in code. It is
+			// read once, from the environment, through the note's own rule, and a run without it drafts nothing.
+			const chrReads = SRC.split("process.env.TIME_OFF_CHR_DRAFT_TO").length - 1;
+			check(`§1 server.js reads process.env.TIME_OFF_CHR_DRAFT_TO at most once (found ${chrReads})`, chrReads <= 1);
+			if (chrReads === 1) {
+				check("§1 …only through timeOffChrDraft.chrRecipient(), with no fallback",
+					SRC.includes("timeOffChrDraft.chrRecipient(process.env.TIME_OFF_CHR_DRAFT_TO) : \"\";") && !/process\.env\.TIME_OFF_CHR_DRAFT_TO\s*(?:\|\||\?\?)/.test(SRC));
+				const note = require(path.join(ROOT, "lib", "time-off-chr-draft.js"));
+				check("§1 …and the rule answers \"\" unset, blank or for any address not on chrobinson.com",
+					[undefined, "", "  ", "ap@example.test", "chr@example.test"].every((v) => note.chrRecipient(v) === ""));
+			}
+			const chrLiterals = APP_FILES.filter((f) => /["'`][^"'`\s]{1,64}@chrobinson\.com["'`]/i.test(readSource(f)));
+			check(`§1 no app file holds a literal chrobinson.com address (${chrLiterals.join(", ") || "none"})`, chrLiterals.length === 0);
 		});
 
 		await section("§2 server.js, booted", async () => {
@@ -908,40 +943,40 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 				h.seen.posts.length === 0 && h.seen.audits.length === 0 && h.records() === 0;
 			await withInvoiceEnv({}, async () => {
 				const h = draftHarness(L);
-				const r = await h.call("563367203");
+				const r = await h.call("990100350");
 				check(`§4 unset, another broker: the draft is refused 503 INVOICE_RECIPIENT_UNCONFIGURED, naming DEFAULT_INVOICE_EMAIL (got ${r.status} ${r.body && r.body.code})`,
 					r.status === 503 && r.body && r.body.code === "INVOICE_RECIPIENT_UNCONFIGURED" && /DEFAULT_INVOICE_EMAIL/.test(r.body.error || ""));
 				check(`§4 …no invoice number used, nothing rendered, drafted, recorded or audited (minted ${h.seen.minted}, drafts ${h.seen.drafts.map((d) => d.to).join(", ") || "none"})`, nothingMade(h));
 				const hb = draftHarness(L);
-				const rb = await hb.call("30080873", { body: { orderNumber: "7007280", poNumber: "4471" } });
+				const rb = await hb.call("99000201", { body: { orderNumber: "9900305", poNumber: "4471" } });
 				check(`§4 unset, a Bison load: refused 503, naming BISON_INVOICE_EMAIL (got ${rb.status} ${rb.body && rb.body.code})`,
 					rb.status === 503 && rb.body && rb.body.code === "INVOICE_RECIPIENT_UNCONFIGURED" && /BISON_INVOICE_EMAIL/.test(rb.body.error || ""));
 				check("§4 …and nothing made", nothingMade(hb));
 				const hd = draftHarness(L);
-				const rd = await hd.call("563367203", { query: { dryRun: "1" } });
+				const rd = await hd.call("990100350", { query: { dryRun: "1" } });
 				check(`§4 unset: the ?dryRun=1 preview still answers 200, with an empty recipient (got ${rd.status} ${JSON.stringify(rd.body && rd.body.to)})`,
 					rd.status === 200 && rd.body && rd.body.dryRun === true && rd.body.to === "");
 				check("§4 …and uses no invoice number", hd.seen.minted === 0 && hd.seen.drafts.length === 0);
 				const ht = draftHarness(L);
-				const rt = await ht.call("563367203", { body: { recipientEmail: "billing@acme-freight.example.test" } });
+				const rt = await ht.call("990100350", { body: { recipientEmail: "billing@acme-freight.example.test" } });
 				check(`§4 unset: a recipient the reviewer typed still drafts (got ${rt.status}, ${ht.seen.drafts.map((d) => d.to).join(", ") || "no draft"})`,
 					rt.status === 200 && ht.seen.drafts.length === 1 && ht.seen.drafts[0].to === "billing@acme-freight.example.test");
 			});
 			await withInvoiceEnv({ BISON_INVOICE_EMAIL: BISON_TO }, async () => {
 				const h = draftHarness(L);
-				const r = await h.call("563367203");
+				const r = await h.call("990100350");
 				check(`§4 only BISON_INVOICE_EMAIL set, another broker: refused 503 (got ${r.status})`, r.status === 503 && nothingMade(h));
 			});
 			await withInvoiceEnv({ BISON_INVOICE_EMAIL: BISON_TO, DEFAULT_INVOICE_EMAIL: DEFAULT_TO }, async () => {
 				const h = draftHarness(L);
-				const r = await h.call("563367203");
+				const r = await h.call("990100350");
 				check(`§4 set, another broker: one draft, to DEFAULT_INVOICE_EMAIL (got ${r.status}, ${h.seen.drafts.map((d) => d.to).join(", ") || "no draft"})`,
 					r.status === 200 && h.seen.drafts.length === 1 && h.seen.drafts[0].to === DEFAULT_TO && h.seen.minted === 1);
 				const notSet = (html) => html.split(`</strong> ${brokerInvoice.BANK_DETAILS_NOT_SET}</div>`).length - 1;
 				check(`§4 …with INVOICE_BANK_ROUTING / INVOICE_BANK_ACCOUNT unset the draft is still made, and its invoice prints "Bank details not set" in both bank slots (${h.seen.html.map(notSet).join(", ") || "no render"})`,
 					h.seen.html.length === 1 && notSet(h.seen.html[0]) === 2);
 				const hb = draftHarness(L);
-				const rb = await hb.call("30080873", { body: { orderNumber: "7007280", poNumber: "4471" } });
+				const rb = await hb.call("99000201", { body: { orderNumber: "9900305", poNumber: "4471" } });
 				check(`§4 set, a Bison load: one draft, to BISON_INVOICE_EMAIL (got ${rb.status}, ${hb.seen.drafts.map((d) => d.to).join(", ") || "no draft"})`,
 					rb.status === 200 && hb.seen.drafts.length === 1 && hb.seen.drafts[0].to === BISON_TO);
 			});
@@ -981,10 +1016,12 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 
 		await section("§6 scripts/repair-job-tracking-addresses.js", () => {
 			const script = path.join("scripts", "repair-job-tracking-addresses.js");
+			// server.js's source includes its route modules, so routes/ is linked beside it.
 			const checkout = () => {
 				const d = fs.mkdtempSync(path.join(tmp, "root-"));
 				fs.symlinkSync(SERVER, path.join(d, "server.js"));
 				fs.symlinkSync(path.join(ROOT, "lib"), path.join(d, "lib"));
+				fs.symlinkSync(path.join(ROOT, "routes"), path.join(d, "routes"));
 				return d;
 			};
 			const run = (args, env = {}) => {
@@ -1307,6 +1344,33 @@ const isRunner = (f) => /^(test|check)-/.test(path.basename(f)) || f.split(path.
 			const reportRun = runScript(report, ["--db", scratchDb, "--statements-dir", scratch, "--now-hash", HASH, "--after-hash", HASH], {});
 			check(`§8 statement-cache-report.js, every target named: it reads the named database and reports (exit ${reportRun.code})`,
 				reportRun.code === 0 && /stored statements:\s+0/.test(reportRun.stdout));
+
+			// auto-invoice-send-drafted.js: the database and the sheet are always named
+			// (--sheet-id=production names production's own); without them it exits 2
+			// before opening anything or reaching Google or a mailbox.
+			const drafted = path.join("scripts", "auto-invoice-send-drafted.js");
+			const draftedDir = fs.mkdtempSync(path.join(tmp, "drafted-"));
+			const draftedDb = path.join(draftedDir, "made-up.db");
+			for (const [label, args, name] of [
+				["no --db", ["--dry-run", "--sheet-id=sheet-under-test-nopd"], "--db"],
+				["a blank --db", ["--dry-run", "--db=  ", "--sheet-id=sheet-under-test-nopd"], "--db"],
+				["no --sheet-id", ["--dry-run", `--db=${draftedDb}`], "--sheet-id"],
+				["--db naming no file", ["--dry-run", `--db=${draftedDb}`, "--sheet-id=sheet-under-test-nopd"], "--db"],
+			]) {
+				const r = runScript(drafted, args, {});
+				check(`§8 auto-invoice-send-drafted.js, ${label}: exit 2 (got ${r.code}), naming ${name}`, r.code === 2 && r.stderr.includes(name));
+				check(`§8 auto-invoice-send-drafted.js, ${label}: before opening anything or any call (${r.calls.join("; ") || "none"})`,
+					!r.stdout.trim() && !fs.existsSync(draftedDb) && r.calls.length === 0);
+			}
+			{
+				const Database = require("better-sqlite3");
+				new Database(draftedDb).close();
+			}
+			const draftedRun = runScript(drafted, ["--dry-run", `--db=${draftedDb}`, "--sheet-id=sheet-under-test-nopd"], {});
+			check(`§8 auto-invoice-send-drafted.js, every target named, a database without the tables: exit 2 (got ${draftedRun.code}) before any Google, mail or network call (${draftedRun.calls.join("; ") || "none"})`,
+				draftedRun.code === 2 && /no automatic-invoice/.test(draftedRun.stderr) && draftedRun.calls.length === 0);
+			const draftedText = readSource(drafted);
+			check("§8 auto-invoice-send-drafted.js: no database file name and no sheet fallback in its code", !!draftedText && !/\.db["'`]/.test(draftedText) && !/(\|\||\?\?)\s*sheetIds\./.test(draftedText));
 		});
 
 		await section("§9 the archive sheet", async () => {

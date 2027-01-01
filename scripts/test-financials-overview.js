@@ -109,8 +109,10 @@ const alters = (table) => SRC.match(new RegExp(`ALTER TABLE ${table} ADD COLUMN 
 const CONSTS = ["PAYOUT_RULES_V2_ENABLED", "PAYOUT_RULE_KEYS", "DRIVER_RATE_ONLY_FROM", "driverRateOnlyMonths", "PRE_DISPATCH_PAY_DAY_RULE_ENABLED", "FINANCIALS_GRANULARITIES", "FINANCIALS_GROUPINGS", "haulAssignmentsStmt", "LEDGER_ITEM_COLS", "EXPENSE_PNL_FILTER", "EXPENSE_PERIOD_EXPR", "CANCELED_STATUS_RE", "RFC2822_MONTHS", "PERIOD_FINALIZE_ENABLED",
 	"INVESTOR_LEASE_PAYOUTS_ENABLED", "INVESTOR_LEASE_SETTINGS", "LEASE_SNAPSHOT_WARNED", "LOCKABLE_MONTH_KEY",
 	"TRUCK_CHARGE_APP_DAY_RULE",
-	"LOCK_PERIOD_MIN_YEAR", "LOCK_PERIOD_MAX_YEAR", "insertPayoutHistory"];
-const LETS = ["lastPayStructShadowWarnMs", "driverRateOnlyStart", "_jtEpoch"];
+	"LOCK_PERIOD_MIN_YEAR", "LOCK_PERIOD_MAX_YEAR", "insertPayoutHistory",
+	// The forward-only ELD link rule the ledger's facts read (lib/eld-link-forward.js), as shipped: off here.
+	"ELD_DEVICE_HISTORY_START_KEY", "ELD_APP_DAY_ENABLED", "ELD_LINK_FORWARD_SETTING"];
+const LETS = ["lastPayStructShadowWarnMs", "driverRateOnlyStart", "_jtEpoch", "eldLinkForwardDecided", "eldLinkForwardReportFromMs"];
 const FNS = [
 	"requireRole",
 	"reconcileInvestorPayouts", "computeInvestorMonthlyEarnings", "gatherLedgerScopeFacts", "payoutRules", "ledgerLoadRows", "getInvestorDriverSet", "assignDriverToTruck",
@@ -129,6 +131,7 @@ const FNS = [
 	"closingFingerprint", "closedMonthFreezePlan", "financialsReportQuery", "buildFinancialsReport", "pendingReceiptsInPeriod", "getLoadMilesIndex", "buildHaulTruckResolver", "auditText", "scrubPurgeMarker", "closingLedgerItems", "financialsSettings", "financialsExtraItems", "closedMonthSettings", "computeFleetLedger", "settledMonthItems", "ambiguousBlankOwnerLoads", "buildHeldTruckIndex", "appNoonMs", "frozenPeriodSet", "settledPayoutRows", "writeLedgerFreeze", "ledgerItemFromRow", "buildFinancialsLedger", "completedLoadCancelRefusal", "loadRowAccountingMonths", "sheetCellMonths", "sheetCellDate",
 	// What the payout rules read once PAYOUT_RULES_V2 is on (§10).
 	"futureAwarePeriodExpr", "receiptSubmittedDaySql", "stampFutureReceipts", "loadPayRateIndex", "currentPayRates", "recordPayRateChanges",
+	"eldPayScope", "eldPayLink", "eldLinkForwardRule", "decideEldLinkForward", "buildEldDeviceResolver", "eldDeviceHistoryStartMs",
 ];
 const REOPEN_HEAD = 'app.post("/api/periods/:period/reopen", requireRole("Super Admin"), refuseCrossOrigin, (req, res) => {';
 const FREEZE_HEAD = 'app.post("/api/admin/financials/freeze-closed-months", requireRole("Super Admin"), refuseCrossOrigin, async (req, res) => {';
@@ -176,6 +179,8 @@ const DDL = [
 	tableDdl("pay_rate_history"),
 	// The migrated shape (the CREATE is the pre-owner one; a migration rebuilds it).
 	"CREATE TABLE investor_config (owner_id INTEGER DEFAULT 0, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner_id, key))",
+	// What the forward-only ELD link rule reads when it decides (nothing recorded: it stays off).
+	tableDdl("server_state"), tableDdl("eld_device_assignments"),
 ];
 
 // ── the clock: `new Date()` and Date.now() read NOW_MS ───────────────────────
@@ -200,7 +205,7 @@ const load = (id, driver, assigned, pickup, dropoff, pay, truck, owner, status =
 });
 const D = "Dave Driver";
 const E = "Eve Earner";
-const F = "Fay Fox";
+const F = "Fay Fyn";
 const baseSheet = () => [
 	load("8001", E, "4/6/2026", "4/7/2026 8:00", "4/8/2026 10:00", "$5,000.00", "T5", "5"),
 	load("8002", F, "4/10/2026", "4/11/2026 8:00", "4/12/2026 10:00", "$4,000.00", "T6", "6"),
@@ -234,6 +239,7 @@ function buildWorld({ env = {}, sheet = baseSheet() } = {}) {
 	const deps = {
 		appTime: require("../lib/app-time.js"), APP_TIMEZONE: require("../lib/app-time.js").appTimeZone(),
 		db, investorPayoutBasis, normalizeLoadId, financialsCalc, financialsReport, financialsOverview, Date: Clock,
+		eldLinkForward: require("../lib/eld-link-forward.js"), eldMiles: require("../lib/eld-miles.js"),
 		app: { post: register("POST"), put: register("PUT"), get: register("GET") },
 		// expenseFrom() reads lib/personal-expense.js once a Personal line exists.
 		require: (p) => require(String(p).startsWith("./") ? path.join(ROOT, p) : p),
@@ -452,7 +458,7 @@ const RANGES = {
 		const t5 = fuel && rowOf(fuel.trucks, "truck:t5");
 		const t6 = fuel && rowOf(fuel.trucks, "truck:t6");
 		const eve = fuel && rowOf(fuel.drivers, "driver:eve earner");
-		const fay = fuel && rowOf(fuel.drivers, "driver:fay fox");
+		const fay = fuel && rowOf(fuel.drivers, "driver:fay fyn");
 		check(fuel && fuel.fleet.lineState.fuel === "partial" && c(fuel.fleet.costs.fuel) === 54000 && c(fuel.fleet.countedCosts.fuel) === 40000
 			&& c(fuel.fleet.totalCosts) === c(defaults.fleet.totalCosts) - 14000,
 			"fuel off in open June only: the fleet's fuel is partial, $540 of which only closed April's $400 counts; total costs drop by June's $140",
@@ -537,13 +543,13 @@ const RANGES = {
 	await safely("§7", async () => {
 		const june = bodyOf(await overview(W, { from: "2026-06-01", to: "2026-06-30" }));
 		const dave = june && rowOf(june.drivers, "driver:dave driver");
-		const fay = june && rowOf(june.drivers, "driver:fay fox");
+		const fay = june && rowOf(june.drivers, "driver:fay fyn");
 		check(dave && c(dave.revenue) === 0 && dave.driverPayPct === null && dave.marginPct === null && c(dave.receipts) === 6000,
 			"Dave (a June receipt, no June load): pay % of revenue is null, not 0; his $60 receipt is his", JSON.stringify(dave && [dave.revenue, dave.driverPayPct, dave.receipts]));
 		check(fay && fay.paidDays === 2 && c(fay.costs.driverPay) === 56000 && fay.driverPayPct === 22.4 && june.fleet.paidDays === june.drivers.reduce((a, r) => a + r.paidDays, 0),
 			"Fay: 2 paid days ($560 at $280), 22.4% of her $2,500; the fleet's paid days are the rows'", JSON.stringify(fay && [fay.paidDays, fay.costs.driverPay, fay.driverPayPct, june.fleet.paidDays]));
 		const day = bodyOf(await overview(W, { from: "2026-06-04", to: "2026-06-04" }));
-		const fayDay = day && rowOf(day.drivers, "driver:fay fox");
+		const fayDay = day && rowOf(day.drivers, "driver:fay fyn");
 		check(fayDay && fayDay.paidDays === 1 && c(fayDay.costs.driverPay) === 28000, "Jun 4 alone: Fay has 1 paid day ($280), the one inside the period", JSON.stringify(fayDay && [fayDay.paidDays, fayDay.costs.driverPay]));
 	});
 

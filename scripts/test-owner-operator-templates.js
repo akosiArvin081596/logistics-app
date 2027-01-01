@@ -840,8 +840,8 @@ function statementCases(T) {
 		const stData = statementData(w1, { beforeCents: 295000, installmentCents: 100000, leftCents: 195000 });
 		const LONG = {
 			...AGREEMENT_SIGNED,
-			fullName: "Alexandria Quinn Examplesworth-Madeupington",
-			signatureText: "Alexandria Quinn Examplesworth-Madeupington",
+			fullName: "Alexandria Quist Examplesworth-Madeupington",
+			signatureText: "Alexandria Quist Examplesworth-Madeupington",
 			businessName: "Examplesworth Madeupington Long Haul Transport and Logistics LLC",
 			address: "48210 Made-Up Industrial Parkway, Building 12, Suite 1200, Testville, TX 00000",
 			registeredOwner: "Examplesworth Madeupington Equipment Leasing Company LLC",
