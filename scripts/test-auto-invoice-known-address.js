@@ -254,11 +254,11 @@ function makeWorld({ domains = [DOMAIN], confirmed = [DOMAIN], optOut = [], proo
 			w.gmail.push(o.messageId);
 			return { ok: true };
 		},
-		async findDraftByMessageId({ messageId, mailboxes }) {
+		async findDraftByMessageId({ messageId, mailboxes, alsoLike }) {
 			const boxes = mailboxes || ["[Gmail]/Drafts", "[Gmail]/Sent Mail"];
 			const held = (box) => (box === "[Gmail]/Drafts" ? w.gmail : w.sent).filter((id) => id === messageId).length;
 			const hit = boxes.find((b) => held(b) > 0);
-			return { found: Boolean(hit), count: hit ? held(hit) : 0, mailbox: hit || "" };
+			return { found: Boolean(hit), count: hit ? held(hit) : 0, mailbox: hit || "", ...(alsoLike ? { like: { count: 0, mailbox: "" } } : {}) };
 		},
 		newMessageId: () => `<made-up-${++w.ids}.auto-invoice@example.com>`,
 		mailbox: () => ({ user: "drafts@example.com", pass: "made-up" }),
