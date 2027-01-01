@@ -1399,7 +1399,7 @@ async function main() {
 		const JOB_FILE = path.join(ROOT, "lib", "auto-invoice-job.js");
 		for (const [label, from, to, caseName, pinned] of [
 			["a copy like it read as absent", "found.like.count === 0 ? \"absent\"", "found.like.count >= 0 ? \"absent\"", "sentAsNew", (x) => x.state[1] === "MAYBE_IN_GMAIL" && x.append === 1],
-			["a copy like it taken as found", "return found && found.found ? \"found\"", "return found && (found.found || (found.like && found.like.count > 0)) ? \"found\"", "sentAsNew",
+			["a copy like it taken as found", "return found && found.found ? \"found\" : found && found.like", "return found && (found.found || (found.like && found.like.count > 0)) ? \"found\" : found && found.like", "sentAsNew",
 				(x) => x.state[1] === "MAYBE_IN_GMAIL" && x.rows === 0],
 			["an answer without the like search read as absent", "found && found.like && found.like.count === 0 ? \"absent\"", "found && (!found.like || found.like.count === 0) ? \"absent\"", "noLikeAnswer",
 				(x) => x.state[1] === "MAYBE_IN_GMAIL"],
