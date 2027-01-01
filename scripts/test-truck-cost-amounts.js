@@ -408,7 +408,7 @@ async function quiet(fn) {
 // the row production writes.
 // `activeLoad`, when given, answers the active-load check in place of the
 // default (a yield, then "free"); § 8 hands in one that waits until released.
-// `readOnly` is what the "Investors are read-only" switch holds (none: off).
+// `readOnly` is what the "Investors can't change trucks or legal files" switch holds (none: off).
 function mountAll(db, { activeLoad = null, readOnly = null } = {}) {
 	const m = buildModule(db);
 	const seen = { editLockSeen: [], createLockSeen: [], activeLoad: 0, synced: [] };

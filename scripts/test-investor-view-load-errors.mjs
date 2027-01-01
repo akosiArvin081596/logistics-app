@@ -19,7 +19,7 @@
 //      the reason replaces the empty state; with no error, the empty state is
 //      unchanged
 //   §4 PayoutsSection and LoadReportsSection read payoutsNoOwner
-//   §5 "Investors are read-only": GET /api/trucks says so, and My Trucks loses
+//   §5 "Investors can't change trucks or legal files": GET /api/trucks says so, and My Trucks loses
 //      "+ Add Truck", Legal Documents its upload and delete; the lists stay
 //
 // No DOM, no server; Vue and Pinia come from client/node_modules.

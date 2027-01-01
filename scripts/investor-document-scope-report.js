@@ -21,7 +21,7 @@
 // sheetFor()), the only form that reads a key file or the network. The rules are
 // server.js's own, lifted at run time (scripts/lib/server-lift.js): the switch-off
 // scope (getInvestorDriverSet()), the switch-on load rule (lib/investor-document-scope.js
-// with blankOwnerRowResolver() and documentHeldTruckIndex()). The two legal queries are below.
+// with documentBlankRowOwner()). The two legal queries are below.
 // Prints counts and investor ids only: no name, load, file, truck or company.
 // Writes nothing. Exit 0; 2 on a refused argument or input; 1 on any other failure.
 
@@ -43,7 +43,7 @@ const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,200}$/;
 // the HTTP server or the sheet cache may come along.
 const LIFT_ROOTS = [
 	"parseSheet", "findCol", "getInvestorDriverSet", "getCarrierDBFromSQLite", "RATECON_DOCUMENT_SQL",
-	"LOAD_PANEL_DOCUMENT_FILTER", "documentHeldTruckIndex", "blankOwnerRowResolver",
+	"LOAD_PANEL_DOCUMENT_FILTER", "documentBlankRowOwner",
 ];
 // What GET /api/legal-documents lists for an Investor, and the rule for the switch on: a
 // document of one of his trucks or of his profile, never one with neither.
@@ -169,7 +169,7 @@ function buildReport({ values, db, helpers = liftServer(db) }) {
 	if (!loadIdCol) throw refused("the Job Tracking values have no Load ID column");
 	// Every row, as the server reads them: a load number on several rows is only an owner's when all agree.
 	const jt = { headers, data: parsed.data };
-	const deps = { findCol: helpers.findCol, normalizeLoadId, ownerOfBlankRow: helpers.blankOwnerRowResolver(headers, helpers.documentHeldTruckIndex()) };
+	const deps = { findCol: helpers.findCol, normalizeLoadId, ownerOfBlankRow: helpers.documentBlankRowOwner(headers) };
 	const owners = scopeRule.loadOwners(jt, deps);
 
 	const investors = db.prepare("SELECT id FROM users WHERE role = 'Investor' ORDER BY id").all().map((r) => Number(r.id)).filter((id) => id > 0);
@@ -226,7 +226,7 @@ function printText(r) {
 		out.push(`investor ${x.investor}: list keeps ${x.listKeeps}, list stops ${x.listStops}, list gains ${x.listGains}; legal keeps ${x.legalKeeps}, legal stops ${x.legalStops}`);
 	}
 	out.push(`documents on no investor's load: company ${r.noInvestor.company}, no dated truck ${r.noInvestor.noDatedTruck}, held back ${r.noInvestor.heldBack}, not on Job Tracking ${r.noInvestor.notOnJobTracking}`);
-	out.push(`loads held back for the office: rows that disagree ${r.heldLoads.rowsDiffer}, truck owner changed on or after the day ${r.heldLoads.truckOwnerChanged}, Owner ID not a whole number ${r.heldLoads.ownerIdUnreadable}`);
+	out.push(`loads held back for the office: rows that disagree ${r.heldLoads.rowsDiffer}, truck owner changed on or after the day (ever, with no readable pickup) ${r.heldLoads.truckOwnerChanged}, Owner ID not a whole number ${r.heldLoads.ownerIdUnreadable}`);
 	out.push(`loads given to an investor by their truck's owner (an owner change with no audit record would not show): ${r.loadsByTruckOwner}`);
 	return out.join("\n");
 }

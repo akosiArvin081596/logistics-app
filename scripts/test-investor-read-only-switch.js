@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The in-app switch "Investors are read-only" (lib/investor-read-only-switch.js), run as server.js
+ * The in-app switch "Investors can't change trucks or legal files" (lib/investor-read-only-switch.js), run as server.js
  * wires it: its wiring block over HTTP, with server.js's own requireRole, refuseCrossOrigin and logAudit.
  *
  *   §1 reading it: Super Admin only; off with no row; a damaged row or no table is "can't tell".
@@ -166,12 +166,12 @@ async function withWorld(env, fn) {
 
 		const on = await w.call("PUT", SA, { enabled: true });
 		eq([on.status, on.json && on.json.enabled, on.json && on.json.changed, on.json && on.json.updatedBy], [200, true, true, SA.username], "§2 a Super Admin turns it on: 200, naming the account");
-		eq(w.audits(), [{ username: SA.username, role: SA.role, action: "investor_read_only_settings", entity: "app_settings", entity_id: KEY, details: "Investors are read-only: off -> on" }], "§2 ...one audit row");
+		eq(w.audits(), [{ username: SA.username, role: SA.role, action: "investor_read_only_settings", entity: "app_settings", entity_id: KEY, details: "Investors can't change trucks or legal files: off -> on" }], "§2 ...one audit row");
 		eq([w.notified, w.isOn(), w.stored(OTHER_KEY)], [["investors"], true, null], "§2 ...told once, on at once, and the first switch's row is untouched");
 		const again = await w.call("PUT", SA, { enabled: true });
 		eq([again.status, again.json && again.json.changed, w.audits().length, w.notified.length], [200, false, 1, 1], "§2 the same value again: no change, no audit row, no notice");
 		const off = await w.call("PUT", SA, { enabled: false });
-		eq([off.json && off.json.enabled, w.isOn(), w.audits().map((a) => a.details)], [false, false, ["Investors are read-only: off -> on", "Investors are read-only: on -> off"]], "§2 turned off again, with its own audit row");
+		eq([off.json && off.json.enabled, w.isOn(), w.audits().map((a) => a.details)], [false, false, ["Investors can't change trucks or legal files: off -> on", "Investors can't change trucks or legal files: on -> off"]], "§2 turned off again, with its own audit row");
 	}));
 
 	await section("§3 the emergency off", async () => {
@@ -251,7 +251,7 @@ async function withWorld(env, fn) {
 		const C = await import(pathToFileURL(path.join(ROOT, "client/src/lib/investorPrivacy.js")).href);
 		eq((C.SWITCHES || []).map((s) => s.url), [C.SETTINGS_URL, PATHNAME], "§6 the panel holds two switches, the document one first");
 		const mine = (C.SWITCHES || [])[1] || {};
-		eq([mine.title, SW.SETTINGS_KEY, SW.SETTINGS_PATH, `${SW.NOTIFY_DOMAIN}:changed`], ["Investors are read-only", KEY, PATHNAME, C.CHANGED_EVENT], "§6 ...this one asks the server's path and hears its event");
+		eq([mine.title, SW.SETTINGS_KEY, SW.SETTINGS_PATH, `${SW.NOTIFY_DOMAIN}:changed`], ["Investors can't change trucks or legal files", KEY, PATHNAME, C.CHANGED_EVENT], "§6 ...this one asks the server's path and hears its event");
 		ok(/can't add a truck or upload or delete a legal document/i.test(mine.blurb) && /Arvin approves/.test(mine.blurb), "§6 ...says what turning it on does, and that Arvin approves it");
 		ok(String(mine.envOffNote).includes(ENV_OFF) && /can't add a truck/i.test(mine.damagedEffect), "§6 ...its emergency-off note names the setting, and its damaged note the effect");
 		eq([C.savedText?.("X", { enabled: true }), C.savedText?.("X", { enabled: false }), C.savedText?.("X", { enabled: true, envOff: true })],
