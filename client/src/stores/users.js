@@ -77,6 +77,12 @@ export const useUsersStore = defineStore('users', {
       await api.put(`/api/users/${id}`, data)
     },
 
+    // The switch alone, like updateUser: `action` is 'disable' or 'enable'. Resolves
+    // with the server's answer; `unchanged` means the account was already that way.
+    async switchAccount(id, action, reason) {
+      return api.post(`/api/users/${id}/${action}`, action === 'disable' ? { reason } : {})
+    },
+
     async rateUser(id, rating) {
       await api.put(`/api/users/${id}/rating`, { rating })
       const user = this.users.find(u => u.id === id)

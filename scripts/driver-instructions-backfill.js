@@ -271,8 +271,10 @@ function sheetIdFor(arg, { env, root, scope }) {
 // checkout's server.js. `env`: the app's settings, as the server reads them.
 function liftServer(root, db, env) {
 	const src = serverSource({ root });
-	const lifted = closure(src, { roots: LIFT_ROOTS, provided: ["db", "console", "process"], denied: LIFT_DENIED });
-	return new Function("db", "console", "process", `"use strict";\n${lifted.text}\nreturn { ${LIFT_ROOTS.join(", ")} };`)(db, console, { env: { ...env } });
+	const lifted = closure(src, { roots: LIFT_ROOTS, provided: ["db", "console", "process", "require"], denied: LIFT_DENIED });
+	// The lifted code's require("./lib/…") resolves in this checkout, as the server's does.
+	const appRequire = createRequire(path.join(root, "server.js"));
+	return new Function("db", "console", "process", "require", `"use strict";\n${lifted.text}\nreturn { ${LIFT_ROOTS.join(", ")} };`)(db, console, { env: { ...env } }, appRequire);
 }
 
 // A change and its audit row in one transaction, taking the write lock at its start (the

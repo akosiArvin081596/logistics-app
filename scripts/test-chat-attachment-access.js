@@ -56,8 +56,8 @@ try { chatFiles = require("../lib/chat-files"); } catch (err) { ok(`lib/chat-fil
 // ---------------------------------------------------------------------------
 // Fixtures (made up)
 // ---------------------------------------------------------------------------
-const DRIVER_A = "Tamsin Vale";
-const DRIVER_B = "Orrin Cade";
+const DRIVER_A = "Thalia Vogt";
+const DRIVER_B = "Orrin Corb";
 const INVESTOR = "inv_t";
 const F = {
 	A_JPG: "chat_1788000000001_aaaaa.jpg",     // Dispatch -> Driver A, GPS EXIF
@@ -73,7 +73,7 @@ const U = {
 	sa: { id: 1, role: "Super Admin", username: "admin_t" },
 	disp: { id: 2, role: "Dispatcher", username: "dispatch_t" },
 	drvA: { id: 10, role: "Driver", username: "drv_a", driverName: DRIVER_A },
-	drvAcase: { id: 10, role: "Driver", username: "drv_a", driverName: " tamsin vale " },
+	drvAcase: { id: 10, role: "Driver", username: "drv_a", driverName: " thalia vogt " },
 	drvB: { id: 11, role: "Driver", username: "drv_b", driverName: DRIVER_B },
 	drvBlank: { id: 12, role: "Driver", username: "drv_blank", driverName: "" },
 	inv: { id: 50, role: "Investor", username: INVESTOR },
@@ -250,11 +250,11 @@ async function buildServer(db) {
 	const body = ['"use strict";', ...L.consts, ...L.fns, L.chatGuardConst, L.chatGuardFn, L.guardedDirs, ...L.mounts].join("\n");
 	new Function(
 		"app", "express", "path", "fs", "DATA_DIR", "db", "requireAuth", "requireRole", "chatFiles", "console",
-		"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardExpenseReceipt", "guardDrugTestFile", "guardRootLoadDocument",
+		"guardDriverSignedDoc", "guardInvestorSignedDoc", "guardInvoicePdf", "guardExpenseReceipt", "guardDrugTestFile", "guardRootLoadDocument", "guardLegalDocument",
 		body,
 	)(app, express, path, fs, TMP, db, requireAuth, requireRole, chatFiles, fakeConsole,
 		stub("guardDriverSignedDoc"), stub("guardInvestorSignedDoc"), stub("guardInvoicePdf"), stub("guardExpenseReceipt"),
-		stub("guardDrugTestFile"), stub("guardRootLoadDocument"));
+		stub("guardDrugTestFile"), stub("guardRootLoadDocument"), stub("guardLegalDocument"));
 	return { get: await listen(app), logs };
 }
 

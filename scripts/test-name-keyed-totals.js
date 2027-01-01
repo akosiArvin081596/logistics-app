@@ -141,8 +141,10 @@ const CONSTS = ["INVOICE_GRID_DAYS", "PAYOUT_RULES_V2_ENABLED", "PAYOUT_RULE_KEY
 	// Driver availability (R11): read off the env this world has, i.e. off.
 	"DRIVER_AVAILABILITY_ENABLED",
 	// GET /api/financials reads the report (buildFinancialsReport()).
-	"FINANCIALS_GRANULARITIES", "FINANCIALS_GROUPINGS", "LOCK_PERIOD_MIN_YEAR", "LOCK_PERIOD_MAX_YEAR"];
-const LETS = ["lastPayStructShadowWarnMs", "driverRateOnlyStart"];
+	"FINANCIALS_GRANULARITIES", "FINANCIALS_GROUPINGS", "LOCK_PERIOD_MIN_YEAR", "LOCK_PERIOD_MAX_YEAR",
+	// The forward-only ELD link rule the totals and the fuel recovery read (lib/eld-link-forward.js), as shipped: off here.
+	"ELD_DEVICE_HISTORY_START_KEY", "ELD_APP_DAY_ENABLED", "ELD_LINK_FORWARD_SETTING"];
+const LETS = ["lastPayStructShadowWarnMs", "driverRateOnlyStart", "eldLinkForwardDecided", "eldLinkForwardReportFromMs"];
 const FNS = [
 	// Under test.
 	"normalizeDriverName", "isBuiltInPropertyName", "driverNameForTotals",
@@ -169,6 +171,7 @@ const FNS = [
 	"eldLatestCleanFixByVehicle", "eldDeviceStatus", "findTruckForDriver",
 	// The per-load miles both handlers read, shipped as is.
 	"getLoadMilesIndex",
+	"eldPayScope", "eldPayLink", "eldLinkForwardRule", "decideEldLinkForward", "buildEldDeviceResolver", "eldDeviceHistoryStartMs", "fuelEventUnits",
 ];
 const ROUTES = {
 	investor: 'app.get("/api/investor", requireRole("Super Admin", "Investor"), async (req, res) => {',
@@ -217,18 +220,18 @@ const jt = (loadId, driver, status, pickup, dropoff, assigned, pay, truck, owner
 	Truck: truck, "Owner ID": owner,
 });
 // Normal drivers: Pat Percent (percentage, 20%), Dee Dayrate (fixed, $300/day
-// in the directory) and Sam Kelly (fixed, his truck's $260), each in more than
+// in the directory) and Sam Korby (fixed, his truck's $260), each in more than
 // one spelling, plus one row with a blank Driver cell.
 const NORMAL_ROWS = [
 	jt("1001", "Pat Percent", "Delivered", "7/6/2026 8:00", "7/7/2026 10:00", "7/5/2026", " $ 2,000.00 ", "101", "5"),
 	jt("1002", "Pat Percent", "Delivered", "8/3/2026 8:00", "8/4/2026 10:00", "8/2/2026", "$1,500.00", "101", "5"),
 	jt("1003", "Dee Dayrate", "Delivered", "7/14/2026 8:00", "7/15/2026 10:00", "7/13/2026", "$1,200.00", "102", "5"),
 	jt("1004", "Dee  Dayrate", "Completed", "8/11/2026 8:00", "8/13/2026 10:00", "8/10/2026", "$1,800.00", "102", "5"),
-	jt("1005", "Sam Kelly", "POD Received", "7/20/2026 8:00", "7/21/2026 10:00", "7/19/2026", "$900.00", "103", "0"),
-	jt("1006", "sam kelly", "Delivered", "8/18/2026 8:00", "8/19/2026 10:00", "8/17/2026", "$1,100.00", "103", "0"),
+	jt("1005", "Sam Korby", "POD Received", "7/20/2026 8:00", "7/21/2026 10:00", "7/19/2026", "$900.00", "103", "0"),
+	jt("1006", "sam korby", "Delivered", "8/18/2026 8:00", "8/19/2026 10:00", "8/17/2026", "$1,100.00", "103", "0"),
 	jt("1007", "", "Delivered", "8/20/2026 8:00", "8/20/2026 18:00", "8/19/2026", "$700.00", "", "5"),
 	jt("2001", "Dee Dayrate", "Dispatched", "9/28/2026 8:00", "9/29/2026 10:00", "9/26/2026", "$1,000.00", "102", "5"),
-	jt("2002", "Sam Kelly", "Assigned", "9/29/2026 8:00", "9/30/2026 10:00", "9/26/2026", "$1,000.00", "103", "0"),
+	jt("2002", "Sam Korby", "Assigned", "9/29/2026 8:00", "9/30/2026 10:00", "9/26/2026", "$1,000.00", "103", "0"),
 	jt("2003", "Pat Percent", "In Transit", "9/26/2026 8:00", "9/27/2026 10:00", "9/25/2026", "$1,000.00", "101", "5"),
 ];
 // Rows whose Driver cell reads as a built-in property name — completed ones
@@ -253,7 +256,7 @@ const NORMAL_EXPENSES = [
 	{ driver: "Pat Percent", type: "Fuel", amount: 110, date: "2026-08-14", owner_id: 5, truck_unit: "101", gallons: 27, odometer: 201600 },
 	{ driver: "Dee Dayrate", type: "Fuel", amount: 80, date: "2026-07-16", owner_id: 5, truck_unit: "102", gallons: 20, odometer: 100500 },
 	{ driver: "Dee Dayrate", type: "Fuel", amount: 90, date: "2026-08-12", owner_id: 5, truck_unit: "102", gallons: 22, odometer: 101200 },
-	{ driver: "Sam Kelly", type: "Toll", amount: 20, date: "2026-08-19", owner_id: 0, truck_unit: "103" },
+	{ driver: "Sam Korby", type: "Toll", amount: 20, date: "2026-08-19", owner_id: 0, truck_unit: "103" },
 	{ driver: "", type: "Fuel", amount: 30, date: "2026-08-20", owner_id: 5, truck_unit: "", gallons: 8 },
 ];
 const NAMED_EXPENSES = [
@@ -281,7 +284,7 @@ const OVERRIDES = [
 	{ driver_name: "__proto__", excluded_date: "2026-08-10", action: "add", named: true },
 	{ driver_name: "constructor", excluded_date: "2026-07-15", action: "remove", named: true },
 	{ driver_name: "tostring", excluded_date: "2026-08-09", action: "add", named: true },
-	{ driver_name: "sam kelly", excluded_date: "2026-08-25", action: "add", named: false },
+	{ driver_name: "sam korby", excluded_date: "2026-08-25", action: "add", named: false },
 ];
 // Trucks whose unit numbers read as built-in property names, as if stored
 // before parseUnitNumber() refused such a number, each with the ordinary number
@@ -325,6 +328,8 @@ const DDL = `
 	CREATE TABLE financials_ledger_freezes (freeze_id TEXT PRIMARY KEY, period TEXT, source TEXT, frozen_at TEXT, frozen_by TEXT DEFAULT 'system', item_count INTEGER DEFAULT 0, summary TEXT DEFAULT '', settings TEXT DEFAULT '', released_at TEXT NOT NULL DEFAULT '');
 	CREATE TABLE financials_ledger_items (id INTEGER PRIMARY KEY AUTOINCREMENT, period TEXT, owner_id INTEGER, kind TEXT, adjusts TEXT DEFAULT '', day TEXT DEFAULT '', cents INTEGER, load_id TEXT DEFAULT '', driver TEXT DEFAULT '', truck TEXT DEFAULT '', expense_id INTEGER, source_id INTEGER, expense_type TEXT DEFAULT '', pay_type TEXT DEFAULT '', pickup_state TEXT DEFAULT '', delivery_state TEXT DEFAULT '', freeze_id TEXT, frozen_at TEXT);
 	CREATE TABLE routemate_telemetry (id INTEGER PRIMARY KEY AUTOINCREMENT, routemate_vehicle_id TEXT, latitude REAL, longitude REAL, speed REAL, bearing TEXT, fuel_pct REAL, location_date_ms INTEGER, dropped_reason TEXT DEFAULT '', odometer REAL DEFAULT 0, engine_hours REAL DEFAULT 0, geocoded_location TEXT DEFAULT '', source TEXT DEFAULT '');
+	CREATE TABLE server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+	CREATE TABLE eld_device_assignments (id INTEGER PRIMARY KEY AUTOINCREMENT, truck_id INTEGER NOT NULL, routemate_vehicle_id TEXT NOT NULL, assigned_from TEXT NOT NULL, assigned_until TEXT NOT NULL DEFAULT '', assigned_by TEXT NOT NULL DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
 `;
 
 // NAMED keeps a named row as it is, BLANK blanks its driver name, NONE drops it.
@@ -350,7 +355,7 @@ function seed(db, variant, unit = (x) => x) {
 	const d = db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES (?, ?, ?, ?, ?)");
 	d.run("Pat Percent", "Acme Carrier", "percentage", 20, 0);
 	d.run("Dee  Dayrate", "Acme Carrier", "fixed", 0, 300);
-	d.run("Sam Kelly", "", "fixed", 0, 0);
+	d.run("Sam Korby", "", "fixed", 0, 0);
 	// A directory row named like a built-in property: it is not a driver-name
 	// SOURCE of any total, so BLANK keeps it; the lookups beside it must still
 	// find nothing for the rows that carry the name.
@@ -358,7 +363,7 @@ function seed(db, variant, unit = (x) => x) {
 	const t = db.prepare("INSERT INTO trucks (id, unit_number, assigned_driver, owner_id, driver_pay_daily, insurance_monthly, eld_monthly, purchase_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
 	t.run(1, "101", "Pat Percent", 5, 0, 1000, 50, 90000);
 	t.run(2, "102", "Dee Dayrate", 5, 275, 900, 50, 80000);
-	t.run(3, "103", "Sam Kelly", 0, 260, 800, 0, 70000);
+	t.run(3, "103", "Sam Korby", 0, 260, 800, 0, 70000);
 	t.run(4, "104", "", 5, 0, 700, 0, 60000);
 	// The trucks whose units read as built-in names (BUILTIN_UNITS), in every
 	// variant: the investor's, with no driver. "constructor" carries a
@@ -378,7 +383,7 @@ function seed(db, variant, unit = (x) => x) {
 	const a = db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date, end_date) VALUES (?, ?, '2026-06-01T12:00:00.000Z', '')");
 	a.run(1, "Pat Percent");
 	a.run(2, "Dee Dayrate");
-	a.run(3, "Sam Kelly");
+	a.run(3, "Sam Korby");
 	const e = db.prepare(`INSERT INTO expenses (id, driver, type, amount, date, status, owner_id, truck_unit, gallons, odometer)
 		VALUES (@id, @driver, @type, @amount, @date, @status, @owner_id, @truck_unit, @gallons, @odometer)`);
 	for (const x of variantRows(variant, withIds(NORMAL_EXPENSES, 100), withIds(NAMED_EXPENSES, 200), "driver")) {
@@ -399,7 +404,7 @@ function seed(db, variant, unit = (x) => x) {
 		if (r) rt.run(r.load_id, r.driver_name, r.rating);
 	}
 	const lr = db.prepare("INSERT INTO load_responses (load_id, driver_name, response, responded_at) VALUES (?, ?, 'accepted', ?)");
-	lr.run("2002", "sam kelly", "2026-09-26T10:00:00.000Z");
+	lr.run("2002", "sam korby", "2026-09-26T10:00:00.000Z");
 	const namedResponse = variantOf(variant, true, { driver_name: "constructor" }, "driver_name");
 	if (namedResponse) lr.run("3005", namedResponse.driver_name, "2026-09-26T11:00:00.000Z");
 	db.prepare("INSERT INTO notifications (driver_name, type, metadata, created_at) VALUES ('Dee Dayrate', 'load-assigned', '{\"loadId\":\"2001\"}', '2026-09-26 09:00:00')").run();
@@ -456,6 +461,7 @@ function buildWorld(variant, { src = SHIPPED, twins = false } = {}) {
 		...KEY_HELPERS,
 		appTime: require("../lib/app-time.js"), APP_TIMEZONE: require("../lib/app-time.js").appTimeZone(),
 		db, app, geolib, fuelModel, normalizeLoadId, loadMilesLib, financialsReport: require("../lib/financials-report"), invoiceMonthSplit: require("../lib/invoice-month-split"), Date: FixedDate,
+		eldLinkForward: require("../lib/eld-link-forward.js"), eldMiles: require("../lib/eld-miles.js"),
 		requireRole: () => passthrough, requireAuth: passthrough, fuelAnalyticsLimiter: passthrough,
 		getJobTrackingCached: async () => ({ headers: [...HEADERS], data: rows.map((r, i) => ({ _rowIndex: i + 2, ...r })) }),
 		getDeletedLoadIds: () => new Set(),
@@ -489,10 +495,16 @@ function buildWorld(variant, { src = SHIPPED, twins = false } = {}) {
 		TRUCK_CHARGE_APP_DAY_RULE: null,
 		// The rate-con driver-instructions runtime (its own runner covers it): inert here.
 		driverInstructions: { annotateDashboardRows() {}, afterDropzone() { return null; } },
+		investorReadOnly: { viewOnly: () => false },
+		investorDocumentPrivacy: { isOn: () => false }, // off: test-investor-document-privacy-switch.js
 		// The automatic invoice drafts (test-auto-invoice-wiring.js covers them): off here.
 		autoInvoice: { mode: "off", annotateCompletedRows: ({ rows }) => rows },
+		// The invoice status (scripts/test-invoice-evidence.js covers it): off here.
+		invoiceEvidence: { annotateCompletedRows: ({ rows }) => rows, exportColumns: () => null },
 		// Factored loads (scripts/test-factoring-store.js covers them): nothing marked here.
 		factoringRoutes: { annotateDashboard() {} },
+		// The Gemini outage banner (scripts/test-gemini-outage.mjs covers it): none here.
+		geminiOutage: { status: () => null },
 		// The Needs Confirmation pickup codes (their own runner covers them): inert here,
 		// as with their flag off.
 		annotateDashboardPickupReview: () => 0,
@@ -632,20 +644,20 @@ function battery2(src) {
 		const pay = none.getDriverPayStructures();
 		t("§2 getDriverPayStructures() is a null-prototype object", isNullProto(pay), true);
 		t("§2 …a lookup by a built-in name finds nothing", found(pay), []);
-		t("§2 …and every normal driver's structure is there", canon(Object.keys(pay).sort()), canon(["dee dayrate", "pat percent", "sam kelly"]));
+		t("§2 …and every normal driver's structure is there", canon(Object.keys(pay).sort()), canon(["dee dayrate", "pat percent", "sam korby"]));
 		const withRow = named.getDriverPayStructures();
 		t("§2 with a directory row so named, the other built-in names still find nothing",
 			found(withRow, probes.filter((k) => k !== "constructor")), []);
-		t("§2 …and every normal driver's structure is unchanged", canon(["pat percent", "dee dayrate", "sam kelly"].map((k) => withRow[k])),
-			canon(["pat percent", "dee dayrate", "sam kelly"].map((k) => pay[k])));
+		t("§2 …and every normal driver's structure is unchanged", canon(["pat percent", "dee dayrate", "sam korby"].map((k) => withRow[k])),
+			canon(["pat percent", "dee dayrate", "sam korby"].map((k) => pay[k])));
 	}
 	{
 		const r = runFnSync(() => named.getAllExcludedDriverDays());
 		const days = r.value || {};
 		t("§2 getAllExcludedDriverDays() does not throw beside such override rows", r.threw, null);
 		t("§2 …is a null-prototype object", isNullProto(days), true);
-		t("§2 …holds only the normal drivers — such a row is skipped like a blank one", Object.keys(days).sort(), ["dee dayrate", "sam kelly"]);
-		t("§2 …and the override row AFTER them still applies", days["sam kelly"] ? [...days["sam kelly"].add] : null, ["2026-08-25"]);
+		t("§2 …holds only the normal drivers — such a row is skipped like a blank one", Object.keys(days).sort(), ["dee dayrate", "sam korby"]);
+		t("§2 …and the override row AFTER them still applies", days["sam korby"] ? [...days["sam korby"].add] : null, ["2026-08-25"]);
 		t("§2 …the one before them too", days["dee dayrate"] ? [...days["dee dayrate"].remove] : null, ["2026-08-12"]);
 		t("§2 …a lookup by a built-in name finds nothing", found(days), []);
 		t("§2 …and the answer is the one BLANK gives", canon(serializeDays(days)), canon(serializeDays(blank.getAllExcludedDriverDays())));
@@ -675,7 +687,7 @@ function battery2(src) {
 		const r = q(named);
 		t("§2 computeDriverQueues() does not throw beside such Driver cells", r.threw, null);
 		t("§2 …is a null-prototype object", isNullProto(r.value), true);
-		t("§2 …queues only the normal drivers", Object.keys(r.value || {}).sort(), ["dee dayrate", "sam kelly"]);
+		t("§2 …queues only the normal drivers", Object.keys(r.value || {}).sort(), ["dee dayrate", "sam korby"]);
 		t("§2 …a lookup by a built-in name finds nothing", found(r.value || {}), []);
 		t("§2 …the answer is the one BLANK gives", canon(r.value), canon(q(blank).value));
 		t("§2 …and the one NONE gives", canon(r.value), canon(q(none).value));
@@ -995,7 +1007,7 @@ async function battery3b(src) {
 		w.rows.push(
 			jt("constructor", "Pat Percent", "Delivered", "", "", "", "", "", ""),
 			jt("#constructor", "Dee Dayrate", "Dispatched", "", "", "", "", "", ""),
-			jt("__proto__", "Sam Kelly", "Delivered", "", "", "", "", "", ""),
+			jt("__proto__", "Sam Korby", "Delivered", "", "", "", "", "", ""),
 			jt("__proto__", "", "Delivered", "", "", "", "", "", ""),
 			jt("toString", "Pat Percent", "Delivered", "", "", "", "", "", ""),
 		);
@@ -1005,7 +1017,7 @@ async function battery3b(src) {
 			[r.status, r.threw, r.builtins, r.body], [200, null, [], {
 				total: 2, dangerous: 1, groups: [
 					{ loadId: "constructor", dangerous: true, rows: [row(0, "constructor", "Delivered", "Pat Percent"), row(1, "#constructor", "Dispatched", "Dee Dayrate")] },
-					{ loadId: "__proto__", dangerous: false, rows: [row(2, "__proto__", "Delivered", "Sam Kelly"), row(3, "__proto__", "Delivered", "(no driver)")] },
+					{ loadId: "__proto__", dangerous: false, rows: [row(2, "__proto__", "Delivered", "Sam Korby"), row(3, "__proto__", "Delivered", "(no driver)")] },
 				],
 			}]);
 	}

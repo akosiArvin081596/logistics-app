@@ -14,7 +14,7 @@
  *      (a rate-con arrives as two emails); ten production invoices list the same
  *      31 loads twice. For a percentage-paid driver that bills the revenue twice.
  *   C. NO COMPLETION DATE MEANT EVERY WEEK. A completed row with a blank Status
- *      Update Date was "included to be safe" — in every week. 283 of 438 completed
+ *      Update Date was "included to be safe" — in every week. Most completed
  *      rows are like that. Day-rate pay clips them to $0; percentage pay does not.
  *
  * WHAT IS EXECUTED — the shipping code, lifted out of server.js (it cannot be
@@ -130,6 +130,8 @@ const SHARED_FNS = [
 	"driverRateOnlyStartRecord", "driverRateOnlyApplies", "resolveDailyRate", "getEldTravelDaysByVehicle", "getAllExcludedDriverDays", "preDispatchPayDayFilter", "generateInvoiceNumber", "isAfterDeadline",
 	// The week's days and their pricing, out of the handler since money plan D.
 	"parseInvoiceDate", "fmtLocalDate", "invoiceCompletionCol", "invoiceLoadWindow", "invoiceWeekPaidDays", "invoiceDayPricing",
+	// The forward-only ELD link rule's reader scope (with no link context, none).
+	"eldPayScope",
 	// The dated day grid and the loads each day lists (B23).
 	"invoiceDayGrid", "dayKeyPlus", "invoiceGridDayName", "moneySheetDate",
 	// The days a live manual invoice already pays, left off the weekly invoice.
@@ -230,6 +232,9 @@ function buildWorld(db, opts = {}) {
 		invoiceCorrections: require("../lib/invoice-corrections"),
 		// The trip work-day rule is off here (TRIP_WORK_DAYS_ENABLED unset).
 		TRIP_WORK_DAYS_FROM: null,
+		// The forward-only ELD link rule is off here, as its switch is by default (scripts/test-eld-link-forward.js
+		// runs the pay paths with it on): no link context, so today's ELD readers.
+		eldPayLink: () => null,
 		// The daily-rate rule is off here (DRIVER_RATE_ONLY_ENABLED unset;
 		// scripts/test-driver-rate-only.js runs the handler with it on).
 		DRIVER_RATE_ONLY_FROM: null,
@@ -241,6 +246,9 @@ function buildWorld(db, opts = {}) {
 		// The closed-month invoice guard is off here (scripts/test-invoice-period-guard.js
 		// §7 runs it on).
 		INVOICE_CLOSED_MONTH_GUARD_ENABLED: false,
+		// The weekly performance page is off here, as its switch is by default
+		// (scripts/test-invoice-day-rows.js §6 runs it on): no page.
+		invoicePerformanceCopy: async () => null,
 		SPREADSHEET_ID: "test-sheet",
 		getSheets: async () => ({ spreadsheets: { values: { get: async () => ({ data: { values: sheet.values } }) } } }),
 		renderPolicy: async (templateName, data) => { rendered.push({ templateName, data }); return Buffer.from("%PDF-stub"); },
@@ -447,7 +455,7 @@ const IVY = [
 	row({ "Load ID": "6001", Driver: "Ivy Inweek", "Job Status": "Delivered", "Pickup Appointment": "9/22/2026 9:00", "Drop-off Appointment": "9/22/2026 17:00", "  Payment  ": " $ 900.00 " }),
 ];
 // Ken Former — NOT on the roster, only undated 2025 history. The production shape
-// behind the weekly "WORKED-BUT-UNBILLED (kendall davis)" alarm and its retries.
+// behind the weekly "WORKED-BUT-UNBILLED (kennard delby)" alarm and its retries.
 const KEN = [
 	row({ "Load ID": "7001", Driver: "Ken Former", "Job Status": "Completed", "Pickup Appointment": "5/16/2025", "Drop-off Appointment": "5/16/2025", "  Payment  ": " $ 750.00 " }),
 ];
@@ -557,7 +565,7 @@ function oldImpl(db) {
 (async () => {
 	// ============================================================ 0. the key
 	section("0. normalizeLoadId() IS the delete route's rule");
-	for (const raw of ["#540935268", "540935268", " #ABC-12 ", "abc", "##7", "# 5", ""]) {
+	for (const raw of ["#990100150", "990100150", " #ABC-12 ", "abc", "##7", "# 5", ""]) {
 		const trimmed = raw.trim();
 		eq(normalizeLoadId(raw), trimmed.toLowerCase().replace(/^#/, ""), `normalizeLoadId(${JSON.stringify(raw)}) matches rawId.trim().toLowerCase().replace(/^#/, "")`);
 	}

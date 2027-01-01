@@ -14,6 +14,8 @@
  *       period counts whole in week_end's month
  *   S7  monthInvoiceTotals(): per driver, the month's share, its adjustments and
  *       the split count; rows without the month or a driver are skipped
+ *   S8  the weekly performance page in render_data moves no share (passes on
+ *       the base too: the key is new, and nothing here reads it)
  *
  * Made-up data only. Pure: no server, no database, no network.
  * Run: node scripts/test-invoice-month-split.js    # exits 1 on failure
@@ -42,14 +44,14 @@ function test(name, fn) {
 	for (const p of problems.slice(0, 4)) console.log(`        - ${p}`);
 }
 
-const W39 = { driver: "amy birch", week_start: "2026-09-26", week_end: "2026-10-02", total_earnings: 1200, adjustment: 0, personal_share_total: 0, render_data: "{}" };
+const W39 = { driver: "amy byrle", week_start: "2026-09-26", week_end: "2026-10-02", total_earnings: 1200, adjustment: 0, personal_share_total: 0, render_data: "{}" };
 const GRID_DAYS = ["2026-09-28", "2026-09-29", "2026-10-01", "2026-10-02"];
 const at300 = () => 300;
 
 console.log("lib/invoice-month-split.js: an invoice's share of each month");
 
 test("S1 Each paid day counts in the books' month for that driver-day; a day the books do not pay counts in its own month", (eq) => {
-	const books = { "amy birch\t2026-09-28": "2026-09", "amy birch\t2026-09-29": "2026-09", "amy birch\t2026-10-01": "2026-09" };
+	const books = { "amy byrle\t2026-09-28": "2026-09", "amy byrle\t2026-09-29": "2026-09", "amy byrle\t2026-10-01": "2026-09" };
 	const r = S.invoiceMonthShares(W39, { paidDays: GRID_DAYS, dayAmount: at300, booksMonthOf: (d, day) => books[`${d}\t${day}`] || "" });
 	eq("shares", r.shares, { "2026-09": 90000, "2026-10": 30000 });
 	eq("method and split", [r.method, r.split, r.months], ["days", true, ["2026-09", "2026-10"]]);
@@ -128,15 +130,40 @@ test("S6 A $0 invoice counts once at $0 in week_end's month; an unreadable perio
 });
 
 test("S7 monthInvoiceTotals(): the month's shares, its adjustments (week_end's month only) and the split count, per driver", (eq) => {
-	const a = { driver: "amy birch", ...S.invoiceMonthShares({ ...W39, adjustment: 100 }, { paidDays: GRID_DAYS, dayAmount: at300 }) };
-	const b = { driver: "amy birch", ...S.invoiceMonthShares({ ...W39, week_start: "2026-10-03", week_end: "2026-10-09", total_earnings: 300 }) };
+	const a = { driver: "amy byrle", ...S.invoiceMonthShares({ ...W39, adjustment: 100 }, { paidDays: GRID_DAYS, dayAmount: at300 }) };
+	const b = { driver: "amy byrle", ...S.invoiceMonthShares({ ...W39, week_start: "2026-10-03", week_end: "2026-10-09", total_earnings: 300 }) };
 	const c = { driver: "", ...S.invoiceMonthShares({ ...W39 }) };
 	const sep = S.monthInvoiceTotals([a, b, c], "2026-09");
 	const oct = S.monthInvoiceTotals([a, b, c], "2026-10");
-	eq("September", { ...sep["amy birch"] }, { count: 1, invoicedCents: 60000, adjustmentCents: 0, splitCount: 1 });
-	eq("October", { ...oct["amy birch"] }, { count: 2, invoicedCents: 70000 + 30000, adjustmentCents: 10000, splitCount: 1 });
-	eq("no row for a blank driver, and a null-prototype result", [Object.keys(oct), Object.getPrototypeOf(oct)], [["amy birch"], null]);
+	eq("September", { ...sep["amy byrle"] }, { count: 1, invoicedCents: 60000, adjustmentCents: 0, splitCount: 1 });
+	eq("October", { ...oct["amy byrle"] }, { count: 2, invoicedCents: 70000 + 30000, adjustmentCents: 10000, splitCount: 1 });
+	eq("no row for a blank driver, and a null-prototype result", [Object.keys(oct), Object.getPrototypeOf(oct)], [["amy byrle"], null]);
 	eq("a month no invoice holds", Object.keys(S.monthInvoiceTotals([a, b], "2026-11")), []);
+});
+
+test("S8 The weekly performance page (render_data.performance) is words only: a day-rate, a percentage and a calendar invoice split the same with a stored page as without it. Passes on the base too: that is its point", (eq) => {
+	const PAGE = {
+		heading: "WEEKLY PERFORMANCE", week: "Sep 26 to Oct 2", asOf: "As of Fri Oct 2, 7:00 PM ET", count: "4 of 7.5 turns",
+		requirement: "7.5 is the target. 6 is required.", rule: "Each pickup counts 0.5 and each delivery 0.5.", lowered: "", title: "What counted",
+		rows: ["Load L1: Picked up Mon 0.5 · Delivered Tue 0.5"], empty: "", hours: "Driving hours: coming soon",
+	};
+	const snaps = [
+		{ __templateName: "service_invoice", days: {} },
+		{ __templateName: "service_invoice_owner_op", loads: [{ loadId: "L1", rate: 2000, date: "2026-09-29" }, { loadId: "L2", rate: 1000, date: "2026-10-01" }] },
+	];
+	const facts = [
+		["the paid days", { paidDays: GRID_DAYS, dayAmount: at300 }],
+		["the loads' months", { loadMonthOf: (id) => ({ L1: "2026-09", L2: "2026-10" })[id] || "" }],
+		["no facts (by calendar days)", {}],
+	];
+	for (const snap of snaps) {
+		for (const [says, opts] of facts) {
+			const inv = { ...W39, total_earnings: 1200, adjustment: -50, personal_share_total: 15 };
+			const plain = S.invoiceMonthShares({ ...inv, render_data: JSON.stringify(snap) }, opts);
+			const paged = S.invoiceMonthShares({ ...inv, render_data: JSON.stringify({ ...snap, performance: PAGE }) }, opts);
+			eq(`${snap.__templateName}, ${says}: the same shares, method, months, parts and unsplit`, paged, plain);
+		}
+	}
 });
 
 console.log(`\n${passed} passed, ${failed} failed (of ${passed + failed})`);

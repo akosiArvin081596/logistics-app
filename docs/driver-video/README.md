@@ -87,7 +87,7 @@ failing on exactly the devices drivers use. The runner therefore records VP9 web
 and transcodes to H.264 with ffmpeg. **Do not "simplify" that away.**
 
 **4. Turn the ELD pollers off before recording.** The geofence is live on this data
-(`load_status_history` shows 566293352 climbing with `source:'geofence'`), so
+(`load_status_history` shows 990000777 climbing with `source:'geofence'`), so
 `tryGeofenceAdvance()` can move the load mid-take and the clip films a status the
 narration is not describing. Stored telemetry is unaffected, so the map pin and
 fuel level still work — the position route's visibility window is **14 days**.

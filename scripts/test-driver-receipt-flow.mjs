@@ -18,6 +18,10 @@
 //   C  The save gave up after 20 s on cellular while the server was still
 //      saving, and the scan quietly upscaled every receipt before its upload.
 //
+// The last section, P, is the upload card's POD and BOL pages under its two
+// switches (lib/podScanRouting.js): what ScanKit is asked, which pictures go
+// through the scan, "Use the original photo", the page sources and the wait.
+//
 // Each section below pins one of them. Where a check guards a regression, the
 // OLD code runs against the same fixture first and must reproduce the bug —
 // a fixture that would not have caught the original defect proves nothing.
@@ -35,6 +39,7 @@
 //   node scripts/test-driver-receipt-flow.mjs      # exits 1 on any failure
 
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { createRequire } from 'module'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -140,9 +145,9 @@ const tagsOf = (html, name) =>
 {
   // Exactly what GET /api/driver/:name returns: `load_id AS loadId`.
   const payload = [
-    { id: 11, loadId: '#513987502', type: 'Fuel', amount: 412.5 },
-    { id: 12, loadId: '513987502', type: 'Toll', amount: 9 },
-    { id: 13, loadId: ' #513987502 ', type: 'Food', amount: 14 },
+    { id: 11, loadId: '#990100020', type: 'Fuel', amount: 412.5 },
+    { id: 12, loadId: '990100020', type: 'Toll', amount: 9 },
+    { id: 13, loadId: ' #990100020 ', type: 'Food', amount: 14 },
     { id: 14, loadId: '600000001', type: 'Fuel', amount: 300 },
     { id: 15, loadId: '', type: 'Other', amount: 5 },
     { id: 16, loadId: 'LD-MP4W4LP1', type: 'Fuel', amount: 200 },
@@ -150,18 +155,18 @@ const tagsOf = (html, name) =>
 
   // The filter DriverView shipped from 2026-04-03 (2ad6a86), verbatim.
   const oldFilter = (expenses, lid) => expenses.filter((e) => (e.load_id || '').toString().trim() === lid)
-  check('A: (the old filter found NOTHING on the real payload — the bug)', oldFilter(payload, '#513987502').length, 0)
+  check('A: (the old filter found NOTHING on the real payload — the bug)', oldFilter(payload, '#990100020').length, 0)
 
   const ids = (rows) => rows.map((e) => e.id)
-  check('A: a #-prefixed load finds every spelling of itself', ids(expensesForLoad(payload, '#513987502')), [11, 12, 13])
-  check('A: a bare load id finds the #-prefixed rows too', ids(expensesForLoad(payload, '513987502')), [11, 12, 13])
+  check('A: a #-prefixed load finds every spelling of itself', ids(expensesForLoad(payload, '#990100020')), [11, 12, 13])
+  check('A: a bare load id finds the #-prefixed rows too', ids(expensesForLoad(payload, '990100020')), [11, 12, 13])
   check('A: case-insensitive, as the server compares', ids(expensesForLoad(payload, 'ld-mp4w4lp1')), [16])
   check('A: other loads stay out', ids(expensesForLoad(payload, '600000001')), [14])
   check('A: a blank load id lists nothing (never the unfiled rows)', ids(expensesForLoad(payload, '')), [])
   check('A: whitespace-only is blank too', ids(expensesForLoad(payload, '   ')), [])
   check('A: an unfiled expense never matches a load', sameLoadId('', ''), false)
   check('A: a load that has none is empty, not an error', ids(expensesForLoad(payload, '777')), [])
-  check('A: a missing list is empty, not an error', expensesForLoad(undefined, '513987502'), [])
+  check('A: a missing list is empty, not an error', expensesForLoad(undefined, '990100020'), [])
 
   // The raw column name every OTHER expense route returns is read too, so this
   // survives the alias being dropped; the alias wins when both are present.
@@ -173,7 +178,7 @@ const tagsOf = (html, name) =>
   // lib/ratecon-load.js: trim, lowercase, drop ONE leading "#". If these drift,
   // a row the server accepted for a load could be hidden from that load's page.
   const { normalizeLoadId: serverKey } = require('../lib/ratecon-load.js')
-  const samples = ['#513987502', ' 513987502 ', 'LD-MP4W4LP1', '##42', '# 42', '', null, undefined, 42, '#']
+  const samples = ['#990100020', ' 990100020 ', 'LD-MP4W4LP1', '##42', '# 42', '', null, undefined, 42, '#']
   check(
     'A: loadIdKey() is byte-identical to the server key for every sample',
     samples.map((s) => loadIdKey(s)),
@@ -255,12 +260,25 @@ const tagsOf = (html, name) =>
   })
   const { scanDocument } = new Function('useApi', `${scanSrc}\nreturn useDocumentScan`)(stubApi)()
 
-  // POD/BOL: DocumentUpload's call, exactly. The body must be what it always was.
-  await scanDocument('data:image/jpeg;base64,QUJD', { filter: 'white' })
+  // POD/BOL: DocumentUpload's call, through the routing lib (lib/podScanRouting.js scanOptions()), as a
+  // pair. POD_UPLOAD_NORMALIZE_ENABLED off: the body is what it always was (the server's 1536 default).
+  // On: the photo's long edge, at most 1280 (N4 of the POD upload-normalize plan).
+  const podLib = await import('../client/src/lib/podScanRouting.js').catch(() => null)
+  const offOptions = podLib ? podLib.scanOptions({ normalize: false, longEdge: 1000 }) : { filter: 'white' }
+  await scanDocument('data:image/jpeg;base64,QUJD', offOptions)
   const pod = calls.pop()
-  check('C: a POD scan sends the same three keys as before (no outputWidth)', Object.keys(pod.body).sort(), ['filter', 'photoData', 'returnPdf'])
-  check('C: a POD scan keeps its 30 s timeout and no signal', [pod.opts.timeout, pod.opts.signal], [30000, undefined])
-  check('C: DocumentUpload still asks for no width (server default)', /outputWidth/.test(read('client/src/components/driver/DocumentUpload.vue')), false)
+  check('C: switch off, a POD scan sends the same three keys as before (no outputWidth)', Object.keys(pod.body).sort(), ['filter', 'photoData', 'returnPdf'])
+  check('C: switch off, a POD scan keeps its 30 s timeout and no signal', [pod.opts.timeout, pod.opts.signal], [30000, undefined])
+  check('C: switch off, the routing lib asks exactly what DocumentUpload asked before', offOptions, { filter: 'white' })
+  check('C: FAILS ON THE OLD CODE: switch on, ScanKit is asked for the photo long edge, at most 1280 (unknown: 1280)',
+    podLib ? [1000, 1280, 2000, null].map((e) => podLib.scanOptions({ normalize: true, longEdge: e }).outputWidth) : null, [1000, 1280, 1280, 1280])
+  if (podLib) await scanDocument('data:image/jpeg;base64,QUJD', podLib.scanOptions({ normalize: true, longEdge: 1000 }))
+  const podOn = podLib ? calls.pop() : { body: {}, opts: {} }
+  check('C: FAILS ON THE OLD CODE: switch on, the POD scan body adds outputWidth to the same keys, with the same 30 s timeout',
+    [Object.keys(podOn.body).sort(), podOn.body.outputWidth, podOn.opts.timeout], [['filter', 'outputWidth', 'photoData', 'returnPdf'], 1000, 30000])
+  const duSrc = read('client/src/components/driver/DocumentUpload.vue')
+  check('C: FAILS ON THE OLD CODE: DocumentUpload asks ScanKit through the routing lib, with the switch and the photo long edge, and names no width itself',
+    [/scanDocument\(raw, scanOptions\(\{ normalize: podSwitches\.normalize\.value, longEdge: jpegLongEdge\(raw\) \}\)\)/.test(duSrc), /outputWidth/.test(duSrc)], [true, false])
 
   // Receipt: the ExpenseForm call.
   const ctrl = new AbortController()
@@ -686,6 +704,421 @@ const tagsOf = (html, name) =>
     release({ id: 1 }); await sending; await settle()
     m.unmount()
   }
+}
+
+// ══ P — the upload card's POD and BOL pages under its two switches ═══════════
+// lib/podScanRouting.js (pure), the card's wiring in DocumentUpload.vue, the two composables it
+// reads (usePodUploadFeatures, useUpload) and the card's upload and pick handlers, each lifted as
+// scanDocument is above, so a switch change under an open card is run, not read. Every new rule is labelled
+// FAILS ON THE OLD CODE; each "(guard)" passes on the base by design; each rule's mutant (an edited copy
+// of the lib, compiled in a temporary folder, or an edited copy of the card's text) must flip it.
+{
+  const LIB = 'client/src/lib/podScanRouting.js'
+  const lib = await import('../client/src/lib/podScanRouting.js').catch(() => null)
+  const du = read('client/src/components/driver/DocumentUpload.vue')
+  const tmpDirs = []
+  async function libWith(from, to) {
+    try {
+      const src = read(LIB)
+      if (src.split(from).length - 1 !== 1) return null
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pod-routing-'))
+      tmpDirs.push(dir)
+      fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}')
+      fs.writeFileSync(path.join(dir, 'imageUtils.js'), read('client/src/lib/imageUtils.js'))
+      fs.writeFileSync(path.join(dir, 'podScanRouting.js'), src.replace(from, to))
+      return await import(pathToFileURL(path.join(dir, 'podScanRouting.js')).href)
+    } catch {
+      return null
+    }
+  }
+  const holds = async (fn, arg) => { try { return (await fn(arg)) === true } catch { return false } }
+  const libRules = []
+  // Each rule: its check against the real lib (the control) and against one mutant.
+  async function rule(label, fn, from, to) {
+    const control = lib ? await holds(fn, lib) : false
+    check(label, control, true)
+    libRules.push({ label, fn, from, to, control })
+  }
+  const textRules = []
+  function textRule(label, fn, from, to) {
+    const control = fn(du) === true
+    check(label, control, true)
+    textRules.push({ label, fn, from, to, control })
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const { jpeg } = require('./lib/made-up-jpeg.js')
+  const uri = (b) => `data:image/jpeg;base64,${b.toString('base64')}`
+
+  // Section C's switch-on checks and the card's call, each with its own mutant here.
+  const onWidths = (L) => same([1000, 1280, 2000, null].map((e) => L.scanOptions({ normalize: true, longEdge: e }).outputWidth), [1000, 1280, 1280, 1280])
+  libRules.push({ label: 'switch on, ScanKit is asked for the photo long edge, at most 1280', fn: onWidths,
+    from: "return { filter: 'white', outputWidth: edge }", to: "return { filter: 'white' }", control: lib ? onWidths(lib) : false })
+  const asksThroughLib = (t) => /scanDocument\(raw, scanOptions\(\{ normalize: podSwitches\.normalize\.value, longEdge: jpegLongEdge\(raw\) \}\)\)/.test(t) && !/outputWidth/.test(t)
+  textRules.push({ label: 'P: FAILS ON THE OLD CODE: DocumentUpload asks ScanKit through the routing lib', fn: asksThroughLib,
+    from: 'scanDocument(raw, scanOptions({ normalize: podSwitches.normalize.value, longEdge: jpegLongEdge(raw) }))', to: "scanDocument(raw, { filter: 'white', outputWidth: 1280 })", control: asksThroughLib(du) })
+
+  // The card's copies of the server's words and numbers (a client can't import lib/), pinned equal.
+  const server = (() => { try { return require('../lib/pod-upload-shape.js') } catch { return null } })()
+  await rule('P: FAILS ON THE OLD CODE: the card\'s page sources and the steps\' time are the server\'s (lib/pod-upload-shape.js PAGE_SOURCES, UPLOAD_BUDGET_MS)',
+    (L) => same(L.PAGE_SOURCES, server.PAGE_SOURCES) && L.SHAPE_BUDGET_MS === server.UPLOAD_BUDGET_MS,
+    'export const SHAPE_BUDGET_MS = 20000', 'export const SHAPE_BUDGET_MS = 15000')
+
+  await rule('P: FAILS ON THE OLD CODE: the two switches come from the session features, each on only when exactly true',
+    (L) => same([L.podFeatures({ features: { podUploadNormalize: true, podUploadScanAll: 'true' } }), L.podFeatures({ authenticated: true }), L.podFeatures(null)],
+      [{ normalize: true, scanAll: false }, { normalize: false, scanAll: false }, { normalize: false, scanAll: false }]),
+    'scanAll: f.podUploadScanAll === true', 'scanAll: Boolean(f.podUploadScanAll)')
+  await rule('P: FAILS ON THE OLD CODE: with scan-all on, an Upload File, "+" or drop picture for a POD or a BOL goes through the scan',
+    (L) => same([L.routesToScan({ scanAll: true, docType: 'POD', isImage: true }), L.routesToScan({ scanAll: true, docType: 'BOL', isImage: true })], [true, true]),
+    "export const POD_SCAN_TYPES = Object.freeze(['POD', 'BOL'])", "export const POD_SCAN_TYPES = Object.freeze(['POD'])")
+  const notRouted = (L) => same([L.routesToScan({ scanAll: false, docType: 'POD', isImage: true }), L.routesToScan({ scanAll: true, docType: 'Receipt', isImage: true }),
+    L.routesToScan({ scanAll: true, docType: 'Other', isImage: true }), L.routesToScan({ scanAll: true, docType: 'POD', isImage: false })], [false, false, false, false])
+  check('P: (guard) with scan-all off an Upload File POD picture is not scanned, and a Receipt, an Other or a file never is', lib ? notRouted(lib) : true, true)
+  libRules.push({ label: 'the routing guard', fn: notRouted, from: 'return scanAll === true && isImage === true && isPodScanType(docType)', to: 'return isImage === true', control: lib ? notRouted(lib) : false })
+  await rule('P: FAILS ON THE OLD CODE: "Use the original photo" sends the photo as it was, its source then "original"; and back to the scan',
+    (L) => {
+      const page = { routed: true, original: 'data:image/jpeg;base64,T1JJRw==', scanned: 'data:image/jpeg;base64,U0NBTg==', data: 'data:image/jpeg;base64,U0NBTg==', source: 'scanned' }
+      const o = L.chooseOriginal(page, true)
+      const back = L.chooseOriginal({ ...page, ...o }, false)
+      return same([o, L.pageSourcesFor([{ ...page, ...o }]), back], [{ data: page.original, source: 'original' }, ['original'], { data: page.scanned, source: 'scanned' }])
+    },
+    "useOriginal ? { data: entry.original, source: 'original' }", "useOriginal ? { data: entry.scanned, source: 'original' }")
+  await rule('P: FAILS ON THE OLD CODE: the choice is offered on a page the scan routed only: never on a camera scan, a fallback or a file',
+    (L) => {
+      const page = { routed: true, original: 'a', scanned: 'b', source: 'scanned' }
+      return same([L.originalChoiceWords(page), L.originalChoiceWords({ ...page, source: 'original' }), L.originalChoiceWords({ ...page, routed: false }),
+        L.originalChoiceWords({ routed: true, original: 'a', scanned: '', source: 'fallback' }), L.originalChoiceWords(null)],
+      ['Use the original photo', 'Use the scanned page', '', '', ''])
+    },
+    "if (!entry || entry.routed !== true || !entry.original || !entry.scanned) return null", "if (!entry || !entry.original || !entry.scanned) return null")
+  await rule('P: FAILS ON THE OLD CODE: each page carries its source: scanned, fallback, original, or not routed (anything else)',
+    (L) => same(L.pageSourcesFor([{ source: 'scanned' }, { source: 'fallback' }, { source: 'original' }, { source: '' }, {}, { source: 'made-up' }]),
+      ['scanned', 'fallback', 'original', 'not_routed', 'not_routed', 'not_routed']),
+    "return PAGE_SOURCES.includes(s) && s !== 'not_routed' ? s : 'not_routed'", "return s || 'not_routed'")
+  await rule('P: FAILS ON THE OLD CODE: the long edge is read from the photo frame header (landscape, portrait, after an EXIF block; not a JPEG: null)',
+    (L) => same([jpeg({ width: 300, height: 200, quality: 50 }), jpeg({ width: 200, height: 320, quality: 50 }), jpeg({ width: 260, height: 180, quality: 50, orientation: 6 })]
+      .map((b) => L.jpegLongEdge(uri(b))).concat([L.jpegLongEdge('data:image/png;base64,iVBORw0KGgo='), L.jpegLongEdge('')]), [300, 320, 260, null, null]),
+    'return w > 0 && h > 0 ? Math.max(w, h) : null', 'return w > 0 && h > 0 ? w : null')
+  await rule('P: FAILS ON THE OLD CODE (N4): the scan width never passes the photo it is sent (1280 at most)',
+    (L) => same([2000, 1280, 900].map((e) => L.scanOptions({ normalize: true, longEdge: e }).outputWidth), [1280, 1280, 900]),
+    'Math.min(longEdge, SCAN_MAX_EDGE)', 'longEdge')
+  const offAsked = (L) => same([L.scanOptions({ normalize: false, longEdge: 900 }), L.scanOptions({})], [{ filter: 'white' }, { filter: 'white' }])
+  check('P: (guard) switch off, the card asks ScanKit exactly what it asked before', lib ? offAsked(lib) : true, true)
+  libRules.push({ label: 'the switch-off scan guard', fn: offAsked, from: "if (normalize !== true) return { filter: 'white' }", to: "if (normalize !== true) return { filter: 'white', outputWidth: SCAN_MAX_EDGE }", control: lib ? offAsked(lib) : false })
+  await rule('P: FAILS ON THE OLD CODE (N7): switch on, a POD or BOL photo upload waits 90 s plus the server steps 20 s, so the phone does not send it again meanwhile',
+    (L) => same([L.uploadTimeoutFor({ normalize: true, docType: 'POD' }), L.uploadTimeoutFor({ normalize: true, docType: 'BOL' })], [110000, 110000]),
+    'UPLOAD_ATTEMPT_MS + SHAPE_BUDGET_MS', 'UPLOAD_ATTEMPT_MS')
+  const ownWait = (L) => same([L.uploadTimeoutFor({ normalize: false, docType: 'POD' }), L.uploadTimeoutFor({ normalize: true, docType: 'Receipt' })], [undefined, undefined])
+  check('P: (guard) switch off, and any other type, the upload keeps its own 90 s wait', lib ? ownWait(lib) : true, true)
+  libRules.push({ label: 'the own-wait guard', fn: ownWait, from: 'return normalize === true && isPodScanType(docType) ?', to: 'return isPodScanType(docType) ?', control: lib ? ownWait(lib) : false })
+  const big = (over = {}) => ({ isImage: false, type: 'application/pdf', name: 'made-up.pdf', size: 700 * 1024, ...over })
+  await rule('P: FAILS ON THE OLD CODE (L8): an office user sees the note on a POD or BOL PDF over 600 KB (the PDF still goes as it is)',
+    (L) => same([L.largePdfWarning({ normalize: true, role: 'Super Admin', docType: 'POD', files: [big()] }), L.largePdfWarning({ normalize: true, role: 'Dispatcher', docType: 'BOL', files: [big({ type: '', name: 'm.PDF' })] })],
+      [L.LARGE_PDF_WORDS, L.LARGE_PDF_WORDS]) && L.LARGE_PDF_WORDS === 'This file is large: Triumph takes under 921,600 bytes per load, all documents together.',
+    'Number(f.size) > LARGE_PDF_BYTES', 'Number(f.size) > 10 * LARGE_PDF_BYTES')
+  const noNote = (L) => same([L.largePdfWarning({ normalize: true, role: 'Driver', docType: 'POD', files: [big()] }), L.largePdfWarning({ normalize: false, role: 'Super Admin', docType: 'POD', files: [big()] }),
+    L.largePdfWarning({ normalize: true, role: 'Super Admin', docType: 'POD', files: [big({ size: 500 * 1024 })] }), L.largePdfWarning({ normalize: true, role: 'Super Admin', docType: 'POD', files: [big({ isImage: true })] }),
+    L.largePdfWarning({ normalize: true, role: 'Super Admin', docType: 'Receipt', files: [big()] })], ['', '', '', '', ''])
+  check('P: (guard) a driver never sees the note; nor anyone with the switch off, or on a small PDF, a photo or a Receipt', lib ? noNote(lib) : true, true)
+  libRules.push({ label: 'the no-note guard', fn: noNote, from: "if (normalize !== true || !OFFICE_ROLES.includes(role) || !isPodScanType(docType)) return ''", to: "if (normalize !== true || !isPodScanType(docType)) return ''", control: lib ? noNote(lib) : false })
+
+  // N5: one decode in flight; only the scans side by side.
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms))
+  async function decodeProbe(run) {
+    let decoding = 0; let maxDecoding = 0; let scanning = 0; let maxScanning = 0
+    const done = []
+    await run([1, 2, 3, 4, 5, 6], {
+      decode: async (n) => { decoding++; maxDecoding = Math.max(maxDecoding, decoding); await tick(4); decoding--; return `d${n}` },
+      scan: async (n, d) => { scanning++; maxScanning = Math.max(maxScanning, scanning); await tick(25); scanning--; done.push([n, d]) },
+      concurrency: 3,
+    })
+    return { maxDecoding, maxScanning, all: done.length === 6 && done.every(([n, d]) => d === `d${n}`) }
+  }
+  const n5 = lib ? await decodeProbe(lib.decodeThenScan) : null
+  check('P: FAILS ON THE OLD CODE (N5): one decode in flight at a time; only the scans run side by side, 3 at most; each page scanned with its own decode', n5, { maxDecoding: 1, maxScanning: 3, all: true })
+  const { runPool } = await import('../client/src/lib/asyncPool.js')
+  const pooled = await decodeProbe((items, o) => runPool(items, async (it) => o.scan(it, await o.decode(it)), o.concurrency))
+  check('P: MUTANT (each decode inside the pool, as the camera path runs) caught: decodes in flight reach 3', [n5 && n5.maxDecoding === 1, pooled.maxDecoding], [true, 3])
+
+  // The composables, lifted with their imports injected.
+  const box = (v) => ({ value: v })
+  // L2: a restart changes a switch while a card stays open. A made-up server answers each session
+  // read with its switches as they are when the read arrives (an Error: no answer at all).
+  function madeUpServer(features, delayMs = 0) {
+    const s = { features, asked: [] }
+    s.api = {
+      get: async (url, opts) => {
+        s.asked.push([url, opts ? opts.timeout : undefined])
+        const now = s.features
+        if (delayMs) await tick(delayMs)
+        if (now instanceof Error) throw now
+        if (now && Object.prototype.hasOwnProperty.call(now, 'raw')) return now.raw
+        return url === '/api/auth/session' ? { authenticated: true, features: { voiceNotes: false, ...now } } : null
+      },
+    }
+    return s
+  }
+  // Each call lifts a fresh copy of the composable (its module state its own).
+  function liftFeatures(srcFix = (s) => s) {
+    const src = srcFix(read('client/src/composables/usePodUploadFeatures.js').replace(/^import .*$/gm, '').replace('export function usePodUploadFeatures', 'function usePodUploadFeatures'))
+    return new Function('ref', 'podFeatures', 'SWITCHES_READ_MS', `${src}\nreturn usePodUploadFeatures`)(box, lib.podFeatures, lib.SWITCHES_READ_MS)
+  }
+  // What an open card goes by at a pick or an upload: its read then (refresh()), or, in code that
+  // has none, what the page read when it opened.
+  async function seenNow(card) {
+    if (typeof card.refresh === 'function') return card.refresh()
+    await tick(5)
+    return { normalize: card.normalize.value, scanAll: card.scanAll.value }
+  }
+  // A card opened, a pick read the switches, then a restart set them to `after`.
+  async function openCard(server, after, featuresFix) {
+    const podSwitches = liftFeatures(featuresFix)(server.api)
+    await seenNow(podSwitches)
+    server.features = after
+    return podSwitches
+  }
+  const OFF = Object.freeze({ podUploadNormalize: false, podUploadScanAll: false })
+  const NORMALIZE_ONLY = Object.freeze({ podUploadNormalize: true, podUploadScanAll: false })
+  const SCAN_ALL_ONLY = Object.freeze({ podUploadNormalize: false, podUploadScanAll: true })
+  const BOTH = Object.freeze({ podUploadNormalize: true, podUploadScanAll: true })
+
+  async function follows(featuresFix) {
+    try {
+      const server = madeUpServer(SCAN_ALL_ONLY)
+      const card = liftFeatures(featuresFix)(server.api)
+      const before = await seenNow(card)
+      server.features = NORMALIZE_ONLY
+      const after = await seenNow(card)
+      return [before.normalize, before.scanAll, after.normalize, after.scanAll, card.normalize.value, card.scanAll.value, server.asked]
+    } catch { return null }
+  }
+  const FOLLOWS = [false, true, true, false, true, false, [['/api/auth/session', 6000], ['/api/auth/session', 6000]]]
+  check('P: FAILS ON THE OLD CODE (L2): an open card reads the switches again at its next pick or upload: after a restart turns switch 1 on and P5 off it sees both, one session read each time, 6 s at most',
+    await follows(), FOLLOWS)
+  check('P: MUTANT (the first answer kept for the page, as before) caught',
+    [same(await follows(), FOLLOWS), same(await follows((s) => s.replace('const mine = ++lastStarted', 'if (lastSettled) return { normalize: normalize.value, scanAll: scanAll.value }\n    const mine = ++lastStarted')), FOLLOWS)], [true, false])
+  check('P: MUTANT (scan-all read from the other switch) caught',
+    [same(await follows(), FOLLOWS), same(await follows((s) => s.replace('scanAll.value = read ? read.scanAll : false', 'scanAll.value = read ? read.normalize : false')), FOLLOWS)], [true, false])
+  check('P: MUTANT (the read with no wait of its own) caught',
+    [same(await follows(), FOLLOWS), same(await follows((s) => s.replace(", { timeout: SWITCHES_READ_MS }", '')), FOLLOWS)], [true, false])
+  const { FOREGROUND } = await import('../client/src/lib/sessionCheck.js')
+  check('P: FAILS ON THE OLD CODE (L2): the read waits what the sign-in check waits in the foreground (6 s)', [lib && lib.SWITCHES_READ_MS, FOREGROUND.timeoutMs], [6000, 6000])
+
+  async function noAnswer(featuresFix) {
+    try {
+      const use = liftFeatures(featuresFix)
+      const server = madeUpServer(BOTH)
+      const card = use(server.api)
+      if (typeof card.refresh !== 'function') return null
+      const on = await card.refresh()
+      server.features = new Error('made-up: no answer')
+      const none = await card.refresh()
+      // Two reads in flight: the older one's answer comes last and changes nothing.
+      let releaseOlder
+      const held = new Promise((r) => { releaseOlder = r })
+      let n = 0
+      const card2 = use({ get: async () => (++n === 1 ? (await held, { features: BOTH }) : { features: OFF }) })
+      const older = card2.refresh()
+      const newer = await card2.refresh()
+      releaseOlder()
+      const olderGot = await older
+      return [on, none, newer, olderGot, card2.normalize.value, card2.scanAll.value]
+    } catch { return null }
+  }
+  const NO_ANSWER = [{ normalize: true, scanAll: true }, { normalize: false, scanAll: false },
+    { normalize: false, scanAll: false }, { normalize: false, scanAll: false }, false, false]
+  check('P: FAILS ON THE OLD CODE (L2): a read with no answer leaves both switches off; and the newest read decides (an older answer arriving later changes nothing)',
+    await noAnswer(), NO_ANSWER)
+  check('P: MUTANT (a read with no answer keeps the last answer) caught',
+    [same(await noAnswer(), NO_ANSWER), same(await noAnswer((s) => s.replace('normalize.value = read ? read.normalize : false', 'normalize.value = read ? read.normalize : normalize.value')), NO_ANSWER)], [true, false])
+  check('P: MUTANT (the older answer wins) caught',
+    [same(await noAnswer(), NO_ANSWER), same(await noAnswer((s) => s.replace('if (mine > lastSettled) {', 'if (true) {')), NO_ANSWER)], [true, false])
+
+  // The card's own handlers, lifted from its source (balanced block) with what each calls injected.
+  function liftHandler(src, signature, deps, prelude = '') {
+    const at = src.indexOf(signature)
+    const body = at < 0 ? null : balancedBlock(src, at)
+    if (!body) return null
+    const names = Object.keys(deps)
+    return new Function(...names, `${prelude}${signature} ${body}\nreturn ${signature.match(/function (\w+)/)[1]}`)(...names.map((k) => deps[k]))
+  }
+  const PAGES = () => [
+    { data: 'data:image/jpeg;base64,TUFERS1VUCAx', isImage: true, name: 'scan-1.jpg', source: 'scanned', status: 'done' },
+    { data: 'data:image/jpeg;base64,TUFERS1VUCAy', isImage: true, name: 'photo-2.jpg', source: '', status: 'done' },
+  ]
+  // The upload task(s) the card hands useUpload when Upload is tapped `taps` times at once.
+  // `during(deps)` runs right after the taps, while the switches are being read.
+  async function uploadTapped(server, after, { cardFix = (s) => s, featuresFix, taps = 1, during, detail = false } = {}) {
+    try {
+      const podSwitches = await openCard(server, after, featuresFix)
+      const uploading = box(false)
+      const calls = []
+      const src = cardFix(du)
+      const deps = {
+        uploading, files: box(PAGES()), selectedType: box('POD'), props: { loadId: 'MU-1', rowIndex: 7, driverName: 'Made Up Driver' },
+        podSwitches, pageSourcesFor: lib.pageSourcesFor, uploadTimeoutFor: lib.uploadTimeoutFor,
+        uploadDocuments: async (tasks) => { uploading.value = true; calls.push(tasks); await tick(1); uploading.value = false; return { failed: [] } },
+        toast: { show: () => {} }, emit: () => {}, uploadFailureToast: () => '',
+        // The card's ref (a plain flag in older code, which the handler then sets as its own).
+        startingUpload: /\nconst startingUpload = ref\(false\)\n/.test(src) ? box(false) : false,
+      }
+      const handleUpload = liftHandler(src, 'async function handleUpload()', deps)
+      if (!handleUpload) return null
+      const runs = Array.from({ length: taps }, () => handleUpload())
+      const busy = during ? during(deps) : null
+      await Promise.all(runs)
+      const tasksOf = calls.map((tasks) => tasks.map((t) => (detail ? { label: t.label, body: t.body, wait: t.timeoutMs ?? null }
+        : { keys: Object.keys(t.body), sources: t.body.pageSources ?? null, wait: t.timeoutMs ?? null })))
+      return detail ? { busy, tasks: tasksOf } : tasksOf
+    } catch { return null }
+  }
+  const TODAY_KEYS = ['loadId', 'rowIndex', 'docType', 'photoData', 'driverName', 'fileType']
+  const flips = async (o) => [await uploadTapped(madeUpServer(OFF), NORMALIZE_ONLY, o), await uploadTapped(madeUpServer(NORMALIZE_ONLY), OFF, o)]
+  const FLIPS = [[[{ keys: [...TODAY_KEYS, 'pageSources'], sources: ['scanned', 'not_routed'], wait: 110000 }]], [[{ keys: TODAY_KEYS, sources: null, wait: null }]]]
+  check('P: FAILS ON THE OLD CODE (L2): an upload after a restart turned switch 1 on carries the page sources and waits 110 s, so a slow one is not sent twice; after one turned it off, it sends neither',
+    await flips(), FLIPS)
+  check('P: MUTANT (the upload goes by what the card read before) caught',
+    [same(await flips(), FLIPS), same(await flips({ cardFix: (s) => s.replace('switches = await podSwitches.refresh()', 'switches = { normalize: podSwitches.normalize.value, scanAll: podSwitches.scanAll.value }') }), FLIPS)], [true, false])
+  const bothOff = async (o) => { const server = madeUpServer(OFF); return [await uploadTapped(server, OFF, o), server.asked.length] }
+  const BOTH_OFF = [[{ keys: TODAY_KEYS, sources: null, wait: null }]]
+  const offSeen = await bothOff()
+  check('P: (guard) both switches off, the upload is as today: no page sources and useUpload\'s own 90 s', offSeen && offSeen[0], BOTH_OFF)
+  check('P: MUTANT (page sources sent whatever the switch) caught',
+    [same(offSeen && offSeen[0], BOTH_OFF), same(((await bothOff({ cardFix: (s) => s.replace('...(normalize ? { pageSources: sources } : {}),', 'pageSources: sources,') })) || [])[0], BOTH_OFF)], [true, false])
+  check('P: FAILS ON THE OLD CODE (L2): ...and what it adds is one session read at the pick and one at the upload (the old page read once, when it opened)', offSeen && offSeen[1], 2)
+  // Every way a read can end without an answer that names a switch on: none at all, the app's own
+  // 6 s timeout (useApi's TIMEOUT shape), an error status, and an answer that carries no switches.
+  const timedOut = Object.assign(new Error('made-up: the request timed out'), { code: 'TIMEOUT', status: 0 })
+  const badGateway = Object.assign(new Error('made-up: Request failed (502)'), { code: '', status: 502 })
+  const unanswered = async (o) => [
+    await uploadTapped(madeUpServer(OFF), new Error('made-up: no answer'), o),
+    await uploadTapped(madeUpServer(NORMALIZE_ONLY), timedOut, o),
+    await uploadTapped(madeUpServer(NORMALIZE_ONLY), badGateway, o),
+    await uploadTapped(madeUpServer(NORMALIZE_ONLY), { raw: { authenticated: false } }, o),
+  ]
+  const AS_TODAY = [[{ keys: TODAY_KEYS, sources: null, wait: null }]]
+  const UNANSWERED = [AS_TODAY, AS_TODAY, AS_TODAY, AS_TODAY]
+  check('P: FAILS ON THE OLD CODE (L2): an upload whose read gets no answer, times out at 6 s, errors or names no switch goes as with both off: no page sources and useUpload\'s own 90 s, even where an earlier read said switch 1 was on',
+    await unanswered(), UNANSWERED)
+  check('P: MUTANT (a read with no answer keeps the last answer) caught',
+    [same(await unanswered(), UNANSWERED), same(await unanswered({ featuresFix: (s) => s.replace('normalize.value = read ? read.normalize : false', 'normalize.value = read ? read.normalize : normalize.value') }), UNANSWERED)], [true, false])
+  check('P: MUTANT (a read with no answer counted as switch 1 on) caught',
+    [same(await unanswered(), UNANSWERED), same(await unanswered({ featuresFix: (s) => s.replace('normalize.value = read ? read.normalize : false', 'normalize.value = read ? read.normalize : true') }), UNANSWERED)], [true, false])
+  const doubleTap = (o) => uploadTapped(madeUpServer(OFF, 20), OFF, { taps: 2, ...o })
+  const tapped = await doubleTap()
+  check('P: (guard) a second tap while the switches are read starts no second upload', tapped && tapped.length, 1)
+  check('P: MUTANT (no guard while the switches are read) caught',
+    [tapped && tapped.length, ((await doubleTap({ cardFix: (s) => s.replace('if (uploading.value || startingUpload.value) return', 'if (uploading.value) return') })) || []).length], [1, 2])
+
+  // While the switches are read: a page removed, the other page turned back to its original photo, the
+  // type changed and the card moved to another load. The tap's pages, type and load are what is sent.
+  const changeDuring = (deps) => {
+    deps.files.value.splice(1, 1)
+    Object.assign(deps.files.value[0], { data: 'data:image/jpeg;base64,T1JJRyAx', source: 'original' })
+    deps.selectedType.value = 'BOL'
+    Object.assign(deps.props, { loadId: 'MU-2', rowIndex: 9, driverName: 'Other Made Up Driver' })
+    return typeof deps.startingUpload === 'object' ? deps.startingUpload.value : null
+  }
+  const changed = (o) => uploadTapped(madeUpServer(OFF, 20), NORMALIZE_ONLY, { during: changeDuring, detail: true, ...o })
+  const AT_THE_TAP = { busy: true, tasks: [[{ label: 'POD (2 pages)', body: { loadId: 'MU-1', rowIndex: 7, docType: 'POD',
+    photoData: ['data:image/jpeg;base64,TUFERS1VUCAx', 'data:image/jpeg;base64,TUFERS1VUCAy'], driverName: 'Made Up Driver', fileType: 'image', pageSources: ['scanned', 'not_routed'] }, wait: 110000 }]] }
+  check('P: FAILS ON THE OLD CODE (L2): a page, type or load change while the switches are read changes nothing sent: the tap\'s two pages, their sources, POD and load MU-1; and the button shows the upload under way meanwhile',
+    await changed(), AT_THE_TAP)
+  check('P: MUTANT (the pages read after the switches) caught',
+    [same(await changed(), AT_THE_TAP), same(await changed({ cardFix: (s) => s.replace('photoData: photoData.length === 1 ? photoData[0] : photoData,', 'photoData: files.value.filter(f => f.data).map(f => f.data),') }), AT_THE_TAP)], [true, false])
+  check('P: MUTANT (the load read after the switches) caught',
+    [same(await changed(), AT_THE_TAP), same(await changed({ cardFix: (s) => s.replace('        loadId,\n        rowIndex,\n        docType,\n        photoData: photoData.length', '        loadId: props.loadId,\n        rowIndex,\n        docType,\n        photoData: photoData.length') }), AT_THE_TAP)], [true, false])
+  check('P: MUTANT (the flag not a ref: the button never shows it) caught',
+    [same(await changed(), AT_THE_TAP), same(await changed({ cardFix: (s) => s.replace('const startingUpload = ref(false)', 'let startingUpload = false').replaceAll('startingUpload.value', 'startingUpload') }), AT_THE_TAP)], [true, false])
+
+  // A pick by Upload File, "+" or drop: does its POD picture go to the scan?
+  async function picked(server, after, { cardFix = (s) => s } = {}) {
+    try {
+      const podSwitches = await openCard(server, after)
+      const files = box([])
+      const sentToScan = []
+      const handleFiles = liftHandler(cardFix(du), 'async function handleFiles(selected)', {
+        podSwitches, files, MAX_SCAN_PAGES: 20, scanning: box(false), selectedType: box('POD'), routesToScan: lib.routesToScan,
+        makeEntry: (f) => ({ status: 'done', source: '', routed: false, ...f }),
+        compressImage: async () => 'data:image/jpeg;base64,TUFERS1VUA==', isDecodedImage: () => true, readFileAsDataURL: async () => '',
+        toast: { show: () => {} }, decodeThenScan: async (items) => { sentToScan.push(items.length) }, decodeForScan: () => null, finishScan: () => {},
+        SCAN_CONCURRENCY: 3, summarizeScan: () => {},
+      }, 'let scanOffStatus = 0\n')
+      if (!handleFiles) return null
+      await handleFiles([{ name: 'made-up-pod.jpg', type: 'image/jpeg', size: 1000 }])
+      return [sentToScan.reduce((a, b) => a + b, 0), files.value.length]
+    } catch { return null }
+  }
+  const pickFlips = async (o) => [await picked(madeUpServer(SCAN_ALL_ONLY), OFF, o), await picked(madeUpServer(OFF), SCAN_ALL_ONLY, o)]
+  const PICK_FLIPS = [[0, 1], [1, 1]]
+  check('P: FAILS ON THE OLD CODE (L2): a pick after a restart turned P5 off sends its POD picture to no scan (nothing to ScanKit); after one turned it on, to the scan',
+    await pickFlips(), PICK_FLIPS)
+  check('P: MUTANT (the pick goes by what the card read before) caught',
+    [same(await pickFlips(), PICK_FLIPS), same(await pickFlips({ cardFix: (s) => s.replace('for the routing below and what ScanKit is asked.\n  await podSwitches.refresh()', 'for the routing below and what ScanKit is asked.') }), PICK_FLIPS)], [true, false])
+
+  // A camera pick (Scan Document): what ScanKit is asked, from the switch as finishScan reads it.
+  async function cameraPicked(server, after, { cardFix = (s) => s } = {}) {
+    try {
+      const podSwitches = await openCard(server, after)
+      const asked = []
+      const handleScanFiles = liftHandler(cardFix(du), 'async function handleScanFiles(event)', {
+        podSwitches, files: box([]), MAX_SCAN_PAGES: 20, scanning: box(false), toast: { show: () => {} },
+        makeEntry: (f) => ({ status: 'queued', ...f }), scanOne: () => {}, SCAN_CONCURRENCY: 3, summarizeScan: () => {},
+        runPool: async (batch) => { batch.forEach(() => asked.push(lib.scanOptions({ normalize: podSwitches.normalize.value, longEdge: 1000 }))) },
+      }, 'let scanOffStatus = 0\n')
+      if (!handleScanFiles) return null
+      await handleScanFiles({ target: { files: [{ name: 'made-up-pod.jpg', type: 'image/jpeg' }], value: 'made-up' } })
+      return asked
+    } catch { return null }
+  }
+  const cameraFlips = async (o) => [await cameraPicked(madeUpServer(NORMALIZE_ONLY), OFF, o), await cameraPicked(madeUpServer(OFF), NORMALIZE_ONLY, o)]
+  const CAMERA_FLIPS = [[{ filter: 'white' }], [{ filter: 'white', outputWidth: 1000 }]]
+  check('P: FAILS ON THE OLD CODE (L2): a camera pick after a restart turned switch 1 off asks ScanKit exactly what it asked before (no width); after one turned it on, the photo long edge',
+    await cameraFlips(), CAMERA_FLIPS)
+  check('P: MUTANT (the camera pick goes by what the card read before) caught',
+    [same(await cameraFlips(), CAMERA_FLIPS), same(await cameraFlips({ cardFix: (s) => s.replace('for what ScanKit is asked (finishScan).\n  await podSwitches.refresh()', 'for what ScanKit is asked (finishScan).') }), CAMERA_FLIPS)], [true, false])
+  async function uploadWaits(srcFix = (s) => s) {
+    try {
+      const timeouts = []
+      const src = srcFix(read('client/src/composables/useUpload.js').replace(/^import .*$/gm, '').replace('export function useUpload', 'function useUpload'))
+      const useUpload = new Function('ref', 'useApi', `${src}\nreturn useUpload`)(box, () => ({ post: async (url, body, opts) => { timeouts.push(opts.timeout); return { success: true } } }))
+      const { uploadDocuments } = useUpload()
+      await uploadDocuments([{ label: 'POD (2 pages)', body: {}, timeoutMs: 110000 }, { label: 'made-up.pdf', body: {} }])
+      return timeouts
+    } catch { return null }
+  }
+  check('P: FAILS ON THE OLD CODE (N7): useUpload gives a task its own wait when it names one, and 90 s otherwise', await uploadWaits(), [110000, 90000])
+  check('P: MUTANT (the task wait ignored) caught', [same(await uploadWaits(), [110000, 90000]), await uploadWaits((s) => s.replace('timeout: timeoutMs > 0 ? timeoutMs : 90000', 'timeout: 90000'))], [true, [90000, 90000]])
+
+  // The card's wiring, read from its source (each rule's mutant: the line edited out of a copy).
+  textRule('P: FAILS ON THE OLD CODE: the card routes Upload File, "+" and drop pictures with the scan-all switch, and decodes them one at a time',
+    (t) => /routesToScan\(\{ scanAll: podSwitches\.scanAll\.value, docType: selectedType\.value, isImage: file\.type\.startsWith\('image\/'\) \}\)/.test(t)
+      && /await decodeThenScan\(routed, \{ decode: decodeForScan, scan: finishScan, concurrency: SCAN_CONCURRENCY \}\)/.test(t),
+    'await decodeThenScan(routed, { decode: decodeForScan, scan: finishScan, concurrency: SCAN_CONCURRENCY })', 'await runPool(routed, scanOne, SCAN_CONCURRENCY)')
+  textRule('P: FAILS ON THE OLD CODE: the card offers the choice in the page preview, and applies it to that page',
+    (t) => /<button v-if="originalChoice" type="button" class="dup-preview-choice" @click\.stop="toggleOriginal">/.test(t)
+      && /const originalChoice = computed\(\(\) => originalChoiceWords\(previewEntry\.value\)\)/.test(t) && /const next = chooseOriginal\(f, f && f\.source !== 'original'\)/.test(t),
+    '<button v-if="originalChoice"', '<button v-if="false"')
+  textRule('P: FAILS ON THE OLD CODE: the card sends each page source and the longer wait only with the normalize switch on, and tags each scan step',
+    (t) => /const sources = pageSourcesFor\(images\)/.test(t) && /\.\.\.\(normalize \? \{ pageSources: sources \} : \{\}\)/.test(t) && /timeoutMs: uploadTimeoutFor\(\{ normalize, docType \}\)/.test(t)
+      && /entry\.source = 'scanned'/.test(t) && /entry\.source = 'fallback'/.test(t),
+    '...(normalize ? { pageSources: sources } : {}),', 'pageSources: sources,')
+  textRule('P: FAILS ON THE OLD CODE: the Upload button is disabled, and reads "Uploading…", while an upload reads the switches (L2)',
+    (t) => /\nconst startingUpload = ref\(false\)\n/.test(t) && /:disabled="files\.length === 0 \|\| uploading \|\| startingUpload \|\| scanning"/.test(t)
+      && /: startingUpload \? 'Uploading…' : `Upload \$\{selectedType\}/.test(t),
+    ':disabled="files.length === 0 || uploading || startingUpload || scanning"', ':disabled="files.length === 0 || uploading || scanning"')
+  textRule('P: FAILS ON THE OLD CODE: the card shows the office note with the user role and the switch',
+    (t) => /<p v-if="largePdfNote" class="doc-warn">\{\{ largePdfNote \}\}<\/p>/.test(t) && /role: auth\.user\?\.role,/.test(t) && /normalize: podSwitches\.normalize\.value,\n\s*role:/.test(t),
+    'role: auth.user?.role,', "role: 'Super Admin',")
+
+  for (const r of libRules) {
+    const m = await libWith(r.from, r.to)
+    check(`P: MUTANT for "${r.label.replace(/^P: (FAILS ON THE OLD CODE(?: \([A-Z0-9]+\))?: |\(guard\) )/, '').slice(0, 70)}…" caught`, [r.control, m !== null, m ? await holds(r.fn, m) : null], [true, true, false])
+  }
+  for (const r of textRules) {
+    const edited = du.split(r.from).length - 1 === 1 ? du.replace(r.from, r.to) : null
+    check(`P: MUTANT for "${r.label.replace(/^P: FAILS ON THE OLD CODE: /, '').slice(0, 70)}…" caught`, [r.control, edited !== null, edited ? r.fn(edited) === true : null], [true, true, false])
+  }
+  for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true })
 }
 
 console.log(`\ndriver-receipt-flow: ${pass} passed, ${fail} failed`)

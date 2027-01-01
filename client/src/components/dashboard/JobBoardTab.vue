@@ -11,10 +11,13 @@
     <div class="dash-search-bar" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
         <Input v-model="searchQuery" type="text" :placeholder="isMobile ? SEARCH_PLACEHOLDER_PHONE : SEARCH_PLACEHOLDER" class="max-w-[320px]" />
+        <!-- Stays while it is on, even at (0), so a refresh that leaves no load
+             to review can't hide the filter with every load behind it. -->
         <button
-          v-if="needsReviewCount > 0"
+          v-if="needsReviewCount > 0 || needsReviewOnly"
           type="button"
           :style="reviewToggleStyle"
+          :aria-pressed="needsReviewOnly"
           :title="needsReviewOnly ? 'Showing only loads that need review' : REVIEW_FILTER_TITLE"
           @click="needsReviewOnly = !needsReviewOnly"
         >
@@ -27,7 +30,7 @@
 
     <div class="overflow-x-auto">
       <SkeletonLoader v-if="loading" />
-      <EmptyState v-else-if="filteredJobs.length === 0">{{ needsReviewOnly ? 'No unassigned loads need review.' : (searchQuery ? 'No loads match your search.' : 'All loads are assigned.') }}</EmptyState>
+      <EmptyState v-else-if="filteredJobs.length === 0">{{ emptyMessage }}</EmptyState>
       <!-- Mobile: card-per-load. Tap the card body → detail modal. Assign
            dropdown stays inline so dispatch can handle the most common
            action without opening anything. -->
@@ -144,6 +147,7 @@
           <DialogDescription class="sr-only">Details for load {{ loadIdShownValue }}</DialogDescription>
         </DialogHeader>
         <div style="padding:1.25rem;overflow-y:auto;flex:1;">
+          <TrackLinkRevoke v-if="loadRefValue && !selectedLoadIdWithheld" :load-id="loadRefValue" />
           <!-- An unconfirmed rate-con pickup date: why, and in an open month the
                button that keeps the date as it is (the closed-month code has none). -->
           <div v-if="selectedJob && pickupReview(selectedJob)" class="pickup-review" role="note">
@@ -187,6 +191,7 @@
             <DriverRouteMap :load="selectedJob" :headers="mapHeaders" :driver-position="null" dispatch-mode />
           </div>
           <DriverInstructionsSection :load-id="loadRefValue" :open="!!selectedJob" @changed="onInstructionsChanged" />
+          <RateConStopDetailsSection :load-id="loadRefValue" :open="!!selectedJob" />
         </div>
       </DialogContent>
     </Dialog>
@@ -220,7 +225,7 @@
     </ConfirmModal>
 
     <!-- Queue confirm — appears when dispatching to a driver who's already on
-         a load or has queued loads. Per Desoren King 2026-05-20. -->
+         a load or has queued loads. Per Desilas Knox 2026-05-20. -->
     <ConfirmModal
       :open="!!pendingAssignment"
       title="Queue this load?"
@@ -261,6 +266,7 @@
       :warnings="rateConWarnings"
       :pdf-base64="rateConPdf"
       :file-name="rateConFileName"
+      :stop-details="rateConStopDetails"
       @created="onRateConCreated"
     />
   </div>
@@ -285,12 +291,16 @@ import ConfirmModal from '../shared/ConfirmModal.vue'
 import RateConDropzone from '../shared/RateConDropzone.vue'
 import RateConReviewModal from '../shared/RateConReviewModal.vue'
 import DriverInstructionsSection from './DriverInstructionsSection.vue'
+import TrackLinkRevoke from './TrackLinkRevoke.vue'
+import RateConStopDetailsSection from './RateConStopDetailsSection.vue'
 import { freshInstructionCodes } from '../../lib/driverInstructionsView'
+import { newTrackLink } from '../../lib/loadTrackLink'
 import { useAuthStore } from '../../stores/auth'
 import { useDashboardStore } from '../../stores/dashboard'
 import { needsReview, countNeedsReview, reviewBadgeText, reviewReasonText, REVIEW_FILTER_TITLE, pickupReview, pickupReviewText, canMarkPickupConfirmed, pickupConfirmTitle, pickupConfirmLabel, runPickupConfirm, pickupConfirmedToast, pickupConfirmErrorText, pickupChanged, withoutPickupReview, freshReview, freshPane } from '../../lib/loadReview'
 import { pickupArrivalLine } from '../../lib/pickupArrival'
 import { searchLoads, refChipText, SEARCH_PLACEHOLDER, SEARCH_PLACEHOLDER_PHONE } from '../../lib/loadSearch'
+import { completedEmptyText } from '../../lib/completedLoadsFilters'
 import { parseJsonCell, detailValue } from '../../lib/loadDetail'
 import { offDutySuffix } from '../../lib/availabilityText'
 import { loadRef, loadIdShown, loadIdWithheld } from '../../lib/loadRef'
@@ -385,6 +395,12 @@ const searchResult = computed(() => {
 })
 const filteredJobs = computed(() => searchResult.value.rows)
 function refVia(job) { return searchResult.value.via.get(job) || null }
+// The empty list names what is on. The count is over every unassigned load,
+// searched or not, so with a search typed the line names the search as well.
+const emptyMessage = computed(() => {
+  if (searchQuery.value.trim()) return completedEmptyText({ review: needsReviewOnly.value, search: true })
+  return needsReviewOnly.value ? 'No unassigned loads need review.' : 'All loads are assigned.'
+})
 const reviewToggleStyle = computed(() => ({
   display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
   padding: '0.4rem 0.75rem', fontSize: '0.75rem', fontWeight: '600',
@@ -437,7 +453,7 @@ const phoneSourceCol = computed(() => props.headers.find(h => /phone/i.test(h)) 
 // matched origin/pickup and destination/drop columns for synthetic
 // "Pickup" / "Drop-off" labels that render clean "City, ST ZIP" values
 // from the server-side _pickupLocation / _dropLocation enrichment.
-// Desoren asked for this 2026-04-20 — the raw pickup-info / drop-off-info
+// Desilas asked for this 2026-04-20 — the raw pickup-info / drop-off-info
 // sheet columns carry broker references that were confusing.
 const ORIGIN_KW_RE = /origin|pickup|shipper/i
 const DEST_KW_RE = /dest|drop|receiver|delivery/i
@@ -517,7 +533,7 @@ function driverLabel(d) {
   return d.name + suffix + offDutySuffix(d.offUntil)
 }
 
-// Per Desoren (2026-05-20): when dispatching to a driver who's already on a
+// Per Desilas (2026-05-20): when dispatching to a driver who's already on a
 // load or has queued loads, confirm the queue position before posting. Avoids
 // silently stacking 3+ loads on someone by accident.
 const pendingAssignment = ref(null)
@@ -586,9 +602,17 @@ function runCancel() {
   cancelReason.value = ''
 }
 
+// Each copy is a new link of the load's own (lib/loadTrackLink.js): it shows the driver's
+// name until the load is delivered, and the load's links can all be revoked at once.
 async function copyTrackingLink() {
   if (!loadIdValue.value || selectedLoadIdWithheld.value) return
-  const url = `${window.location.origin}/track/${encodeURIComponent(loadIdValue.value)}`
+  let url
+  try {
+    url = await newTrackLink(api, String(loadIdValue.value), window.location.origin)
+  } catch (e) {
+    toast(e && e.message ? e.message : 'The tracking link could not be made. Try again.', 'error')
+    return
+  }
   try {
     await navigator.clipboard.writeText(url)
     linkCopied.value = true
@@ -636,12 +660,14 @@ const rateConFields = ref({})
 const rateConWarnings = ref([])
 const rateConPdf = ref('')
 const rateConFileName = ref('')
+const rateConStopDetails = ref(null)
 
-function onRateConExtracted(fields, warnings, pdfBase64, fileName) {
+function onRateConExtracted(fields, warnings, pdfBase64, fileName, stopDetails) {
   rateConFields.value = fields || {}
   rateConWarnings.value = warnings || []
   rateConPdf.value = pdfBase64 || ''
   rateConFileName.value = fileName || ''
+  rateConStopDetails.value = stopDetails || null
   rateConOpen.value = true
 }
 

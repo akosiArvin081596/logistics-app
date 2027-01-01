@@ -258,7 +258,7 @@ Nothing below renders on an ordinary month. A month with no carry looks exactly 
 |---|---|---|
 | 🔴 | `Raw expense entries against your trucks. The Cash Flow total above reflects bottom-line P&L (completed-load expenses + maintenance + compliance) and may differ.` | Footer total |
 | ⚪ | `No expenses found for the selected filters.` | Empty |
-| ⚪ | `PDF receipt (office copy)` | Receipt column, on a receipt filed as a PDF (a toll statement, an emailed order). **New 2026-10-22 (Arvin's decision):** a PDF receipt's file is kept by the office (Super Admin and Dispatcher open it); the investor sees this text instead of a "PDF" link. Photo receipts are unchanged. |
+| ⚪ | `PDF receipt (office copy)` | Receipt column, on a receipt filed as a PDF (a toll statement, an emailed order). **New 2026-10-22 (the developer's decision):** a PDF receipt's file is kept by the office (Super Admin and Dispatcher open it); the investor sees this text instead of a "PDF" link. Photo receipts are unchanged. |
 
 > ⚠️ This one **admits two totals disagree** and asks the investor to accept it. Same family as the $9,707 problem. Worth a decision.
 
@@ -686,6 +686,14 @@ When a Super Admin marks part or all of a receipt as the driver's own purchase, 
 | Flag | Exact text | Where / when | Status |
 |---|---|---|---|
 | ⚪ | `Receipt credit (not a truck cost)` | Payouts → a month's **Trip Expenses** breakdown, as a negative line, only in the open month that carries such a credit. | **New — awaiting client approval; off until PERSONAL_EXPENSE_DEDUCTIONS_ENABLED is switched on** |
+
+---
+
+## 21. Documents (the Document Portal)
+
+| Flag | Exact text | Where / when | Status |
+|---|---|---|---|
+| ⚪ | `Couldn't load your documents. Try again.` | In place of the table when the document list fails to load. It used to read `No documents found.`, as if the investor had none. No page shows the Document Portal today, so investors see this only once it is back on one. | **New 2026-12-22, approved by Arvin as a draft; the words may change** |
 
 ---
 

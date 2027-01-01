@@ -99,7 +99,7 @@ let useMessagesStore
 try { useMessagesStore = loadStore() } catch (err) { ok(`stores/messages.js loads (${err.message})`, false) }
 
 const INVESTOR = 'inv_t'
-const DRIVER = 'Tamsin Vale'
+const DRIVER = 'Thalia Vogt'
 const markCalls = () => calls.filter((c) => c.method === 'PUT' && c.url === '/api/messages/read')
 
 if (useMessagesStore) {

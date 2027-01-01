@@ -247,7 +247,7 @@ const STAMP = "2026-10-20T14:00:00.000Z";
 const ACCOUNTS = [
 	[1, "root_admin", "Super Admin", "", "Root-Admin-1!"],
 	[7, "owner_named", "Super Admin", "", "Owner-Named-7!"],
-	[8, "arvin_named", "Super Admin", "", "Arvin-Named-8!"],
+	[8, "devel_named", "Super Admin", "", "Arvin-Named-8!"],
 	[9, "desk_sa", "Super Admin", "", "Desk-Sa-9!"],
 	[20, "desk_one", "Dispatcher", "", "Desk-One-20!"],
 	[30, "dana_driver", "Driver", "Dana Driver", "Dana-Driver-30!"],
@@ -398,12 +398,14 @@ async function startWorld({ flagOn = true, list = null, signOut = true, replica 
 			`${SRCS.signInRefusal}\n${SRCS.signInAudit}\n${SRCS.signInNotice}\nreturn disabledSignInRefusal;`)(
 			audit.logAuditRefusal, signIn, adminEmail, lib.noticeWindow(60 * 60 * 1000), lib, TZ, sendEmail, invoiceEmailHtml)
 		: () => ({ error: "server.js has no disabledSignInRefusal()" });
+	// APP_TIMEZONE_ERA: no time zone switch set, as server.js builds it then.
 	mount(SRCS.login, {
 		app, loginLimiter: passThrough, db, bcrypt: hookedBcrypt, stampLastLogin, disconnectSessionSockets: loginDisconnect,
-		APP_TIMEZONE: TZ, disabledSignInRefusal, signIn,
+		APP_TIMEZONE: TZ, APP_TIMEZONE_ERA: {}, disabledSignInRefusal, signIn,
 	});
 	mount(SRCS.logout, { app, disconnectSessionSockets: helpers.disconnectSessionSockets, signIn });
-	mount(SRCS.session, { app, APP_TIMEZONE: TZ, MESSAGE_VOICE_NOTES_ENABLED: false });
+	// POD_UPLOAD_FEATURES: the upload card's switches, none named here.
+	mount(SRCS.session, { app, APP_TIMEZONE: TZ, APP_TIMEZONE_ERA: {}, MESSAGE_VOICE_NOTES_ENABLED: false, POD_UPLOAD_FEATURES: {} });
 	mount(SRCS.change, {
 		app, requireAuth, changePasswordLimiter: passThrough, db, bcrypt: hookedBcrypt, purgeUserSessions, logAudit: audit.logAudit,
 		liveSessionIds: helpers.liveSessionIds, disconnectSessionSockets: helpers.disconnectSessionSockets,
@@ -761,7 +763,7 @@ const SECTIONS = {
 			try {
 				w.db.prepare("DELETE FROM users WHERE id = 9").run();
 				disableDirect(w.db, 7);
-				const stale = await login(w, "arvin_named");
+				const stale = await login(w, "devel_named");
 				w.db.prepare("UPDATE users SET role = 'Dispatcher' WHERE id = 8").run(); // the purge skipped
 				const r = await request(w.port, "DELETE", "/api/users/1", { cookie: stale.cookie });
 				const want = signOut ? "401" : "409 LAST_SUPER_ADMIN";

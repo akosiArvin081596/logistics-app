@@ -9,6 +9,8 @@
 //   §2 reads: A1 ranges as the app writes them, Google's trimming, FORMULA render
 //   §3 writes: update, batchUpdate, append, row deletes; each saved to the
 //      working copy file and nowhere else; null skips a cell as the API does
+//   §3b the create routes' append range ('Job Tracking'!A:B): a bottom row with
+//      cells only from column X doesn't move it out of column A
 //   §4 errors shaped like the API's (unknown spreadsheet, unknown tab), and a
 //      batch refused whole: no request of a refused batch is applied
 //   §5 isolation: no googleapis module is loaded and nothing but the file is written
@@ -55,11 +57,11 @@ function workingCopy() {
 				sheets: [
 					tab(0, "Job Tracking", 0, [
 						["Load ID", "Driver", "Status", "  Payment  "],
-						["L1", "Avery Stone", "Delivered", "$1,500.00"],
-						["L2", "Blake Rivers", "In Transit", "$900.00", "", ""],
+						["L1", "Avery Stoyt", "Delivered", "$1,500.00"],
+						["L2", "Blake Rondel", "In Transit", "$900.00", "", ""],
 						["L3", "", "Unassigned"],
 					], { "1:3": "=1500" }),
-					tab(7, "Carrier Database", 1, [["Driver Name", "Phone"], ["Avery Stone", "555-0100"]]),
+					tab(7, "Carrier Database", 1, [["Driver Name", "Phone"], ["Avery Stoyt", "555-0100"]]),
 				],
 			},
 			[ARCHIVE]: { role: "archive", properties: { title: "Archive (test)" }, sheets: [tab(3, "Job Tracking", 0, [["Load ID"], ["OLD1"]])] },
@@ -94,19 +96,19 @@ const onDisk = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 	const s = fake.createFakeSheets({ file });
 	const get = async (range, extra = {}) => (await s.spreadsheets.values.get({ spreadsheetId: MAIN, range, ...extra })).data;
 	eq("a whole tab: rows as stored, trailing empty cells trimmed", (await get("Job Tracking")).values, [
-		["Load ID", "Driver", "Status", "  Payment  "], ["L1", "Avery Stone", "Delivered", "$1,500.00"], ["L2", "Blake Rivers", "In Transit", "$900.00"], ["L3", "", "Unassigned"],
+		["Load ID", "Driver", "Status", "  Payment  "], ["L1", "Avery Stoyt", "Delivered", "$1,500.00"], ["L2", "Blake Rondel", "In Transit", "$900.00"], ["L3", "", "Unassigned"],
 	]);
 	eq("the header row (Job Tracking!1:1)", (await get("Job Tracking!1:1")).values, [["Load ID", "Driver", "Status", "  Payment  "]]);
-	eq("one column (B:B)", (await get("Job Tracking!B:B")).values, [["Driver"], ["Avery Stone"], ["Blake Rivers"]]);
-	eq("a block (A2:B3)", (await get("Job Tracking!A2:B3")).values, [["L1", "Avery Stone"], ["L2", "Blake Rivers"]]);
+	eq("one column (B:B)", (await get("Job Tracking!B:B")).values, [["Driver"], ["Avery Stoyt"], ["Blake Rondel"]]);
+	eq("a block (A2:B3)", (await get("Job Tracking!A2:B3")).values, [["L1", "Avery Stoyt"], ["L2", "Blake Rondel"]]);
 	eq("one cell (C3)", (await get("Job Tracking!C3")).values, [["In Transit"]]);
-	eq("an open-ended range (A3:B)", (await get("'Job Tracking'!A3:B")).values, [["L2", "Blake Rivers"], ["L3"]]);
+	eq("an open-ended range (A3:B)", (await get("'Job Tracking'!A3:B")).values, [["L2", "Blake Rondel"], ["L3"]]);
 	eq("past the data: no values key at all", "values" in (await get("Job Tracking!A50:B60")), false);
 	eq("FORMULA render shows the formula", (await get("Job Tracking!D2", { valueRenderOption: "FORMULA" })).values, [["=1500"]]);
 	eq("a quoted name with a quote in it parses", fake.parseA1("'It''s'!A1").sheet, "It's");
 	eq("the tab name matches case aside, as Google does", (await get("job tracking!A1")).values, [["Load ID"]]);
 	const bg = await s.spreadsheets.values.batchGet({ spreadsheetId: MAIN, ranges: ["Job Tracking!A1", "Carrier Database"] });
-	eq("batchGet answers each range in order", bg.data.valueRanges.map((v) => v.values), [[["Load ID"]], [["Driver Name", "Phone"], ["Avery Stone", "555-0100"]]]);
+	eq("batchGet answers each range in order", bg.data.valueRanges.map((v) => v.values), [[["Load ID"]], [["Driver Name", "Phone"], ["Avery Stoyt", "555-0100"]]]);
 	const meta = await s.spreadsheets.get({ spreadsheetId: MAIN, fields: "sheets.properties.title" });
 	eq("spreadsheets.get lists every tab with its sheetId", meta.data.sheets.map((t) => [t.properties.title, t.properties.sheetId]), [["Job Tracking", 0], ["Carrier Database", 7]]);
 	eq("the archive is its own spreadsheet", (await s.spreadsheets.values.get({ spreadsheetId: ARCHIVE, range: "Job Tracking" })).data.values, [["Load ID"], ["OLD1"]]);
@@ -117,11 +119,11 @@ const onDisk = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 	eq("update answers the range it wrote", [up.data.updatedRange, up.data.updatedCells], ["'Job Tracking'!C3:C3", 1]);
 	eq("...and the next read sees it", (await get("Job Tracking!C3")).values, [["Delivered"]]);
 	eq("...and it is saved in the working copy file", onDisk(file).spreadsheets[MAIN].sheets[0].values[2][2], "Delivered");
-	await s.spreadsheets.values.update({ spreadsheetId: MAIN, range: "Job Tracking!A2:C2", resource: { values: [[null, "Avery  Stone", 12]] } });
-	eq("null skips a cell; numbers are stored as their text", (await get("Job Tracking!A2:C2")).values, [["L1", "Avery  Stone", "12"]]);
-	const bu = await s.spreadsheets.values.batchUpdate({ spreadsheetId: MAIN, requestBody: { valueInputOption: "USER_ENTERED", data: [{ range: "Job Tracking!B4", values: [["Casey Moss"]] }, { range: "Job Tracking!C4", values: [["Assigned"]] }] } });
-	eq("values.batchUpdate writes every range", [bu.data.totalUpdatedCells, (await get("Job Tracking!B4:C4")).values], [2, [["Casey Moss", "Assigned"]]]);
-	const ap = await s.spreadsheets.values.append({ spreadsheetId: MAIN, range: "Job Tracking", valueInputOption: "USER_ENTERED", requestBody: { values: [["L4", "Dana Reed", "Unassigned"]] } });
+	await s.spreadsheets.values.update({ spreadsheetId: MAIN, range: "Job Tracking!A2:C2", resource: { values: [[null, "Avery  Stoyt", 12]] } });
+	eq("null skips a cell; numbers are stored as their text", (await get("Job Tracking!A2:C2")).values, [["L1", "Avery  Stoyt", "12"]]);
+	const bu = await s.spreadsheets.values.batchUpdate({ spreadsheetId: MAIN, requestBody: { valueInputOption: "USER_ENTERED", data: [{ range: "Job Tracking!B4", values: [["Casey Mabe"]] }, { range: "Job Tracking!C4", values: [["Assigned"]] }] } });
+	eq("values.batchUpdate writes every range", [bu.data.totalUpdatedCells, (await get("Job Tracking!B4:C4")).values], [2, [["Casey Mabe", "Assigned"]]]);
+	const ap = await s.spreadsheets.values.append({ spreadsheetId: MAIN, range: "Job Tracking", valueInputOption: "USER_ENTERED", requestBody: { values: [["L4", "Dana Rist", "Unassigned"]] } });
 	eq("append lands below the last row, and says where (the app reads the row from it)", ap.data.updates.updatedRange, "'Job Tracking'!A5:C5");
 	ok("...which the app's own parse reads as row 5", /![A-Z]+(\d+)/.exec(ap.data.updates.updatedRange)[1] === "5");
 	await s.spreadsheets.values.update({ spreadsheetId: MAIN, range: "Job Tracking!D5", requestBody: { values: [["=SUM(1,2)"]] } });
@@ -136,6 +138,59 @@ const onDisk = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 	eq("a restarted replica reads what it wrote", (await reopened.spreadsheets.values.get({ spreadsheetId: MAIN, range: "Job Tracking!A5" })).data.values, [["L4"]]);
 	eq("the working copy is the only file in its folder (the write is renamed into place)", fs.readdirSync(dir), ["sheets.json"]);
 	eq("the working copy stays private (0600)", (fs.statSync(file).mode & 0o777).toString(8), "600");
+
+	// ---- §3b the create routes' anchored append ---------------------------------------
+	console.log("§3b an append anchored on A:B, as both create routes send it");
+	{
+		let landing = null;
+		let stray = null;
+		try {
+			landing = require(path.join(ROOT, "lib", "sheet-append-landing.js"));
+			stray = require(path.join(ROOT, "lib", "job-tracking-stray-rows.js"));
+		} catch (e) { ok("the landing helper and the stray-row finder load", false, e.message); }
+		const routes = require("./lib/server-source").serverSource();
+		ok("both create routes append with the anchored range",
+			routes.includes("range: sheetAppendLanding.anchorRange(sheetName),") && routes.includes('range: sheetAppendLanding.anchorRange("Job Tracking"),'));
+		if (landing && stray) {
+			const headers = ["Contract ID", "Load ID", "Details", ...Array.from({ length: 23 }, (_, i) => `Col ${i + 4}`)];
+			const loadRow = (id) => ["", id, "Dry van"];
+			// Cells from column X (index 23) only: the stray shape that moved a bare-tab append.
+			const strayRow = [...Array(23).fill(""), "C-771200999", "771200999", "Flatbed", "$900.00"];
+			const copy = (rows) => {
+				const { file: f } = workingCopy();
+				const d = onDisk(f);
+				d.spreadsheets[MAIN].sheets[0].values = rows;
+				fs.writeFileSync(f, JSON.stringify(d));
+				return fake.createFakeSheets({ file: f });
+			};
+			const appendTo = async (sheets, range, id) => (await sheets.spreadsheets.values.append({
+				spreadsheetId: MAIN, range, valueInputOption: "USER_ENTERED", requestBody: { values: [loadRow(id)] },
+			})).data;
+			const rowAt = async (sheets, n) => (await sheets.spreadsheets.values.get({ spreadsheetId: MAIN, range: `Job Tracking!${n}:${n}` })).data.values;
+			const base = [headers, loadRow("771200101"), loadRow("771200102"), [], strayRow];
+			const anchored = await appendTo(copy(base.map((r) => r.slice())), landing.anchorRange("Job Tracking"), "771200103");
+			const bare = await appendTo(copy(base.map((r) => r.slice())), "Job Tracking", "771200103");
+			eq("a bottom row with cells only from X doesn't move it: column A, row 4 (a bare tab range lands after the stray, row 6)",
+				[anchored.updates.updatedRange, bare.updates.updatedRange], ["'Job Tracking'!A4:C4", "'Job Tracking'!A6:C6"]);
+			eq("...its answer passes the routes' landing check (the table it names ends on row 3)",
+				[anchored.tableRange, landing.landingVerdict(anchored).ok], ["'Job Tracking'!A1:C3", true]);
+			const s2 = copy(base.map((r) => r.slice()));
+			await appendTo(s2, landing.anchorRange("Job Tracking"), "771200103");
+			eq("...and the stray row is left as it was", await rowAt(s2, 5), [strayRow]);
+			// The stray directly under the last load: the append writes that row from column A
+			// (OVERWRITE), and what it leaves past the last header is what Data Issues lists.
+			const s3 = copy([headers, loadRow("771200101"), [...Array(26).fill(""), "left over"]]);
+			const under = await appendTo(s3, landing.anchorRange("Job Tracking"), "771200104");
+			const listed = stray.findStrayRows((await s3.spreadsheets.values.get({ spreadsheetId: MAIN, range: "Job Tracking" })).data.values);
+			eq("a stray straight under the last load: the new row still starts in column A, and Data Issues lists the cell it left past the headers",
+				[under.updates.updatedRange, listed.rows.map((r) => [r.row, r.loadId, r.pastHeaders])], ["'Job Tracking'!A3:C3", [[3, "771200104", true]]]);
+			// Columns A and B blank everywhere: an A:B range meets no table and the row goes to A1, over the header row.
+			const s4 = copy([["", "", "Distance", "Rate Per Mile"], ["", "", "512 Miles", "$2.10"]]);
+			const top = await appendTo(s4, landing.anchorRange("Job Tracking"), "771200106");
+			eq("a tab with A and B blank everywhere: no table, the row lands on A1, and the landing check refuses it as the header row",
+				[top.tableRange || "none", top.updates.updatedRange, landing.landingVerdict(top).reason], ["none", "'Job Tracking'!A1:C1", "header_row"]);
+		}
+	}
 
 	// ---- §4 errors -----------------------------------------------------------------
 	console.log("§4 errors");

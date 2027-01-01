@@ -71,6 +71,9 @@
  *      while a junk purchase price is refused; the create lock and the INSERT
  *      given the parsed values; the create_truck line naming the tank and MPG
  *      when set.
+ *   §4b POST while investors are read-only — an Investor's is 403
+ *      INVESTOR_READ_ONLY, or a retryable 503 when the switch can't be read,
+ *      before anything is parsed, locked or written; staff add trucks as before.
  *   §5 source pins — both routes parse (the admin fee included) before their
  *      lock, their first await and their first write; no sent amount goes
  *      through parseFloat; each row held to its own ceiling; exactly one
@@ -303,20 +306,20 @@ function makeDb() {
 	const user = db.prepare("INSERT INTO users (id, username, password_hash, role, driver_name, full_name, company_name) VALUES (?, ?, 'x', ?, ?, ?, ?)");
 	user.run(1, "super_admin", "Super Admin", "", "", "");
 	user.run(2, "kevin", "Dispatcher", "", "Kevin Dispatch", "");
-	user.run(3, "sking", "Driver", "Soren King", "Soren King", "");
+	user.run(3, "sknox", "Driver", "Silas Knox", "Silas Knox", "");
 	user.run(4, "bdriver", "Driver", "Bob Driver", "Bob Driver", "");
 	user.run(5, "acme", "Investor", "", "Acme Holdings", "Acme Holdings");
 	user.run(9, "lx", "Investor", "", "LX Capital", "LX Capital");
-	db.prepare("INSERT INTO drivers_directory (id, driver_name, city, state, trucks) VALUES (1, 'Soren King', 'Houston', 'TX', 'LogisX-#33')").run();
+	db.prepare("INSERT INTO drivers_directory (id, driver_name, city, state, trucks) VALUES (1, 'Silas Knox', 'Houston', 'TX', 'LogisX-#33')").run();
 	db.prepare(`INSERT INTO trucks (id, unit_number, make, model, year, status, assigned_driver, owner_id, driver_pay_daily,
 		purchase_price, maintenance_fund_monthly, fuel_tank_gallons, avg_mpg, insurance_monthly, eld_monthly, truck_payment_monthly,
 		hvut_annual, irp_annual, admin_fee_pct, created_at)
-		VALUES (1, 'LogisX-#33', 'Freightliner', 'Cascadia', 2021, 'Active', 'Soren King', 5, 250,
+		VALUES (1, 'LogisX-#33', 'Freightliner', 'Cascadia', 2021, 'Active', 'Silas Knox', 5, 250,
 		85000, 800, 203, 6.5, 1630, 50, 1200, 580, 1380, 50, '2026-04-15 03:10:50')`).run();
 	db.prepare(`INSERT INTO trucks (id, unit_number, make, status, assigned_driver, owner_id, admin_fee_pct, created_at)
 		VALUES (2, 'Logisx-#91', 'Freightliner', 'Active', '', 5, NULL, '2026-05-21 12:07:08')`).run();
-	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (1, 'Soren King', '2026-09-01')").run();
-	db.prepare("INSERT INTO carrier_driver_history (carrier_name, driver_name, started_at) VALUES ('Acme Holdings', 'Soren King', '2026-09-01')").run();
+	db.prepare("INSERT INTO truck_assignments (truck_id, driver_name, start_date) VALUES (1, 'Silas Knox', '2026-09-01')").run();
+	db.prepare("INSERT INTO carrier_driver_history (carrier_name, driver_name, started_at) VALUES ('Acme Holdings', 'Silas Knox', '2026-09-01')").run();
 	return db;
 }
 
@@ -368,6 +371,7 @@ function addForm(over = {}) {
 // A JSON number too large for a double arrives as Infinity.
 const WIRE_1E999 = JSON.parse('{"v":1e999}').v;
 
+const READ_ONLY = (() => { try { return require("../lib/investor-read-only-switch"); } catch { return null; } })();
 // One app: registers each lifted route and answers one request at a time.
 function mountRoute(routeSrc, env) {
 	let handler = null;
@@ -404,14 +408,17 @@ async function quiet(fn) {
 // the row production writes.
 // `activeLoad`, when given, answers the active-load check in place of the
 // default (a yield, then "free"); § 8 hands in one that waits until released.
-function mountAll(db, { activeLoad = null } = {}) {
+// `readOnly` is what the "Investors can't change trucks or legal files" switch holds (none: off).
+function mountAll(db, { activeLoad = null, readOnly = null } = {}) {
 	const m = buildModule(db);
 	const seen = { editLockSeen: [], createLockSeen: [], activeLoad: 0, synced: [] };
 	const refuse = (req, res) => res.status(409).json({ code: "PERIOD_STUB" });
+	const settings = { prepare: () => ({ get: () => (readOnly === null ? undefined : { value: readOnly }) }) };
 	const env = {
 		db,
 		...m,
 		...PHOTO_CHECK,
+		investorReadOnly: READ_ONLY && READ_ONLY.create({ db: settings, logAudit() {}, notifyChange() {}, log: { error() {} } }),
 		syncDriverToCarrierSheet: (name, opts = {}) => {
 			seen.synced.push({ name, action: opts.action });
 			return m.syncDriverToCarrierSheet(name, opts);
@@ -774,8 +781,8 @@ async function putSuccessSection() {
 // ═══════════════════════════════════════════════════════════════ §3b
 // drivers_directory.trucks is the unit number shown beside a driver on the
 // dispatch Dashboard's fleet list and the Drivers Database page, and
-// syncDriverToCarrierSheet() re-reads it from `trucks`. In the fixture Soren
-// King drives LogisX-#33 and his directory row says so; Logisx-#91 has no
+// syncDriverToCarrierSheet() re-reads it from `trucks`. In the fixture Silas
+// Knox drives LogisX-#33 and his directory row says so; Logisx-#91 has no
 // driver; Bob Driver has neither a truck nor a directory row.
 async function putRenameSyncSection() {
 	section("§3b PUT /api/trucks/:id — a unit-number rename refreshes the driver's directory row");
@@ -791,10 +798,10 @@ async function putRenameSyncSection() {
 		const app = mountAll(db);
 		const r = await app.put(DISPATCHER, 1, { unitNumber: unit });
 		const t = truckRow(db, 1);
-		ok(r.status === 200 && t.unit_number === unit && t.assigned_driver === "Soren King",
+		ok(r.status === 200 && t.unit_number === unit && t.assigned_driver === "Silas Knox",
 			`§3b ${label} to ${unit}: 200, renamed, the driver kept (got ${r.status} ${JSON.stringify(r.body)}, ${t.unit_number} / ${t.assigned_driver})`);
-		ok(synced(app) === updates("Soren King"), `§3b ${label}: exactly one directory sync, for the driver on the truck (got ${synced(app)})`);
-		ok(dirTrucks(db, "Soren King") === unit, `§3b ${label}: his directory row shows ${unit} (got ${JSON.stringify(dirTrucks(db, "Soren King"))})`);
+		ok(synced(app) === updates("Silas Knox"), `§3b ${label}: exactly one directory sync, for the driver on the truck (got ${synced(app)})`);
+		ok(dirTrucks(db, "Silas Knox") === unit, `§3b ${label}: his directory row shows ${unit} (got ${JSON.stringify(dirTrucks(db, "Silas Knox"))})`);
 	}
 	// The stored number resent, exactly or padded, is not a rename.
 	for (const [label, unit] of [["resent as stored", "LogisX-#33"], ["resent padded", "  LogisX-#33  "]]) {
@@ -828,11 +835,11 @@ async function putRenameSyncSection() {
 	// it leaves on the truck, then a different one it took off — and nobody twice.
 	for (const [label, body, calls, rows] of [
 		["a rename that also assigns Bob Driver", (t) => ({ unitNumber: "LogisX-#34", assignedDriver: "Bob Driver" }),
-			["Bob Driver", "Soren King"], [["Bob Driver", "LogisX-#34"], ["Soren King", ""]]],
+			["Bob Driver", "Silas Knox"], [["Bob Driver", "LogisX-#34"], ["Silas Knox", ""]]],
 		["a rename in a whole-row body, which resends the driver unchanged", (t) => truckFormBody(t, { unitNumber: "LogisX-#34" }),
-			["Soren King"], [["Soren King", "LogisX-#34"]]],
+			["Silas Knox"], [["Silas Knox", "LogisX-#34"]]],
 		["a rename that also clears the driver", (t) => ({ unitNumber: "LogisX-#34", assignedDriver: "" }),
-			["Soren King"], [["Soren King", ""]]],
+			["Silas Knox"], [["Silas Knox", ""]]],
 	]) {
 		const db = makeDb();
 		const app = mountAll(db);
@@ -852,7 +859,7 @@ async function putRenameSyncSection() {
 		const notes = await app.put(DISPATCHER, 1, { notes: "new tires" });
 		ok(notes.status === 200 && synced(app) === "[]", `§3b a notes-only save: 200, no directory sync (got ${notes.status}, ${synced(app)})`);
 		const resend = await app.put(DISPATCHER, 1, truckFormBody(truckRow(db, 1)));
-		ok(resend.status === 200 && synced(app) === updates("Soren King") && dirTrucks(db, "Soren King") === "LogisX-#33",
+		ok(resend.status === 200 && synced(app) === updates("Silas Knox") && dirTrucks(db, "Silas Knox") === "LogisX-#33",
 			`§3b a whole-row resend with no rename: 200, only the existing rule's one sync (got ${resend.status}, ${synced(app)})`);
 	}
 }
@@ -963,6 +970,32 @@ async function postSection() {
 		ok(r.status === 200 && JSON.stringify([...fiveOf(t), t.purchase_price, t.maintenance_fund_monthly, t.fuel_tank_gallons, t.avg_mpg]) === JSON.stringify([0, 0, 0, 0, 0, 0, 0, 0, 0]),
 			`§4 POST with every amount left out: 200, each 0 (got ${r.status} ${JSON.stringify(r.body)})`);
 	}
+}
+
+// ═══════════════════════════════════════════════════════════════ §4b
+async function readOnlySection() {
+	section("§4b POST /api/trucks while investors are read-only");
+	for (const [label, readOnly, status, code] of [
+		["on", '{"enabled":true}', 403, "INVESTOR_READ_ONLY"],
+		["unreadable", "{not json", 503, "INVESTOR_READ_ONLY_UNVERIFIED"],
+	]) {
+		for (const [what, over] of [["a good truck", {}], ["a bad amount", { purchasePrice: "Infinity" }]]) {
+			const db = makeDb();
+			const app = mountAll(db, { readOnly });
+			const before = snapshot(db);
+			const r = await app.post(INVESTOR, addForm({ ...over, driverPayDaily: undefined }));
+			ok(r.status === status && r.body && r.body.code === code, `§4b ${label}, an Investor, ${what}: ${status} ${code} (got ${r.status} ${JSON.stringify(r.body)})`);
+			ok(snapshot(db) === before && app.seen.createLockSeen.length === 0 && app.seen.synced.length === 0, `§4b ${label}, an Investor, ${what}: nothing written, no lock asked`);
+		}
+		for (const who of [SUPER, DISPATCHER]) {
+			const db = makeDb();
+			const r = await mountAll(db, { readOnly }).post(who, addForm());
+			ok(r.status === 200 && !!truckByUnit(db, "500"), `§4b ${label}: a ${who.role}'s truck is added (got ${r.status} ${JSON.stringify(r.body)})`);
+		}
+	}
+	const db = makeDb();
+	const r = await mountAll(db, { readOnly: '{"enabled":false}' }).post(INVESTOR, addForm({ driverPayDaily: undefined }));
+	ok(r.status === 200 && (truckByUnit(db, "500") || {}).owner_id === 9, `§4b off: an Investor's truck is added as theirs (got ${r.status} ${JSON.stringify(r.body)})`);
 }
 
 // ═══════════════════════════════════════════════════════════════ §5
@@ -1405,8 +1438,9 @@ async function unitNumberSection() {
 	// Source: every truck audit writer and truck refusal subject in server.js
 	// names the unit number through auditText() or the route's unitLabel.
 	const truckWrites = [...SRC.matchAll(/logAudit\(req, ["'][a-z_]+["'], ["']truck["'][\s\S]*?\);\n/g)].map((x) => x[0]);
-	// Fifteen since TD8-13 (2026-10-23) added update_truck_driver.
-	ok(truckWrites.length === 15, `§7 source: the fifteen truck audit writers are found (got ${truckWrites.length})`);
+	// Fifteen since TD8-13 (2026-10-23) added update_truck_driver; sixteen with Move device's routemate_move
+	// (POST /api/trucks/:truckId/move-eld).
+	ok(truckWrites.length === 16, `§7 source: the sixteen truck audit writers are found (got ${truckWrites.length})`);
 	const raw = truckWrites.filter((w) => /\$\{(truck\.unit_number|unitNumber|unit)\b(?!Label)/.test(w));
 	ok(raw.length === 0, `§7 source: none names the unit number raw (got ${JSON.stringify(raw.map((w) => w.slice(0, 80)))})`);
 	const subjects = [...SRC.matchAll(/entity: "truck",[^\n]*\n?[^\n]*subject: `[^\n]*/g)].map((x) => x[0]);
@@ -1460,7 +1494,7 @@ async function renameRaceSection() {
 		ok(db.prepare("SELECT COUNT(*) AS n FROM trucks WHERE LOWER(unit_number) = 'logisx-#50'").get().n === 1, `§8 ${label}: one truck holds the number`);
 		const t = truckRow(db, loser);
 		const driver = loser === 1 ? "Bob Driver" : "Dan Driver";
-		ok(t.unit_number === (loser === 1 ? "LogisX-#33" : "Logisx-#91") && t.assigned_driver === (loser === 1 ? "Soren King" : "") &&
+		ok(t.unit_number === (loser === 1 ? "LogisX-#33" : "Logisx-#91") && t.assigned_driver === (loser === 1 ? "Silas Knox" : "") &&
 			db.prepare("SELECT COUNT(*) AS n FROM truck_assignments WHERE driver_name = ? AND end_date = ''").get(driver).n === 0,
 			`§8 ${label}: the refused save wrote nothing — truck ${loser} keeps its number and driver, and ${driver} has no assignment`);
 	}
@@ -1616,7 +1650,7 @@ async function photoChangeSection() {
 // asserted to occur exactly once, so a refactor that moves one fails here
 // loudly instead of leaving its mutant a no-op.
 const BEHAVIOUR = [parserSection, plainDecimalSection, putRefusalSection, strictAmountRoutesSection, putSuccessSection,
-	putRenameSyncSection, postSection, unitNumberSection, renameRaceSection, photoChangeSection];
+	putRenameSyncSection, postSection, readOnlySection, unitNumberSection, renameRaceSection, photoChangeSection];
 const AWAIT_IF = "if (nextAssignedDriver && normalizeDriverName(nextAssignedDriver) !== normalizeDriverName(truck.assigned_driver)) {";
 const UNSAFE_CLASS = String.raw`/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/`;
 const UNIT_CLASS = String.raw`/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/`;
@@ -1658,6 +1692,7 @@ const MUTANTS = [
 		"if (payEditAllowed && driverPayParsed && driverPayParsed.value !== (truck.driver_pay_daily || 0)) {",
 		"if (driverPayParsed && driverPayParsed.value !== (truck.driver_pay_daily || 0)) {"]]],
 	["M18 the lock asked about a rate the save does not write", [["put", "if (!payEditAllowed) delete changed.driver_pay_daily;", ""]]],
+	["M26 POST's read-only gate dropped", [["post", "if (investorReadOnly.refuseWrite(req, res)) return;", ""]]],
 	["M23 POST's INSERT and driver assignment written outside one transaction", [["post", "result = db.transaction(() => {", "result = (() => {"]]],
 ];
 async function mutantSection() {
@@ -1704,6 +1739,7 @@ async function mutantSection() {
 	await putSuccessSection();
 	await putRenameSyncSection();
 	await postSection();
+	await readOnlySection();
 	await unitNumberSection();
 	await renameRaceSection();
 	await photoChangeSection();

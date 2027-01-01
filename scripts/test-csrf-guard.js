@@ -16,11 +16,7 @@
  *
  * Run: node scripts/test-csrf-guard.js
  */
-const fs = require("fs");
-const path = require("path");
-
-const SERVER = path.join(__dirname, "..", "server.js");
-const src = fs.readFileSync(SERVER, "utf8");
+const src = require("./lib/server-source").serverSource();
 let passed = 0;
 const failures = [];
 function ok(name, cond) {

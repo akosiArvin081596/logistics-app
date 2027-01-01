@@ -602,7 +602,7 @@ function ledgerSection(c, L) {
 	world.loads = world.loads.filter((l) => l.ref !== "qa-oo-2");
 	const r = generate(L, world, "2026-11-07", { asOf: "2026-11-13" });
 	c.eq("§9 with a held load left out, the rest of the week settles", r.ok ? [r.totals.loadCents, r.lines.some((l) => l.ref === "qa-oo-2")] : r, [350000, false]);
-	c.eq("§9 the settle-once key is the invoice's normalized Load ID", [L.ooLoadRef(" #QA-OO-1 "), L.ooLoadRef(540935268)], ["qa-oo-1", "540935268"]);
+	c.eq("§9 the settle-once key is the invoice's normalized Load ID", [L.ooLoadRef(" #QA-OO-1 "), L.ooLoadRef(990100150)], ["qa-oo-1", "990100150"]);
 }
 
 // ── §10 ──────────────────────────────────────────────────────────────────────
@@ -648,8 +648,8 @@ function validatorsSection(c, L) {
 	c.eq("§10 the source: \"partner\" only for the partner's own code", [L.ooSourceFromReferral("PTR-123", "PTR-123"), L.ooSourceFromReferral(" PTR-123 ", "PTR-123"),
 		L.ooSourceFromReferral("PTR-124", "PTR-123"), L.ooSourceFromReferral("", "PTR-123"), L.ooSourceFromReferral("", ""), L.ooSourceFromReferral("PTR-123", "")],
 		["partner", "partner", "direct", "direct", "direct", "direct"]);
-	c.eq("§10 only a full 17-character VIN is ever matched", ["1m8gdm9axkp042788", " 1M8GDM9AXKP042788 ", "1M8GDM9AXKP04278", "", "1M8GDM9AXKP04278O"].map(L.ooMatchableVin),
-		["1M8GDM9AXKP042788", "1M8GDM9AXKP042788", "", "", ""]);
+	c.eq("§10 only a full 17-character VIN is ever matched", ["1m8gdm9axkp990002", " 1M8GDM9AXKP990002 ", "1M8GDM9AXKP99000", "", "1M8GDM9AXKP99000O"].map(L.ooMatchableVin),
+		["1M8GDM9AXKP990002", "1M8GDM9AXKP990002", "", "", ""]);
 	c.eq("§10 his end week: a Saturday, never before his last load's week", [L.ooEndWeekRefusal({ endWeekStart: "2026-12-05", lastLoadDay: "2026-12-10" }),
 		(L.ooEndWeekRefusal({ endWeekStart: "2026-11-28", lastLoadDay: "2026-12-10" }) || {}).code, (L.ooEndWeekRefusal({ endWeekStart: "2026-12-06", lastLoadDay: "" }) || {}).code],
 		[null, "OO_END_BEFORE_LOAD", "OO_WEEK_INVALID"]);
@@ -801,7 +801,7 @@ function mutant(id, label, edits, run) {
 	mutant("M8", "an unpaid-charge escrow use adding a charge line", [['if (use.purpose === "deductible") {', "if (true) {"]], casesSection);
 	mutant("M9", "rounding by Math.round (half up, not away from zero)", [["const q = Math.floor((2 * Math.abs(num) + den) / (2 * den));\n\treturn num < 0 ? -q : q;", "return Math.round(num / den);"]], roundingSection);
 	mutant("M10", "a truck week charged twice", [["if (cents > 0 && !charged.has(ref))", "if (cents > 0)"]], (c, L) => { truckSection(c, L); appendixBSection(c, L); });
-	mutant("M11", "a Friday-evening stamp read on the UTC day", [["return appTime.dayInZone(new Date(ms), timeZone || appTime.appTimeZone());", "return new Date(ms).toISOString().slice(0, 10);"]], (c, L) => { daysSection(c, L); firstWeekSection(c, L); });
+	mutant("M11", "a Friday-evening stamp read on the UTC day", [["return appTime.businessDayOf(new Date(ms), timeZone || appTime.appTimeZone());", "return new Date(ms).toISOString().slice(0, 10);"]], (c, L) => { daysSection(c, L); firstWeekSection(c, L); });
 	mutant("M12", "the first week anchored on his earliest settlement's own week", [['const chain = String(earliestSettlement.firstWeekStart || "").trim();', 'const chain = String(earliestSettlement.weekStart || "").trim();']],
 		(c, L) => { firstWeekSection(c, L); chainSection(c, L); });
 	mutant("M13", "the no-pay check limited to new loads", [["l && onThis(l, settled.loads, eligibleLoad) &&", "l && !settled.loads.has(l.ref) && eligibleLoad(l) &&"]], casesSection);

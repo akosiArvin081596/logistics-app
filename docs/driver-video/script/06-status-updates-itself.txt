@@ -22,7 +22,7 @@ That's the whole thing. Arrive, do your job, and let the truck handle the paperw
 --- ON-SCREEN CUES ---
 
 - tap "Active"
-- tap "566293352"
+- tap "990000777"
 - highlight 1 element(s)
 - tap ".action-btn.primary"
 - tap ".confirm-dialog .btn-primary"
