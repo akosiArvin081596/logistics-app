@@ -151,6 +151,7 @@ const receiptPagePrivacy = require("./lib/receipt-page-privacy");
 const { providerAddressLine } = require("./lib/invoice-header");
 // Stored receipt files: who may open one, and the copy (metadata stripped).
 const receiptFiles = require("./lib/receipt-files");
+const receiptExport = require("./lib/receipt-export");
 // Chat attachment files: who may open one (the conversation's participants),
 // and the copy (photos without metadata).
 const chatFiles = require("./lib/chat-files");
@@ -73006,94 +73007,72 @@ app.get("/api/expenses/all", requireRole("Super Admin", "Dispatcher"), (req, res
 	}
 });
 
-// GET /api/expenses/receipts-download — Super Admin downloads all receipts
-// for a specific truck within a date range as a ZIP bundle. Returns both the
-// receipt files (named by date + expense ID + load ID) and a manifest.csv
-// with all metadata. Used for monthly accounting / tax review.
+// GET /api/expenses/receipts-download — Super Admin downloads the receipts of
+// one truck (?truck=), several (?truck= repeated) or every truck (?all=1) in a
+// date range as a ZIP: the receipt files plus a manifest.csv listing every
+// expense, with or without a receipt. ?check=1 answers the counts as JSON, so
+// the page can show an error before it starts the download. Which expenses and
+// what each file is called: lib/receipt-export.js.
 app.get("/api/expenses/receipts-download", requireRole("Super Admin"), (req, res) => {
+	let freeSlot = null;
 	try {
-		const { truck, from, to } = req.query;
-		if (!truck || !from || !to) {
-			return res.status(400).json({ error: "truck, from, and to query params are required (YYYY-MM-DD)" });
-		}
-		// Basic date format sanity check (YYYY-MM-DD). Anything else gets rejected.
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-			return res.status(400).json({ error: "Dates must be YYYY-MM-DD" });
-		}
-		if (to < from) {
-			return res.status(400).json({ error: "'to' must be on or after 'from'" });
-		}
-		const expenses = db.prepare(
-			`SELECT id, date, driver, load_id, type, amount, description, photo_data, gallons, odometer
-			 FROM expenses
-			 WHERE LOWER(truck_unit) = LOWER(?) AND date >= ? AND date <= ?
-			 ORDER BY date ASC, id ASC`
-		).all(truck, from, to);
-
+		const ask = receiptExport.parseExportQuery(req.originalUrl);
+		if (ask.error) return res.status(400).json({ error: ask.error });
+		const expenses = receiptExport.exportExpenses(db, ask);
 		if (expenses.length === 0) {
-			return res.status(404).json({ error: "No expenses found for that truck and date range" });
+			return res.status(404).json({ error: "No expenses found for those trucks and dates" });
 		}
 
-		// Stream a zip directly to the response. Files referenced in
-		// photo_data live under /uploads/expense-receipts/ — any row that
-		// somehow points outside that directory is skipped for safety.
-		const archiver = require("archiver");
-		const safeTruck = truck.replace(/[^a-zA-Z0-9._-]/g, "_");
-		const filename = `${safeTruck}-receipts-${from}-to-${to}.zip`;
-		res.setHeader("Content-Type", "application/zip");
-		res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+		// A row whose photo_data points anywhere but at a file in the receipts
+		// folder has no file to send.
+		const receiptsDir = path.join(DATA_DIR, "uploads", "expense-receipts");
+		const prefix = receiptFiles.RECEIPT_URL_PREFIX;
+		const { files, rows } = receiptExport.planExport(expenses, ask, (photo) => {
+			const src = photo.startsWith(prefix) ? receiptFiles.resolveReceiptPath(receiptsDir, photo.slice(prefix.length)) : null;
+			return src && fs.existsSync(src) ? src : "";
+		});
 
-		const archive = archiver("zip", { zlib: { level: 9 } });
-		// Error handler has to be installed BEFORE pipe() so early failures
-		// surface as a JSON response. Once pipe() has flushed any bytes to
-		// the client the headers are already sent, so a mid-stream failure
-		// can only produce a truncated zip — we log it, but the client has
-		// no clean way to know. Acceptable for a Super-Admin-only export.
+		const busy = () => res.status(503).json({ error: "Another receipts download is still running. Try again when it finishes.", code: "RECEIPT_EXPORT_BUSY", retryable: true });
+		if (ask.countOnly) return receiptExport.exportRunning() ? busy() : res.json({ expenses: expenses.length, receipts: files.length });
+		freeSlot = receiptExport.takeExportSlot();
+		if (!freeSlot) return busy();
+
+		// Photos and PDFs are compressed already: the fastest level costs little
+		// and keeps the entry format every unzip tool reads.
+		const archive = require("archiver")("zip", { zlib: { level: 1 } });
+		// Installed BEFORE pipe() so an early failure answers as JSON. After the
+		// first bytes the connection is cut, so the browser reports a failed
+		// download instead of keeping half a ZIP.
 		archive.on("error", (err) => {
 			console.error("Receipt zip error:", err.message);
 			if (!res.headersSent) res.status(500).json({ error: "Failed to build receipt archive" });
+			else res.destroy();
 		});
+		// "close" comes after a finished download and after an abandoned one.
+		res.once("close", () => {
+			freeSlot();
+			if (!res.writableFinished) archive.abort();
+		});
+		// A reader that takes nothing for two minutes gives its slot up.
+		res.setTimeout(120_000, () => res.destroy());
+		res.setHeader("Content-Type", "application/zip");
+		res.setHeader("Content-Disposition", `attachment; filename="${receiptExport.zipFileName(ask)}"`);
 		archive.pipe(res);
 
-		// Manifest CSV — reviewer can open in Excel to reconcile the bundle.
-		// Escaping (quoting + the formula-injection guard) lives in lib/csv.js so
-		// this export and the completed-loads export can never drift apart.
-		const manifestRows = [["date", "expense_id", "driver", "load_id", "type", "amount", "description", "file_name"]];
-		const receiptsDir = path.join(DATA_DIR, "uploads", "expense-receipts");
-		let attachedCount = 0;
-		for (const exp of expenses) {
-			const p = exp.photo_data || "";
-			let fileName = "";
-			// Only accept photo_data rows that point at our expense-receipts
-			// directory. This prevents path traversal (../../etc/passwd) or
-			// any stray absolute path that might have been stored before the
-			// disk-migration landed.
-			if (p && p.startsWith("/uploads/expense-receipts/")) {
-				const srcPath = path.join(DATA_DIR, p.replace(/^\//, ""));
-				if (srcPath.startsWith(receiptsDir) && fs.existsSync(srcPath)) {
-					const ext = path.extname(srcPath).toLowerCase() || ".bin";
-					fileName = `${exp.date}_exp-${exp.id}${exp.load_id ? "_load-" + exp.load_id : ""}${ext}`.replace(/[^a-zA-Z0-9._-]/g, "_");
-					// The copy every receipt read gets: an image without its metadata,
-					// a PDF as stored (lib/receipt-files.js). Read one file at a time,
-					// as the archive reaches it; a file that cannot be sent is an
-					// empty entry, logged.
-					archive.append(receiptFiles.receiptFileStream(srcPath, {
-						onRefused: () => console.warn(`Receipt zip: expense ${exp.id} receipt could not be read; its entry is empty`),
-					}), { name: `receipts/${fileName}` });
-					attachedCount++;
-				}
-			}
-			// CSV row: always include, so rows without a receipt file are still accounted for.
-			manifestRows.push([
-				exp.date, exp.id, exp.driver, exp.load_id, exp.type,
-				Number(exp.amount || 0).toFixed(2),
-				exp.description, fileName || "(no file)"
-			]);
+		for (const f of files) {
+			// The copy every receipt read gets: an image without its metadata,
+			// a PDF as stored (lib/receipt-files.js). Read one file at a time,
+			// as the archive reaches it; a file that cannot be sent is an
+			// empty entry, logged.
+			archive.append(receiptFiles.receiptFileStream(f.path, {
+				onRefused: () => console.warn(`Receipt zip: expense ${f.expenseId} receipt could not be read; its entry is empty`),
+			}), { name: `receipts/${f.name}` });
 		}
-		archive.append(csvRows(manifestRows), { name: "manifest.csv" });
+		archive.append(csvRows(rows), { name: "manifest.csv" });
 		archive.finalize();
-		console.log(`Receipt zip: ${truck} ${from}..${to} — ${expenses.length} rows, ${attachedCount} files`);
+		console.log(`Receipt zip: ${ask.all ? "all trucks" : `${ask.trucks.length} truck(s)`} ${ask.from}..${ask.to} — ${expenses.length} rows, ${files.length} files`);
 	} catch (err) {
+		if (freeSlot) freeSlot();
 		console.error("GET /api/expenses/receipts-download error:", err.message);
 		if (!res.headersSent) res.status(500).json({ error: "Failed to download receipts" });
 	}
