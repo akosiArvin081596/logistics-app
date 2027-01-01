@@ -23,6 +23,11 @@
 //   §12 the message digest's parts: HTML as text, the invoice text masked, the
 //       invoice attachment, the digest and the comparison of two, retention and
 //       the Friday quiet window
+//   §13 advance lines (AUTO_INVOICE_ADVANCE_LINES_ENABLED, PR A1): the switch, exactly
+//       "true"; the facts carry the lines only while it's on; the free check lets a load
+//       with one through only then; the closed label list and no reference; the marks;
+//       the fingerprint holds a sent load on a line added or voided, and a fingerprint
+//       without the field (saved before the switch, or read with it off) holds nothing
 //
 // Made-up data only. No network, no database, no files written.
 //   node scripts/test-auto-invoice-rules.js      # exits 1 on any failure
@@ -310,6 +315,79 @@ eq(R.fingerprintDiff(fp, R.fingerprint({ ...facts, live: false })), ["removed"],
 eq(R.fingerprintDiff(fp, R.fingerprint({ ...facts, paymentCents: 125000 })), [], "§9 the same amount is no change");
 eq(R.fingerprintDiff(null, fp), [], "§9 no saved fingerprint: nothing to compare");
 
+// A change after the invoice was SENT (AUTO_INVOICE_HOLD_ONE_LOAD): only what the invoice billed holds
+// that load; everything else is logged once. Each table row of plan §2.2, both sides of each rule.
+if (typeof R.classifyChange !== "function" || typeof R.sentChange !== "function" || typeof R.holdOneLoadEnabled !== "function") {
+	failures.push("§9 FAILS ON THE OLD CODE: the rules carry classifyChange(), sentChange() and holdOneLoadEnabled()");
+} else {
+	const sent = { ...facts, onSheet: true };
+	const split = (over) => R.classifyChange(fp, { ...sent, ...over });
+	eq(split({}), { gone: false, hold: [], logged: [] }, "§9 classifyChange: nothing changed, nothing to say");
+	eq(split({ paymentCents: 130000 }), { gone: false, hold: ["payment"], logged: [] }, "§9 payment: holds (the invoice's amount is wrong now)");
+	eq(split({ paymentCents: null }), { gone: false, hold: ["payment"], logged: [] }, "§9 ...a Payment cell emptied holds too");
+	eq(split({ completed: false }), { gone: false, hold: ["status"], logged: [] }, "§9 status, Delivered undone: holds");
+	eq(R.classifyChange({ ...fp, completed: false }, sent), { gone: false, hold: [], logged: ["status"] }, "§9 ...Delivered again (only after Mark checked on an undone load): logged");
+	eq(split({ completed: false, live: false, status: "Cancelled" }), { gone: false, hold: ["status", "removed"], logged: [] }, "§9 removed, a cancelled row: holds");
+	eq(split({ live: false }), { gone: false, hold: ["removed"], logged: [] }, "§9 removed, deleted in the app (its row stays, with a tombstone): holds");
+	eq(R.classifyChange({ ...fp, live: false }, sent), { gone: false, hold: [], logged: ["removed"] }, "§9 ...live again: logged");
+	eq(split({ onSheet: false, completed: false, live: false, paymentCents: null, brokerEmail: "", trailer: "" }), { gone: true, hold: [], logged: [] },
+		"§9 a row gone from the sheet: gone, and no field is compared (a month moved to the archive)");
+	eq(split({ brokerEmail: "ap@example-broker.test" }), { gone: false, hold: [], logged: ["brokerEmail"] }, "§9 brokerEmail, the same domain: logged");
+	eq(split({ brokerEmail: "" }), { gone: false, hold: [], logged: ["brokerEmail"] }, "§9 brokerEmail blanked (or two addresses in the cell): logged");
+	eq(split({ brokerEmail: "ops@example-other.test" }), { gone: false, hold: ["brokerEmail"], logged: [] }, "§9 brokerEmail, another domain: holds");
+	eq(R.classifyChange({ ...fp, brokerEmail: "" }, sent), { gone: false, hold: ["brokerEmail"], logged: [] }, "§9 ...a blank Email later filled is a domain change: holds");
+	eq(R.classifyChange({ ...fp, rateConIds: [] }, { ...sent, rateConIds: [7] }), { gone: false, hold: [], logged: ["rateCons"] }, "§9 rateCons, a first row where none existed at the send: logged");
+	eq(split({ rateConIds: [5, 8] }), { gone: false, hold: ["rateCons"], logged: [] }, "§9 rateCons, one existed and the set changed: holds (replaced)");
+	eq(split({ rateConIds: [] }), { gone: false, hold: ["rateCons"], logged: [] }, "§9 ...or removed: holds");
+	eq(split({ podIds: [1, 3, 9] }), { gone: false, hold: [], logged: ["pods"] }, "§9 pods: logged (the amount and payer don't change)");
+	eq(split({ trailer: "TR002" }), { gone: false, hold: [], logged: ["trailer"] }, "§9 trailer: logged");
+	eq(split({ paymentCents: 99, podIds: [1], trailer: "X" }), { gone: false, hold: ["payment"], logged: ["trailer", "pods"] }, "§9 several at once: split, in the fingerprint's order");
+	eq([R.classifyChange(null, sent), R.classifyChange(fp, null)], [{ gone: false, hold: [], logged: [] }, { gone: false, hold: [], logged: [] }], "§9 no saved fingerprint, or no facts: nothing");
+
+	// One check of a sent load: what holds anew, what logs anew, and the memory of what was logged.
+	const check = (over, claim = {}) => R.sentChange({ saved: fp, facts: { ...sent, ...over }, changedFields: claim.changed || "", loggedJson: claim.logged || "" });
+	const pod = check({ podIds: [1, 3, 9] });
+	eq([pod.hold, pod.newHold, pod.logged, pod.gone, pod.words], [[], false, ["pods"], false, "pods: +1 -0"], "§9 sentChange: a POD added logs \"pods: +1 -0\", holds nothing");
+	eq(check({ podIds: [1, 9] }).words, "pods: +1 -1", "§9 ...a POD replaced names both counts plainly");
+	eq(check({ podIds: [1, 3, 9] }, { logged: JSON.stringify(pod.memory) }).logged, [], "§9 ...the same value again: logged once");
+	eq(check({}, { logged: JSON.stringify(pod.memory) }).logged, [], "§9 ...the value going back: nothing written");
+	eq(check({ podIds: [1, 3, 9, 10] }, { logged: JSON.stringify(pod.memory) }).words, "pods: +2 -0", "§9 ...a later new value logs");
+	eq([check({ trailer: "X" }).words, check({ brokerEmail: "ap@example-broker.test" }).words, check({ brokerEmail: "" }).words], ["trailer", "brokerEmail: same domain", "brokerEmail: blank"],
+		"§9 ...the logged words name the field, never its value");
+	const pay = check({ paymentCents: 1 });
+	eq([pay.hold, pay.newHold, pay.logged], [["payment"], true, []], "§9 sentChange: a payment change is a new hold");
+	eq(check({ paymentCents: 2 }, { changed: "payment" }).newHold, false, "§9 ...a load already flagged on payment isn't held again");
+	eq(check({ paymentCents: 2 }, { changed: "payment,pods" }).newHold, false, "§9 ...an older chip \"payment,pods\" doesn't re-fire");
+	eq([check({ podIds: [1] }, { changed: "pods" }).newHold, check({ podIds: [1] }, { changed: "pods" }).logged], [false, ["pods"]], "§9 ...an older \"pods\" chip: no hold, logged once");
+	eq(check({ paymentCents: 2, completed: false }, { changed: "payment" }).newHold, true, "§9 ...a new set of hold fields holds again");
+	const gone = check({ onSheet: false, completed: false, live: false });
+	eq([gone.hold, gone.newHold, gone.logged, gone.gone, gone.words], [[], false, [], true, "row gone from the sheet"], "§9 sentChange: a row gone logs once, holds nothing");
+	eq(check({ onSheet: false, completed: false, live: false }, { logged: JSON.stringify(gone.memory) }).gone, false, "§9 ...and only once");
+	eq(check({ podIds: [1, 3, 9] }, { logged: "not json" }).logged, ["pods"], "§9 a memory that can't be read: logs again (told twice beats not told)");
+	// A row the app removed (the Data Manager, the duplicate scanner): gone from the sheet, it holds as
+	// removed; still on the sheet, the note changes nothing.
+	const ROW_GONE = { onSheet: false, completed: false, live: false, paymentCents: null, brokerEmail: "", trailer: "" };
+	eq(R.classifyChange(fp, { ...sent, ...ROW_GONE }, { removedInApp: true }), { gone: false, hold: ["removed"], logged: [] },
+		"§9 FAILS ON THE OLD CODE: a row removed in the app, gone from the sheet: holds as removed, and no other field is compared");
+	eq(R.classifyChange(fp, { ...sent, paymentCents: 130000 }, { removedInApp: true }), { gone: false, hold: ["payment"], logged: [] },
+		"§9 ...a load whose row is still on the sheet (a duplicate went) is compared as any other");
+	const removedCheck = (claim = {}) => R.sentChange({ saved: fp, facts: { ...sent, ...ROW_GONE }, changedFields: claim.changed || "", loggedJson: claim.logged || "", removedInApp: true });
+	const removedNow = removedCheck();
+	eq([removedNow.hold, removedNow.newHold, removedNow.logged, removedNow.gone], [["removed"], true, [], false], "§9 FAILS ON THE OLD CODE: sentChange: a row removed in the app is a new hold, not a row gone");
+	eq(["removed", "status,removed", "payment", "payment,pods"].map((changed) => { const s = removedCheck({ changed }); return [s.hold, s.newHold]; }),
+		[[["removed"], false], [["status", "removed"], false], [["removed", "payment"], true], [["removed", "payment"], true]],
+		"§9 FAILS ON THE OLD CODE: ...the fields it was flagged on stay, with removed: no new hold once removed is among them (a cancelled load's row cleared later), a new one with it added");
+	eq(check({ onSheet: false, completed: false, live: false }).gone, true, "§9 ...with no note, a row gone is still only gone");
+	ok(!/\d{3,}|@/.test(JSON.stringify([pod.words, pay.hold, gone.words])), "§9 the words carry no amount and no address");
+	eq(R.HOLD_FIELDS, ["status", "removed", "payment", "brokerEmail", "rateCons", "advanceLines"], "§9 the fields that can hold, by name: pods and trailer only ever log (advanceLines: §13)");
+	eq(["HELD_LOADS_STOP", "HELD_LOADS_WINDOW_MS"].filter((name) => name in R), [], "§9 FAILS ON THE OLD CODE: no count of held loads, and no window for one: holds never stop sending");
+
+	// The kill switch, read as knownAddressEnabled() reads: on unless it says off.
+	eq([undefined, "", "true", "on", "typo", " false ", "FALSE", "0", "no", "off"].map((v) => R.holdOneLoadEnabled({ AUTO_INVOICE_HOLD_ONE_LOAD: v })),
+		[true, true, true, true, true, false, false, false, false, false], "§9 AUTO_INVOICE_HOLD_ONE_LOAD: a kill switch, on unless false, 0, no or off");
+	eq(R.holdOneLoadEnabled(), true, "§9 ...on with no settings at all");
+}
+
 // ------------------------------------------------------------------ §10
 section("§10 server.js parity");
 const SRC = require("./lib/server-source").serverSource();
@@ -339,8 +417,9 @@ for (const text of [
 section("§11 the module stays pure");
 const MOD = fs.readFileSync(path.join(ROOT, "lib", "auto-invoice-rules.js"), "utf8");
 const requires = [...MOD.matchAll(/require\(\s*["']([^"']{1,80})["']\s*\)/g)].map((m) => m[1]).sort();
-eq(requires, ["./cell-compare", "./free-mail-domains", "./pdf-shown-text", "crypto", "path"],
-	"§11 it requires only path, crypto (SHA-256), lib/cell-compare.js, lib/free-mail-domains.js and lib/pdf-shown-text.js");
+eq(requires, ["./cell-compare", "./free-mail-domains", "./pdf-shown-text", "./ratecon-drive-index", "crypto", "path"],
+	"§11 it requires only path, crypto (SHA-256), lib/cell-compare.js, lib/free-mail-domains.js, lib/pdf-shown-text.js and lib/ratecon-drive-index.js");
+ok(!/\brequire\(|process\.env|\bfetch\(/.test(fs.readFileSync(path.join(ROOT, "lib", "ratecon-drive-index.js"), "utf8")), "§11 ...and lib/ratecon-drive-index.js requires nothing and reads no environment or network, so the rules stay pure");
 ok(!/\bfs\.|process\.env|\bfetch\(|Date\.now\(\)|new Date\(\)/.test(MOD), "§11 no files, environment, network or clock");
 const READER_FILE = path.join(ROOT, "lib", "pdf-shown-text.js");
 const READER = fs.existsSync(READER_FILE) ? fs.readFileSync(READER_FILE, "utf8") : "";
@@ -386,7 +465,7 @@ if (typeof R.messageDigest !== "function") {
 	// Which attachment is the invoice.
 	eq(R.invoiceAttachmentIndex(["Example Broker Invoice Order #123456789.pdf", "POD_1_of_2_123456789.pdf", "123456789.pdf"]), 0, "§12 invoiceAttachmentIndex: the engine's invoice name");
 	eq(R.invoiceAttachmentIndex(["123456789_POD.pdf", "Invoice Order #123456789.pdf"]), 1, "§12 ...with no broker name, wherever it is");
-	eq(R.invoiceAttachmentIndex(["Bison Invoice Order #7007280.pdf"]), 0, "§12 ...Bison's name");
+	eq(R.invoiceAttachmentIndex(["Bison Invoice Order #9900305.pdf"]), 0, "§12 ...Bison's name");
 	eq([R.invoiceAttachmentIndex(["a.pdf"]), R.invoiceAttachmentIndex(["X Invoice Order #1.pdf", "Y Invoice Order #1.pdf"]), R.invoiceAttachmentIndex([])], [-1, -1, -1],
 		"§12 ...none, or two, is -1");
 
@@ -425,6 +504,83 @@ if (typeof R.messageDigest !== "function") {
 	eq([R.shadowRenderQuiet(new Date("2026-10-23T21:59:00Z"), "America/New_York"), R.shadowRenderQuiet(new Date("2026-10-23T22:00:00Z"), "America/New_York"),
 		R.shadowRenderQuiet(new Date("2026-10-24T03:59:00Z"), "America/New_York"), R.shadowRenderQuiet(new Date("2026-10-24T04:00:00Z"), "America/New_York")],
 	[false, true, true, false], "§12 shadowRenderQuiet: Friday from 6 PM Eastern to midnight");
+}
+
+// ------------------------------------------------------------------ §13
+section("§13 advance lines (AUTO_INVOICE_ADVANCE_LINES_ENABLED)");
+// A tree before PR A1 has none of these: each missing one fails by name, and the run goes on.
+for (const fn of ["advanceLinesEnabled", "advanceLineTextRefusal", "advanceLineMarks"].filter((f) => typeof R[f] !== "function")) {
+	failures.push(`§13 FAILS ON THE OLD CODE: lib/auto-invoice-rules.js has no ${fn}()`);
+}
+if (typeof R.advanceLinesEnabled === "function") {
+	eq([undefined, "", "true", " true ", "TRUE", "True", "1", "yes", "on", "false"].map((val) => R.advanceLinesEnabled({ AUTO_INVOICE_ADVANCE_LINES_ENABLED: val })),
+		[false, false, true, true, false, false, false, false, false, false], "§13 the switch: on only when exactly \"true\" (trimmed), off by default");
+	eq([R.advanceLinesEnabled(), R.advanceLinesEnabled(null)], [false, false], "§13 ...off with no settings at all");
+}
+{
+	// The facts carry the lines only while the caller bills them.
+	const off = R.loadFacts({ row: ROW, cols, records: one, activeAdvanceLines: 1 });
+	ok(!("advanceLinesOn" in off) && !("advanceLines" in off), "§13 off: the facts read as they always have (no advanceLinesOn, no advanceLines)");
+	eq(JSON.stringify(R.fingerprint(off)), JSON.stringify(fp), "§13 off: the fingerprint is today's, byte for byte");
+	const on = R.loadFacts({ row: ROW, cols, records: one, activeAdvanceLines: 2, advanceLinesOn: true, advanceLines: ["7:50000", "12:20000"] });
+	eq([on.advanceLinesOn, on.advanceLines, on.activeAdvanceLines], [true, ["12:20000", "7:50000"], 2], "§13 FAILS ON THE OLD CODE: on, the facts carry the switch and the lines' marks, sorted");
+	ok(!("advanceLinesOn" in R.loadFacts({ row: ROW, cols, records: one, advanceLinesOn: "true", advanceLines: ["7:50000"] })), "§13 ...only a real true turns it on");
+	ok(!("advanceLines" in R.loadFacts({ row: ROW, cols, records: one, advanceLines: ["7:50000"] })), "§13 ...marks without the switch are left out");
+
+	// The free check: through only with the switch on; the engine checks the lines before any number.
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1 }), { state: "needs_attention", code: "ADVANCE_LINES" }, "§13 switch off: an advance line is a person (ADVANCE_LINES), as before");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true }), { state: "queued", code: "" }, "§13 FAILS ON THE OLD CODE: switch on: queued");
+	eq(R.newClaimVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true }, { baselineDone: true }), { state: "queued", code: "" }, "§13 FAILS ON THE OLD CODE: ...a load seen for the first time too");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: "true" }).code, "ADVANCE_LINES", "§13 ...only a real true lets it through");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true, hasDeliveryDate: false }).code, "NO_DELIVERY_DATE", "§13 ...the checks ahead of it still answer first");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true, pods: 0 }), { state: "waiting", code: "WAITING_POD" }, "§13 ...and the POD still waits");
+}
+if (typeof R.advanceLineTextRefusal === "function") {
+	const item = (over) => ({ id: 1, label: "Fuel advance", amountCents: 50000, reference: "", ...over });
+	eq(R.AUTO_LINE_LABELS, ["Fuel advance", "Advance"], "§13 the closed list: Fuel advance (the default label) and Advance");
+	for (const [label, items, want] of [
+		["the default label", [item()], null],
+		["Advance", [item({ label: "Advance" })], null],
+		["the list's label in another case", [item({ label: "fuel ADVANCE" })], null],
+		["no line", [], null],
+		["a made-up driver's name after the list's words", [item({ label: "Fuel advance to Pat Example" })], "ADVANCE_LINE_TEXT"],
+		["the list's words with a space after", [item({ label: "Fuel advance " })], "ADVANCE_LINE_TEXT"],
+		["another label", [item({ label: "Cash advance" })], "ADVANCE_LINE_TEXT"],
+		["a reference", [item({ reference: "EFS-1" })], "ADVANCE_LINE_TEXT"],
+		["one typed line among clean ones", [item(), item({ id: 2, label: "Pat Example" })], "ADVANCE_LINE_TEXT"],
+		["a line with no label", [item({ label: "" })], "ADVANCE_LINE_TEXT"],
+		["no line object at all", [null], "ADVANCE_LINE_TEXT"],
+	]) eq(R.advanceLineTextRefusal(items), want, `§13 the text gate, ${label}: ${want || "it prints"}`);
+}
+if (typeof R.advanceLineMarks === "function") {
+	eq(R.advanceLineMarks([{ id: 12, amountCents: 20000 }, { id: 7, amountCents: 50000 }]), ["12:20000", "7:50000"], "§13 the marks: id:cents, sorted as text");
+	eq([R.advanceLineMarks([]), R.advanceLineMarks(null)], [[], []], "§13 ...none");
+}
+{
+	// The fingerprint: a line added or voided after the send holds that load; nothing is re-sent.
+	const onFacts = (marks) => ({ ...facts, advanceLinesOn: true, advanceLines: marks });
+	const fpOn = R.fingerprint(onFacts(["7:50000"]));
+	eq(fpOn.advanceLines, ["7:50000"], "§13 FAILS ON THE OLD CODE: on, the fingerprint keeps the lines");
+	ok(!("advanceLines" in R.fingerprint(facts)), "§13 off: the fingerprint has no such field");
+	eq(R.fingerprintDiff(fpOn, R.fingerprint(onFacts(["7:50000"]))), [], "§13 the same lines: no change");
+	eq(R.fingerprintDiff(fpOn, R.fingerprint(onFacts([]))), ["advanceLines"], "§13 FAILS ON THE OLD CODE: a line voided: advanceLines");
+	eq(R.fingerprintDiff(R.fingerprint(onFacts([])), R.fingerprint(onFacts(["9:10000"]))), ["advanceLines"], "§13 FAILS ON THE OLD CODE: a line added: advanceLines");
+	const sentOn = { ...onFacts(["7:50000", "9:10000"]), onSheet: true };
+	eq(R.classifyChange(fpOn, sentOn), { gone: false, hold: ["advanceLines"], logged: [] }, "§13 FAILS ON THE OLD CODE: a sent load whose lines changed holds");
+	const s = R.sentChange({ saved: fpOn, facts: sentOn });
+	eq([s.hold, s.newHold, s.logged], [["advanceLines"], true, []], "§13 FAILS ON THE OLD CODE: ...a new hold, nothing logged");
+	eq(R.sentChange({ saved: fpOn, facts: sentOn, changedFields: "advanceLines" }).newHold, false, "§13 ...a load already flagged on it isn't held again");
+	eq(R.classifyChange(fpOn, { ...sentOn, paymentCents: 1 }).hold, ["payment", "advanceLines"], "§13 ...beside another hold, in the fingerprint's order");
+	// A fingerprint without the field compares nothing there, so the switch going on or off holds no load.
+	eq(R.classifyChange(fp, sentOn), { gone: false, hold: [], logged: [] }, "§13 a fingerprint saved before the switch and a load with lines now: nothing holds");
+	eq(R.classifyChange(fpOn, { ...facts, onSheet: true }), { gone: false, hold: [], logged: [] }, "§13 a fingerprint with the field and the switch off now: nothing holds");
+	eq(R.fingerprintDiff(fp, R.fingerprint(facts)), [], "§13 ...and neither side carrying it compares nothing");
+}
+for (const code of ["ADVANCE_LINES_INVALID", "ADVANCE_LINE_TEXT", "PROTECTED_VALUE", "DENY_LIST_UNSET", "LINES_CHANGED"]) {
+	ok(R.REASON_CODES.includes(code), `§13 FAILS ON THE OLD CODE: ${code} is a reason code`);
+}
+for (const code of ["ADVANCE_LINES_INVALID", "ADVANCE_LINE_TEXT", "PROTECTED_VALUE", "DENY_LIST_UNSET"]) {
+	eq(R.classifyRefusal({ code, http: 422 }), { kind: "attention", code, countsAttempt: false }, `§13 FAILS ON THE OLD CODE: the engine's ${code}: a person, with its own code, no attempt counted`);
 }
 
 console.log(`\n${"=".repeat(64)}`);

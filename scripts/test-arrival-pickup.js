@@ -152,9 +152,9 @@ function stateDb() {
 }
 // Two drivers' kept lines for W49 and one for W48, as generate keeps them.
 function keptWeeks(m, db) {
-	m.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "bo wyn", driver: "Bo Wyn", invoiceId: 12, lines: ["ARRIVAL NOT READ: load L-2."] });
-	m.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "amy birch", driver: "Amy Birch", invoiceId: 11, lines: ["ARRIVAL WINDOW EXTENDED: load L-1."] });
-	m.recordWeekLines(db, { weekStart: "2026-11-28", driverKey: "amy birch", driver: "Amy Birch", invoiceId: 7, lines: ["ARRIVAL WINDOW EXTENDED: load L-0."] });
+	m.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "bo wem", driver: "Bo Wem", invoiceId: 12, lines: ["ARRIVAL NOT READ: load L-2."] });
+	m.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "amy byrle", driver: "Amy Byrle", invoiceId: 11, lines: ["ARRIVAL WINDOW EXTENDED: load L-1."] });
+	m.recordWeekLines(db, { weekStart: "2026-11-28", driverKey: "amy byrle", driver: "Amy Byrle", invoiceId: 7, lines: ["ARRIVAL WINDOW EXTENDED: load L-0."] });
 }
 // A load's usual history: dispatched Fri, accepted, heading Mon morning.
 const lead = (load = "l-1001") => [
@@ -475,21 +475,21 @@ async function cases() {
 		const db = stateDb();
 		keptWeeks(lib, db);
 		const all = () => true;
-		eq("W49", lib.weekLines(db, "2026-12-05", all), ["Amy Birch: ARRIVAL WINDOW EXTENDED: load L-1.", "Bo Wyn: ARRIVAL NOT READ: load L-2."]);
-		eq("W48", lib.weekLines(db, "2026-11-28", all), ["Amy Birch: ARRIVAL WINDOW EXTENDED: load L-0."]);
-		lib.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "amy birch", driver: "Amy Birch", invoiceId: 13, lines: ["ARRIVAL RULE NOT APPLIED: load L-3.", "ARRIVAL WINDOW EXTENDED: load L-4."] });
-		lib.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "bo wyn", driver: "Bo Wyn", invoiceId: 14, lines: [] });
-		eq("W49 after Amy's new invoice and Bo's with no line", lib.weekLines(db, "2026-12-05", all), ["Amy Birch: ARRIVAL RULE NOT APPLIED: load L-3.", "Amy Birch: ARRIVAL WINDOW EXTENDED: load L-4."]);
-		eq("rows left", db.prepare("SELECT key FROM server_state ORDER BY key").all().map((r) => r.key), ["arrival_pickup_lines:2026-11-28:amy birch", "arrival_pickup_lines:2026-12-05:amy birch"]);
-		eq("the live check reads { driver, invoiceId }; a row it doesn't find is skipped", lib.weekLines(db, "2026-12-05", (e) => e.driver === "Amy Birch" && e.invoiceId === 11), []);
+		eq("W49", lib.weekLines(db, "2026-12-05", all), ["Amy Byrle: ARRIVAL WINDOW EXTENDED: load L-1.", "Bo Wem: ARRIVAL NOT READ: load L-2."]);
+		eq("W48", lib.weekLines(db, "2026-11-28", all), ["Amy Byrle: ARRIVAL WINDOW EXTENDED: load L-0."]);
+		lib.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "amy byrle", driver: "Amy Byrle", invoiceId: 13, lines: ["ARRIVAL RULE NOT APPLIED: load L-3.", "ARRIVAL WINDOW EXTENDED: load L-4."] });
+		lib.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "bo wem", driver: "Bo Wem", invoiceId: 14, lines: [] });
+		eq("W49 after Amy's new invoice and Bo's with no line", lib.weekLines(db, "2026-12-05", all), ["Amy Byrle: ARRIVAL RULE NOT APPLIED: load L-3.", "Amy Byrle: ARRIVAL WINDOW EXTENDED: load L-4."]);
+		eq("rows left", db.prepare("SELECT key FROM server_state ORDER BY key").all().map((r) => r.key), ["arrival_pickup_lines:2026-11-28:amy byrle", "arrival_pickup_lines:2026-12-05:amy byrle"]);
+		eq("the live check reads { driver, invoiceId }; a row it doesn't find is skipped", lib.weekLines(db, "2026-12-05", (e) => e.driver === "Amy Byrle" && e.invoiceId === 11), []);
 	});
 	await test("L2 never throws: no table gives one NOT READ line; a row that isn't JSON is named by its driver key; a live check that throws keeps the lines", ({ eq }) => {
 		eq("no server_state table", lib.weekLines(new Database(":memory:"), "2026-12-05", () => true).map((l) => l.replace(/\(.*\)/, "(…)")), ["ARRIVAL LINES NOT READ: the week's arrival lines could not be read (…)."]);
 		const db = stateDb();
 		keptWeeks(lib, db);
-		db.prepare("UPDATE server_state SET value = 'not json' WHERE key = ?").run("arrival_pickup_lines:2026-12-05:bo wyn");
-		eq("a row it can't parse", lib.weekLines(db, "2026-12-05", () => true), ["Amy Birch: ARRIVAL WINDOW EXTENDED: load L-1.", "ARRIVAL LINES NOT READ: the kept lines of bo wyn could not be read."]);
-		eq("a live check that throws", lib.weekLines(db, "2026-11-28", () => { throw new Error("no invoices table"); }), ["Amy Birch: ARRIVAL WINDOW EXTENDED: load L-0."]);
+		db.prepare("UPDATE server_state SET value = 'not json' WHERE key = ?").run("arrival_pickup_lines:2026-12-05:bo wem");
+		eq("a row it can't parse", lib.weekLines(db, "2026-12-05", () => true), ["Amy Byrle: ARRIVAL WINDOW EXTENDED: load L-1.", "ARRIVAL LINES NOT READ: the kept lines of bo wem could not be read."]);
+		eq("a live check that throws", lib.weekLines(db, "2026-11-28", () => { throw new Error("no invoices table"); }), ["Amy Byrle: ARRIVAL WINDOW EXTENDED: load L-0."]);
 	});
 }
 
@@ -547,7 +547,7 @@ async function mutants() {
 		{ name: "the kept lines read across weeks (L1)", from: "\tconst prefix = weekLinesPrefix(weekStart);", to: "\tconst prefix = WEEK_LINES_PREFIX;",
 			caught: (m) => { const db = stateDb(); keptWeeks(m, db); return m.weekLines(db, "2026-12-05", () => true).length !== 2; } },
 		{ name: "a save with no line leaves the old invoice's lines (L1)", from: "\t\tdb.prepare(\"DELETE FROM server_state WHERE key = ?\").run(key);\n\t\treturn;", to: "\t\treturn;",
-			caught: (m) => { const db = stateDb(); keptWeeks(m, db); m.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "bo wyn", driver: "Bo Wyn", invoiceId: 14, lines: [] }); return m.weekLines(db, "2026-12-05", () => true).some((l) => l.startsWith("Bo Wyn")); } },
+			caught: (m) => { const db = stateDb(); keptWeeks(m, db); m.recordWeekLines(db, { weekStart: "2026-12-05", driverKey: "bo wem", driver: "Bo Wem", invoiceId: 14, lines: [] }); return m.weekLines(db, "2026-12-05", () => true).some((l) => l.startsWith("Bo Wem")); } },
 		{ name: "a failed live check drops the lines (L2)", from: "try { live = !!isLive(e); } catch { live = true; }", to: "try { live = !!isLive(e); } catch { live = false; }",
 			caught: (m) => { const db = stateDb(); keptWeeks(m, db); return m.weekLines(db, "2026-11-28", () => { throw new Error("x"); }).length === 0; } },
 	];

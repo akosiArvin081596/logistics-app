@@ -37,9 +37,9 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 
 (async () => {
 	const w = await W.startWorld();
-	await off(w, DIR.hollis, "2026-10-14", "2026-10-20");
-	await off(w, DIR.hollis, "2026-10-21", "2026-10-23");
-	await off(w, DIR.tamsin, "2026-11-01", "2026-11-03");
+	await off(w, DIR.hobart, "2026-10-14", "2026-10-20");
+	await off(w, DIR.hobart, "2026-10-21", "2026-10-23");
+	await off(w, DIR.thalia, "2026-11-01", "2026-11-03");
 
 	section("GET /api/dashboard");
 	await R.guard("dashboard", async () => {
@@ -48,11 +48,11 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 			eq(`${user.role}: 200`, r.status, 200);
 			const fleet = (r.body && r.body.fleet) || [];
 			const entry = (name) => fleet.find((f) => f.Driver === name);
-			eq(`${user.role}: Hollis's fleet entry is off until Oct 23 (Oct 14-20 and Oct 21-23 joined)`, entry("Hollis Renner") && entry("Hollis Renner").offUntil, "2026-10-23");
-			eq(`${user.role}: Soren's is not off (offUntil null, key present)`, [has(entry("Soren King"), "offUntil"), entry("Soren King") && entry("Soren King").offUntil], [true, null]);
-			eq(`${user.role}: Tamsin, off only from Nov 1, is not off today`, entry("Tamsin Vale") && entry("Tamsin Vale").offUntil, null);
-			eq(`${user.role}: the dropdowns' map names only the drivers off today`, r.body && r.body.offUntil, { "Hollis Renner": "2026-10-23" });
-			eq(`${user.role}: the fleet pill's status is left as it was`, entry("Hollis Renner") && entry("Hollis Renner").Status, "Queued");
+			eq(`${user.role}: Hobart's fleet entry is off until Oct 23 (Oct 14-20 and Oct 21-23 joined)`, entry("Hobart Rawley") && entry("Hobart Rawley").offUntil, "2026-10-23");
+			eq(`${user.role}: Silas's is not off (offUntil null, key present)`, [has(entry("Silas Knox"), "offUntil"), entry("Silas Knox") && entry("Silas Knox").offUntil], [true, null]);
+			eq(`${user.role}: Thalia, off only from Nov 1, is not off today`, entry("Thalia Vogt") && entry("Thalia Vogt").offUntil, null);
+			eq(`${user.role}: the dropdowns' map names only the drivers off today`, r.body && r.body.offUntil, { "Hobart Rawley": "2026-10-23" });
+			eq(`${user.role}: the fleet pill's status is left as it was`, entry("Hobart Rawley") && entry("Hobart Rawley").Status, "Queued");
 		}
 	});
 
@@ -61,7 +61,7 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 		for (const user of [USERS.sa, USERS.disp]) {
 			const r = await w.call("GET", "/api/trucks", { user });
 			const t = (unit) => ((r.body && r.body.trucks) || []).find((x) => x.UnitNumber === unit);
-			eq(`${user.role}: #91 (Hollis's) DriverOffUntil Oct 23; #33 null`, [r.status, t("LogisX-#91") && t("LogisX-#91").DriverOffUntil, has(t("LogisX-#33"), "DriverOffUntil"), t("LogisX-#33") && t("LogisX-#33").DriverOffUntil], [200, "2026-10-23", true, null]);
+			eq(`${user.role}: #91 (Hobart's) DriverOffUntil Oct 23; #33 null`, [r.status, t("LogisX-#91") && t("LogisX-#91").DriverOffUntil, has(t("LogisX-#33"), "DriverOffUntil"), t("LogisX-#33") && t("LogisX-#33").DriverOffUntil], [200, "2026-10-23", true, null]);
 		}
 		const inv = await w.call("GET", "/api/trucks", { user: USERS.inv });
 		const invTrucks = (inv.body && inv.body.trucks) || [];
@@ -77,14 +77,14 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 	await R.guard("directory", async () => {
 		const r = await w.call("GET", "/api/drivers-directory", { user: USERS.disp });
 		const d = (name) => ((r.body && r.body.data) || []).find((x) => x.Driver === name);
-		eq("Hollis: off now, Oct 14 through Oct 23", d("Hollis Renner") && [d("Hollis Renner").OffFrom, d("Hollis Renner").OffTo], ["2026-10-14", "2026-10-23"]);
-		eq("Tamsin: the next row, Nov 1-3", d("Tamsin Vale") && [d("Tamsin Vale").OffFrom, d("Tamsin Vale").OffTo], ["2026-11-01", "2026-11-03"]);
-		eq("Soren: none (keys present, null)", d("Soren King") && [has(d("Soren King"), "OffFrom"), d("Soren King").OffFrom, d("Soren King").OffTo], [true, null, null]);
+		eq("Hobart: off now, Oct 14 through Oct 23", d("Hobart Rawley") && [d("Hobart Rawley").OffFrom, d("Hobart Rawley").OffTo], ["2026-10-14", "2026-10-23"]);
+		eq("Thalia: the next row, Nov 1-3", d("Thalia Vogt") && [d("Thalia Vogt").OffFrom, d("Thalia Vogt").OffTo], ["2026-11-01", "2026-11-03"]);
+		eq("Silas: none (keys present, null)", d("Silas Knox") && [has(d("Silas Knox"), "OffFrom"), d("Silas Knox").OffFrom, d("Silas Knox").OffTo], [true, null, null]);
 	});
 
 	// PR 4: a driver's request shows nowhere until it is approved (the requests
-	// flag off here: the filter is not behind it). Hollis's own request for
-	// Oct 14-20 is approved; Soren's for Oct 14-16 waits; Tamsin's for Oct 15 was
+	// flag off here: the filter is not behind it). Hobart's own request for
+	// Oct 14-20 is approved; Silas's for Oct 14-16 waits; Thalia's for Oct 15 was
 	// declined. Each written as the request routes leave it.
 	section("A driver's request: only an approved one shows (PR 4)");
 	await R.guard("requests", async () => {
@@ -92,33 +92,33 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 		const asked = (dir, name, from, to, status) => q.db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_by_user_id, created_at,
 			request_status, source, decided_by, decided_at) VALUES (?, ?, 'off_duty', ?, ?, '', 'driver', 0, '2026-10-05T12:00:00Z', ?, 'driver', ?, ?)`)
 			.run(dir, name, from, to, status, status === "requested" ? null : "dispatch_t", status === "requested" ? null : "2026-10-06T12:00:00Z");
-		asked(DIR.hollis, "Hollis Renner", "2026-10-14", "2026-10-20", "approved");
-		asked(DIR.soren, "Soren King", "2026-10-14", "2026-10-16", "requested");
-		asked(DIR.tamsin, "Tamsin Vale", "2026-10-15", "2026-10-15", "declined");
+		asked(DIR.hobart, "Hobart Rawley", "2026-10-14", "2026-10-20", "approved");
+		asked(DIR.silas, "Silas Knox", "2026-10-14", "2026-10-16", "requested");
+		asked(DIR.thalia, "Thalia Vogt", "2026-10-15", "2026-10-15", "declined");
 		const dash = await q.call("GET", "/api/dashboard", { user: USERS.disp });
 		const entry = (name) => ((dash.body && dash.body.fleet) || []).find((f) => f.Driver === name) || {};
-		eq("dashboard: the dropdowns' map names only Hollis; Soren's and Tamsin's pills are not off",
-			[dash.body && dash.body.offUntil, entry("Soren King").offUntil, entry("Tamsin Vale").offUntil], [{ "Hollis Renner": "2026-10-20" }, null, null]);
+		eq("dashboard: the dropdowns' map names only Hobart; Silas's and Thalia's pills are not off",
+			[dash.body && dash.body.offUntil, entry("Silas Knox").offUntil, entry("Thalia Vogt").offUntil], [{ "Hobart Rawley": "2026-10-20" }, null, null]);
 		const trucks = await q.call("GET", "/api/trucks", { user: USERS.disp });
 		const t = (unit) => ((trucks.body && trucks.body.trucks) || []).find((x) => x.UnitNumber === unit) || {};
-		eq("trucks: #91 (Hollis, approved) off until Oct 20; #33 (Soren, waiting) not off", [t("LogisX-#91").DriverOffUntil, t("LogisX-#33").DriverOffUntil], ["2026-10-20", null]);
+		eq("trucks: #91 (Hobart, approved) off until Oct 20; #33 (Silas, waiting) not off", [t("LogisX-#91").DriverOffUntil, t("LogisX-#33").DriverOffUntil], ["2026-10-20", null]);
 		const dir = await q.call("GET", "/api/drivers-directory", { user: USERS.disp });
 		const d = (name) => ((dir.body && dir.body.data) || []).find((x) => x.Driver === name) || {};
-		eq("directory: Hollis's chip Oct 14-20; none for Soren or Tamsin", [[d("Hollis Renner").OffFrom, d("Hollis Renner").OffTo], [d("Soren King").OffFrom, d("Soren King").OffTo], [d("Tamsin Vale").OffFrom, d("Tamsin Vale").OffTo]],
+		eq("directory: Hobart's chip Oct 14-20; none for Silas or Thalia", [[d("Hobart Rawley").OffFrom, d("Hobart Rawley").OffTo], [d("Silas Knox").OffFrom, d("Silas Knox").OffTo], [d("Thalia Vogt").OffFrom, d("Thalia Vogt").OffTo]],
 			[["2026-10-14", "2026-10-20"], [null, null], [null, null]]);
 		const inv = await q.call("GET", "/api/trucks", { user: USERS.inv });
 		ok("Investor: still no DriverOffUntil key, and no request key, on any truck", ((inv.body && inv.body.trucks) || []).every((x) => !has(x, "DriverOffUntil") && !has(x, "request")) && inv.status === 200);
 	});
 
 	// H1: a home time on time off (the requests flag on) reaches none of these answers: they
-	// carry the days only. Hollis's approved request and Soren's staff row name one.
+	// carry the days only. Hobart's approved request and Silas's staff row name one.
 	section("Home time: none of these answers names it (H1)");
 	await R.guard("home", async () => {
 		const h = await W.startWorld({ env: { DRIVER_TIME_OFF_SCREEN_ENABLED: "true", DRIVER_TIME_OFF_REQUESTS_ENABLED: "true" } });
 		const row = h.db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date, to_date, reason, created_by, created_at, request_status, source, home_city, home_state)
 			VALUES (?, ?, 'off_duty', ?, ?, '', 'test', '2026-10-05T12:00:00Z', 'approved', ?, ?, ?)`);
-		row.run(DIR.hollis, "Hollis Renner", "2026-10-14", "2026-10-20", "driver", "Riverton", "WY");
-		row.run(DIR.soren, "Soren King", "2026-10-15", "2026-10-16", "staff", "Lincoln", "NE");
+		row.run(DIR.hobart, "Hobart Rawley", "2026-10-14", "2026-10-20", "driver", "Riverton", "WY");
+		row.run(DIR.silas, "Silas Knox", "2026-10-15", "2026-10-16", "staff", "Lincoln", "NE");
 		const said = [];
 		for (const [label, url, user] of [["dashboard", "/api/dashboard", USERS.disp], ["trucks", "/api/trucks", USERS.disp], ["trucks (investor)", "/api/trucks", USERS.inv],
 			["directory", "/api/drivers-directory", USERS.disp], ["every driver's time off", "/api/driver-availability", USERS.disp]]) {
@@ -127,7 +127,7 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 		}
 		eq("dashboard, trucks (staff and investor), directory and every driver's time off: 200, and no home time anywhere in them", said,
 			[["dashboard", 200, false], ["trucks", 200, false], ["trucks (investor)", 200, false], ["directory", 200, false], ["every driver's time off", 200, false]]);
-		const panel = await h.call("GET", `/api/drivers-directory/${DIR.hollis}/availability`, { user: USERS.disp });
+		const panel = await h.call("GET", `/api/drivers-directory/${DIR.hobart}/availability`, { user: USERS.disp });
 		eq("...while the staff panel, its own place, shows it", panel.body && panel.body.rows.map((x) => x.home), [{ city: "Riverton", state: "WY" }]);
 	});
 

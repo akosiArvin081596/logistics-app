@@ -42,7 +42,7 @@
 //   §19 the module's own rules: the recipient, the Message-ID, the note's unit rule and its reasons, Retry's offer and
 //       refusals, the later-change lines, one attempt's order
 //
-// Made-up data only: driver "Hollis Renner" (the world's) and "A. Example", truck "T-101", home time "Riverton, WY",
+// Made-up data only: driver "Hobart Rawley" (the world's) and "A. Example", truck "T-101", home time "Riverton, WY",
 // recipient "made-up.agent@chrobinson.com".
 // Run: node scripts/test-time-off-chr-draft.js
 
@@ -70,18 +70,18 @@ const ON = {
 	DRIVER_TIME_OFF_SCREEN_ENABLED: "true", DRIVER_TIME_OFF_REQUESTS_ENABLED: "true", DRIVER_TIME_OFF_CHR_DRAFT_ENABLED: "true",
 	TIME_OFF_CHR_DRAFT_TO: TO, GMAIL_APP_PASSWORD: "", CARRIER_ACCOUNT_NUMBERS_DENY_SECRET: DENY,
 };
-const LINE = "Driver Hollis Renner, LogisX truck T-101, unavailable Nov 9 – Nov 13";
+const LINE = "Driver Hobart Rawley, LogisX truck T-101, unavailable Nov 9 – Nov 13";
 const NO_DENY = () => false;
 const CTX = { draftOn: true, recipientOk: true, staffRecorded: false, denyHits: NO_DENY };
 const input = (o = {}) => ({ driverName: "A. Example", unit: "T-101", from: "2026-11-09", to: "2026-11-13", todayKey: "2026-11-04", ...o });
 const decide = (o = {}, c = {}) => draft.chrDraftDecision(input(o), { ...CTX, ...c });
 
-// A world with the draft switch on, Hollis's truck T-101 (with a VIN, plate and device), and his Drivers page row
+// A world with the draft switch on, Hobart's truck T-101 (with a VIN, plate and device), and his Drivers page row
 // holding a phone, an email and carrier-style numbers: every neighbour the note must never carry.
 async function world(env = {}, opts = {}) {
 	const w = await W.startWorld({ ...opts, env: { ...ON, ...env } });
 	w.db.prepare("UPDATE trucks SET unit_number = 'T-101', vin = ?, license_plate = ? WHERE id = ?").run(VIN, PLATE, TRUCK.t91);
-	w.db.prepare("UPDATE drivers_directory SET phone = ?, cell = '555-010-0148', email = 'hollis.renner@example.invalid', dot = 'DOT-MADE-UP-1', mc = 'MC-MADE-UP-2' WHERE id = ?").run(PHONE, DIR.hollis);
+	w.db.prepare("UPDATE drivers_directory SET phone = ?, cell = '555-010-0148', email = 'hobart.rawley@example.invalid', dot = 'DOT-MADE-UP-1', mc = 'MC-MADE-UP-2' WHERE id = ?").run(PHONE, DIR.hobart);
 	return w;
 }
 const ask = (w, from, to, extra = {}) => w.call("POST", "/api/driver/me/availability", { user: USERS.driver, body: { from, to, homeCity: "Riverton", homeState: "WY", ...extra } });
@@ -95,11 +95,11 @@ const notice = (w, id) => {
 	return n ? JSON.parse(n.metadata) : null;
 };
 const code = (r) => [r.status, r.body && r.body.code];
-const panel = (w, user = USERS.disp) => w.call("GET", `/api/drivers-directory/${DIR.hollis}/availability`, { user });
+const panel = (w, user = USERS.disp) => w.call("GET", `/api/drivers-directory/${DIR.hobart}/availability`, { user });
 const panelRow = (p, id) => (p.body && p.body.rows ? p.body.rows.find((x) => x.id === id) : undefined);
 // A requested driver row planted as an earlier request left it.
-const plant = (w, from, to, { name = "Hollis Renner", dir = DIR.hollis } = {}) => Number(w.db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date,
-	to_date, reason, created_by, created_by_user_id, created_at, request_status, source, home_city, home_state) VALUES (?, ?, 'vacation', ?, ?, '', 'drv_hollis', ?, '2026-10-10T12:00:00Z',
+const plant = (w, from, to, { name = "Hobart Rawley", dir = DIR.hobart } = {}) => Number(w.db.prepare(`INSERT INTO driver_availability (directory_id, driver_name, kind, from_date,
+	to_date, reason, created_by, created_by_user_id, created_at, request_status, source, home_city, home_state) VALUES (?, ?, 'vacation', ?, ?, '', 'drv_hobart', ?, '2026-10-10T12:00:00Z',
 	'requested', 'driver', 'Riverton', 'WY')`).run(dir, name, from, to, USERS.driver.id).lastInsertRowid);
 // Waits for the queued Gmail step (it runs after the answer), at most two seconds.
 async function until(cond) {
@@ -208,16 +208,16 @@ function subjectOf(mime) {
 	section("§3 never in the note: the neighbours, through the approve route");
 	await R.guard("§3", async () => {
 		const w = await world();
-		w.db.prepare("UPDATE users SET email = 'drv.hollis@example.invalid' WHERE id = ?").run(USERS.driver.id);
+		w.db.prepare("UPDATE users SET email = 'drv.hobart@example.invalid' WHERE id = ?").run(USERS.driver.id);
 		const id = reqId(await ask(w, "2026-11-09", "2026-11-13", { kind: "vacation" }));
 		w.db.prepare("UPDATE driver_availability SET reason = 'Family wedding' WHERE id = ?").run(id);
 		const a = await approve(w, id);
 		eq("§3.1 approved: pending, then one draft appended", [a.status, a.body && a.body.chrDraft, await until(() => draftRow(w, id).state === "made"), w.mail.appends.length], [200, { state: "pending" }, true, 1]);
 		const m = w.mail.appends[0];
 		const note = `${m.subject}\n${m.text}`;
-		eq("§3.2 the note: the subject and body of §1 for Hollis, to the one recipient, from the default sender, no html, no attachments, no cc or bcc",
+		eq("§3.2 the note: the subject and body of §1 for Hobart, to the one recipient, from the default sender, no html, no attachments, no cc or bcc",
 			[m.subject, m.to, m.from, m.html, m.attachments, m.cc, m.bcc], [LINE, TO, undefined, undefined, undefined, undefined, undefined]);
-		const never = [["his phone", /555|010-0147|0100147/], ["his email", /hollis\.renner@|drv\.hollis@/], ["his account", /drv_hollis/], ["the home time", /Riverton|\bWY\b/],
+		const never = [["his phone", /555|010-0147|0100147/], ["his email", /hobart\.rawley@|drv\.hobart@/], ["his account", /drv_hobart/], ["the home time", /Riverton|\bWY\b/],
 			["the kind", /vacation/i], ["the reason", /wedding/i], ["a carrier number", /DOT-MADE-UP|MC-MADE-UP|55501/], ["the VIN", /1MADEUP0VIN/], ["the plate", /MADEUP-01/],
 			["the device", /vid-91/], ["the recipient", /made-up\.agent|chrobinson/]];
 		eq("§3.3 the subject and body carry none of: his phone, email or account, the home time, the kind, the reason, a carrier number, the VIN, the plate, the device, the recipient",
@@ -335,8 +335,8 @@ function subjectOf(mime) {
 			(await approve(w, second)).status, (await panel(w)).status,
 			(await w.call("PUT", `/api/driver-availability/${id}`, { user: USERS.disp, body: { to: "2026-11-11" } })).status,
 			(await w.call("POST", `/api/driver-availability/${id}/cancel`, { user: USERS.disp, body: {} })).status,
-			(await w.call("POST", `/api/drivers-directory/${DIR.soren}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-01", to: "2026-12-02" } })).status,
-			(await w.call("DELETE", `/api/drivers-directory/${DIR.hollis}`, { user: USERS.sa })).status,
+			(await w.call("POST", `/api/drivers-directory/${DIR.silas}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-01", to: "2026-12-02" } })).status,
+			(await w.call("DELETE", `/api/drivers-directory/${DIR.hobart}`, { user: USERS.sa })).status,
 		];
 		eq("§7.4 the table dropped under the running server: approve, the panel, an edit, a cancel, a staff create and the directory delete all still answer",
 			after, [200, 200, 200, 200, 201, 200]);
@@ -369,7 +369,7 @@ function subjectOf(mime) {
 
 	section("§9 the truck: the fleet's \"#\" units, a unit the note can't carry, no truck");
 	await R.guard("§9", async () => {
-		const LINE91 = "Driver Hollis Renner, LogisX truck #91, unavailable Nov 9 – Nov 13";
+		const LINE91 = "Driver Hobart Rawley, LogisX truck #91, unavailable Nov 9 – Nov 13";
 		const f = await world();
 		f.db.prepare("UPDATE trucks SET unit_number = 'LogisX-#91' WHERE id = ?").run(TRUCK.t91);
 		const fid = reqId(await ask(f, "2026-11-09", "2026-11-13"));
@@ -380,10 +380,10 @@ function subjectOf(mime) {
 			[{ state: "pending" }, "made", "#91", [LINE91], true]);
 		const offW = await world({ DRIVER_TIME_OFF_CHR_DRAFT_ENABLED: "" });
 		offW.db.prepare("UPDATE trucks SET unit_number = 'LogisX-#91' WHERE id = ?").run(TRUCK.t91);
-		const staffRow = await offW.call("POST", `/api/drivers-directory/${DIR.hollis}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-01", to: "2026-12-02" } });
+		const staffRow = await offW.call("POST", `/api/drivers-directory/${DIR.hobart}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-01", to: "2026-12-02" } });
 		eq("§9.1b ...with the switch off: \"off\" with that line; a staff record: by_hand with it",
 			[(await approve(offW, reqId(await ask(offW, "2026-11-09", "2026-11-13")))).body.chrDraft, staffRow.body.chrDraft],
-			[{ state: "off", line: LINE91 }, { state: "by_hand", line: "Driver Hollis Renner, LogisX truck #91, unavailable Dec 1 – Dec 2" }]);
+			[{ state: "off", line: LINE91 }, { state: "by_hand", line: "Driver Hobart Rawley, LogisX truck #91, unavailable Dec 1 – Dec 2" }]);
 		const w = await world();
 		w.db.prepare("UPDATE trucks SET unit_number = 'LogisX-#91 B' WHERE id = ?").run(TRUCK.t91);
 		const aid = reqId(await ask(w, "2026-11-09", "2026-11-13"));
@@ -418,7 +418,7 @@ function subjectOf(mime) {
 		await until(() => w.mail.appends.length === 1);
 		eq("§10.1 a request whose days are over: past, no row; one that started yesterday: a draft with its full range",
 			[a.body.chrDraft, draftRow(w, over), b.body.chrDraft, w.mail.appends.map((m) => m.subject)],
-			[{ state: "past" }, undefined, { state: "pending" }, ["Driver Hollis Renner, LogisX truck T-101, unavailable Oct 14 – Oct 16"]]);
+			[{ state: "past" }, undefined, { state: "pending" }, ["Driver Hobart Rawley, LogisX truck T-101, unavailable Oct 14 – Oct 16"]]);
 	});
 
 	section("§11 timing");
@@ -543,11 +543,11 @@ function subjectOf(mime) {
 		await w.call("POST", `/api/driver-availability/${d}/decline`, { user: USERS.disp, body: {} });
 		const c = reqId(await ask(w, "2026-11-23", "2026-11-24"));
 		await w.call("POST", `/api/driver/me/availability/${c}/cancel`, { user: USERS.driver, body: {} });
-		const s = await w.call("POST", `/api/drivers-directory/${DIR.hollis}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-01", to: "2026-12-02" } });
+		const s = await w.call("POST", `/api/drivers-directory/${DIR.hobart}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-01", to: "2026-12-02" } });
 		await new Promise((r) => setTimeout(r, 10));
 		eq("§14.2 a decline, a driver's cancel and a staff-recorded row: no draft row, no Gmail call; the staff row's answer is by_hand",
 			[draftRow(w, d), draftRow(w, c), draftRow(w, s.body.row.id), w.mail.appends.length, s.body.chrDraft],
-			[undefined, undefined, undefined, 1, { state: "by_hand", line: "Driver Hollis Renner, LogisX truck T-101, unavailable Dec 1 – Dec 2" }]);
+			[undefined, undefined, undefined, 1, { state: "by_hand", line: "Driver Hobart Rawley, LogisX truck T-101, unavailable Dec 1 – Dec 2" }]);
 	});
 
 	section("§15 the home time never reaches the note");
@@ -581,7 +581,7 @@ function subjectOf(mime) {
 			[cancel.status, cancel.body.chrDraftChange], [200, { state: "made", note: "CHR's contact was drafted about these days on Oct 15: tell them about this change." }]);
 		const shorten = await w.call("PUT", `/api/driver-availability/${b}`, { user: USERS.disp, body: { to: "2026-11-18" } });
 		eq("§16.2 staff shorten one: the same line, and the new days' line to send by hand",
-			shorten.body.chrDraftChange, { state: "made", note: "CHR's contact was drafted about these days on Oct 15: tell them about this change.", newDays: { state: "by_hand", line: "Driver Hollis Renner, LogisX truck T-101, unavailable Nov 16 – Nov 18" } });
+			shorten.body.chrDraftChange, { state: "made", note: "CHR's contact was drafted about these days on Oct 15: tell them about this change.", newDays: { state: "by_hand", line: "Driver Hobart Rawley, LogisX truck T-101, unavailable Nov 16 – Nov 18" } });
 		const reason = await w.call("PUT", `/api/driver-availability/${b}`, { user: USERS.sa, body: { reason: "Family" } });
 		eq("§16.3 a reason-only edit says nothing to CHR; no second append anywhere", ["chrDraftChange" in reason.body, w.mail.appends.length], [false, 2]);
 	});
@@ -603,7 +603,7 @@ function subjectOf(mime) {
 		const pendingNote = "A note to CHR's contact about the old days may be in Gmail Drafts: check it before sending anything, and tell them about this change if it went out.";
 		eq("§16b.1 a cancel and a move while their drafts wait: the \"may be in Gmail Drafts\" line; the move also gives the new days' line",
 			[cancel.body.chrDraftChange, move.body.chrDraftChange],
-			[{ state: "pending", note: pendingNote }, { state: "pending", note: pendingNote, newDays: { state: "by_hand", line: "Driver Hollis Renner, LogisX truck T-101, unavailable Nov 18 – Nov 19" } }]);
+			[{ state: "pending", note: pendingNote }, { state: "pending", note: pendingNote, newDays: { state: "by_hand", line: "Driver Hobart Rawley, LogisX truck T-101, unavailable Nov 18 – Nov 19" } }]);
 		w.mail.onAppend = null;
 		h.release({ ok: true });
 		await until(() => draftRow(w, a).state !== "pending" && draftRow(w, b).state !== "pending");
@@ -629,7 +629,7 @@ function subjectOf(mime) {
 		const lost = reqId(await ask(d, "2026-11-16", "2026-11-17"));
 		await approve(d, lost);
 		await until(() => draftRow(d, lost).state === "failed");
-		const del = await d.call("DELETE", `/api/drivers-directory/${DIR.hollis}`, { user: USERS.sa });
+		const del = await d.call("DELETE", `/api/drivers-directory/${DIR.hobart}`, { user: USERS.sa });
 		eq("§16b.6 the Drivers-page delete: each live row with a draft gets its line",
 			[del.status, del.body.chrDraftChanges], [200, [{ availabilityId: keep, state: "made", note: "CHR's contact was drafted about these days on Oct 15: tell them about this change." },
 				{ availabilityId: lost, state: "failed", note: pendingNote }]]);
@@ -710,13 +710,13 @@ function subjectOf(mime) {
 		const twinPanel = await panel(offTwin);
 		eq("§16d.8 the panel carries chrDraft only while the switch is on; off, a draft row changes the answer by not one byte",
 			[panelRow(on, id).chrDraft.state, offPanel.body.rows.some((r) => "chrDraft" in r), offPanel.text === twinPanel.text], ["made", false, true]);
-		const create = (ww) => ww.call("POST", `/api/drivers-directory/${DIR.hollis}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-07", to: "2026-12-08" } });
+		const create = (ww) => ww.call("POST", `/api/drivers-directory/${DIR.hobart}/availability`, { user: USERS.sa, body: { kind: "vacation", from: "2026-12-07", to: "2026-12-08" } });
 		const reqOff = await W.startWorld({ env: { DRIVER_TIME_OFF_SCREEN_ENABLED: "true", GMAIL_APP_PASSWORD: "" } });
 		reqOff.db.prepare("UPDATE trucks SET unit_number = 'T-101' WHERE id = ?").run(TRUCK.t91);
-		const pastRow = await w.call("POST", `/api/drivers-directory/${DIR.hollis}/availability`, { user: USERS.sa, body: { kind: "off_duty", from: "2026-10-12", to: "2026-10-13" } });
+		const pastRow = await w.call("POST", `/api/drivers-directory/${DIR.hobart}/availability`, { user: USERS.sa, body: { kind: "off_duty", from: "2026-10-12", to: "2026-10-13" } });
 		eq("§16d.9 the staff create's answer: by_hand (or past) while requests are on; no chrDraft key while they're off",
 			[(await create(w)).body.chrDraft, pastRow.body.chrDraft, Object.keys((await create(reqOff)).body).sort()],
-			[{ state: "by_hand", line: "Driver Hollis Renner, LogisX truck T-101, unavailable Dec 7 – Dec 8" }, { state: "past" }, ["row", "success"]]);
+			[{ state: "by_hand", line: "Driver Hobart Rawley, LogisX truck T-101, unavailable Dec 7 – Dec 8" }, { state: "past" }, ["row", "success"]]);
 	});
 
 	section("§17 nothing is ever sent");

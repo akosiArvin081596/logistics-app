@@ -135,7 +135,7 @@ eq("§3 a person's value and an unreadable email date: format (never a hold)",
 eq("§3 a time window a person changed in the sheet: hold (compared as text)",
 	peh.decideColumn({ stored: "10/8/2026 08:00-14:00", sent: "10/7/2026 08:00-14:00 (FCFS)", rows: [row(1, "ratecon", "10/7/2026 08:00-14:00 (FCFS)")] }).action, "hold");
 
-// Review L1 (Arvin's yes, 2026-10-22): in the hold's rule 2 only the app's own writes clear a
+// Review L1 (the developer's yes, 2026-10-22): in the hold's rule 2 only the app's own writes clear a
 // value. A person's earlier date restored in the sheet after an email replaced it is still a
 // person's date; one an email wrote is still the machine's.
 {

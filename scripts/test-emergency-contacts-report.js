@@ -74,7 +74,7 @@ const DRIVERS = [
 	[90405, "Emery Example", "documents_pending", 3, 0, "emery.example@example.com", false],
 	[90406, "Finley Example", "documents_signed", 5, 1, "finley.example@example.com", false],
 	[90407, "Gray Example", null, 0, 0, "gray@@example.com", false],
-	[90408, "Hollis Example", "fully_onboarded", 5, 0, "hollis.example@example.com", true],
+	[90408, "Hobart Example", "fully_onboarded", 5, 0, "hobart.example@example.com", true],
 	[90409, "Indigo Example", "fully_onboarded", 5, 0, "indigo.example@example.com", false],
 	[90410, "Jules Example", "fully_onboarded", 5, 0, "jules.example@example.com", false],
 	[90411, "Kai Example", "fully_onboarded", 5, 0, "kai.example@example.com", false],

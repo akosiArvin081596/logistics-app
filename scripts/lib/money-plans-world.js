@@ -122,7 +122,7 @@ async function route(world, key, { params = {}, query = {}, body = {} } = {}) {
 // One invoices row, inserted directly (a week the test chooses). Returns its id.
 function insertInvoice(db, o) {
 	const row = {
-		invoice_number: "INV-T-2026W39-01", driver: "Amy Birch", week_start: "2026-09-26", week_end: "2026-10-02",
+		invoice_number: "INV-T-2026W39-01", driver: "Amy Byrle", week_start: "2026-09-26", week_end: "2026-10-02",
 		loads_count: 5, rate_per_load: 300, total_earnings: 1500, expenses_total: 0, status: "Approved",
 		load_ids: "[]", expense_ids: "[]", render_data: "{}", adjustment: 0, is_manual: 0, ...o,
 	};

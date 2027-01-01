@@ -8,7 +8,8 @@
  *   node scripts/lib/route-snapshot-child.js <input.json>
  *   input.json: { server, sources, out }
  *     server   the server file to import (absolute path)
- *     sources  the files whose text counts as app code (the server file, lib/*.js)
+ *     sources  the files whose text counts as app code (the server file,
+ *              routes/*.js, lib/*.js)
  *     out      where the report (JSON) is written
  *
  * Before the import it installs recorders, so importing starts nothing and
@@ -19,6 +20,8 @@
  * listing of the temp folder is recorded. It also records each registration
  * call on the Express app (method, arguments, calling file and line), so every
  * layer on the app's stack is traced to the source text that registered it.
+ * A route module (routes/<name>.js beside the server file) is read as the
+ * server file is, so a route reads the same before and after it moves there.
  */
 "use strict";
 
@@ -37,6 +40,7 @@ const input = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const TARGET = fs.realpathSync(input.server);
 const BASE = path.dirname(TARGET);
 const LIB_REAL = fs.realpathSync(path.join(BASE, "lib"));
+const ROUTES_REAL = fs.existsSync(path.join(BASE, "routes")) ? fs.realpathSync(path.join(BASE, "routes")) : null;
 const SCRATCH = fs.realpathSync(process.cwd());
 const SELF = fs.realpathSync(__filename);
 const sourceTexts = input.sources.map((f) => fs.readFileSync(f, "utf8"));
@@ -220,6 +224,7 @@ const inside = (dir, p) => p === dir || p.startsWith(dir + path.sep);
 function appRelative(real) {
 	if (real === TARGET) return "server.js";
 	if (inside(LIB_REAL, real)) return `lib/${path.relative(LIB_REAL, real).split(path.sep).join("/")}`;
+	if (ROUTES_REAL && inside(ROUTES_REAL, real)) return `routes/${path.relative(ROUTES_REAL, real).split(path.sep).join("/")}`;
 	if (inside(BASE, real)) return path.relative(BASE, real).split(path.sep).join("/");
 	return null;
 }
@@ -457,20 +462,27 @@ if (appStack.length < 2 || appStack[0].name !== "query" || appStack[1].name !== 
 	problems.push("the stack does not start with Express's own query and expressInit layers");
 }
 
-// The column-0 registration lines of the server file, by line number.
-const targetLines = targetText.split("\n");
-const lineStart = [];
-{
-	let at = 0;
-	for (const l of targetLines) { lineStart.push(at); at += l.length + 1; }
-}
+// The files whose registrations are read from their text: the server file and
+// every route module, each with its column-0 registration lines by line number
+// and the lines that ran.
 const wrappedVerbs = new Set([...httpVerbs, "all", "use"]);
-const columnZero = new Map();
-targetLines.forEach((l, k) => {
-	const m = /^app\.([a-z]+)\(/.exec(l);
-	if (m && wrappedVerbs.has(m[1])) columnZero.set(k + 1, { verb: m[1], open: lineStart[k] + m[0].length - 1 });
-});
-const seenLines = new Set();
+const codeFiles = new Map();
+function addCodeFile(real, rel, text) {
+	const columnZero = new Map();
+	let at = 0;
+	text.split("\n").forEach((l, k) => {
+		const m = /^app\.([a-z]+)\(/.exec(l);
+		if (m && wrappedVerbs.has(m[1])) columnZero.set(k + 1, { verb: m[1], open: at + m[0].length - 1 });
+		at += l.length + 1;
+	});
+	codeFiles.set(real, { rel, text, columnZero, seen: new Set() });
+}
+addCodeFile(TARGET, "server.js", targetText);
+if (ROUTES_REAL) {
+	for (const f of fs.readdirSync(ROUTES_REAL).sort()) {
+		if (f.endsWith(".js")) addCodeFile(realFile(path.join(ROUTES_REAL, f)), `routes/${f}`, fs.readFileSync(path.join(ROUTES_REAL, f), "utf8"));
+	}
+}
 
 function describeHandler(fn) {
 	const text = Function.prototype.toString.call(fn);
@@ -541,26 +553,27 @@ appStack.forEach((layer, index) => {
 	const frame = reg.frame;
 	const where = frame ? appRelative(frame.real) : null;
 	entry.where = `${where || siteLabel(frame)}${frame ? `:${frame.line}` : ""}`;
-	if (where !== "server.js") {
+	const code = frame ? codeFiles.get(frame.real) : null;
+	if (!code) {
 		entry.lib = true;
 		entry.chain = described.map(shown);
-		if (!where || !where.startsWith("lib/")) problems.push(`${entry.label} was registered from ${entry.where}, neither the server file nor lib/`);
+		if (!where || !where.startsWith("lib/")) problems.push(`${entry.label} was registered from ${entry.where}, neither the server file, a route module nor lib/`);
 		report.entries.push(entry);
 		return;
 	}
-	seenLines.add(frame.line);
-	const head = columnZero.get(frame.line);
+	code.seen.add(frame.line);
+	const head = code.columnZero.get(frame.line);
 	if (!head || head.verb !== reg.verb) {
-		problems.push(`${entry.label} was registered at server.js:${frame.line}, which is not a column-0 app.${reg.verb}( line`);
+		problems.push(`${entry.label} was registered at ${code.rel}:${frame.line}, which is not a column-0 app.${reg.verb}( line`);
 		report.entries.push(entry);
 		return;
 	}
-	const written = callArguments(targetText, head.open);
+	const written = callArguments(code.text, head.open);
 	const handlerArgs = isUse && !pathGiven ? written : written.slice(1);
 	const spreads = handlerArgs.filter((a) => a.many).length;
 	const spreadSize = described.length - (handlerArgs.length - spreads);
 	if (spreads > 1 || (spreads === 0 && handlerArgs.length !== described.length) || (spreads === 1 && spreadSize < 0)) {
-		problems.push(`${entry.label} (server.js:${frame.line}): ${handlerArgs.length} handler argument(s) as written, ${described.length} at runtime`);
+		problems.push(`${entry.label} (${code.rel}:${frame.line}): ${handlerArgs.length} handler argument(s) as written, ${described.length} at runtime`);
 		entry.chain = described.map(shown);
 		report.entries.push(entry);
 		return;
@@ -574,7 +587,7 @@ appStack.forEach((layer, index) => {
 		}
 		const h = described[k++];
 		if (a.inline) {
-			if (fingerprint(a.raw) !== h.fp) problems.push(`${entry.label} (server.js:${frame.line}): an inline handler's text differs from the function registered`);
+			if (fingerprint(a.raw) !== h.fp) problems.push(`${entry.label} (${code.rel}:${frame.line}): an inline handler's text differs from the function registered`);
 			entry.chain.push(`inline@${fingerprint(a.raw)}`);
 		} else {
 			entry.chain.push(`${a.text}${a.text === h.label ? "" : `=${h.label}`}${h.fp ? `@${h.fp}` : ""}`);
@@ -582,7 +595,9 @@ appStack.forEach((layer, index) => {
 	}
 	report.entries.push(entry);
 });
-for (const [line, head] of columnZero) {
-	if (!seenLines.has(line)) problems.push(`server.js:${line} (app.${head.verb}) is a column-0 registration that did not run at import`);
+for (const code of codeFiles.values()) {
+	for (const [line, head] of code.columnZero) {
+		if (!code.seen.has(line)) problems.push(`${code.rel}:${line} (app.${head.verb}) is a column-0 registration that did not run at import`);
+	}
 }
 finish(0);

@@ -5,6 +5,7 @@ import { Locale } from 'vant'
 import enUS from 'vant/es/locale/lang/en-US'
 import App from './App.vue'
 import router from './router'
+import { noteChunkLoadError } from './lib/chunkLoadRecovery'
 import './assets/shared.css'
 
 // Applies the webfont stylesheet index.html preloaded. First statement so the
@@ -23,6 +24,10 @@ app.config.errorHandler = (err) => {
   }
   console.error(err)
 }
+
+// Only marks the error; the router reloads (router/index.js). A reload here would also fire for the PDF viewer
+// and photo converter, which have their own fallbacks, and lose what the user was typing.
+window.addEventListener('vite:preloadError', (event) => noteChunkLoadError(event.payload))
 
 app.use(createPinia())
 app.use(router)

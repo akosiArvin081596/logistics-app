@@ -145,7 +145,7 @@ const DEFAULT_TELEMETRY_DAYS = 45;
 // ---------------------------------------------------------------------------
 
 // ###-##-#### only. NEVER a bare 9-digit run: load ids in this system are
-// exactly that shape (562620213, 563593554), so a 9-digit rule would flag the
+// exactly that shape (990100320, 990100360), so a 9-digit rule would flag the
 // Job Tracking mirror on every single run and teach everyone to ignore it.
 const SSN_SHAPE = /\b\d{3}-\d{2}-\d{4}\b/;
 const SSN_SHAPE_G = new RegExp(SSN_SHAPE.source, "g");
@@ -683,6 +683,27 @@ async function main() {
 	if (tableExists("sessions")) {
 		const n = db.prepare("DELETE FROM sessions").run().changes;
 		summary.push(`sessions: cleared (${n}) — forces re-login`);
+	}
+	// The assistant's tokens (lib/assistant-auth.js) sign in as a production Super Admin, like a
+	// session: none on a copy, and its switch off (no row reads as off).
+	if (tableExists("service_tokens")) {
+		const n = db.prepare("DELETE FROM service_tokens").run().changes;
+		summary.push(`service_tokens: emptied (${n}) — the assistant's tokens stay on production`);
+	}
+	if (tableExists("app_settings")) {
+		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.enabled'").run().changes;
+		summary.push(`assistant.enabled: ${n ? "removed (off)" : "not set (off)"}`);
+	}
+	// The phone keys that sign money approvals (lib/assistant-device-keys.js), their used nonces and
+	// the money switch: a statement signed for production must not be spendable on a copy.
+	for (const t of ["assistant_device_keys", "assistant_used_nonces"]) {
+		if (!tableExists(t)) continue;
+		const n = db.prepare(`DELETE FROM ${t}`).run().changes;
+		summary.push(`${t}: emptied (${n}) — the phone keys stay on production`);
+	}
+	if (tableExists("app_settings")) {
+		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.money_approvals.enabled'").run().changes;
+		summary.push(`assistant.money_approvals.enabled: ${n ? "removed (off)" : "not set (off)"}`);
 	}
 	// The IP and browser kept for staff sign-ins (sign_in_network, lib/sign-in.js):
 	// personal data about who signed in, for production's own Super Admins only,

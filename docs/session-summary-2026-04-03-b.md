@@ -192,21 +192,21 @@ Updated investor API to include all expense sources in totalExpenses:
 |----|----------|------|-----------|---------|
 | 1 | super_admin | Super Admin | — | — |
 | 2 | kevin | Investor | Kevin Testinvestor | Example Test Trucking LLC |
-| 3 | desoren | Investor | Desoren King | ABC Inc |
-| 4 | leonora | Driver | Leonora Johnson | — |
-| 5 | kendall | Driver | Kendall Davis | — |
-| 6 | andrew | Driver | Andrew Rutherford | — |
-| 7 | marcus | Driver | Milton Williams | — |
-| 8 | dispatch1 | Dispatcher | Azure Estelle | — |
+| 3 | desilas | Investor | Desilas Knox | ABC Inc |
+| 4 | lavinia | Driver | Lavinia Jamison | — |
+| 5 | kennard | Driver | Kennard Delby | — |
+| 6 | anselm | Driver | Anselm Ravenstock | — |
+| 7 | marcus | Driver | Merrow Wendlock | — |
+| 8 | dispatch1 | Dispatcher | Aveny Ellmore | — |
 
 **Trucks:**
 
 | Truck | Make/Model | Year | Driver | Owner | Purchase Price |
 |-------|-----------|------|--------|-------|---------------|
-| TRK-101 | Freightliner Cascadia | 2022 | Leonora Johnson | Kevin (Example Test Trucking) | $58,000 |
-| TRK-102 | Kenworth T680 | 2023 | Kendall Davis | Kevin (Example Test Trucking) | $65,000 |
-| TRK-201 | Peterbilt 579 | 2021 | Andrew Rutherford | Desoren (ABC Inc) | $52,000 |
-| TRK-202 | Volvo VNL 760 | 2024 | Milton Williams | Desoren (ABC Inc) | $72,000 |
+| TRK-101 | Freightliner Cascadia | 2022 | Lavinia Jamison | Kevin (Example Test Trucking) | $58,000 |
+| TRK-102 | Kenworth T680 | 2023 | Kennard Delby | Kevin (Example Test Trucking) | $65,000 |
+| TRK-201 | Peterbilt 579 | 2021 | Anselm Ravenstock | Desilas (ABC Inc) | $52,000 |
+| TRK-202 | Volvo VNL 760 | 2024 | Merrow Wendlock | Desilas (ABC Inc) | $72,000 |
 
 ---
 
@@ -286,7 +286,7 @@ New `syncDriverToCarrierSheet()` helper function in server.js with three actions
 
 **After:**
 - Driver: `"At Shipper — Load LD-MNINC1W5"` / `"You have arrived at the pickup location"`
-- Dispatch: `"Leonora Johnson has arrived at the pickup location (Load LD-MNINC1W5)"`
+- Dispatch: `"Lavinia Jamison has arrived at the pickup location (Load LD-MNINC1W5)"`
 
 ---
 
@@ -397,10 +397,10 @@ Note: Staging has a local modification to server.js (different SPREADSHEET_ID). 
 ### Final Behavior
 The 1:1 auto-unassign is **preserved** (driver moves from old truck to new truck), but with a safety guard:
 
-1. Dispatcher wants to move Leonora from TRK-101 to TRK-201
-2. System checks: does Leonora have an active load? (dispatched, in transit, etc.)
-3. **If YES** → 409 error: "Leonora Johnson has an active load (LD-XXX, status: In Transit). Complete or cancel the load before reassigning."
-4. **If NO** → Leonora is removed from TRK-101, assigned to TRK-201. TRK-101 is now available for another driver.
+1. Dispatcher wants to move Lavinia from TRK-101 to TRK-201
+2. System checks: does Lavinia have an active load? (dispatched, in transit, etc.)
+3. **If YES** → 409 error: "Lavinia Jamison has an active load (LD-XXX, status: In Transit). Complete or cancel the load before reassigning."
+4. **If NO** → Lavinia is removed from TRK-101, assigned to TRK-201. TRK-101 is now available for another driver.
 
 ### Implementation
 - `checkDriverActiveLoad()` helper — queries Google Sheet "Job Tracking" for active statuses

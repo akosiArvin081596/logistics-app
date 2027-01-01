@@ -60,7 +60,7 @@ function findRoot(dir) {
 const M = require(path.join(findRoot(__dirname), "scripts", "lib", "money-plans-world.js"));
 const { loadRow } = M;
 
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 const NOW = Date.parse("2026-10-20T16:00:00Z");
 
 function world(rows) {
@@ -142,7 +142,7 @@ const R = M.createRunner("Money plan C: an invoice week spanning two months is s
 	});
 
 	await R.test("C8 An owner-operator invoice (30% of $3,000 = $900) splits by render_data.loads: the Sep-assigned $2,000 load's share ($600) in September, the Oct-assigned $1,000 load's ($300) in October, matching the ledger's percentage pay. Base: $900 in both", async ({ eq }) => {
-		const BO = "Bo Cole";
+		const BO = "Bo Cusk";
 		const w = M.startWorld({
 			drivers: [{ name: BO, payType: "percentage", payPct: 30 }], now: NOW,
 			rows: [

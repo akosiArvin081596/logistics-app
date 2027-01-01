@@ -94,8 +94,8 @@ const pings = () => feed(1000).park("2026-10-05").drive("2026-10-07", { miles: 3
 function base({ env = {}, rows = null, extraRows = [], locks = ["2026-09"], payDaily = 280, payType = "fixed", truckPay = 265, overrides = [], payRates = [], account = true, status = [], feedV1 = pings } = {}) {
 	const w = W.startWorld({
 		env, locks, overrides, payRates, status,
-		drivers: [{ name: D, payDaily, payType, payPct: payType === "percentage" ? 30 : 0 }, { name: "Avery Bramble", payDaily: 260 }],
-		trucks: [{ unit: "T1", driver: D, vid: "V1", payDaily: truckPay }, { unit: "T2", driver: "Avery Bramble", vid: null }],
+		drivers: [{ name: D, payDaily, payType, payPct: payType === "percentage" ? 30 : 0 }, { name: "Avery Brimsby", payDaily: 260 }],
+		trucks: [{ unit: "T1", driver: D, vid: "V1", payDaily: truckPay }, { unit: "T2", driver: "Avery Brimsby", vid: null }],
 		pings: { V1: feedV1() },
 		rows: rows || [M5101(), M5103(), ...extraRows],
 		now: Date.parse("2026-10-21T15:00:00Z"),
@@ -391,7 +391,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 	});
 	await allowed("a Rejected manual invoice paying the day does not block", (w) => addInvoice(w, { invoice_number: "INV-M-JT-2026W42-06", week_start: "2026-10-18", week_end: "2026-10-18", status: "Rejected", render_data: manualRender([{ date: "2026-10-07", description: "Make-up", amount: 280 }]) }));
 	await allowed("a deleted manual invoice paying the day does not block", (w) => addInvoice(w, { invoice_number: "INV-M-JT-2026W42-07", week_start: "2026-10-18", week_end: "2026-10-18", deleted_at: "2026-10-19T00:00:00Z", render_data: manualRender([{ date: "2026-10-07", description: "Make-up", amount: 280 }]) }));
-	await allowed("another driver's invoice paying the day does not block", (w) => addInvoice(w, { invoice_number: "INV-M-AB-2026W42-01", driver: "avery bramble", week_start: "2026-10-18", week_end: "2026-10-18", render_data: manualRender([{ date: "2026-10-07", description: "Make-up", amount: 260 }]) }));
+	await allowed("another driver's invoice paying the day does not block", (w) => addInvoice(w, { invoice_number: "INV-M-AB-2026W42-01", driver: "avery brimsby", week_start: "2026-10-18", week_end: "2026-10-18", render_data: manualRender([{ date: "2026-10-07", description: "Make-up", amount: 260 }]) }));
 	await test("§6 a day a Super Admin added for the driver is drafted, named as such", async ({ eq }) => {
 		const w = base({ overrides: [{ driver: D, day: "2026-10-08", action: "add" }] });
 		const { out } = await attempt(w, { days: ["2026-10-08"] });

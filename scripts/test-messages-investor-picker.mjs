@@ -178,11 +178,11 @@ async function typeInto(el, text) {
 }
 
 // ── fixtures (made up) ─────────────────────────────────────────────────────────
-const DRIVER = 'Tamsin Vale'
+const DRIVER = 'Thalia Vogt'
 const INVESTORS_ANSWER = {
   investors: [
-    { id: null, username: 'Anouk Prell', CompanyName: 'Anouk Prell', accountUsername: null },
-    { id: 50, username: 'Marla Fenwick', CompanyName: 'Marla Fenwick', accountUsername: 'fenwick_q' },
+    { id: null, username: 'Anouk Pralo', CompanyName: 'Anouk Pralo', accountUsername: null },
+    { id: 50, username: 'Marla Felbrin', CompanyName: 'Marla Felbrin', accountUsername: 'felbrin_q' },
   ],
 }
 
@@ -240,18 +240,18 @@ async function mountPage({ superAdmin }) {
     const { m, calls, recipientSelect, options } = page
     ok('§1 the picker is open with a recipient list', !!recipientSelect)
     ok('§1 the investors list is asked for', calls.gets.includes('/api/users/investors'))
-    const marla = options.find((o) => o.text === 'Marla Fenwick')
-    eq('§1 the investor shows by his full name and is written to by his sign-in username', marla ? marla.value : null, 'fenwick_q')
-    ok('§1 no option is written to by a full name', !options.some((o) => o.value === 'Marla Fenwick'))
-    ok('§1 an investor with no linked account is left out', !options.some((o) => o.text === 'Anouk Prell' || o.value === 'Anouk Prell'))
+    const marla = options.find((o) => o.text === 'Marla Felbrin')
+    eq('§1 the investor shows by his full name and is written to by his sign-in username', marla ? marla.value : null, 'felbrin_q')
+    ok('§1 no option is written to by a full name', !options.some((o) => o.value === 'Marla Felbrin'))
+    ok('§1 an investor with no linked account is left out', !options.some((o) => o.text === 'Anouk Pralo' || o.value === 'Anouk Pralo'))
     ok('§1 the driver is still offered by his name', options.some((o) => o.value === DRIVER && o.text === DRIVER))
 
     await choose(m, recipientSelect, marla && marla.el)
     await click(m.find((n) => n.tag === 'button' && hasClass(n, 'new-msg-start')))
-    eq('§2 Open Chat with "General" opens the investor\'s conversation under his sign-in username', calls.selects, [['fenwick_q', '', '']])
+    eq('§2 Open Chat with "General" opens the investor\'s conversation under his sign-in username', calls.selects, [['felbrin_q', '', '']])
     await typeInto(m.find((n) => n.tag === 'input' && hasClass(n, 'msg-input')), 'Made-up hello')
     await click(m.find((n) => n.tag === 'button' && hasClass(n, 'msg-send-btn')))
-    eq('§2 the send goes to the sign-in username', calls.sends, [['fenwick_q', 'Made-up hello', '']])
+    eq('§2 the send goes to the sign-in username', calls.sends, [['felbrin_q', 'Made-up hello', '']])
     m.unmount()
   }
 }

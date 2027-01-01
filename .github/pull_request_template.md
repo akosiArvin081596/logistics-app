@@ -1,6 +1,8 @@
 ## What and why
 <!-- One paragraph. Link the issue. This repo is public: describe a security fix by its behaviour (gate, status code, error code), never by how it could be abused. -->
 
+Driver-facing? Add a `lib/driver-releases.js` entry, or say why not.
+
 ## Risk tier
 <!-- Tick one. When unsure, take the higher tier. -->
 - [ ] LOW: copy, layout, small UI, docs, or a refactor with no behaviour change
@@ -15,7 +17,7 @@
   - A test that fails on the base and passes here: `SERVER_JS=<base copy> node scripts/test-…`
   - Feature flag (name; off in production until approved):
   - Review by another agent (result; a high-severity finding stops the merge):
-  - The merge waits for the maintainer's yes; a read-only staging check follows the deploy
+  - The merge follows the project's merge rule (review passed, CI green); a read-only staging check follows the deploy
 
 Screenshots: none with real people's data.
 

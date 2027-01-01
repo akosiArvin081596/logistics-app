@@ -24,7 +24,7 @@ Two different timeouts, both caused by nginx's **defaults** being shorter than t
 - **`499` — client abort.** nginx logs `499` when the client closes the connection *before nginx sends a response*. A POD upload is a large base64 image (Express body limit is 50 MB). On weak cellular the request body trickles in slowly. (The backend used to also hold the request for the POD-flag Sheets write and, on a Receipt photo, a Tesseract OCR pass; both are now deferred until after the response — see the follow-up note below.) If total round-trip time exceeds nginx's default `proxy_read_timeout` of **60s**, or the iPhone backgrounds/gives up first, the connection drops and nginx records `499`. The client-side fix retries, which is why you see it ×4.
 - **`408` — request body timeout.** nginx returns `408` when the *request body* stops arriving for longer than `client_body_timeout` (default **60s**). A multi-megabyte scan/upload over a one-bar link routinely stalls that long.
 
-The client-side fix sets an upload timeout of **~90s**. nginx's 60s defaults trip *before* the client's own 90s timeout, so the browser never gets the chance to finish or to show its own error. **nginx's timeouts must be ≥ the client's 90s upload/save timeouts.** We use **120s** for headroom.
+The client-side fix sets an upload timeout of **~90s**. nginx's 60s defaults trip *before* the client's own 90s timeout, so the browser never gets the chance to finish or to show its own error. **nginx's timeouts must be ≥ the client's longest upload/save wait: 110s** (a POD or BOL photo upload with `POD_UPLOAD_NORMALIZE_ENABLED` on waits the usual 90s plus the server's 20s of steps; every other upload and save waits 90s). We use **120s** for headroom.
 
 > Note: `client_max_body_size` is a separate concern (it controls the 413 size limit, not timeouts). The live value is **`50m`** on both long-timeout blocks below — exactly Express's `express.json({ limit: "50mb" })` ceiling, so nginx and Express refuse at the same size. Change both together or neither.
 
@@ -53,7 +53,7 @@ send_timeout          120s;   # longest a write of the response to the client ma
 client_max_body_size  50m;    # = Express's 50mb body limit
 ```
 
-**The rule:** all four 120s values must stay **≥ the client's 90s upload/save timeouts** (`client/src/composables/useUpload.js` for documents; the driver's expense save must stay inside the same bound). nginx tripping before the client's own timer *is* the original bug. If a client timeout is ever raised, raise these first.
+**The rule:** all four 120s values must stay **≥ the client's longest upload/save wait, 110s** (`client/src/composables/useUpload.js` for documents, 90s, and 110s for a POD or BOL photo upload with `POD_UPLOAD_NORMALIZE_ENABLED` on, `client/src/lib/podScanRouting.js` `uploadTimeoutFor()`; the driver's expense save must stay inside the same bound). nginx tripping before the client's own timer *is* the original bug. If a client timeout is ever raised, raise these first.
 
 ### Live long-timeout blocks
 
@@ -118,7 +118,7 @@ It writes to `/var/log/nginx/app.logisx.com.timing.log` (`www-data:adm`, `0640`)
 
 - **`408` with `ust=-`** — the upload **stalled before Express got it**: the phone sent nothing for 120s mid-body. Nothing reached the app, so a retry cannot duplicate anything.
 - **`rt` near 120** — a 120s timeout was hit. These are gap timers (the time between two successive reads or writes), not a cap on the whole transfer: a slow-but-steady upload may run past 120s and still succeed; 120s of silence will not.
-- **`499` with `rt` near 90** — the client's own 90s timer gave up first. If `urt` is a number, nginx had already handed Express the whole body, so the upload may well have been saved — and the client's retry is what makes a duplicate.
+- **`499` with `rt` near 90** (near 110 for a POD or BOL photo upload with `POD_UPLOAD_NORMALIZE_ENABLED` on) — the client's own timer gave up first. If `urt` is a number, nginx had already handed Express the whole body, so the upload may well have been saved — and the client's retry is what makes a duplicate.
 - **`rl`** — the payload size. A multi-page POD is several MB of base64; compare against normal uploads on the same route.
 
 ```bash

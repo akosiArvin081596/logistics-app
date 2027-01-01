@@ -209,12 +209,12 @@ function undrawnExtras(pageCount) {
 }
 
 // A made-up toll statement of Test Driver A's (3 pages, each with dated money
-// lines). Page 1 also prints "CASEY RIVERA" (on no roster until a runner adds
+// lines). Page 1 also prints "CASEY RAVELO" (on no roster until a runner adds
 // her); page 2 names Test Driver B (on the roster: an account and the directory);
 // page 3 holds neither receipt 1's amount and date nor its vendor (UNREADABLE).
 function statement({ page1Extra = [], page2 = null, sharedImages = false } = {}) {
 	return receiptPdf([
-		["FLEET TOLL STATEMENT", "MARKER-P1-7c41", "ACCOUNT HOLDER TEST DRIVER A", "BILLED TO CASEY RIVERA", "10/12/2026 PILOT #123 $200.00", "10/13/2026 PLAZA 4 $4.50", ...page1Extra],
+		["FLEET TOLL STATEMENT", "MARKER-P1-7c41", "ACCOUNT HOLDER TEST DRIVER A", "BILLED TO CASEY RAVELO", "10/12/2026 PILOT #123 $200.00", "10/13/2026 PLAZA 4 $4.50", ...page1Extra],
 		page2 || ["MARKER-P2-9e03", "ACCOUNT HOLDER TEST DRIVER B", "10/05/2026 PLAZA 9 $6.25", "10/06/2026 PLAZA 9 $6.25"],
 		["MARKER-P3-2b88", "10/14/2026 PLAZA 2 $3.00", "10/15/2026 PLAZA 2 $3.00", "STATEMENT TOTAL $213.50"],
 	], { sharedImages });
@@ -384,7 +384,7 @@ async function statementInvoice(w, opts = {}) {
 		const before = id ? stored(w, id) : Buffer.alloc(0);
 		check("T11 first: page 1 is in the stored invoice", await has(before, "MARKER-P1-7c41"), true);
 		const cacheBefore = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((f) => f.endsWith(".pdf")) : [];
-		w.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES ('Casey Rivera', '', 'fixed', 0, 250)").run();
+		w.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES ('Casey Ravelo', '', 'fixed', 0, 250)").run();
 		const sweep = await w.mine.runReceiptPagesSweep();
 		const after = id ? stored(w, id) : Buffer.alloc(0);
 		check("T11 the sweep withdrew one page from one invoice", [sweep && sweep.withdrawn, sweep && sweep.invoices], [1, [id]]);
@@ -392,7 +392,7 @@ async function statementInvoice(w, opts = {}) {
 			[await has(after, "MARKER-P1-7c41"), await has(after, "MARKER-P3-2b88"), await has(after, "kept by the office")], [false, true, true]);
 		const row = audits(w, "invoice_receipt_pages").filter((r) => Number(r.entity_id) === id);
 		check("T11 one audit row for the invoice, codes only (trigger, pages)",
-			[row.length, /roster/.test(row[0] && row[0].details), /RIVERA|Casey/i.test(row[0] && row[0].details)], [1, true, false]);
+			[row.length, /roster/.test(row[0] && row[0].details), /RAVELO|Casey/i.test(row[0] && row[0].details)], [1, true, false]);
 		const cacheAfter = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((f) => f.endsWith(".pdf")) : [];
 		const added = cacheAfter.filter((f) => !cacheBefore.includes(f));
 		check("T11 the rebuild prepared a new cached copy under a new key (allowlist and roster hash in it), the first one kept",
@@ -432,7 +432,7 @@ async function statementInvoice(w, opts = {}) {
 	section("T15 a font the reader cannot map is never read as \"names no one\"");
 	{
 		const w = world();
-		putPdf(w, 1, receiptPdf([[{ unmapped: "PILOT #123" }, { unmapped: "10/12/2026 TOTAL $200.00" }, { unmapped: "CARDHOLDER CASEY RIVERA" }]]));
+		putPdf(w, 1, receiptPdf([[{ unmapped: "PILOT #123" }, { unmapped: "10/12/2026 TOTAL $200.00" }, { unmapped: "CARDHOLDER CASEY RAVELO" }]]));
 		await markPersonal(w, 1);
 		const d = await detail(w, 1);
 		check("T15 every line in a Type0 font with no ToUnicode map: UNREADABLE", pageCodes(d), ["UNREADABLE"]);
@@ -443,7 +443,7 @@ async function statementInvoice(w, opts = {}) {
 		w.cleanup();
 
 		const x = world();
-		putPdf(x, 1, receiptPdf([["PILOT #123", "10/12/2026", "TOTAL $200.00", { unmapped: "CASEY RIVERA" }]]));
+		putPdf(x, 1, receiptPdf([["PILOT #123", "10/12/2026", "TOTAL $200.00", { unmapped: "CASEY RAVELO" }]]));
 		await markPersonal(x, 1);
 		const d2 = await detail(x, 1);
 		check("T15 the amount and date mapped, one line in the unmappable font: UNREADABLE", pageCodes(d2), ["UNREADABLE"]);
@@ -472,7 +472,7 @@ async function statementInvoice(w, opts = {}) {
 		const fileBefore = stored(w, id);
 		const split0 = await splitPages(fileBefore);
 		const renders0 = renderCount(w);
-		w.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES ('Casey Rivera', '', 'fixed', 0, 250)").run();
+		w.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES ('Casey Ravelo', '', 'fixed', 0, 250)").run();
 		const sweep = await w.mine.runReceiptPagesSweep();
 		const fileAfter = stored(w, id);
 		const split1 = await splitPages(fileAfter);
@@ -613,7 +613,7 @@ async function statementInvoice(w, opts = {}) {
 		let landed = 0;
 		// A driver whose name is on page 1 joins the roster while the child rebuilds.
 		svc.rebuild = async (pdf, plan) => {
-			if (!landed++) addRosterName(w, "Casey Rivera");
+			if (!landed++) addRosterName(w, "Casey Ravelo");
 			return real.call(svc, pdf, plan);
 		};
 		const up = id ? await updatePdf(w, id) : { status: 0 };
@@ -636,7 +636,7 @@ async function statementInvoice(w, opts = {}) {
 		const real = svc.rebuild;
 		let landed = 0;
 		svc.rebuild = async (pdf, plan) => {
-			if (!landed++) addRosterName(w, "Casey Rivera");
+			if (!landed++) addRosterName(w, "Casey Ravelo");
 			return real.call(svc, pdf, plan);
 		};
 		await w.mine.runReceiptPagesSweep();
@@ -659,7 +659,7 @@ async function statementInvoice(w, opts = {}) {
 			["another driver's expense now", (w) => w.db.prepare("UPDATE expenses SET driver = ? WHERE id = 1").run("Test Driver B")],
 			["a reader that keeps failing after a roster change", (w) => {
 				w.mine.receiptPdfService().pageTexts = async () => ({ status: "on_file", reason: "timeout" });
-				addRosterName(w, "Avery Stone");
+				addRosterName(w, "Avery Stoyt");
 			}],
 		];
 		for (const [label, breakIt] of variants) {
@@ -760,7 +760,7 @@ async function statementInvoice(w, opts = {}) {
 		}
 		const fileBefore = stored(w, id);
 		const rendersBefore = renderCount(w);
-		w.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES ('Casey Rivera', '', 'fixed', 0, 250)").run();
+		w.db.prepare("INSERT INTO drivers_directory (driver_name, carrier_name, pay_type, pay_percentage, pay_daily) VALUES ('Casey Ravelo', '', 'fixed', 0, 250)").run();
 		const sweep = await w.mine.runReceiptPagesSweep();
 		const refused = audits(w, "invoice_receipt_pages_refused").filter((r) => Number(r.entity_id) === id);
 		check(`the check (${kind}): a rebuild that changes an invoice page's text is refused, the stored file stays as it was, no render record`,

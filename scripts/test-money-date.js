@@ -95,7 +95,7 @@ const CORPUS = [
 	["Date: Sun, 3 Aug 2025 20:20:36 -0500", "2025-08-03"],
 	// -- nothing to read --
 	["", null], [null, null], [undefined, null], ["   ", null],
-	["not a date", null], ["Load #558865809", null],
+	["not a date", null], ["Load #990100250", null],
 ];
 
 if (process.env.MONEY_DATE_CORPUS_ONLY === "1") {

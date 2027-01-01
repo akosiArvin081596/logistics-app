@@ -123,20 +123,20 @@ const PAPERWORK_INBOX = "billing@shipperco.example";
 // Everything a rate-con reader looks for, printed on a BOL.
 const BOL_PDF = pdfWith(
 	"BT (BILL OF LADING  BOL #: 88812345) Tj " +
-		"(Billing Information: Order #: 7101850 PO #: 2795482 Move #: 20110086) Tj " +
-		"(Trailer: 24045) Tj (Total Rate: $1,800.00) Tj " +
+		"(Billing Information: Order #: 9900310 PO #: 9900403 Move #: 99000103) Tj " +
+		"(Trailer: 99045) Tj (Total Rate: $1,800.00) Tj " +
 		`(Email the signed BOL and all billing documents to ${PAPERWORK_INBOX}) Tj ET`,
 );
 // The same content as a rate-con — the control that makes §2 meaningful.
 const RATECON_WITH_INBOX_PDF = pdfWith(
-	"BT (Billing Information: Order #: 7101850 PO #: 2795482 Move #: 20110086) Tj " +
-		"(Trailer: 24045) Tj (Total Rate: $1,800.00) Tj " +
+	"BT (Billing Information: Order #: 9900310 PO #: 9900403 Move #: 99000103) Tj " +
+		"(Trailer: 99045) Tj (Total Rate: $1,800.00) Tj " +
 		`(Email the signed BOL and all billing documents to ${PAPERWORK_INBOX}) Tj ET`,
 );
 // A rate-con that names no paperwork inbox.
 const RATECON_PLAIN_PDF = pdfWith(
-	"BT (Billing Information: Order #: 6990280 PO #: 2700001 Move #: 19000001) Tj " +
-		"(Trailer: 51237) Tj (Total Rate: $2,100.00) Tj ET",
+	"BT (Billing Information: Order #: 9900303 PO #: 2700001 Move #: 19000001) Tj " +
+		"(Trailer: 99237) Tj (Total Rate: $2,100.00) Tj ET",
 );
 const EMPTY = { orderNumber: "", poNumber: "", moveNumber: "", trailerNumber: "", totalRate: "", documentsEmail: "" };
 
@@ -264,9 +264,9 @@ async function bolOnlyLoadViolations(serverSrc, lib) {
 		const spy = [];
 		const asRatecon = await brokerInvoice.readRateConCandidates([{ buffer: RATECON_WITH_INBOX_PDF, source: "documents" }], makeExtract(brokerInvoice, spy));
 		eq(asRatecon.fields.documentsEmail, PAPERWORK_INBOX, "§2 CONTROL: the fixture's paperwork inbox is extractable");
-		eq(asRatecon.fields.orderNumber, "7101850", "§2 CONTROL: the fixture's order # is extractable");
+		eq(asRatecon.fields.orderNumber, "9900310", "§2 CONTROL: the fixture's order # is extractable");
 		eq(asRatecon.fields.totalRate, "$1,800.00", "§2 CONTROL: the fixture's total is extractable");
-		eq(asRatecon.fields.trailerNumber, "24045", "§2 CONTROL: the fixture's trailer is extractable");
+		eq(asRatecon.fields.trailerNumber, "99045", "§2 CONTROL: the fixture's trailer is extractable");
 		eq(brokerInvoice.resolveInvoiceTo({ brokerEmail: BROKER_EMAIL, documentsEmail: asRatecon.fields.documentsEmail }).email, PAPERWORK_INBOX,
 			"§2 CONTROL: a rate-con's paperwork inbox does become the recipient");
 		eq(spy.length, 1, "§2 CONTROL: the primary rate-con is read exactly once");
@@ -285,12 +285,12 @@ async function bolOnlyLoadViolations(serverSrc, lib) {
 			makeExtract(brokerInvoice, spy3),
 		);
 		eq(rcThenBol.fields.documentsEmail, "", "§2 an alternate BOL may not supply the recipient");
-		eq([rcThenBol.fields.orderNumber, rcThenBol.fields.totalRate, rcThenBol.fields.trailerNumber], ["6990280", "$2,100.00", "51237"],
+		eq([rcThenBol.fields.orderNumber, rcThenBol.fields.totalRate, rcThenBol.fields.trailerNumber], ["9900303", "$2,100.00", "99237"],
 			"§2 the rate-con's own fields are untouched by a trailing BOL");
 		ok(!spy3.some((c) => c.buf === BOL_PDF), "§2 the alternate-recipient loop never reads a BOL");
 
 		// The recovery the loop exists for still works between two RATE-CONS
-		// (client 2026-07-30, Steam Logistics load 2214407).
+		// (client 2026-07-30, Steam Logistics load 9900404).
 		const spy4 = [];
 		const twoRatecons = await brokerInvoice.readRateConCandidates(
 			[{ buffer: RATECON_PLAIN_PDF, source: "documents" }, { buffer: RATECON_WITH_INBOX_PDF, source: "drive" }],
@@ -301,7 +301,7 @@ async function bolOnlyLoadViolations(serverSrc, lib) {
 
 		// Unchanged: a content-matched primary fills fields but not the recipient.
 		const content = await brokerInvoice.readRateConCandidates([{ buffer: RATECON_WITH_INBOX_PDF, source: "drive-content" }], makeExtract(brokerInvoice, []));
-		eq([content.fields.documentsEmail, content.recipientIgnored, content.fields.orderNumber], ["", true, "7101850"],
+		eq([content.fields.documentsEmail, content.recipientIgnored, content.fields.orderNumber], ["", true, "9900310"],
 			"§2 'drive-content' keeps its fields and loses its recipient");
 
 		// Default deny, and the empty load.
@@ -316,7 +316,7 @@ async function bolOnlyLoadViolations(serverSrc, lib) {
 			(buf) => { if (buf === RATECON_WITH_INBOX_PDF) throw new Error("boom"); return brokerInvoice.extractRateConFields(buf, { geminiExtract: null }); },
 			{ onAlternateError: (e) => thrown.push(e.message) },
 		);
-		eq([altThrows.fields.orderNumber, thrown], ["6990280", ["boom"]], "§2 an alternate that throws is reported and skipped");
+		eq([altThrows.fields.orderNumber, thrown], ["9900303", ["boom"]], "§2 an alternate that throws is reported and skipped");
 	}
 
 	// ------------------------------------------------ §3 getRateConBytes() step 2
@@ -357,7 +357,7 @@ async function bolOnlyLoadViolations(serverSrc, lib) {
 
 		// ⚠️ A BOL does not stop step 4 from looking for the real rate-con, and a
 		// hit outranks it.
-		const RC_FILE = { id: "drv-1", name: "Subject: Broker Order #7101850", createdTime: "2026-09-01T00:00:00Z" };
+		const RC_FILE = { id: "drv-1", name: "Subject: Broker Order #9900310", createdTime: "2026-09-01T00:00:00Z" };
 		const e4 = makeEnv(SRC, {
 			rows: [{ load_id: "555005", type: "BOL", file_name: "bol.pdf" }],
 			bytes: { "bol.pdf": BOL_PDF },

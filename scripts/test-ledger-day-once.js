@@ -59,7 +59,7 @@ async function views(world, driver) {
 }
 
 // A Sep-assigned load 9/28-9/30 and an Oct-assigned load 9/30-10/2: 9/30 is paid by both.
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 function pairWorld(env, extra = {}) {
 	return W.startWorld({
 		env,
@@ -89,7 +89,7 @@ const R = W.createRunner("B12 E: the ledger pays a driver-day in one month (LEDG
 	});
 
 	await R.test("E3 FROM=2026-10: a double count before FROM (Aug- and Sep-assigned loads both paying 8/31) stays double", async ({ eq }) => {
-		const D = "Cy Dorn";
+		const D = "Cy Derv";
 		const w = W.startWorld({
 			env: ONCE("2026-10"),
 			drivers: [{ name: D }],
@@ -105,7 +105,7 @@ const R = W.createRunner("B12 E: the ledger pays a driver-day in one month (LEDG
 	});
 
 	await R.test("E4 Three Assigned months (Sep, Oct, Nov) pay 10/1: the earliest, Sep, keeps it; Oct and Nov drop it (FROM=2026-10). Base: in all three", async ({ eq }) => {
-		const D = "Dot Ernst";
+		const D = "Dot Ervik";
 		const w = W.startWorld({
 			env: ONCE("2026-10"),
 			now: Date.parse("2026-11-20T17:00:00Z"),
@@ -137,7 +137,7 @@ const R = W.createRunner("B12 E: the ledger pays a driver-day in one month (LEDG
 	});
 
 	await R.test("E7 (N2) A claim is a PAID day, not a window day: a Sep load 9/28-9/30 on an ELD truck parked 9/30 pays 9/28, 9/29; an Oct load 9/29-9/30 on a truck without ELD pays 9/29, 9/30: 9/29 counts in Sep only, 9/30 stays in Oct; a remove override on 9/29 (per driver-day, every load) counts it in neither; a day the pre-dispatch rule drops is no claim either. Base: Oct keeps every day", async ({ eq }) => {
-		const D = "Fay Fenn";
+		const D = "Fay Fole";
 		const trucks = (vid) => [{ unit: "T1", driver: D, vid }, { unit: "T2", driver: D, vid: null }];
 		const v71 = W.feed(100000).park("2026-09-26").drive("2026-09-28", { miles: 200 }).drive("2026-09-29", { miles: 250 }).park("2026-09-30").park("2026-10-01").pings;
 		const rows = [
@@ -187,7 +187,7 @@ const R = W.createRunner("B12 E: the ledger pays a driver-day in one month (LEDG
 	});
 
 	await R.test("E9 The 4b dry run lists each dropped day with both loads, and marks the dropped day missing from September's frozen items (9/30) apart from the one September settled (9/29); a report only: the ledger's numbers are identical with and without frozen items", async ({ eq, ok }) => {
-		const D = "Gil Hart";
+		const D = "Gil Hask";
 		const build = (frozen) => {
 			const w = W.startWorld({
 				env: ONCE("2026-10"),

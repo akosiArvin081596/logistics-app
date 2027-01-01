@@ -16,7 +16,7 @@
 //   §5 the four components compile
 //   §6 mutants, each caught
 // The two routes are run in scripts/test-arrival-pickup-pay-paths.js (§D).
-// Made-up data only (Amy Birch, Bo Wyn; loads L-3101 and up). No network, no DOM.
+// Made-up data only (Amy Byrle, Bo Wem; loads L-3101 and up). No network, no DOM.
 //   node scripts/test-arrival-pickup-display.mjs     # exits 1 on any failure
 
 import fs from 'fs'
@@ -37,8 +37,8 @@ const ZONES = ['America/New_York', 'America/Chicago', 'UTC', 'Asia/Manila']
 
 const ON = { ARRIVAL_PICKUP_DATE_ENABLED: 'true', ARRIVAL_PICKUP_DATE_FROM: '2026-11-20' }
 const ET = 'America/New_York'
-const AMY = 'Amy Birch'
-const BO = 'Bo Wyn'
+const AMY = 'Amy Byrle'
+const BO = 'Bo Wem'
 const CHI = 'America/Chicago'
 
 // ── the made-up world ──────────────────────────────────────────────────────────
@@ -75,7 +75,7 @@ const READ = {
   assigned: (r) => r['Assigned Date'] || null,
   scheduled: (r) => r['Pickup Appointment'],
 }
-const PAY_TYPES = () => Object.assign(Object.create(null), { 'amy birch': { payType: 'fixed' }, 'bo wyn': { payType: 'percentage' } })
+const PAY_TYPES = () => Object.assign(Object.create(null), { 'amy byrle': { payType: 'fixed' }, 'bo wem': { payType: 'percentage' } })
 
 // The world every §3 case reads: one load per rule.
 function world() {
@@ -222,7 +222,7 @@ function fieldCases(lib) {
   const keys = new Set(Object.values(b).flatMap((f) => Object.keys(f || {})))
   eq('3i the field\'s keys, and nothing more', [...keys].sort(), ['at', 'atDay', 'atTime', 'day', 'scheduled', 'source'])
   const text = JSON.stringify(Object.values(b))
-  ok('3j no Load ID, driver name or distance in any field', !/L-31|Amy|Birch|Bo Wyn|812|640/i.test(text), text)
+  ok('3j no Load ID, driver name or distance in any field', !/L-31|Amy|Byrle|Bo Wem|812|640/i.test(text), text)
   const unread = annotate(lib, { db: historyDb({ columns: false }) })
   eq('3k an older database copy without the recorder\'s columns: the rate con\'s date only, and one log line', [unread.byId['L-3101'], unread.shown, unread.logs.length], [{ scheduled: '2026-12-07' }, 0, 1])
   const failing = { ...READ, scheduled: (x) => { if (x['Load ID'] === 'L-3103') throw new Error('cell unreadable'); return READ.scheduled(x) } }

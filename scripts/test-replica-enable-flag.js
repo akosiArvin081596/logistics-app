@@ -9,8 +9,9 @@
 //      every _ENABLED name server.js or lib/ reads is classified exactly once
 //      (a new flag fails this runner until someone decides), every allowed
 //      name is read by the app, and every line that reads it has a
-//      default-off shape (=== "true", !== "true", the true|1|yes|on test, or
-//      toLowerCase() === "true"); a made-up default-on read is caught
+//      default-off shape (=== "true", !== "true", the true|1|yes|on test,
+//      toLowerCase() === "true", or a handed env's trimmed value === "true");
+//      a made-up default-on read is caught
 //   §2 replica:start with two allowed flags: exits 0, its banner says
 //      "enabled for this task: ..." with both names, the server's environment
 //      holds exactly those two _ENABLED names set to "true", the record lists
@@ -93,6 +94,8 @@ const OUTBOUND = {
 	ROUTEMATE_ENABLED: /ELD|outside/i,
 	LINXUP_ENABLED: /ELD|outside/i,
 	SCANKIT_ENABLED: /OCR|outside/i,
+	// Submitting factored loads: invoices to an outside party.
+	TRIUMPH_SUBMIT_ENABLED: /sends invoices to Triumph/i,
 	RATECON_RECONCILE_ENABLED: /Gmail/i,
 	// The day-off note to C.H. Robinson's contact (plan B PR 5): a Gmail draft naming a driver.
 	DRIVER_TIME_OFF_CHR_DRAFT_ENABLED: /Gmail drafts naming a driver/i,
@@ -110,10 +113,19 @@ const OUTBOUND = {
 	INVOICE_AUTOGEN_ENABLED: /scheduled job/i,
 	FUEL_EVENTS_ENABLED: /scheduled job/i,
 	CHAT_ORPHAN_SWEEP_ENABLED: /scheduled job/i,
+	// The invoice status's mailbox pass reads the company mailbox; its name holds PASS. The status is a kill switch.
+	INVOICE_MAILBOX_PASS_ENABLED: /secret: name contains PASS/,
+	INVOICE_STATUS_ENABLED: /kill switch/i,
 	// The automatic invoice render shadow: Drive and Gemini, behind the job's timer.
 	AUTO_INVOICE_SHADOW_RENDERS_ENABLED: /render shadow reads Drive and calls Gemini/i,
 	// Automatic invoice sending: email to brokers, behind the job's timer.
 	AUTO_INVOICE_SEND_ENABLED: /emails brokers by SMTP/i,
+	// The driver's Delivered starts the invoice: Drive, Gemini and mail to brokers. A kill switch.
+	AUTO_INVOICE_DRIVER_TRIGGER_ENABLED: /a driver's Delivered makes the invoice.*kill switch/i,
+	// Who an automatic invoice may go to: the check on the job's sends. A kill switch.
+	AUTO_INVOICE_KNOWN_ADDRESS_ENABLED: /who an automatic invoice may go to.*kill switch/i,
+	// New-feature notices for drivers: on unless set to false, so --enable could only override production's choice.
+	DRIVER_RELEASE_NOTICES_ENABLED: /kill switch/i,
 };
 for (const [name, why] of Object.entries(OUTBOUND)) {
 	const r = refusal(name);
@@ -156,22 +168,27 @@ function readsDefaultOff(name, srcs) {
 		// process.env, or an `env` a lib function is handed (lib/trip-work-days.js ruleFromEnv()).
 		new RegExp(`/\\^\\(true\\|1\\|yes\\|on\\)\\$/i\\.test\\(String\\((?:process\\.)?env\\.${n} \\?\\? ""\\)\\.trim\\(\\)\\)`),
 		new RegExp(`String\\(process\\.env\\.${n} \\|\\| ""\\)\\.toLowerCase\\(\\) === "true"`),
+		// A lib reader handed the environment, on only for exactly "true" after a trim (the Triumph
+		// switches' shape, lib/triumph-rules.js batchRecompressEnabled()).
+		new RegExp(`String\\(\\(env && env\\.${n}\\) \\?\\? ""\\)\\.trim\\(\\) === "true"`),
 	];
 	const reads = srcs.flatMap((src) => src.split("\n")).filter((l) => new RegExp(`env\\.${n}\\b`).test(l));
 	return reads.length > 0 && reads.every((l) => shapes.some((rx) => rx.test(l)));
 }
 eq("every allowed name defaults off on every line that reads it", ALLOWED.filter((n) => !readsDefaultOff(n, sources)), []);
-eq("(check) a made-up default-on read is caught: !== \"false\", the false|0|no|off kill switch, a bare truthy read, no read",
+eq("(check) a made-up default-on read is caught: !== \"false\", the false|0|no|off kill switch, a bare truthy read, no read, the Triumph switches' trimmed shape with !== \"false\"",
 	["const A = process.env.A_ENABLED !== \"false\";",
 		"const A = !/^(false|0|no|off)$/i.test(String(process.env.A_ENABLED ?? \"\").trim());",
 		"if (process.env.A_ENABLED) on();",
-		"const B = 1;"].map((l) => readsDefaultOff("A_ENABLED", [l])),
-	[false, false, false, false]);
+		"const B = 1;",
+		"return String((env && env.A_ENABLED) ?? \"\").trim() !== \"false\";"].map((l) => readsDefaultOff("A_ENABLED", [l])),
+	[false, false, false, false, false]);
 eq("(check) the default-off shapes pass",
 	["const A = process.env.A_ENABLED === \"true\";", "if (!env || env.A_ENABLED !== \"true\") return null;",
 		"const A = /^(true|1|yes|on)$/i.test(String(process.env.A_ENABLED ?? \"\").trim());",
-		"const A = String(process.env.A_ENABLED || \"\").toLowerCase() === \"true\";"].map((l) => readsDefaultOff("A_ENABLED", [l])),
-	[true, true, true, true]);
+		"const A = String(process.env.A_ENABLED || \"\").toLowerCase() === \"true\";",
+		"return String((env && env.A_ENABLED) ?? \"\").trim() === \"true\";"].map((l) => readsDefaultOff("A_ENABLED", [l])),
+	[true, true, true, true, true]);
 
 // ---- §2-§5 replica:start ---------------------------------------------------------------------
 const STAND_IN_SERVER = `"use strict";

@@ -126,6 +126,24 @@
     <EmergencyContactsPrompt v-if="canEditContacts" :show="showContactsPrompt" @add="contactsPromptAdd" @later="contactsPromptLater" />
     <EmergencyContactsForm v-if="canEditContacts" :show="showContactsForm" @close="showContactsForm = false" @saved="contactsRevision++" />
 
+    <!-- Right after a sign-in: "What's new" or a first-time driver's tour offer, and the tour over
+         the real screens. Nothing here shows with the kill switch off. -->
+    <DriverReleaseNote
+      :view="releaseNote"
+      @acknowledge="release.noteAcknowledge"
+      @show-me="release.noteShowMe"
+      @take-tour="release.offerTake"
+      @skip-offer="release.offerSkip"
+    />
+    <DriverAppTour
+      v-if="releaseTour"
+      :view="releaseTour"
+      :videos="driverStore.trainingVideos === 'kit'"
+      @next="release.tourNext"
+      @skip="release.tourSkip"
+      @videos="tourToVideos"
+    />
+
     <!-- Welcome / Activation Modal — shown once when a driver first lands here after becoming fully onboarded -->
     <div v-if="showWelcomeModal" class="welcome-overlay" tabindex="-1" @click.self="dismissWelcome" @keydown.esc="dismissWelcome">
       <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
@@ -157,6 +175,8 @@
       :driver-name="driverName"
       :socket-connected="socket.isConnected.value"
       :has-ever-connected="socket.hasEverConnected.value"
+      fuel-chip-taps
+      @fuel-tap="handleFuelTap"
       @logout="handleLogout"
     />
 
@@ -164,6 +184,11 @@
     <main class="app-content">
       <!-- LOADS TAB -->
       <section v-if="currentTab === 'loads'" class="tab-panel">
+        <!-- His own week at a glance, at the top of the list and of a load's own page alike: only
+             with a good answer from the server, and with no word why otherwise. The place is
+             held from the first paint, so the buttons below it never move under his thumb. -->
+        <DriverWeekBar v-if="weekSlotHeld && showsMyWeek(auth.user?.role)" :bar="weekBar" @open="handleTabSwitch('performance')" />
+
         <!-- Load Detail Page -->
         <LoadDetail
           v-if="detailLoad"
@@ -173,6 +198,7 @@
           :has-active-job="driverStore.hasActiveJob"
           :truck="driverStore.truck"
           :load-expenses="detailLoadExpenses"
+          :open-fuel="fuelTapRow === detailLoad._rowIndex"
           :responding="isResponding(detailLoad)"
           :driver-position="driverPosition"
           :phone-gps-mode-active="phoneGpsModeActive"
@@ -184,6 +210,7 @@
           @accept="handleAcceptLoad"
           @decline="handleDeclineLoad"
           @enable-phone-gps="enablePhoneGps"
+          @fuel-opened="fuelTapRow = null"
         />
 
         <!-- Load List -->
@@ -324,6 +351,11 @@
         <!-- Outside the loading swap: every refresh sets isLoading, and a playing video
              must survive it. -->
         <DriverTrainingVideos v-if="driverStore.trainingVideos === 'kit'" variant="kit" />
+        <section v-if="releaseFeatureOn" class="card tour-kit" data-testid="tour-kit-card">
+          <h3 class="tour-kit-title">{{ RELEASE_WORDS.kitTitle }}</h3>
+          <p class="tour-kit-text">{{ RELEASE_WORDS.kitText }}</p>
+          <button type="button" class="tour-kit-btn" data-testid="tour-kit-start" @click="release.startAppTour">{{ RELEASE_WORDS.kitButton }}</button>
+        </section>
 
       </section>
 
@@ -362,6 +394,13 @@
         <div class="section-header">Invoices</div>
         <InvoiceTab />
       </section>
+
+      <!-- PERFORMANCE TAB: only after the server has answered for this viewer -->
+      <section v-if="currentTab === 'performance' && performanceTab" class="tab-panel" data-testid="perf-panel">
+        <div class="section-header">Past Performance</div>
+        <DriverPerformanceTab v-if="showsMyWeek(auth.user?.role)" @gone="performanceTab = false" />
+        <DriverPerformanceBoard v-else @gone="performanceTab = false" />
+      </section>
     </main>
 
     <!-- Bottom Navigation -->
@@ -369,6 +408,7 @@
       :current-tab="currentTab"
       :unread-count="driverStore.unreadCount"
       :unread-notif-count="driverStore.unreadNotifCount"
+      :show-performance="performanceTab"
       @switch="handleTabSwitch"
     />
 
@@ -422,6 +462,8 @@ import { useSocket } from '../composables/useSocket'
 import { useToast } from '../composables/useToast'
 import { useApi } from '../composables/useApi'
 import { useDriverPosition } from '../composables/useDriverPosition'
+import { fuelTapLoad } from '../lib/driverFuelView'
+import { statusPriorityScore } from '../lib/loadProgress'
 import { expensesForLoad } from '../lib/loadId'
 import { instructionsKey, isInstructionsEvent } from '../lib/loadInstructions'
 import { useVoiceNotesFeature } from '../composables/useVoiceNotesFeature'
@@ -429,6 +471,10 @@ import { recordGate } from '../lib/voiceNoteGate'
 import { voiceNoteTitle } from '../lib/voiceNoteText'
 import { ONBOARDING_DOC_KEYS, contactsPromptDue, requiredSignedCount, signingStepView } from '../lib/emergencyContacts'
 import { LIVE_EVENT, NOTICE_TYPE, docAction, noticeDocKey, requestedDocs } from '../lib/resignRequest'
+import { isGoneAnswer, showsMyWeek, tabAfterAnswer, tabProbeUrl, weekBarView, weekFromAnswer } from '../lib/driverPerformance'
+import { WORDS as RELEASE_WORDS } from '../lib/driverReleaseNotices'
+import { takeSignIn } from '../lib/signInMoment'
+import { useDriverRelease } from '../composables/useDriverRelease'
 
 import DriverHeader from '../components/driver/DriverHeader.vue'
 import BottomNav from '../components/driver/BottomNav.vue'
@@ -450,6 +496,11 @@ import PassengerAuthorizationsCard from '../components/driver/PassengerAuthoriza
 import InvoiceTab from '../components/driver/InvoiceTab.vue'
 import DriverTimeOffCard from '../components/driver/DriverTimeOffCard.vue'
 import DriverTrainingVideos from '../components/driver/DriverTrainingVideos.vue'
+import DriverPerformanceTab from '../components/driver/DriverPerformanceTab.vue'
+import DriverPerformanceBoard from '../components/driver/DriverPerformanceBoard.vue'
+import DriverWeekBar from '../components/driver/DriverWeekBar.vue'
+import DriverReleaseNote from '../components/driver/DriverReleaseNote.vue'
+import DriverAppTour from '../components/driver/DriverAppTour.vue'
 import EmptyState from '../components/shared/EmptyState.vue'
 import StatusBadge from '../components/shared/StatusBadge.vue'
 
@@ -711,24 +762,6 @@ const detailLoadExpenses = computed(() => {
 // load they're physically moving with, not the most recently sheet-rowed one.
 // A manual override (persisted per-driver) wins when the chosen load is
 // still in workingLoads; otherwise we fall back to priority-based pick.
-const STATUS_PRIORITY = [
-  /^in transit$/i,
-  /^at receiver$/i,
-  /^unloading$/i,
-  /^at shipper$/i,
-  /^loading$/i,
-  /^heading to shipper$/i,
-  /^assigned$/i,
-]
-
-function statusPriorityScore(status) {
-  const s = (status || '').trim()
-  for (let i = 0; i < STATUS_PRIORITY.length; i++) {
-    if (STATUS_PRIORITY[i].test(s)) return i
-  }
-  return STATUS_PRIORITY.length
-}
-
 function statusLoadStorageKey() {
   return `logisx_driver_status_load_${(driverName.value || 'anon').toLowerCase()}`
 }
@@ -807,6 +840,48 @@ function getLoadStatus(load) {
   const col = findCol(driverStore.headers.jobTracking, /status/i)
   return col ? (load[col] || '').trim() : ''
 }
+
+// The Performance tab exists only after the server answers 200 for this viewer: with the kill
+// switch off, or for a driver with no week to show, the app stays as it was.
+const performanceTab = ref(false)
+// Whether the server has said yes or no yet. A failed read says neither: "What's new" can't open
+// without this, or it would be read and marked seen without the Performance lines.
+const performanceKnown = ref(false)
+// The answer behind the load page's bar: here only, never the store or the browser's storage, so
+// a shared phone never shows the previous driver's week.
+const performanceWeek = ref(null)
+const weekBar = computed(() => (performanceTab.value ? weekBarView(performanceWeek.value) : null))
+// The bar's place on the page. It is held from the first paint, and a read only notes what it
+// should be: it changes when the page itself changes, so no answer moves a button under his thumb.
+const weekSlotHeld = ref(true)
+let weekSlotWanted = true
+let performanceReads = 0
+async function checkPerformanceTab() {
+  const role = auth.user?.role
+  const url = tabProbeUrl(role)
+  if (!url || isOnboarding.value) return
+  const mine = ++performanceReads
+  let status = 200
+  let answer = null
+  try {
+    answer = await api.get(url)
+  } catch (err) {
+    status = err.status ?? 0
+  }
+  if (!isMounted || mine !== performanceReads) return
+  performanceTab.value = tabAfterAnswer(status, performanceTab.value)
+  if (status === 200 || isGoneAnswer(status)) performanceKnown.value = true
+  performanceWeek.value = weekFromAnswer(role, status, answer)
+  weekSlotWanted = tabAfterAnswer(status, weekSlotWanted)
+}
+watch(performanceTab, (shown) => {
+  if (!shown && currentTab.value === 'performance') handleTabSwitch('loads')
+})
+// He moves between the list and a load's page, or comes back to the tab: the bar reads his week again.
+watch(() => (currentTab.value === 'loads' ? (detailLoad.value ? 'load' : 'list') : ''), (place) => {
+  weekSlotHeld.value = weekSlotWanted
+  if (place) checkPerformanceTab()
+})
 
 // Tab switching
 function handleTabSwitch(tab) {
@@ -931,6 +1006,25 @@ function handleLoadSelect(load) {
   detailRowIndex.value = load._rowIndex
 }
 
+// A tap on the header's fuel chip opens a load's Fuel section, so it never does nothing.
+// With no load to open, the chip's own line shows instead, for long enough to read.
+const FUEL_LINE_MS = 6000
+const fuelTapRow = ref(null)
+function handleFuelTap(title) {
+  const onScreen = currentTab.value === 'loads' ? detailLoad.value : null
+  const load = fuelTapLoad({ onScreen, underWay: driverStore.inProgressLoads, queued: driverStore.queuedLoads, statusOf: getLoadStatus })
+  if (!load) {
+    toast.show(title, 'success', FUEL_LINE_MS)
+    return
+  }
+  if (load !== onScreen) {
+    handleTabSwitch('loads')
+    driverStore.loadSubTab = 'active'
+  }
+  fuelTapRow.value = load._rowIndex
+  detailRowIndex.value = load._rowIndex
+}
+
 function handleLoadChat({ loadId }) {
   chatLoadId.value = loadId || ''
   currentTab.value = 'messages'
@@ -946,6 +1040,7 @@ async function handleRefresh() {
   try {
     await driverStore.loadData()
     toast.show('Data refreshed')
+    checkPerformanceTab()
   } catch {
     toast.show('Failed to load data', 'error')
   }
@@ -967,6 +1062,8 @@ async function handleStatusUpdate({ newStatus, load }) {
   try {
     await driverStore.updateStatus(loadId, newStatus, load._rowIndex, load)
     toast.show(`Status updated to ${newStatus}`)
+    // The bar sits right above these buttons, so its figure follows the tap.
+    checkPerformanceTab()
   } catch (err) {
     if (err && err.code === 'POD_REQUIRED') {
       // POD gate: surface the server message and keep the driver on the Loads
@@ -1007,7 +1104,8 @@ async function handleSendVoiceNote({ clip, loadId }) {
 
 // The emergency contacts prompt. The answer is kept in this view only, so it returns
 // at the next app start (each sign-in mounts the view afresh); ready waits a moment
-// after the first load so the truck's first ELD read can hold it back.
+// after the first load so the truck's first ELD read can hold it back, and for the
+// "What's new" note's one look, so a slow sign-in can't have it take that look.
 const CONTACTS_PROMPT_SETTLE_MS = 3000
 const contactsPromptAnswered = ref(false)
 const contactsPromptReady = ref(false)
@@ -1023,11 +1121,11 @@ const showContactsPrompt = computed(() => contactsPromptDue({
   role: auth.user?.role,
   counts: driverStore.emergencyContacts,
   onboarding: isOnboarding.value,
-  loaded: contactsPromptReady.value,
+  loaded: contactsPromptReady.value && release.lookDone.value,
   answered: contactsPromptAnswered.value,
   welcomeOpen: showWelcomeModal.value,
   loadOpen: !!detailLoad.value,
-  dialogOpen: showSignModal.value || showDeclineConfirm.value || showContactsForm.value,
+  dialogOpen: showSignModal.value || showDeclineConfirm.value || showContactsForm.value || release.onScreen.value,
   motionAllowed: voiceGate.value.allowed,
 }))
 function contactsPromptAdd() {
@@ -1038,7 +1136,49 @@ function contactsPromptLater() {
   contactsPromptAnswered.value = true
 }
 
+// "What's new" and the tour offer, right after a sign-in (composables/useDriverRelease.js). It asks the
+// server once, as the view opens (attemptInitialLoad), and nothing on an open page asks again. It has no
+// way to sign anyone out: handleLogout isn't handed to it.
+// Each step shows the real screen, without handleTabSwitch(): a tab they open themselves marks its
+// messages and alerts read, and walking past them isn't reading them.
+function showTourStep(step) {
+  currentTab.value = step.tab
+  const load = step.id === 'load-page' ? (currentActiveLoad.value || driverStore.historicalLoads[0]) : null
+  detailRowIndex.value = load ? load._rowIndex : null
+}
+const release = useDriverRelease({
+  api,
+  role: () => auth.user?.role,
+  takeSignIn,
+  has: () => ({ performance: performanceTab.value }),
+  motionAllowed: () => voiceGate.value.allowed,
+  noteInputs: () => ({
+    onboarding: isOnboarding.value,
+    partsKnown: performanceKnown.value,
+    tab: currentTab.value,
+    loadOpen: detailLoad.value != null,
+    welcomeOpen: showWelcomeModal.value,
+    dialogOpen: showSignModal.value || showDeclineConfirm.value || showContactsForm.value,
+  }),
+  place: () => currentTab.value,
+  showStep: showTourStep,
+  restorePlace: (tab) => {
+    currentTab.value = tab
+    detailRowIndex.value = null
+  },
+  toast: (text, type) => toast.show(text, type),
+})
+const releaseFeatureOn = release.featureOn
+const releaseNote = release.noteView
+const releaseTour = release.tourView
+function tourToVideos() {
+  release.tourFinish()
+  handleTabSwitch('kit')
+}
+
 function handleMarkRead(ids) {
+  // The tour passing through Messages isn't them reading them.
+  if (release.tourOpen.value) return
   driverStore.markMessagesRead(ids)
 }
 
@@ -1054,6 +1194,7 @@ function scheduleDriverRefetch() {
   refetchTimer = setTimeout(() => {
     refetchTimer = null
     driverStore.loadData()
+    checkPerformanceTab()
   }, 250)
 }
 
@@ -1121,6 +1262,8 @@ function viewAssignedLoad() {
   const ri = assignedNotification.value?.rowIndex
   assignedNotification.value = null
   if (ri) {
+    // A new load's banner sits above the tour: tapping it leaves the tour for the load.
+    release.closeTour()
     currentTab.value = 'loads'
     driverStore.loadSubTab = 'active'
     detailRowIndex.value = ri
@@ -1309,6 +1452,9 @@ async function attemptInitialLoad() {
     initialLoadFailed.value = false
     maybeShowWelcome()
     scheduleContactsPrompt()
+    // Both reads start together; the note's one look waits for the Performance answer as well,
+    // since its lines depend on it.
+    release.check(checkPerformanceTab())
   } catch {
     initialLoadFailed.value = true
     toast.show('Failed to load data', 'error')
@@ -1390,11 +1536,22 @@ onUnmounted(() => {
 <style scoped>
 .driver-app {
   min-height: 100vh;
-  padding-top: calc(52px + env(safe-area-inset-top, 0px));
+  /* DriverHeader reports its real height: the fuel row makes it taller on a phone. */
+  padding-top: var(--driver-header-height, calc(52px + env(safe-area-inset-top, 0px)));
   /* Bottom buffer lives on .app-content (see comment there) — keep this
      small so the flex math at the App-shell level doesn't double-pad. */
   padding-bottom: 0;
   font-size: 0.95rem;
+}
+
+/* The Kit's way into the app tour */
+.tour-kit { margin-top: 1rem; }
+.tour-kit-title { margin: 0 0 0.25rem; font-size: 0.95rem; font-weight: 700; }
+.tour-kit-text { margin: 0 0 0.75rem; font-size: 0.85rem; color: var(--text-dim); }
+.tour-kit-btn {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px;
+  padding: 0.5rem 0.75rem; border: 1px solid var(--accent); border-radius: var(--radius, 8px);
+  background: transparent; color: #0369a1; font-family: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
 }
 
 /* Onboarding Lock Screen */

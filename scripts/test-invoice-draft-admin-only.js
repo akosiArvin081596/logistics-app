@@ -170,7 +170,7 @@ function call(route, verb, user, query = {}) {
 const USERS = {
 	"Super Admin": { id: 1, role: "Super Admin", username: "super_admin" },
 	Dispatcher: { id: 2, role: "Dispatcher", username: "dispatch1" },
-	Driver: { id: 3, role: "Driver", username: "LogisX-1001", driverName: "Desoren King" },
+	Driver: { id: 3, role: "Driver", username: "LogisX-1001", driverName: "Desilas Knox" },
 	Investor: { id: 4, role: "Investor", username: "investor1" },
 };
 
@@ -409,7 +409,7 @@ function autoClientViolations(src) {
 	// The tag carries v-if="auth.isSuperAdmin…" itself, before the needle.
 	const ownGate = (at) => /\bv-if="auth\.isSuperAdmin(?:"|\s*&&)/.test(src.slice(src.lastIndexOf("<", at), at));
 	for (const [needle, what] of [
-		['@click="autoAttentionOnly = !autoAttentionOnly"', "the Needs attention toggle"],
+		["@click=\"pressQuick('attention')\"", "the Needs attention toggle"],
 		['@click="openAutoSettings"', "the settings button"],
 		['class="auto-chip"', "the row chip"],
 		[':open="autoSettingsOpen"', "the settings dialog"],
@@ -459,7 +459,7 @@ function autoClientViolations(src) {
 	ok(`the automatic drafts' routes are called only by CompletedLoadsTab.vue (${callers.join(", ")})`, callers.join() === "client/src/components/dashboard/CompletedLoadsTab.vue");
 	for (const [name, from, to] of [
 		["the row chip shows to every role", '<span v-if="auth.isSuperAdmin && autoChip(job)" class="auto-chip"', '<span v-if="autoChip(job)" class="auto-chip"'],
-		["the Needs attention toggle shows to every role", 'v-if="auth.isSuperAdmin && autoAttentionCount > 0"', 'v-if="autoAttentionCount > 0"'],
+		["the Needs attention toggle shows to every role", 'v-if="auth.isSuperAdmin && (autoAttentionCount > 0 || autoAttentionOnly)"', 'v-if="autoAttentionCount > 0 || autoAttentionOnly"'],
 		["the settings dialog mounts for every role", '<Dialog v-if="auth.isSuperAdmin" :open="autoSettingsOpen"', '<Dialog :open="autoSettingsOpen"'],
 		["Try again runs for every role", "async function autoInvoiceAction(kind) {\n  if (!auth.isSuperAdmin || ", "async function autoInvoiceAction(kind) {\n  if ("],
 		["autoChip() words every role's rows", "const autoChip = (job) => (auth.isSuperAdmin && job ? ", "const autoChip = (job) => (job ? "],
@@ -509,9 +509,11 @@ function factoringGateViolations(src) {
 	ok("lib/factoring-routes.js exists (FAILS ON THE OLD CODE)", FACTORING_SRC.length > 0);
 	const routes = FACTORING_SRC ? factoringRoutes(FACTORING_SRC) : [];
 	const fPaths = routes.map((r) => `${r.verb.toUpperCase()} ${r.paths[0]}`).sort();
-	ok(`the factoring routes are exactly the known three (${fPaths.join(", ")})`, fPaths.join() === [
+	ok(`the factoring routes are exactly the known five, Process with Triumph's two among them (${fPaths.join(", ")})`, fPaths.join() === [
 		"POST /api/factoring/loads/:loadKey",
 		"POST /api/factoring/loads/:loadKey/handled-outside",
+		"POST /api/factoring/process-with-triumph",
+		"POST /api/factoring/triumph-retry",
 		"POST /api/loads/:loadId/invoice-draft-inflight/resolve",
 	].join());
 	const fv = FACTORING_SRC ? factoringGateViolations(FACTORING_SRC) : ["no module"];
@@ -520,13 +522,13 @@ function factoringGateViolations(src) {
 	const end = SRC.indexOf("// </factoring-wiring>");
 	const block = start >= 0 && end > start ? SRC.slice(start, end) : "";
 	ok("server.js mounts them from its <factoring-wiring> block, with its own requireRole and refuseCrossSite, and nowhere else",
-		block.split("factoringRoutes.mount(").length === 2 && /factoringRoutes\.mount\(app, \{ requireRole, refuseCrossSite \}\);/.test(block) &&
+		block.split("factoringRoutes.mount(").length === 2 && /factoringRoutes\.mount\(app, \{ requireRole, refuseCrossSite, assistantBodyRule, assistantMoneyGuard: assistantMoney\.route \}\);/.test(block) &&
 		SRC.split("factoringRoutes.mount(").length === 2 && !/["']\/api\/factoring\//.test(SRC) && !/invoice-draft-inflight/.test(SRC));
 	const from = 'requireRole("Super Admin")';
-	if (FACTORING_SRC.split(from).length - 1 !== 3) ok("factoring mutant anchor found on each of the three routes", false);
+	if (FACTORING_SRC.split(from).length - 1 !== 5) ok("factoring mutant anchor found on each of the five routes", false);
 	else {
 		const v = factoringGateViolations(FACTORING_SRC.split(from).join('requireRole("Super Admin", "Dispatcher")'));
-		ok(`MUTANT Dispatcher re-admitted to the factoring routes: caught (${v.length} violation(s))`, v.filter((s) => s.includes("Dispatcher gets the handler")).length === 3);
+		ok(`MUTANT Dispatcher re-admitted to the factoring routes: caught (${v.length} violation(s))`, v.filter((s) => s.includes("Dispatcher gets the handler")).length === 5);
 	}
 	const xs = "const crossSite = refuseCrossSite ? [refuseCrossSite] : [];";
 	if (FACTORING_SRC.split(xs).length - 1 !== 1) ok("factoring cross-site mutant anchor found once", false);

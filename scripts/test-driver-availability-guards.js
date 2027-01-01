@@ -258,6 +258,9 @@ const ALLOW_HEADS = [
 	"function eldFeedSnapshot(",
 	...ELD_ALLOW_HEADS,
 	...CHR_DRAFT_ALLOW_HEADS,
+	// The all-trucks page leaves out a truck whose drivers are all off today; display only, no money path reads it.
+	// Only the idle source's own statement: the rest of the page's wiring stays under §3.1.
+	'const fleetTrackIdle = require("./lib/fleet-track-idle").create({',
 	'app.get("/api/drivers-directory/:id/availability",',
 	'app.post("/api/drivers-directory/:id/availability",',
 	'app.put("/api/driver-availability/:id",',
@@ -274,12 +277,19 @@ const ALLOW_HEADS = [
 	'app.get("/api/drivers-directory",',
 	'app.delete("/api/drivers-directory/:id",',
 	'app.post("/api/dispatch",',
+	// POST /api/dispatch's handler, named so the C.H. Robinson plan-email job assigns through it too.
+	"async function dispatchAssign(",
+	// The plan-email job leaves a load to a person when its driver is off (R11); it assigns through
+	// dispatchAssign() and pays nothing.
+	"const planEmailAssign = planEmailAssignLib.create({",
 	'app.post("/api/dispatch/reassign",',
 	'app.put("/api/data/:rowIndex",',
 	'app.put("/api/load/:loadId",',
 	'app.post("/api/data",',
 	'app.get("/api/dashboard",',
 	'app.get("/api/trucks",',
+	// A driver's own week lowers its target for approved days off; it is display only and no money path reads it.
+	'const driverPerformance = require("./lib/driver-performance-routes").mount(app, {',
 ];
 // The note to CHR's contact's switch, folding in the requests flag first.
 const DRAFT_DEF_RE = /^const DRIVER_TIME_OFF_CHR_DRAFT_ENABLED = DRIVER_TIME_OFF_REQUESTS_ENABLED && \/\^\(true\|1\|yes\|on\)\$\/i\.test\(String\(process\.env\.DRIVER_TIME_OFF_CHR_DRAFT_ENABLED \?\? ""\)\.trim\(\)\);$/;
@@ -320,7 +330,7 @@ function scanMentions(code) {
 }
 
 // ── §1 behaviour: the money paths with and without a month off ──────────────────
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 const PLAN_DDL = `CREATE TABLE IF NOT EXISTS driver_availability (
 	id INTEGER PRIMARY KEY AUTOINCREMENT, directory_id INTEGER NOT NULL, driver_name TEXT NOT NULL,
 	kind TEXT NOT NULL, from_date TEXT NOT NULL, to_date TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',

@@ -106,8 +106,10 @@ const alters = (table) => SRC.match(new RegExp(`ALTER TABLE ${table} ADD COLUMN 
 
 const CONSTS = ["INVOICE_GRID_DAYS", "PAYOUT_RULES_V2_ENABLED", "PAYOUT_RULE_KEYS", "DRIVER_RATE_ONLY_FROM", "driverRateOnlyMonths", "PRE_DISPATCH_PAY_DAY_RULE_ENABLED", "haulAssignmentsStmt", "LEDGER_ITEM_COLS", "EXPENSE_PNL_FILTER", "EXPENSE_PERIOD_EXPR", "CANCELED_STATUS_RE", "RFC2822_MONTHS", "PERIOD_FINALIZE_ENABLED",
 	"INVESTOR_LEASE_PAYOUTS_ENABLED", "INVESTOR_LEASE_SETTINGS", "LEASE_SNAPSHOT_WARNED", "LOCKABLE_MONTH_KEY",
-	"LOCK_PERIOD_MIN_YEAR", "LOCK_PERIOD_MAX_YEAR", "insertPayoutHistory", "FINANCIALS_GRANULARITIES", "FINANCIALS_GROUPINGS"];
-const LETS = ["lastPayStructShadowWarnMs", "driverRateOnlyStart", "_jtEpoch"];
+	"LOCK_PERIOD_MIN_YEAR", "LOCK_PERIOD_MAX_YEAR", "insertPayoutHistory", "FINANCIALS_GRANULARITIES", "FINANCIALS_GROUPINGS",
+	// The forward-only ELD link rule the ledger's facts read (lib/eld-link-forward.js), as shipped: off here.
+	"ELD_DEVICE_HISTORY_START_KEY", "ELD_APP_DAY_ENABLED", "ELD_LINK_FORWARD_SETTING"];
+const LETS = ["lastPayStructShadowWarnMs", "driverRateOnlyStart", "_jtEpoch", "eldLinkForwardDecided", "eldLinkForwardReportFromMs"];
 // The truck charge rule as server.js declares it, read off each world's stubbed
 // environment. A server.js from before the rule gets null, so the flag-on worlds
 // below show the UTC month there.
@@ -133,6 +135,7 @@ const FNS = [
 	"closingFingerprint", "closedMonthFreezePlan", "closingLedgerItems", "financialsSettings", "financialsExtraItems", "closedMonthSettings", "computeFleetLedger", "settledMonthItems", "ambiguousBlankOwnerLoads", "buildHeldTruckIndex", "appNoonMs", "buildHaulTruckResolver", "frozenPeriodSet", "settledPayoutRows", "writeLedgerFreeze", "ledgerItemFromRow", "buildFinancialsLedger", "completedLoadCancelRefusal", "loadRowAccountingMonths", "sheetCellMonths", "sheetCellDate",
 	// GET /api/financials and the report it reads.
 	"financialsReportQuery", "buildFinancialsReport", "financialsInvoiceShares", "invoicePaidDaysOf", "getLoadMilesIndex", "liveJobTrackingView", "correctionLinesTablePresent",
+	"eldPayScope", "eldPayLink", "eldLinkForwardRule", "decideEldLinkForward", "buildEldDeviceResolver", "eldDeviceHistoryStartMs",
 ];
 const REOPEN_HEAD = 'app.post("/api/periods/:period/reopen", requireRole("Super Admin"), refuseCrossOrigin, (req, res) => {';
 const FREEZE_HEAD = 'app.post("/api/admin/financials/freeze-closed-months", requireRole("Super Admin"), refuseCrossOrigin, async (req, res) => {';
@@ -169,6 +172,8 @@ const DDL = [
 	tableDdl("invoices"), ...alters("invoices"),
 	// The migrated shape (the CREATE is the pre-owner one; a migration rebuilds it).
 	"CREATE TABLE investor_config (owner_id INTEGER DEFAULT 0, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner_id, key))",
+	// What the forward-only ELD link rule reads when it decides (nothing recorded: it stays off).
+	tableDdl("server_state"), tableDdl("eld_device_assignments"),
 ];
 
 // ── the clock: `new Date()` and Date.now() read NOW_MS ───────────────────────
@@ -193,7 +198,7 @@ const load = (id, driver, assigned, pickup, dropoff, pay, truck, owner) => ({
 });
 const D = "Dave Driver";
 const E = "Eve Earner";
-const F = "Fay Fox";
+const F = "Fay Fyn";
 const SHEET = [
 	load("8001", E, "4/6/2026", "4/7/2026 8:00", "4/8/2026 10:00", "$5,000.00", "T5", "5"),
 	load("8002", F, "4/10/2026", "4/11/2026 8:00", "4/12/2026 10:00", "$4,000.00", "T6", "6"),
@@ -217,6 +222,7 @@ function buildWorld({ onSheetRead = null, env = {} } = {}) {
 	const deps = {
 		appTime: require("../lib/app-time.js"), APP_TIMEZONE: require("../lib/app-time.js").appTimeZone(),
 		db, investorPayoutBasis, normalizeLoadId, financialsCalc, financialsReport, invoiceMonthSplit: require("../lib/invoice-month-split.js"), loadPayDays: require("../lib/load-pay-days.js"), loadHaul: require(path.join(__dirname, "..", "lib", "load-haul.js")), Date: Clock,
+		eldLinkForward: require("../lib/eld-link-forward.js"), eldMiles: require("../lib/eld-miles.js"),
 		app: {
 			post: (p, ...h) => { routes[`POST ${p}`] = h[h.length - 1]; },
 			put: (p, ...h) => { routes[`PUT ${p}`] = h[h.length - 1]; },
@@ -261,7 +267,7 @@ const show = (f) => (f ? FIGS.map((k) => `${k} ${c(f[k])}`).join(", ") : "none")
 // T7 is owner 7's only truck, added at 9:15 PM EDT on Jul 31, so created_at is
 // '2026-08-01 01:15:00' (SQLite's UTC clock). Its driver's load is assigned Jul 31,
 // and his receipt from that day carries no truck.
-const G = "Gil Gray";
+const G = "Gil Gorm";
 async function eveningTruckWorld(env, { lease = false } = {}) {
 	const W = buildWorld({ env });
 	const { db, api } = W;
@@ -323,8 +329,8 @@ async function eveningTruckChecks() {
 	const noticeCounts = [notices(ON, "2026-07"), notices(ON, "2026-06"), notices({}, "2026-07")];
 	check(JSON.stringify(noticeCounts) === JSON.stringify([1, 0, 0]),
 		"boot: one notice when FROM (2026-07) is at or before the latest closed month; none when it is later, or with the flag off", JSON.stringify(noticeCounts));
-	check(count(`${TRUCK_RULE_HEAD}investorPayoutBasis.createdDayRuleFromEnv(process.env, (ms) => appDay(new Date(ms)), `) === 1,
-		"server.js declares TRUCK_CHARGE_APP_DAY_RULE once, at column 0, from the environment with appDay() as its day reader", "");
+	check(count(`${TRUCK_RULE_HEAD}investorPayoutBasis.createdDayRuleFromEnv(process.env, (ms) => appTime.businessDayOf(new Date(ms), APP_TIMEZONE), `) === 1,
+		"server.js declares TRUCK_CHARGE_APP_DAY_RULE once, at column 0, from the environment with the business day on the clock in force at the creation (appTime.businessDayOf()) as its day reader", "");
 	SHEET.pop();
 }
 

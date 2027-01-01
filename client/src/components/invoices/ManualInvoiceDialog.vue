@@ -13,7 +13,7 @@
         <div class="grid grid-cols-2 gap-3">
           <div class="field">
             <label class="f-label">Payee name <span class="text-red-500">*</span></label>
-            <input v-model="form.payee" list="manual-payee-options" class="f-input" placeholder="e.g. Sean Adams" maxlength="100" />
+            <input v-model="form.payee" list="manual-payee-options" class="f-input" placeholder="e.g. Sean Arbel" maxlength="100" />
             <!-- Free text on purpose: an ad-hoc payee who isn't a driver or an
                  investor still has to be invoiceable. The datalist is only a
                  shortcut into the on-file records. -->

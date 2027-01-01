@@ -162,20 +162,20 @@ const M = loadShipped(SRC);
 // character esc() changes, and {}. The golden hashes in §3 were captured from
 // exactly these objects.
 const FIXTURES = Object.freeze({
-	nonBison: { isBison: false, brokerName: "Acme Freight", loadNumber: "563367203", orderNumber: "563367203", moveNumber: "", poNumber: "" },
-	bisonMovePo: { isBison: true, brokerName: "Bison Transport", loadNumber: "30080873", orderNumber: "7101850-$700 ADV", moveNumber: "88231", poNumber: "4471" },
-	bisonMoveOnly: { isBison: true, brokerName: "Bison Transport", loadNumber: "30080873", orderNumber: "7101850", moveNumber: "88231", poNumber: "" },
-	bisonPoOnly: { isBison: true, brokerName: "Bison Transport", loadNumber: "30080873", orderNumber: "7101850", moveNumber: "", poNumber: "4471" },
-	bisonNeither: { isBison: true, brokerName: "", loadNumber: "30080873", orderNumber: "7101850", moveNumber: "", poNumber: "" },
+	nonBison: { isBison: false, brokerName: "Acme Freight", loadNumber: "990100350", orderNumber: "990100350", moveNumber: "", poNumber: "" },
+	bisonMovePo: { isBison: true, brokerName: "Bison Transport", loadNumber: "99000201", orderNumber: "9900310-$700 ADV", moveNumber: "88231", poNumber: "4471" },
+	bisonMoveOnly: { isBison: true, brokerName: "Bison Transport", loadNumber: "99000201", orderNumber: "9900310", moveNumber: "88231", poNumber: "" },
+	bisonPoOnly: { isBison: true, brokerName: "Bison Transport", loadNumber: "99000201", orderNumber: "9900310", moveNumber: "", poNumber: "4471" },
+	bisonNeither: { isBison: true, brokerName: "", loadNumber: "99000201", orderNumber: "9900310", moveNumber: "", poNumber: "" },
 	nonBisonEscapes: { isBison: false, brokerName: "O'Neil & <Sons>", loadNumber: "", orderNumber: "A&B \"q\" <x> 'y'", moveNumber: "", poNumber: "" },
-	bisonEscapes: { isBison: true, brokerName: "O'Neil & <Sons>", loadNumber: "L1", orderNumber: "7101850 & 'fee'", moveNumber: "M<1>", poNumber: "P\"2\"" },
+	bisonEscapes: { isBison: true, brokerName: "O'Neil & <Sons>", loadNumber: "L1", orderNumber: "9900310 & 'fee'", moveNumber: "M<1>", poNumber: "P\"2\"" },
 	empty: {},
 });
 const NON_BISON_TEXT =
-	"Hello,\n\nPlease see the attached documents for load number 563367203: the rate confirmation, the signed POD, and the invoice." +
+	"Hello,\n\nPlease see the attached documents for load number 990100350: the rate confirmation, the signed POD, and the invoice." +
 	"\n\nPlease contact us if there is any issue.\n\nThank you,";
 const BISON_MOVE_PO_TEXT =
-	"Hello,\n\nPlease find the attached invoice and supporting documentation for Bison Transport Order # 7101850-$700 ADV." +
+	"Hello,\n\nPlease find the attached invoice and supporting documentation for Bison Transport Order # 9900310-$700 ADV." +
 	" The driver ID number for pickup is 88231 & PO #4471\n\nBest regards,";
 
 // The email around the message: fixed bytes before it, the signature after it.
@@ -279,7 +279,7 @@ function generatedTextSection() {
 	const text = brokerInvoice.buildInvoiceEmailBodyText;
 	eq(text(FIXTURES.nonBison), NON_BISON_TEXT, "§2 non-Bison: the exact text");
 	eq(text(FIXTURES.bisonMovePo), BISON_MOVE_PO_TEXT, "§2 Bison with Move # + PO #: the exact text (& decoded, no full stop, as ever)");
-	ok(text(FIXTURES.bisonEscapes).includes("O'Neil & <Sons> Order # 7101850 & 'fee'. The driver ID number for pickup is M<1> & PO #P\"2\""),
+	ok(text(FIXTURES.bisonEscapes).includes("O'Neil & <Sons> Order # 9900310 & 'fee'. The driver ID number for pickup is M<1> & PO #P\"2\""),
 		"§2 raw values — nothing escaped in the text");
 	eq(typeof text(), "string", "§2 no fields → still a string");
 	for (const [name, fields] of Object.entries(FIXTURES)) {
@@ -304,13 +304,13 @@ function defaultEmailSection() {
 	// to reach every invoice email from then on, run this file, paste the
 	// "actual" hash each GOLDEN failure prints, and say why in the commit.
 	const GOLDEN = {
-		nonBison: "cb46b760986798f0eea2d23cc0d0f1a99bce1d5c0af4f4c09dd13f32a14c7979",
-		bisonMovePo: "abcf17d397a9e0430630cdbf182ddf55bdaec5565aa7be9e3dd8734f0f9d42be",
-		bisonMoveOnly: "a0c84195a8bc8f57ce2cedfe10d0dd83458c827ccd9d47b3fd7b862d84c6a5ab",
-		bisonPoOnly: "0827a1507c7aa6f298f4889d988c9336368590b769336186cb658ae75086e5c0",
-		bisonNeither: "83d0314ea2a44a09c4e759185c40f41e1d0ddc3f115f7318d5e417af06ac9595",
+		nonBison: "20df76bad5afb7992c1bec76aad1816214648e9f27d31fb8a216e6a063633907",
+		bisonMovePo: "ca25dc0854b7243b520be5ddd4b6847e08859de724ed81ab1e1e71dd90fafdcc",
+		bisonMoveOnly: "6338177829e4514d32527cf11361d73b88ebca1844258cf58a8e077454981932",
+		bisonPoOnly: "c62c8c9872eb4c6788354eaa2093aaf8f7cfba56ebea32187dd9af5c77a60cfb",
+		bisonNeither: "ca6a084c81be40701de70f3ca6097512fe0e4be3af485d480359f29d938fea2b",
 		nonBisonEscapes: "8c154bf69725eb22363bf007c9bc5eb338ac6bacafe0ce58548c961acdfc4417",
-		bisonEscapes: "c0b89b47e523e367c9da2384a01e46e7a9fc1b006133987d58927c18d85b4c03",
+		bisonEscapes: "db23d1827e66634e5df18bc716d7e2df046e61dd9f5efb681d263b08ad9872c3",
 		empty: "694c9f5cfdbd71300fc7d7d7bc243795be31ce7a2b2719a88b50c202189f69ec",
 	};
 	eq(Object.keys(GOLDEN), Object.keys(FIXTURES), "§3 (control) every fixture has a golden hash");
@@ -361,7 +361,7 @@ function editedEmailSection() {
 	const TYPED = [
 		"Hi team,",
 		"",
-		"Invoice for load 563367203 attached.",
+		"Invoice for load 990100350 attached.",
 		"  Indented line",
 		"Two  spaces and   three.",
 		"",
@@ -372,7 +372,7 @@ function editedEmailSection() {
 	const EXPECTED_MESSAGE = "<p>" + [
 		"Hi team,",
 		"",
-		"Invoice for load 563367203 attached.",
+		"Invoice for load 990100350 attached.",
 		"&nbsp;&nbsp;Indented line",
 		"Two&nbsp; spaces and&nbsp;&nbsp; three.",
 		"",
@@ -421,8 +421,8 @@ const APPROVE_NEEDLE = '["/api/loads/:loadId/draft-invoice", "/api/loads/:loadId
 const PREVIEW_NEEDLE = '"/api/loads/:loadId/invoice-preview",';
 const SHEET = [
 	["Load ID", "Status", "Email", "Broker Contact Name", "Driver", "Trailer", "Delivery Date", "  Payment  "],
-	["563367203", "Delivered", "dispatch@acmefreight.com", "Jane Agent", "Driver A", "", "09/28/2026", "3000"],
-	["30080873", "Delivered", "dispatch@bisontransport.com", "Bob Agent", "Driver B", "", "09/27/2026", "2500"],
+	["990100350", "Delivered", "dispatch@acmefreight.com", "Jane Agent", "Driver A", "", "09/28/2026", "3000"],
+	["99000201", "Delivered", "dispatch@bisontransport.com", "Bob Agent", "Driver B", "", "09/27/2026", "2500"],
 ];
 const INVOICE_ID = "09302026-1";
 const GMAIL_ENV = Object.freeze({ GMAIL_USER: "invoices@example.com", GMAIL_APP_PASSWORD: "app-password" });
@@ -553,13 +553,13 @@ function harness(L, env = {}, { imapFails = false, rateconFiles = [], viewers, u
 // A message typed with Windows line endings, an inner run of spaces and an
 // indented list — and what the server stores and mails for it.
 const TYPED_ROUTE =
-	"Hello Acme team,\r\n\r\nThe invoice for load 563367203 is attached  (two spaces kept).\r\n" +
+	"Hello Acme team,\r\n\r\nThe invoice for load 990100350 is attached  (two spaces kept).\r\n" +
 	"  - rate con\r\n  - signed POD\r\n\r\nThank you,\r\nLogisX billing";
 const TYPED_ROUTE_CLEAN = TYPED_ROUTE.split("\r\n").join("\n");
 const TYPED_ROUTE_CHARS = Array.from(TYPED_ROUTE_CLEAN).length;
 // The Bison load with no readable rate-con, as its dryRun builds the email:
 // the Order # blank, no Move # or PO #.
-const FIXTURES_BISON_NO_REFS = Object.freeze({ isBison: true, brokerName: "Bison Transport", loadNumber: "30080873", orderNumber: "", moveNumber: "", poNumber: "" });
+const FIXTURES_BISON_NO_REFS = Object.freeze({ isBison: true, brokerName: "Bison Transport", loadNumber: "99000201", orderNumber: "", moveNumber: "", poNumber: "" });
 const BISON_NO_REFS_TEXT = "Hello,\n\nPlease find the attached invoice and supporting documentation for Bison Transport Order # .\n\nBest regards,";
 const NOT_APPLIED_WARNING =
 	"Your edited email message was not applied: the draft was created by the fallback service, which uses the generated message.";
@@ -576,29 +576,29 @@ async function routesSection() {
 		"§5 (control) the edited email differs from the default and keeps the indentation and the inner run");
 
 	// ── invoice-preview ──────────────────────────────────────────────────────
-	const PREVIEW_BASE = { total: "3000", brokerName: "Acme Freight", orderNumber: "563367203", isBison: false };
+	const PREVIEW_BASE = { total: "3000", brokerName: "Acme Freight", orderNumber: "990100350", isBison: false };
 	{
 		const h = harness(L);
-		const r = await h.preview({ loadId: "563367203", body: PREVIEW_BASE });
+		const r = await h.preview({ loadId: "990100350", body: PREVIEW_BASE });
 		eq(r.status, 200, withErrors("§5 preview, no emailBody → 200", r));
 		const b = r.body || {};
 		eq(b.emailBodyDefault, NON_BISON_TEXT, "§5 preview answers emailBodyDefault: the generated text for these fields");
 		eq(b.emailSignatureHtml, SIG, "§5 preview answers emailSignatureHtml: the fixed signature");
 		eq(b.emailHtml, DEFAULT, "§5 preview emailHtml with no emailBody is the default email, byte for byte");
 
-		const e = await harness(L).preview({ loadId: "563367203", body: { ...PREVIEW_BASE, emailBody: TYPED_ROUTE } });
+		const e = await harness(L).preview({ loadId: "990100350", body: { ...PREVIEW_BASE, emailBody: TYPED_ROUTE } });
 		eq((e.body || {}).emailHtml, EDITED, withErrors("§5 preview emailHtml is the edited email (CRLF cleaned, spaces kept)", e));
 		eq((e.body || {}).emailBodyDefault, NON_BISON_TEXT, "§5 …while emailBodyDefault stays the generated text — it never echoes the edit");
 
-		const same = await harness(L).preview({ loadId: "563367203", body: { ...PREVIEW_BASE, emailBody: NON_BISON_TEXT } });
+		const same = await harness(L).preview({ loadId: "990100350", body: { ...PREVIEW_BASE, emailBody: NON_BISON_TEXT } });
 		eq((same.body || {}).emailHtml, DEFAULT, "§5 preview: the generated text sent back unchanged renders the default email");
 
-		const noted = await harness(L).preview({ loadId: "563367203", body: { ...PREVIEW_BASE, notes: "Advance $700" } });
+		const noted = await harness(L).preview({ loadId: "990100350", body: { ...PREVIEW_BASE, notes: "Advance $700" } });
 		eq((noted.body || {}).emailHtml, DEFAULT, "§5 preview: a note never reaches the email (PDF only)");
 
 		const bison = await harness(L).preview({
-			loadId: "30080873",
-			body: { total: "2500", brokerName: "Bison Transport", orderNumber: "7101850-$700 ADV", poNumber: "4471", moveNumber: "88231", isBison: true },
+			loadId: "99000201",
+			body: { total: "2500", brokerName: "Bison Transport", orderNumber: "9900310-$700 ADV", poNumber: "4471", moveNumber: "88231", isBison: true },
 		});
 		eq([(bison.body || {}).emailBodyDefault, (bison.body || {}).emailHtml],
 			[BISON_MOVE_PO_TEXT, brokerInvoice.buildInvoiceEmailHtml(FIXTURES.bisonMovePo)],
@@ -608,7 +608,7 @@ async function routesSection() {
 	// ── draft-invoice ?dryRun=1 ──────────────────────────────────────────────
 	{
 		const h = harness(L, GMAIL_ENV);
-		const r = await h.dryRun({ loadId: "563367203" });
+		const r = await h.dryRun({ loadId: "990100350" });
 		eq(r.status, 200, withErrors("§5 dryRun, no emailBody → 200", r));
 		const b = r.body || {};
 		eq([b.dryRun, b.emailBodyDefault, b.emailSignatureHtml], [true, NON_BISON_TEXT, SIG],
@@ -616,14 +616,14 @@ async function routesSection() {
 		eq(b.emailHtml, DEFAULT, "§5 dryRun emailHtml with no emailBody is the default email, byte for byte");
 
 		const e = harness(L, GMAIL_ENV);
-		const er = await e.dryRun({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+		const er = await e.dryRun({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 		eq([(er.body || {}).emailHtml, (er.body || {}).emailBodyDefault], [EDITED, NON_BISON_TEXT],
 			withErrors("§5 dryRun: emailHtml is the edited email, emailBodyDefault the generated text", er));
 		eq([e.seen.drafts.length, e.seen.audits.length, e.db.prepare("SELECT COUNT(*) AS n FROM load_invoice_drafts").get().n], [0, 0, 0],
 			"§5 …and a dryRun still creates no draft, no audit row and no draft record");
 
 		const bison = await harness(L, GMAIL_ENV).dryRun({
-			loadId: "30080873", body: { orderNumber: "7101850-$700 ADV", poNumber: "4471", moveNumber: "88231" },
+			loadId: "99000201", body: { orderNumber: "9900310-$700 ADV", poNumber: "4471", moveNumber: "88231" },
 		});
 		eq([(bison.body || {}).emailBodyDefault, (bison.body || {}).emailHtml],
 			[BISON_MOVE_PO_TEXT, brokerInvoice.buildInvoiceEmailHtml(FIXTURES.bisonMovePo)],
@@ -633,20 +633,20 @@ async function routesSection() {
 		// A Bison load whose Order # could not be read: the message the editor
 		// starts from carries the Order # BLANK, as the orderNumber seed does —
 		// never our load id offered as Bison's Order #.
-		const noRefs = await harness(L, GMAIL_ENV).dryRun({ loadId: "30080873" });
+		const noRefs = await harness(L, GMAIL_ENV).dryRun({ loadId: "99000201" });
 		const nb = noRefs.body || {};
 		eq([noRefs.status, nb.needsOrderNumber, nb.orderNumber], [200, true, ""],
 			withErrors("§5 dryRun, Bison with no readable Order #: needsOrderNumber, and the orderNumber seed is blank", noRefs));
 		eq(nb.emailBodyDefault, BISON_NO_REFS_TEXT, "§5 …emailBodyDefault carries the Order # blank");
 		eq(nb.emailHtml, brokerInvoice.buildInvoiceEmailHtml(FIXTURES_BISON_NO_REFS), "§5 …and so does emailHtml");
-		ok(!String(nb.emailBodyDefault).includes("30080873") && !String(nb.emailHtml).includes("30080873"),
+		ok(!String(nb.emailBodyDefault).includes("99000201") && !String(nb.emailHtml).includes("99000201"),
 			"§5 …neither offers our load id as Bison's Order #");
-		eq(nb.subject, "Bison Transport Order #30080873", "§5 …while the Subject still shows the fallback the banner warns about (unchanged)");
-		const noRefsEdited = await harness(L, GMAIL_ENV).dryRun({ loadId: "30080873", body: { emailBody: TYPED_ROUTE } });
+		eq(nb.subject, "Bison Transport Order #99000201", "§5 …while the Subject still shows the fallback the banner warns about (unchanged)");
+		const noRefsEdited = await harness(L, GMAIL_ENV).dryRun({ loadId: "99000201", body: { emailBody: TYPED_ROUTE } });
 		eq((noRefsEdited.body || {}).emailHtml, brokerInvoice.buildInvoiceEmailHtml({ ...FIXTURES_BISON_NO_REFS, bodyText: TYPED_ROUTE_CLEAN }),
 			"§5 …an edited message there is printed as typed");
 		const refused = harness(L, GMAIL_ENV);
-		const rr = await refused.approve({ loadId: "30080873" });
+		const rr = await refused.approve({ loadId: "99000201" });
 		eq([rr.status, (rr.body || {}).code, refused.seen.drafts.length], [422, "INVOICE_REFS_REQUIRED", 0],
 			"§5 …and the approve still refuses until the refs are typed (unchanged)");
 	}
@@ -665,28 +665,28 @@ async function routesSection() {
 		const holdsBytes = (body) => JSON.stringify(body || {}).includes(b64(RC1)) || JSON.stringify(body || {}).includes(b64(RC2));
 		const files = [RC1, RC2];
 
-		const listed = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "1,7", user: OWNER }).dryRun({ loadId: "563367203" });
+		const listed = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "1,7", user: OWNER }).dryRun({ loadId: "990100350" });
 		const lb = listed.body || {};
 		eq([listed.status, lb.rateconPdfBase64, (lb.ratecons || []).map((r) => r.base64), lb.rateconRestricted], [200, b64(RC1), [b64(RC1), b64(RC2)], undefined],
 			withErrors("§5b listed account 1: the dryRun carries rateconPdfBase64 and every file in ratecons[], no rateconRestricted", listed));
 
 		for (const [label, user] of [["Super Admin 5, not listed", STAFF], ["a Super Admin session without an id", NO_ID]]) {
-			const r = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "1,7", user }).dryRun({ loadId: "563367203" });
+			const r = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "1,7", user }).dryRun({ loadId: "990100350" });
 			const b = r.body || {};
 			eq([r.status, b.rateconRestricted, b.rateconCount], [200, true, 2], withErrors(`§5b ${label}: 200 with rateconRestricted and rateconCount 2`, r));
 			ok(!("rateconPdfBase64" in b) && !("ratecons" in b) && !holdsBytes(b), `§5b ${label}: no rateconPdfBase64, no ratecons[], and no rate-con bytes anywhere in the answer`);
 			eq([b.rateconSource, typeof b.invoicePdfBase64, b.dryRun], ["documents", "string", true], `§5b ${label}: the rest of the preview is unchanged (source named, invoice PDF sent)`);
 		}
-		const none = await harness(L, GMAIL_ENV, { rateconFiles: [], viewers: "1,7", user: STAFF }).dryRun({ loadId: "563367203" });
+		const none = await harness(L, GMAIL_ENV, { rateconFiles: [], viewers: "1,7", user: STAFF }).dryRun({ loadId: "990100350" });
 		eq([(none.body || {}).rateconRestricted, (none.body || {}).rateconCount], [true, 0], "§5b no rate con on file: rateconCount 0 (the modal's \"No rate confirmation attached\" warning stays true)");
-		const invalid = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "owner_admin", user: OWNER }).dryRun({ loadId: "563367203" });
+		const invalid = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "owner_admin", user: OWNER }).dryRun({ loadId: "990100350" });
 		ok((invalid.body || {}).rateconRestricted === true && !holdsBytes(invalid.body), "§5b a set but invalid list withholds the bytes from account 1 too");
-		const unset = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: undefined, user: STAFF }).dryRun({ loadId: "563367203" });
+		const unset = await harness(L, GMAIL_ENV, { rateconFiles: files, viewers: undefined, user: STAFF }).dryRun({ loadId: "990100350" });
 		eq([(unset.body || {}).rateconPdfBase64, ((unset.body || {}).ratecons || []).length, (unset.body || {}).rateconRestricted], [b64(RC1), 2, undefined],
 			"§5b unset: every Super Admin gets the files, as before the list existed");
 
 		const approving = harness(L, GMAIL_ENV, { rateconFiles: files, viewers: "1,7", user: STAFF });
-		const ar = await approving.approve({ loadId: "563367203" });
+		const ar = await approving.approve({ loadId: "990100350" });
 		const atts = ((approving.seen.drafts[0] || {}).attachments) || [];
 		ok(ar.status === 200 && atts.some((a) => Buffer.isBuffer(a.content) && a.content.equals(RC1)),
 			withErrors(`§5b the approve by Super Admin 5 (not listed) still attaches the rate con to the draft (${ar.status}, ${atts.length} attachment(s))`, ar));
@@ -695,7 +695,7 @@ async function routesSection() {
 
 	// ── the approve, IMAP ────────────────────────────────────────────────────
 	const plain = harness(L, GMAIL_ENV);
-	const pr = await plain.approve({ loadId: "563367203" });
+	const pr = await plain.approve({ loadId: "990100350" });
 	const d0 = plain.seen.drafts[0] || {};
 	eq([pr.status, (pr.body || {}).via, plain.seen.drafts.length], [200, "imap", 1], withErrors("§5 approve, no emailBody → one IMAP draft", pr));
 	eq(d0.html, DEFAULT, "§5 …carrying the default email, byte for byte");
@@ -704,7 +704,7 @@ async function routesSection() {
 	eq(plain.row(), { edited: 0, edited_fields: "", overrides_json: "" }, "§5 …and an unedited draft record");
 
 	const edited = harness(L, GMAIL_ENV);
-	const er = await edited.approve({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+	const er = await edited.approve({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 	const d1 = edited.seen.drafts[0] || {};
 	eq([er.status, (er.body || {}).via, edited.seen.drafts.length], [200, "imap", 1], withErrors("§5 approve with an edited message → one IMAP draft", er));
 	eq(d1.html, EDITED, "§5 appendGmailDraft gets the edited email: the typed text, then the unchanged signature");
@@ -714,7 +714,7 @@ async function routesSection() {
 	eq((d1.attachments || []).map((a) => [a.filename, a.contentType, a.content.length]),
 		(d0.attachments || []).map((a) => [a.filename, a.contentType, a.content.length]), "§5 …and the same attachments");
 	const editAudit = edited.seen.audits.find((a) => a.action === "invoice_draft_edited") || {};
-	eq(editAudit.detail, `${INVOICE_ID} load 563367203 — emailBody: edited (${TYPED_ROUTE_CHARS} chars)`,
+	eq(editAudit.detail, `${INVOICE_ID} load 990100350 — emailBody: edited (${TYPED_ROUTE_CHARS} chars)`,
 		"§5 the audit line says the message was edited, and its length");
 	ok(!/Acme team|rate con|LogisX billing/.test(JSON.stringify(edited.seen.audits)), "§5 …and never carries the text");
 	const row1 = edited.row() || {};
@@ -722,15 +722,15 @@ async function routesSection() {
 		"§5 the draft record: edited, edited_fields names emailBody, overrides_json does not keep the text");
 
 	const unchanged = harness(L, GMAIL_ENV);
-	await unchanged.approve({ loadId: "563367203", body: { emailBody: NON_BISON_TEXT.split("\n").join("\r\n") } });
+	await unchanged.approve({ loadId: "990100350", body: { emailBody: NON_BISON_TEXT.split("\n").join("\r\n") } });
 	eq([(unchanged.seen.drafts[0] || {}).html, unchanged.seen.audits.map((a) => a.action), (unchanged.row() || {}).edited],
 		[DEFAULT, ["invoice_draft_created"], 0],
 		"§5 approve: the generated text sent back (CRLF and all) is NOT an edit — default email, no edit audit, edited 0");
 
 	const both = harness(L, GMAIL_ENV);
-	await both.approve({ loadId: "563367203", body: { emailBody: TYPED_ROUTE, total: "3100" } });
+	await both.approve({ loadId: "990100350", body: { emailBody: TYPED_ROUTE, total: "3100" } });
 	eq((both.seen.audits.find((a) => a.action === "invoice_draft_edited") || {}).detail,
-		`${INVOICE_ID} load 563367203 — total: sheet $3,000.00 / ratecon $0.00 → invoiced $3,100.00 (INVOICE ONLY — Job Tracking Payment unchanged); ` +
+		`${INVOICE_ID} load 990100350 — total: sheet $3,000.00 / ratecon $0.00 → invoiced $3,100.00 (INVOICE ONLY — Job Tracking Payment unchanged); ` +
 		`emailBody: edited (${TYPED_ROUTE_CHARS} chars)`,
 		"§5 approve: an edited message beside an edited total — both named, the message by length only");
 	eq((both.row() || {}).overrides_json, '{"total":3100}', "§5 …and overrides_json keeps the total, not the message");
@@ -739,29 +739,29 @@ async function routesSection() {
 	// The workflow does not use emailHtml, so that path's draft carries the
 	// GENERATED message: an edit is warned about and audited as not applied.
 	const n8n = harness(L, N8N_ENV);
-	const nr = await n8n.approve({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+	const nr = await n8n.approve({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 	eq([nr.status, (nr.body || {}).via, n8n.seen.posts.length], [200, "n8n", 1], withErrors("§5 approve with no IMAP → the n8n fallback", nr));
 	eq(((n8n.seen.posts[0] || {}).payload || {}).emailHtml, EDITED, "§5 the n8n payload carries the edited email as emailHtml");
 	eq((nr.body || {}).warnings, [NOT_APPLIED_WARNING], "§5 n8n + an edited message: the answer warns that the edit was not applied");
 	eq((n8n.seen.audits.find((a) => a.action === "invoice_draft_edited") || {}).detail,
-		`${INVOICE_ID} load 563367203 — emailBody: edited (${TYPED_ROUTE_CHARS} chars), NOT APPLIED (the fallback service used the generated message)`,
+		`${INVOICE_ID} load 990100350 — emailBody: edited (${TYPED_ROUTE_CHARS} chars), NOT APPLIED (the fallback service used the generated message)`,
 		"§5 …and the audit line records the edit as not applied");
 	eq([(n8n.row() || {}).edited_fields, (n8n.row() || {}).overrides_json], ["emailBody", "{}"],
 		"§5 …the draft record still names the edit, without its text");
 	const n8nPlain = harness(L, N8N_ENV);
-	const np = await n8nPlain.approve({ loadId: "563367203" });
+	const np = await n8nPlain.approve({ loadId: "990100350" });
 	eq(((n8nPlain.seen.posts[0] || {}).payload || {}).emailHtml, DEFAULT, "§5 …and the default email when nothing was edited");
 	eq([(np.body || {}).warnings, n8nPlain.seen.audits.map((a) => a.action)], [[], ["invoice_draft_created"]],
 		"§5 …with no warning and no edit audit");
 	const fellBack = harness(L, { ...GMAIL_ENV, ...N8N_ENV }, { imapFails: true });
-	const fb = await fellBack.approve({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+	const fb = await fellBack.approve({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 	eq([fb.status, (fb.body || {}).via, (fb.body || {}).warnings], [200, "n8n", [NOT_APPLIED_WARNING]],
 		withErrors("§5 an IMAP failure that falls over to n8n with an edited message: the same warning", fb));
 
 	// One email builder, three surfaces: what the preview shows is what the
 	// dryRun shows is what reaches Gmail.
-	const pv = await harness(L).preview({ loadId: "563367203", body: { ...PREVIEW_BASE, emailBody: TYPED_ROUTE } });
-	const dr = await harness(L, GMAIL_ENV).dryRun({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+	const pv = await harness(L).preview({ loadId: "990100350", body: { ...PREVIEW_BASE, emailBody: TYPED_ROUTE } });
+	const dr = await harness(L, GMAIL_ENV).dryRun({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 	eq([(pv.body || {}).emailHtml === d1.html, (dr.body || {}).emailHtml === d1.html], [true, true],
 		"§5 the preview's and the dryRun's emailHtml are the approved draft's HTML");
 
@@ -776,7 +776,7 @@ async function routesSection() {
 	for (const [value, code, error] of BAD) {
 		for (const door of ["preview", "dryRun", "approve"]) {
 			const h = harness(L, GMAIL_ENV);
-			const r = await h[door]({ loadId: "563367203", body: { emailBody: value } });
+			const r = await h[door]({ loadId: "990100350", body: { emailBody: value } });
 			eq({ status: r.status, body: r.body }, { status: 400, body: { error, code, field: "emailBody" } },
 				`§5 ${door}: ${code} (${typeof value === "string" ? value.length + " chars" : typeof value}) → 400 with the same shape as every override error`);
 			eq([h.seen.sheetReads, h.seen.renders, h.seen.drafts.length, h.seen.posts.length], [0, 0, 0, 0],
@@ -853,7 +853,7 @@ async function mutantsSection() {
 	// output itself, so a harness that failed outright cannot pass as a catch.
 	const editedImap = async (L) => {
 		const h = harness(L, GMAIL_ENV);
-		await h.approve({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+		await h.approve({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 		return h;
 	};
 	const routeMutants = [
@@ -879,7 +879,7 @@ async function mutantsSection() {
 			to: "const emailHtml = brokerInvoice.buildInvoiceEmailHtml(emailFields);",
 			caught: async (L) => {
 				const pv = await harness(L).preview({
-					loadId: "563367203", body: { total: "3000", brokerName: "Acme Freight", isBison: false, emailBody: TYPED_ROUTE },
+					loadId: "990100350", body: { total: "3000", brokerName: "Acme Freight", isBison: false, emailBody: TYPED_ROUTE },
 				});
 				return (pv.body || {}).emailHtml === defaultNonBison();
 			},
@@ -887,14 +887,14 @@ async function mutantsSection() {
 		{
 			name: "SM7 the dryRun seeds a Bison message with our load id as the Order #",
 			from: 'loadNumber: loadRef,\n\t\t\t\torderNumber: needsOrderNumber ? "" : orderNumber,', to: "loadNumber: loadRef,\n\t\t\t\torderNumber,",
-			caught: async (L) => String(((await harness(L, GMAIL_ENV).dryRun({ loadId: "30080873" })).body || {}).emailBodyDefault).includes("Order # 30080873."),
+			caught: async (L) => String(((await harness(L, GMAIL_ENV).dryRun({ loadId: "99000201" })).body || {}).emailBodyDefault).includes("Order # 99000201."),
 		},
 		{
 			name: "SM8 the n8n fallback drops an edited message silently",
 			from: 'if (editedFields.includes("emailBody")) {', to: "if (false) {",
 			caught: async (L) => {
 				const h = harness(L, N8N_ENV);
-				const r = await h.approve({ loadId: "563367203", body: { emailBody: TYPED_ROUTE } });
+				const r = await h.approve({ loadId: "990100350", body: { emailBody: TYPED_ROUTE } });
 				const detail = (h.seen.audits.find((a) => a.action === "invoice_draft_edited") || {}).detail || "";
 				return (r.body || {}).via === "n8n" && !((r.body || {}).warnings || []).length && !/NOT APPLIED/.test(detail);
 			},
