@@ -7,8 +7,8 @@
  * /api/investor/documents and the uploads root) belongs to the investor its load's Owner ID names; a
  * blank Owner ID goes to the owner of the truck the load's driver held that day; any other load, and
  * one not on Job Tracking, is office only. So is a load whose Job Tracking rows don't all give one
- * investor, one whose truck changed owner on or after its day, and one whose Owner ID is not a whole
- * number. The document kinds do not change.
+ * investor, one whose truck changed owner on or after its day (ever, when its pickup can't be read),
+ * and one whose Owner ID is not a whole number. The document kinds do not change.
  * On, a legal document's file (/uploads/legal/) opens for a Super Admin, a Dispatcher and the
  * investor whose truck or profile it is filed on: exactly the files GET /api/legal-documents lists
  * him. A driver opens his documents through the app's own document routes, not by this path.
@@ -140,12 +140,16 @@ const LOADS = [
 	["L-T6", MIRA, "Delivered", "2026-09-20", "2026-09-19", "", B],            // B's own row below, Owner ID filled
 	["L-T7", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501", null],      // a row above that names no one
 	["L-T8", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501", null],      // the company's row above
+	["L-T9", MIRA, "Delivered", "2026-10-20", "2026-10-19", "502", null],      // A's row above and A's row below
 	["L-S1", NOLA, "Delivered", "2026-10-03", "2026-10-02", "", null],         // the day before the sale
 	["L-S2", NOLA, "Delivered", "2026-10-04", "2026-10-03", "", null],         // the day of the sale: two owners
 	["L-S3", NOLA, "Delivered", "2026-10-05", "2026-10-04", "", A],            // the day after
 	["L-S4", NOLA, "Delivered", "2026-10-03", "2026-10-02", "502", B],         // before the sale, Owner ID filled
 	["L-S5", PELL, "Delivered", "2026-10-20", "2026-10-19", "", null],         // no telling when that truck was sold
 	["L-S6", PELL, "Delivered", "2026-10-20", "2026-10-19", "502", B],
+	["L-S7", NOLA, "Delivered", "", "2026-10-12", "", null],                   // no pickup, and the date left is after the sale
+	["L-S8", NOLA, "Delivered", "TBD", "2026-10-12", "", null],                // a pickup that is no date
+	["L-S9", NOLA, "Delivered", "", "2026-10-12", "501", A],                   // no pickup, Owner ID filled
 	["L-N1", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501 / 502", null],
 	["L-N2", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501x", null],
 	["L-N3", MIRA, "Delivered", "2026-10-20", "2026-10-19", "502.7", null],
@@ -161,26 +165,31 @@ const ABOVE = [
 	["#L-T5", MIRA, "Cancelled", "2026-09-20", "2026-09-19", "502"],
 	["L-T7", MIRA, "Delivered", "2026-08-01", "2026-07-31", ""],
 	["L-T8", MIRA, "Delivered", "2026-10-20", "2026-10-19", "0"],
+	["L-T9", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501"],
+	["", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501"],                // no Load ID
 ];
 const BELOW = [
 	["L-T1", MIRA, "Delivered", "2026-10-20", "2026-10-19", "502"],
 	["#L-T3", MIRA, "Cancelled", "2026-10-20", "2026-10-19", "502"],
 	["L-T6", MIRA, "Delivered", "2026-09-20", "2026-09-19", "502"],
+	["L-T9", MIRA, "Delivered", "2026-10-20", "2026-10-19", "501"],
 ];
 // Why each office-only load above is one, as the count report groups them.
-const HELD_ROWS = ["l-t1", "l-t2", "l-t3", "l-t4", "l-t7", "l-t8"];
-const HELD_SOLD = ["l-s1", "l-s2", "l-s5"];
+const HELD_ROWS = ["l-t1", "l-t2", "l-t3", "l-t4", "l-t7", "l-t8", "l-t9"];
+const HELD_SOLD = ["l-s1", "l-s2", "l-s5", "l-s7", "l-s8"];
 const HELD_NUMBER = ["l-n1", "l-n2", "l-n3", "l-n5"];
 const HELD = [...HELD_ROWS, ...HELD_SOLD, ...HELD_NUMBER];
 const keyOf = (id) => String(id == null ? "" : id).trim().toLowerCase().replace(/^#/, "");
 const OWNER = new Map(LOADS.map((l) => [keyOf(l[0]), l[6]]));
 OWNER.set(keyOf("L-Z"), null);   // documents only: no Job Tracking row
+OWNER.set("", null);             // documents filed under no load
+const NOT_TRACKED = ["l-z", ""];
 const LOADS_OF = (owner) => new Set([...OWNER].filter(([, o]) => o === owner).map(([k]) => k));
-const everyRow = () => [...ABOVE, ...LOADS, ...BELOW].map((l, i) => Object.fromEntries([["_rowIndex", i + 2], ...JT_HEADERS.map((h, j) => [h, l[j]])]));
+const everyRow = (headers = JT_HEADERS) => [...ABOVE, ...LOADS, ...BELOW].map((l, i) => Object.fromEntries([["_rowIndex", i + 2], ...headers.map((h, j) => [h, l[j]])]));
 const deduplicateLoads = new Function(`${decls.get("deduplicateLoads").text}\nreturn deduplicateLoads;`)();
 // As getJobTrackingCached() answers: one row a load (the bottom one), with every row kept beside it.
-function jobTracking() {
-	const read = { headers: [...JT_HEADERS], data: everyRow() };
+function jobTracking(headers = JT_HEADERS) {
+	const read = { headers: [...headers], data: everyRow(headers) };
 	keepEveryRow(read, read.data);
 	read.data = deduplicateLoads(read.data, read.headers);
 	return read;
@@ -196,6 +205,7 @@ function addDoc(load, driver, type, deleted = null, name = fileFor(load, type)) 
 }
 for (const l of LOADS) for (const type of ["POD", "BOL", "Receipt", "Other"]) addDoc(l[0] === "L-B3" ? "#L-B3" : l[0], l[1], type);
 addDoc("L-Z", MIRA, "POD");
+const F_NO_LOAD = addDoc("", MIRA, "POD");
 const F_RATECON = addDoc("L-B1", MIRA, "RATECON");
 const F_DELETED = addDoc("L-A1", MIRA, "POD", "2026-10-21T00:00:00Z");
 const F_SHARED = addDoc("L-A1", MIRA, "BOL");          // one name, rows on A's and B's loads
@@ -510,6 +520,9 @@ async function main() {
 		const noTrucks = await build();
 		noTrucks.db.exec("ALTER TABLE trucks RENAME TO trucks_gone");
 		ok("§6 the trucks can't be read: the same 503, for the list and for a file", UNVERIFIED((await listed(noTrucks, U.a)).r) && UNVERIFIED(await noTrucks.file(fileOn("L-A1"), U.a)));
+		const noAssignments = await build();
+		noAssignments.db.exec("ALTER TABLE truck_assignments RENAME TO truck_assignments_gone");
+		await refusedAlike(noAssignments, "the truck assignments can't be read");
 		const noAudit = await build();
 		noAudit.db.exec("ALTER TABLE audit_trail RENAME TO audit_trail_gone");
 		ok("§6 the owner changes can't be read: the same 503, for the list and for a file", UNVERIFIED((await listed(noAudit, U.a)).r) && UNVERIFIED(await noAudit.file(fileOn("L-A1"), U.a)));
@@ -546,7 +559,7 @@ async function main() {
 			route.includes(CALL) && rule.includes(CALL) && rule.indexOf(CALL) < rule.indexOf("FROM documents WHERE file_name"));
 		const DAY = "const day = dayOf(moneySheetDate(pickupCol ? r[pickupCol] : null)) || dayOf(moneySheetDate(dateCol ? r[dateCol] : null));";
 		ok("§8 a blank Owner ID picks the load's day exactly as the payout ledger's dated rule does", SRC.split(DAY).length === 3, `${SRC.split(DAY).length - 1} copies`);
-		const onRule = ["investorDocumentLoadKeys", "blankOwnerRowResolver"].map(text);
+		const onRule = ["investorDocumentLoadKeys", "documentBlankRowOwner", "blankOwnerRowResolver"].map(text);
 		ok("§8 the rule reads no driver set, Carrier Database, carrier history or company name",
 			onRule.every(Boolean) && !!BASE_PARTS.lib && !/getInvestorDriverSet|getCarrierDBFromSQLite|carrier_driver_history|company_name/.test([...onRule, BASE_PARTS.lib].join("\n").replace(/\/\/[^\n]*/g, "")));
 		const LINE = "Couldn't load your documents. Try again.";
@@ -568,7 +581,7 @@ async function main() {
 	const aSeesB = async (M) => [...(await listed(M, U.a)).loads].some((k) => OWNER.get(k) === B);
 	await mutant("the switch-off rule used with the switch on: §1 fails", "decl", "if (!on) {", "if (true) {", aSeesB);
 	await mutant("the Owner ID branch dropped: §1 fails on L-B6", "lib", "if (text) return", "if (false) return", async (M) => (await listed(M, U.a)).loads.has("l-b6"));
-	await mutant("the dated rule dropped: §1 fails on L-B2", "decl", "ownerOfBlankRow: blankOwnerRowResolver(jt.headers || [], documentHeldTruckIndex()),", "ownerOfBlankRow: () => null,",
+	await mutant("the dated rule dropped: §1 fails on L-B2", "decl", "ownerOfBlankRow: documentBlankRowOwner(jt.headers || []),", "ownerOfBlankRow: () => null,",
 		async (M) => !(await listed(M, U.b)).loads.has("l-b2"));
 	await mutant("the membership filter dropped: §1 and §3 fail", "decl", "keep: (row) => keys.has(normalizeLoadId(row.load_id)),", "keep: () => true,",
 		async (M) => (await aSeesB(M)) && (await opens(M, U.a, fileOn("L-B1"))));
@@ -581,7 +594,15 @@ async function main() {
 
 	await mutant("the bottom row deciding a load on several rows: §11 fails", "lib", "owners.has(key) && owners.get(key) !== owner ? HELD.ROWS_DIFFER : owner", "owner", async (M) => (await listed(M, U.b)).loads.has("l-t1"));
 	await mutant("only the kept row read: §11 fails", "decl", "data: everyJobTrackingRow(jt)", "data: jt.data", async (M) => (await listed(M, U.b)).loads.has("l-t1"));
-	await mutant("the owner changes left out: §11 fails", "decl", "truck && changedSince(truck.id, day)", "false", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s1") && l.has("l-s2"); });
+	await mutant("a disagreement forgotten by the next row: §11 fails", "lib", "owners.get(key) !== owner ? HELD.ROWS_DIFFER", "owners.get(key) !== HELD.ROWS_DIFFER && owners.get(key) !== owner ? HELD.ROWS_DIFFER", async (M) => (await listed(M, U.a)).loads.has("l-t9"));
+	await mutant("a row with no Load ID read: §11 fails", "lib", "if (!key) continue;", "", async (M) => opens(M, U.a, F_NO_LOAD));
+	await mutant("the owner changes left out: §11 fails", "decl", "truck && changedSince(truck.id, sinceOf(day))", "false", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s1") && l.has("l-s2"); });
+	await mutant("a missing pickup taken as any other date: §11 fails", "decl", "? fromTheDay(row) : ever(row)", "? fromTheDay(row) : fromTheDay(row)", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s7") && l.has("l-s8"); });
+	await mutant("every load with no pickup held back: §11 fails", "decl", "? fromTheDay(row) : ever(row)", "? fromTheDay(row) : investorDocumentRule.HELD.OWNER_CHANGED", async (M) => !(await listed(M, U.a)).loads.has("l-a4"));
+	await mutant("unreadable assignments taken as none: §6 fails", "decl", "\thaulAssignmentsStmt.all();\n\tconst held", "\tconst held", async (M) => {
+		M.db.exec("ALTER TABLE truck_assignments RENAME TO truck_assignments_gone");
+		return (await listed(M, U.a)).status === 200;
+	});
 	await mutant("a change on the load's day left out: §11 fails", "lib", "(d) => d >= day", "(d) => d > day", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s2") && !l.has("l-s1"); });
 	await mutant("an unreadable time taken as long ago: §11 fails", "lib", "dayOfStamp(r.timestamp) || ANY_DAY", 'dayOfStamp(r.timestamp) || ""', async (M) => (await listed(M, U.b)).loads.has("l-s5"));
 	await mutant("the first digits of an Owner ID taken: §11 fails", "lib", "/^\\d+$/.test(text) ? Number(text) : HELD.OWNER_ID_UNREADABLE", "parseInt(text) || 0", async (M) => (await listed(M, U.a)).loads.has("l-n1"));
@@ -618,6 +639,9 @@ async function heldBack() {
 	await nobody("two rows of one load number naming two investors, in both orders", "l-t1", "l-t2");
 	await nobody("...one of them a cancelled \"#\" copy, in both orders", "l-t3", "l-t4");
 	await nobody("...one of them naming no one, or the company", "l-t7", "l-t8");
+	await nobody("...with a third row naming the first one's investor again", "l-t9");
+	ok("§11 a row with no Load ID gives its investor no document filed under no load",
+		!lists.A.has("") && !lists.B.has("") && !(await opens(T, U.a, F_NO_LOAD)) && (await opens(T, U.sa, F_NO_LOAD)), show(lists.A));
 	ok("§11 rows that all give one investor (a cancelled \"#\" copy; one by Owner ID, one by truck): still theirs",
 		lists.B.has("l-t5") && lists.B.has("l-t6") && (await opens(T, U.b, fileOn("L-T5"))) && (await opens(T, U.b, fileOn("L-T6"))), show(lists.B));
 	await nobody("a blank Owner ID on a truck whose owner changed after the load's day", "l-s1");
@@ -625,6 +649,15 @@ async function heldBack() {
 	ok("§11 ...changed before the load's day: the owner's", lists.A.has("l-s3") && (await opens(T, U.a, fileOn("L-S3"))) && !lists.B.has("l-s3"), show(lists.A));
 	ok("§11 ...a filled Owner ID decides, whenever the truck was sold", lists.B.has("l-s4") && lists.B.has("l-s6"), show(lists.B));
 	await nobody("a truck's owner change with an unreadable time", "l-s5");
+	await nobody("no readable pickup (blank, \"TBD\") on a truck that ever changed owner, since the date left can be later than the haul", "l-s7", "l-s8");
+	ok("§11 ...on a truck that never changed owner: its owner's, by the date left", lists.A.has("l-a4") && (await opens(T, U.a, fileOn("L-A4"))) && !lists.B.has("l-a4"), show(lists.A));
+	ok("§11 ...a filled Owner ID still decides", lists.A.has("l-s9") && !lists.B.has("l-s9"), show(lists.A));
+	{
+		const X = await build();
+		X.state.jt = jobTracking(JT_HEADERS.map((h) => (h === "Assigned Date" ? "Status Update Date" : h)));
+		const a = (await listed(X, U.a)).loads;
+		ok("§11 ...the same when the date left is the last status update", !a.has("l-s7") && !a.has("l-s8") && a.has("l-a4") && a.has("l-s3"), show(a));
+	}
 	{
 		const X = await build();
 		audit(X.db, "2026-10-21T15:00:00.000Z", "??");
@@ -635,7 +668,7 @@ async function heldBack() {
 	ok("§11 ...one with spaces around it is read", lists.A.has("l-n4"), show(lists.A));
 	ok("§11 a cancelled or deleted load still on Job Tracking stays with its own investor, and no other", ["l-k1", "l-k2", "l-k3"].every((k) => lists.A.has(k) && !lists.B.has(k)) && (await opens(T, U.a, fileOn("L-K1"))) && (await opens(T, U.a, fileOn("L-K3"))), show(lists.A));
 	ok("§11 only the documents read owner changes: the payout ledger's index is as it was",
-		SRC.split("documentHeldTruckIndex(").length === 3 && !/audit_trail/.test((decls.get("buildHeldTruckIndex") || { text: "audit_trail" }).text));
+		SRC.split("documentBlankRowOwner(").length === 4 && !/audit_trail/.test(["buildHeldTruckIndex", "blankOwnerRowResolver", "buildHaulTruckResolver"].map((n) => (decls.get(n) || { text: "audit_trail" }).text).join()));
 }
 
 // The files under /uploads/legal/, and that they are exactly the ones the investor's legal list shows.
@@ -750,8 +783,8 @@ function reportSection() {
 	});
 	const none = (pred) => LIVE.filter((d) => pred(OWNER.get(keyOf(d[0])), keyOf(d[0]))).length;
 	want.unshift("investor document scope report (read only; counts by investor id)");
-	want.push(`documents on no investor's load: company ${none((o) => o === 0)}, no dated truck ${none((o, k) => k === "l-x")}, held back ${none((o, k) => HELD.includes(k))}, not on Job Tracking ${none((o, k) => k === "l-z")}`);
-	want.push(`loads held back for the office: rows that disagree ${HELD_ROWS.length}, truck owner changed on or after the day ${HELD_SOLD.length}, Owner ID not a whole number ${HELD_NUMBER.length}`);
+	want.push(`documents on no investor's load: company ${none((o) => o === 0)}, no dated truck ${none((o, k) => k === "l-x")}, held back ${none((o, k) => HELD.includes(k))}, not on Job Tracking ${none((o, k) => NOT_TRACKED.includes(k))}`);
+	want.push(`loads held back for the office: rows that disagree ${HELD_ROWS.length}, truck owner changed on or after the day (ever, with no readable pickup) ${HELD_SOLD.length}, Owner ID not a whole number ${HELD_NUMBER.length}`);
 	const byTruck = LOADS.filter((l) => l[6] > 0 && (l[5] === "" || l[0] === "L-T6")).length;
 	want.push(`loads given to an investor by their truck's owner (an owner change with no audit record would not show): ${byTruck}`);
 	ok("§10 it prints exactly the made-up world's counts, and nothing else: no name, company, load, file or truck", stdout.trim() === want.join("\n"), stdout.slice(0, 600));

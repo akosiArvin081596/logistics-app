@@ -18,7 +18,7 @@ export const SWITCHES = [
   { url: SETTINGS_URL, title: TITLE, blurb: BLURB, envOffNote: ENV_OFF_NOTE, damagedEffect: DAMAGED_EFFECT },
   {
     url: '/api/admin/investor-read-only/settings',
-    title: 'Investors are read-only',
+    title: "Investors can't change trucks or legal files",
     blurb: "When on, an investor can't add a truck or upload or delete a legal document. Staff still can. Arvin approves turning it on.",
     envOffNote: 'Switched off on the server (INVESTOR_READ_ONLY_OFF). The switch below has no effect until that is removed.',
     damagedEffect: "Until then, investors can't add a truck or upload or delete a legal document.",

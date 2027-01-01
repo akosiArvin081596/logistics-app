@@ -27,7 +27,7 @@
  *      no longer own, and a missing id: 404 DOCUMENT_NOT_FOUND with one body,
  *      the row and the file left in place.
  *   §4 Super Admin deletes anything, and a missing id is still 404.
- *   §1b/§3b the "Investors are read-only" switch: on, an Investor's upload and
+ *   §1b/§3b the "Investors can't change trucks or legal files" switch: on, an Investor's upload and
  *      delete are 403 INVESTOR_READ_ONLY; unreadable, a retryable 503; nothing
  *      stored, written or removed. A Super Admin's go on. (§1-§4 run with it off.)
  *   §5 source pins: each check precedes its route's first write.
