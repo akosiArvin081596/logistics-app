@@ -127,7 +127,9 @@ const LOADS = [
 	["L-A1", MIRA, "Dispatched", "2026-10-20", "2026-10-19", "501", A],
 	["L-A2", MIRA, "Delivered", "2026-10-25", "2026-10-24", "", A],
 	["L-A3", MIRA, "Delivered", "2026-11-01", "2026-10-31", "", A],            // the DST day
-	["L-A4", MIRA, "Delivered", "", "2026-10-26", "", A],                      // no pickup: the assigned day counts
+	["L-U1", MIRA, "Delivered", "", "2026-10-26", "", null],                   // no pickup, the date left after Mira's move to A's truck
+	["L-U2", MIRA, "Delivered", "", "2026-10-13", "", null],                   // ...and before it
+	["L-U3", OTTO, "Delivered", "TBD", "2026-10-26", "", null],                // a pickup that is no date, the driver of one truck only
 	["L-O1", OTTO, "Delivered", "2026-10-20", "2026-10-19", "502", B],
 	["L-C0", MIRA, "Delivered", "2026-09-12", "2026-09-11", "0", 0],           // a company truck
 	["L-X", MIRA, "Delivered", "2026-08-01", "2026-07-31", "", null],          // no dated truck that day
@@ -176,9 +178,10 @@ const BELOW = [
 ];
 // Why each office-only load above is one, as the count report groups them.
 const HELD_ROWS = ["l-t1", "l-t2", "l-t3", "l-t4", "l-t7", "l-t8", "l-t9"];
-const HELD_SOLD = ["l-s1", "l-s2", "l-s5", "l-s7", "l-s8"];
+const HELD_SOLD = ["l-s1", "l-s2", "l-s5"];
+const HELD_UNDATED = ["l-u1", "l-u2", "l-u3", "l-s7", "l-s8"];
 const HELD_NUMBER = ["l-n1", "l-n2", "l-n3", "l-n5"];
-const HELD = [...HELD_ROWS, ...HELD_SOLD, ...HELD_NUMBER];
+const HELD = [...HELD_ROWS, ...HELD_SOLD, ...HELD_UNDATED, ...HELD_NUMBER];
 const keyOf = (id) => String(id == null ? "" : id).trim().toLowerCase().replace(/^#/, "");
 const OWNER = new Map(LOADS.map((l) => [keyOf(l[0]), l[6]]));
 OWNER.set(keyOf("L-Z"), null);   // documents only: no Job Tracking row
@@ -559,6 +562,8 @@ async function main() {
 			route.includes(CALL) && rule.includes(CALL) && rule.indexOf(CALL) < rule.indexOf("FROM documents WHERE file_name"));
 		const DAY = "const day = dayOf(moneySheetDate(pickupCol ? r[pickupCol] : null)) || dayOf(moneySheetDate(dateCol ? r[dateCol] : null));";
 		ok("§8 a blank Owner ID picks the load's day exactly as the payout ledger's dated rule does", SRC.split(DAY).length === 3, `${SRC.split(DAY).length - 1} copies`);
+		const PICKUP = "const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);";
+		ok("§8 ...and looks for a pickup in the very column that day is read from", ["documentBlankRowOwner", "blankOwnerRowResolver"].every((n) => text(n).split(PICKUP).length === 2));
 		const onRule = ["investorDocumentLoadKeys", "documentBlankRowOwner", "blankOwnerRowResolver"].map(text);
 		ok("§8 the rule reads no driver set, Carrier Database, carrier history or company name",
 			onRule.every(Boolean) && !!BASE_PARTS.lib && !/getInvestorDriverSet|getCarrierDBFromSQLite|carrier_driver_history|company_name/.test([...onRule, BASE_PARTS.lib].join("\n").replace(/\/\/[^\n]*/g, "")));
@@ -596,9 +601,9 @@ async function main() {
 	await mutant("only the kept row read: §11 fails", "decl", "data: everyJobTrackingRow(jt)", "data: jt.data", async (M) => (await listed(M, U.b)).loads.has("l-t1"));
 	await mutant("a disagreement forgotten by the next row: §11 fails", "lib", "owners.get(key) !== owner ? HELD.ROWS_DIFFER", "owners.get(key) !== HELD.ROWS_DIFFER && owners.get(key) !== owner ? HELD.ROWS_DIFFER", async (M) => (await listed(M, U.a)).loads.has("l-t9"));
 	await mutant("a row with no Load ID read: §11 fails", "lib", "if (!key) continue;", "", async (M) => opens(M, U.a, F_NO_LOAD));
-	await mutant("the owner changes left out: §11 fails", "decl", "truck && changedSince(truck.id, sinceOf(day))", "false", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s1") && l.has("l-s2"); });
-	await mutant("a missing pickup taken as any other date: §11 fails", "decl", "? fromTheDay(row) : ever(row)", "? fromTheDay(row) : fromTheDay(row)", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s7") && l.has("l-s8"); });
-	await mutant("every load with no pickup held back: §11 fails", "decl", "? fromTheDay(row) : ever(row)", "? fromTheDay(row) : investorDocumentRule.HELD.OWNER_CHANGED", async (M) => !(await listed(M, U.a)).loads.has("l-a4"));
+	await mutant("the owner changes left out: §11 fails", "decl", "truck && changedSince(truck.id, day)", "false", async (M) => { const l = (await listed(M, U.a)).loads; return l.has("l-s1") && l.has("l-s2"); });
+	await mutant("a load with no readable pickup given by another date: §11 fails, both ways", "decl", "? ownerOnTheDay(row) : investorDocumentRule.HELD.NO_PICKUP", "? ownerOnTheDay(row) : ownerOnTheDay(row)",
+		async (M) => (await listed(M, U.a)).loads.has("l-u1") && ["l-u2", "l-u3"].every(((l) => (k) => l.has(k))((await listed(M, U.b)).loads)));
 	await mutant("unreadable assignments taken as none: §6 fails", "decl", "\thaulAssignmentsStmt.all();\n\tconst held", "\tconst held", async (M) => {
 		M.db.exec("ALTER TABLE truck_assignments RENAME TO truck_assignments_gone");
 		return (await listed(M, U.a)).status === 200;
@@ -649,14 +654,14 @@ async function heldBack() {
 	ok("§11 ...changed before the load's day: the owner's", lists.A.has("l-s3") && (await opens(T, U.a, fileOn("L-S3"))) && !lists.B.has("l-s3"), show(lists.A));
 	ok("§11 ...a filled Owner ID decides, whenever the truck was sold", lists.B.has("l-s4") && lists.B.has("l-s6"), show(lists.B));
 	await nobody("a truck's owner change with an unreadable time", "l-s5");
-	await nobody("no readable pickup (blank, \"TBD\") on a truck that ever changed owner, since the date left can be later than the haul", "l-s7", "l-s8");
-	ok("§11 ...on a truck that never changed owner: its owner's, by the date left", lists.A.has("l-a4") && (await opens(T, U.a, fileOn("L-A4"))) && !lists.B.has("l-a4"), show(lists.A));
+	await nobody("a blank Owner ID and no readable pickup, whichever investor's truck the date left falls on", "l-u1", "l-u2");
+	await nobody("...a pickup that is no date (\"TBD\"), a driver who only ever had one truck, a truck that was sold", "l-u3", "l-s7", "l-s8");
 	ok("§11 ...a filled Owner ID still decides", lists.A.has("l-s9") && !lists.B.has("l-s9"), show(lists.A));
-	{
+	for (const [what, rename] of [["the date left is the last status update", (h) => (h === "Assigned Date" ? "Status Update Date" : h)], ["the sheet has no pickup column", (h) => (h === "Pickup Appointment" ? "Notes" : h)]]) {
 		const X = await build();
-		X.state.jt = jobTracking(JT_HEADERS.map((h) => (h === "Assigned Date" ? "Status Update Date" : h)));
-		const a = (await listed(X, U.a)).loads;
-		ok("§11 ...the same when the date left is the last status update", !a.has("l-s7") && !a.has("l-s8") && a.has("l-a4") && a.has("l-s3"), show(a));
+		X.state.jt = jobTracking(JT_HEADERS.map(rename));
+		const both = [...(await listed(X, U.a)).loads, ...(await listed(X, U.b)).loads];
+		ok(`§11 ...the same when ${what}`, !both.some((k) => HELD_UNDATED.includes(k)) && both.includes("l-s9"), both.join());
 	}
 	{
 		const X = await build();
@@ -784,7 +789,7 @@ function reportSection() {
 	const none = (pred) => LIVE.filter((d) => pred(OWNER.get(keyOf(d[0])), keyOf(d[0]))).length;
 	want.unshift("investor document scope report (read only; counts by investor id)");
 	want.push(`documents on no investor's load: company ${none((o) => o === 0)}, no dated truck ${none((o, k) => k === "l-x")}, held back ${none((o, k) => HELD.includes(k))}, not on Job Tracking ${none((o, k) => NOT_TRACKED.includes(k))}`);
-	want.push(`loads held back for the office: rows that disagree ${HELD_ROWS.length}, truck owner changed on or after the day (ever, with no readable pickup) ${HELD_SOLD.length}, Owner ID not a whole number ${HELD_NUMBER.length}`);
+	want.push(`loads held back for the office: rows that disagree ${HELD_ROWS.length}, truck owner changed on or after the day ${HELD_SOLD.length}, no readable pickup ${HELD_UNDATED.length}, Owner ID not a whole number ${HELD_NUMBER.length}`);
 	const byTruck = LOADS.filter((l) => l[6] > 0 && (l[5] === "" || l[0] === "L-T6")).length;
 	want.push(`loads given to an investor by their truck's owner (an owner change with no audit record would not show): ${byTruck}`);
 	ok("§10 it prints exactly the made-up world's counts, and nothing else: no name, company, load, file or truck", stdout.trim() === want.join("\n"), stdout.slice(0, 600));

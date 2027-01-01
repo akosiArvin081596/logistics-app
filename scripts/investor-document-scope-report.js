@@ -213,7 +213,7 @@ function buildReport({ values, db, helpers = liftServer(db) }) {
 		else if (!isInvestor.has(owner)) noInvestor.company++;
 	}
 	const count = (why) => [...owners.values()].filter((o) => o === why).length;
-	const heldLoads = { rowsDiffer: count(HELD.ROWS_DIFFER), truckOwnerChanged: count(HELD.OWNER_CHANGED), ownerIdUnreadable: count(HELD.OWNER_ID_UNREADABLE) };
+	const heldLoads = { rowsDiffer: count(HELD.ROWS_DIFFER), truckOwnerChanged: count(HELD.OWNER_CHANGED), noPickup: count(HELD.NO_PICKUP), ownerIdUnreadable: count(HELD.OWNER_ID_UNREADABLE) };
 	// The loads that would name no investor if a blank Owner ID gave no owner.
 	const byOwnerId = scopeRule.loadOwners(jt, { ...deps, ownerOfBlankRow: () => null });
 	const loadsByTruckOwner = [...owners].filter(([key, owner]) => isInvestor.has(owner) && byOwnerId.get(key) !== owner).length;
@@ -226,7 +226,7 @@ function printText(r) {
 		out.push(`investor ${x.investor}: list keeps ${x.listKeeps}, list stops ${x.listStops}, list gains ${x.listGains}; legal keeps ${x.legalKeeps}, legal stops ${x.legalStops}`);
 	}
 	out.push(`documents on no investor's load: company ${r.noInvestor.company}, no dated truck ${r.noInvestor.noDatedTruck}, held back ${r.noInvestor.heldBack}, not on Job Tracking ${r.noInvestor.notOnJobTracking}`);
-	out.push(`loads held back for the office: rows that disagree ${r.heldLoads.rowsDiffer}, truck owner changed on or after the day (ever, with no readable pickup) ${r.heldLoads.truckOwnerChanged}, Owner ID not a whole number ${r.heldLoads.ownerIdUnreadable}`);
+	out.push(`loads held back for the office: rows that disagree ${r.heldLoads.rowsDiffer}, truck owner changed on or after the day ${r.heldLoads.truckOwnerChanged}, no readable pickup ${r.heldLoads.noPickup}, Owner ID not a whole number ${r.heldLoads.ownerIdUnreadable}`);
 	out.push(`loads given to an investor by their truck's owner (an owner change with no audit record would not show): ${r.loadsByTruckOwner}`);
 	return out.join("\n");
 }

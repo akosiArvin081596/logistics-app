@@ -14258,8 +14258,8 @@ async function investorDocumentLoadKeys(userId) {
 
 // blankOwnerRowResolver() for the documents alone; the payout ledger keeps it as it is.
 // trucks.owner_id is the owner now, so a truck whose owner was changed on or after the load's
-// day gives no owner for it. With no readable pickup the day comes from another date of the row,
-// which can be later than the haul, so any owner change of that truck counts. An owner change
+// day gives no owner for it. With no readable pickup the day would come from another date of the
+// row, when the driver may have held another truck, so the load is office only. An owner change
 // that left no audit row can't be seen. Throws when a table can't be read.
 function documentBlankRowOwner(headers) {
 	// buildHaulTruckResolver() takes unreadable assignments as none, which would read as "no loads".
@@ -14267,16 +14267,14 @@ function documentBlankRowOwner(headers) {
 	const held = buildHeldTruckIndex();
 	const changedSince = investorDocumentRule.truckOwnerChanges(
 		db.prepare("SELECT entity_id, timestamp FROM audit_trail WHERE entity = 'truck' AND action = 'update_truck_owner'").all(), appStampDay);
-	const ownerWhenChangesCount = (sinceOf) => blankOwnerRowResolver(headers, {
+	const ownerOnTheDay = blankOwnerRowResolver(headers, {
 		ownerAt(driver, day) {
 			const truck = held.truckAt(driver, day);
-			return truck && changedSince(truck.id, sinceOf(day)) ? investorDocumentRule.HELD.OWNER_CHANGED : held.ownerAt(driver, day);
+			return truck && changedSince(truck.id, day) ? investorDocumentRule.HELD.OWNER_CHANGED : held.ownerAt(driver, day);
 		},
 	});
-	const fromTheDay = ownerWhenChangesCount((day) => day);
-	const ever = ownerWhenChangesCount(() => "");
 	const pickupCol = findCol(headers, /pickup.*appo|pickup.*date/i);
-	return (row) => (pickupCol && moneySheetDate(row[pickupCol]) ? fromTheDay(row) : ever(row));
+	return (row) => (pickupCol && moneySheetDate(row[pickupCol]) ? ownerOnTheDay(row) : investorDocumentRule.HELD.NO_PICKUP);
 }
 
 // ⚠️ ASYNC, AND IT MUST NEVER REJECT: Express 4 ignores the promise a middleware
