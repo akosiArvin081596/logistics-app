@@ -7,8 +7,8 @@
  * /api/investor/documents and the uploads root) belongs to the investor its load's Owner ID names; a
  * blank Owner ID goes to the owner of the truck the load's driver held that day; any other load, and
  * one not on Job Tracking, is office only. So is a load whose Job Tracking rows don't all give one
- * investor, one whose truck changed owner on or after its day (ever, when its pickup can't be read),
- * and one whose Owner ID is not a whole number. The document kinds do not change.
+ * investor, one whose truck changed owner on or after its day, one with a blank Owner ID and no
+ * readable pickup, and one whose Owner ID is not a whole number. The document kinds do not change.
  * On, a legal document's file (/uploads/legal/) opens for a Super Admin, a Dispatcher and the
  * investor whose truck or profile it is filed on: exactly the files GET /api/legal-documents lists
  * him. A driver opens his documents through the app's own document routes, not by this path.
