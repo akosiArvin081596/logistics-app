@@ -215,7 +215,7 @@ GET /api/expenses/fuel-analytics · requireRole("Super Admin", "Dispatcher")=ano
 POST /api/expenses/ocr · requireAuth@2f5c61384511 · expenseOcrLimiter=limiter · inline@ea8104cc4944
 GET /api/expenses/personal/lines · requireRole("Super Admin")=anon@12b84c4b0134 · personalLinesLimiter=limiter · inline@49441b58aa16
 GET /api/expenses/personal/waiting-corrections · requireRole("Super Admin")=anon@12b84c4b0134 · personalListLimiter=limiter · inline@1a7294757bd7
-GET /api/expenses/receipts-download · requireRole("Super Admin")=anon@12b84c4b0134 · inline@2b3a3d1e254c
+GET /api/expenses/receipts-download · requireRole("Super Admin")=anon@12b84c4b0134 · inline@4cf4547f46f9
 POST /api/factoring/loads/:loadKey · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · assistantMoneyGuard@25eaa5bc7733 · anon@0de31441b522 · (lib mount)
 POST /api/factoring/loads/:loadKey/handled-outside · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · anon@89ffb89678b8 · (lib mount)
 POST /api/factoring/process-with-triumph · anon@12b84c4b0134 · crossSiteGuardMiddleware@aa37960cca47 · assistantBodyRule@1411d17c831d · assistantMoneyGuard@25eaa5bc7733 · anon@6a161b0c76de · (lib mount)
