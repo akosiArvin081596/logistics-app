@@ -90,6 +90,36 @@ Then, for each app:
 `scripts/deploy/move-server/SWITCH.md`. It also saves pm2's list. Until then "Still missing" names
 both apps in pm2's list, and no deploy to this server can work.
 
+## Bring the code here to a named commit, before the first start
+
+Main moves on between the day the code was cloned and the day of the move. Before the first start,
+this server must have exactly the commit that runs on the other one: older code would open a newer
+database. `<commit>` is that commit in full. Staging:
+
+```bash
+runuser -l logisx-stg -c 'set -e
+cd /var/www/logisx-staging
+if [ -e ~/.pm2/dump.pm2 ]; then echo "STOPPED: LogisX has been started here; use the normal deploy"; exit 1; fi
+git fetch --prune origin
+if ! git merge-base --is-ancestor <commit> origin/main; then echo "STOPPED: that commit is not on main"; exit 1; fi
+git checkout -B main <commit>
+rm -rf client/dist
+npm ci
+npm run build:client
+git status --short --untracked-files=no
+ls client/dist/index.html
+git log -1 --format="ready at %H"'
+```
+
+Production is the same with `logisx-prd` and `/var/www/logistics-app`.
+
+- **What you should see:** `client/dist/index.html`, then `ready at` with the commit you named as the
+  last line. A line with ` M` above them is a changed file: a deploy would refuse it, so find out why.
+- **If a step fails,** the last line isn't there. Fix the cause and run the same block again. It
+  starts nothing, and nothing is running yet.
+- **Only before the first start.** After it, code comes to this server only through the normal deploy.
+  It is the branch `main` that moves to the commit, because the deploy moves that branch forward.
+
 ## Certificates
 
 Each site serves only the certificate check until its certificate is there. The next run of

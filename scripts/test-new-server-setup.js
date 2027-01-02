@@ -135,6 +135,8 @@ function files() {
 	eq("§2 pm2 runs the Node this script links", pm2App.interpreter, "/opt/node22/bin/node");
 	eq("§2 the three sites and their ports", constant("SITES"), `(${SITES.map((s) => s.join(":")).join(" ")})`);
 
+	const forProduction = namedCommitBlock("f".repeat(40));
+	ok(forProduction.startsWith(`runuser -l ${PRD} -c 'set -e\ncd ${PRD_DIR}\n`) && (forProduction.match(/'/g) || []).length === 2 && !/<|staging|stg/.test(forProduction), "§2 the README's block for a named commit reads the same for production");
 	const profile = read(path.join(ROOT, "scripts", "deploy", "apparmor", "logisx-chromium"));
 	ok([PRD, STG].every((a) => profile.includes(`home/${a}/.cache/puppeteer`)), "§2 the safety profile knows both accounts' PDF browser folders");
 	const lock = read(path.join(ROOT, "scripts", "deploy", "remote-deploy.sh"));
@@ -538,16 +540,37 @@ function certificate(site, left) {
 	if (r.code !== 0) throw new Error(r.out);
 }
 
+// The README's own block, for production and this commit: what people will paste is what runs here.
+const NAMED_COMMIT = "## Bring the code here to a named commit, before the first start";
+function namedCommitBlock(commit) {
+	const section = read(path.join(FOLDER, "README.md")).split(`${NAMED_COMMIT}\n`)[1] || "";
+	const block = (/```bash\n([\s\S]*?)\n```/.exec(section.split("\n## ")[0]) || [])[1] || "";
+	return block.replaceAll("<commit>", commit).replaceAll(STG_DIR, PRD_DIR).replaceAll(STG, PRD);
+}
+
 async function apps(again) {
 	console.log("§6 LogisX itself");
-	// The first copy of the code, as the README describes it, from this checkout.
-	sh("git", ["config", "--global", "--add", "safe.directory", "*"]);
+	// The first copy of the code, as the README describes it. Main has one commit more than this checkout.
+	sh("git", ["config", "--system", "--add", "safe.directory", "*"]);
+	const origin = "/srv/made-up-origin.git";
+	sh("git", ["clone", "-q", "--bare", "--no-hardlinks", ROOT, origin]);
+	const git = (...args) => sh("git", ["-C", origin, "-c", "user.name=made-up", "-c", "user.email=made-up@example.com", ...args]);
+	const named = git("rev-parse", "HEAD").stdout.trim();
+	const later = git("commit-tree", `${named}^{tree}`, "-p", named, "-m", "made up").stdout.trim();
+	git("update-ref", "refs/heads/main", later);
+	git("symbolic-ref", "HEAD", "refs/heads/main");
 	for (const [a, dir] of [[STG, STG_DIR], [PRD, PRD_DIR]]) {
 		fs.rmSync(`${dir}/.env`);
-		const clone = sh("git", ["clone", "-q", "--no-hardlinks", ROOT, dir]);
+		const clone = as(a, ["git", "clone", "-q", origin, dir]);
 		ok(clone.code === 0, `§6 the code goes into ${a}'s empty folder`, clone.out);
-		sh("chown", ["-R", `${a}:${a}`, dir]);
 	}
+	const prd = (...args) => as(PRD, ["git", "-C", PRD_DIR, ...args]);
+	const wrong = sh("bash", ["-c", namedCommitBlock("0".repeat(40))]);
+	ok(wrong.code !== 0 && /STOPPED: that commit is not on main/.test(wrong.out) && prd("rev-parse", "HEAD").stdout.trim() === later, "§6 a commit that isn't on main is refused, and the code stays", wrong.out.slice(-600));
+	const brought = sh("bash", ["-c", namedCommitBlock(named)]);
+	ok(brought.code === 0 && brought.stdout.trim().endsWith(`client/dist/index.html\nready at ${named}`), "§6 the README's block brings production's code to the named commit and builds it", `exit ${brought.code}: ${brought.out.slice(-1500)}`);
+	eq("§6 …with no tracked file changed, on the branch a deploy moves", [prd("status", "--porcelain", "--untracked-files=no").stdout, prd("symbolic-ref", "--short", "HEAD").stdout.trim()], ["", "main"]);
+	ok(prd("merge-base", "--is-ancestor", "main", later).code === 0 && prd("checkout", "main").code === 0 && prd("merge", "--ff-only", later).code === 0, "§6 …so a deploy of a later commit can move it forward");
 	// The group is there only while the account is signed in, so the session reads it itself.
 	const group = "/sys/fs/cgroup/user.slice/user-881.slice";
 	const build = ssh(STG, `cd ${STG_DIR} && npm ci --no-audit --no-fund --loglevel=error && npm run build:client >/dev/null && ls client/dist/index.html && echo "limit $(cat ${group}/memory.max)" && echo "peak $(cat ${group}/memory.peak)"`);
@@ -571,10 +594,8 @@ async function apps(again) {
 	const r = setup([...RUN, "--apply"]);
 	ok(r.code === 0 && /nightly copy of the upload folders: on, 30 nights/.test(r.out), "§6 with the code there, a run switches the upload copies on", r.out.slice(-800));
 	again("§6 the run after that");
-	sh("cp", ["-a", `${STG_DIR}/node_modules`, `${PRD_DIR}/node_modules`]);
 	const fill = `const d = new (require("better-sqlite3"))("app.db"); d.exec("CREATE TABLE made_up (n INTEGER); INSERT INTO made_up VALUES (1)"); d.close();
 		for (const t of ["uploads", "storage", "evidence-archive"]) { require("fs").mkdirSync(t, { recursive: true }); require("fs").writeFileSync(t + "/made-up.txt", "made up"); }`;
-	sh("chown", ["-R", `${PRD}:${PRD}`, `${PRD_DIR}/node_modules`]);
 	const filled = as(PRD, ["/opt/node22/bin/node", "-e", fill], { cwd: PRD_DIR });
 	ok(filled.code === 0, "§6 a made-up database and made-up uploads", filled.out);
 	const cron = read("/etc/cron.d/logisx-backup").split("\n").find((l) => /^0 2 \* \* \* /.test(l)) || "";
@@ -646,6 +667,8 @@ async function processManager(again) {
 	await sleep(5000);
 	eq("§6 when pm2 itself is killed, it comes back with its app", [await uid(3000), active(PRD)], [880, "active"]);
 
+	const late = sh("bash", ["-c", namedCommitBlock("0".repeat(40))]);
+	ok(late.code !== 0 && /STOPPED: LogisX has been started here/.test(late.out), "§6 once an app was started, the README's block for the code refuses", late.out.slice(-600));
 	ok(/in place +production's saved pm2 list/.test(setup(RUN).out), "§6 a saved list is no longer missing");
 	fs.renameSync(`${server}.aside`, server);
 }
