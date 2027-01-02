@@ -304,9 +304,11 @@ put_file() {
 	local from=$1 path=$2 mode=$3 label=$4 want="$WORK/want" beside
 	sed -e "s|@PRODUCTION_ACCOUNT@|$PRODUCTION_ACCOUNT|g" -e "s|@STAGING_ACCOUNT@|$STAGING_ACCOUNT|g" \
 		-e "s|@PRODUCTION_UID@|$PRODUCTION_UID|g" -e "s|@STAGING_UID@|$STAGING_UID|g" \
-		-e "s|@PRODUCTION_DIR@|$PRODUCTION_DIR|g" -e "s|@OLD_SERVER@|$OLD_SERVER|g" \
+		-e "s|@PRODUCTION_DIR@|$PRODUCTION_DIR|g" -e "s|@STAGING_DIR@|$STAGING_DIR|g" \
+		-e "s|@OLD_SERVER@|$OLD_SERVER|g" \
 		-e "s|@ACCOUNT@|${ACCOUNT:-}|g" -e "s|@SLICE@|${SLICE:-}|g" \
 		-e "s|@SITE@|${SITE:-}|g" -e "s|@PORT@|${PORT:-}|g" "$from" >"$want"
+	! grep -qE '@[A-Z_]+@' "$want" || fail "$label: a name in $from was not filled in"
 	[ ! -L "$path" ] || fail "$path is a link; a plain file belongs there"
 	if [ -f "$path" ] && cmp -s "$want" "$path" && [ "$(stat -c '%a %U:%G' "$path")" = "$mode root:root" ]; then
 		same "$label"

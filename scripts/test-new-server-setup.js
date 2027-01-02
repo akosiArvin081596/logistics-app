@@ -63,7 +63,9 @@ function walk(dir) {
 // Every byte any run of the script printed, searched for planted secrets at the end.
 let PRINTED = "";
 function sh(cmd, args, opts = {}) {
-	const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 20 * 60 * 1000, ...opts });
+	const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 400 * 1024 * 1024, timeout: 20 * 60 * 1000, ...opts });
+	// Half a listing would hide what changed after the cut.
+	if (r.error && r.error.code === "ENOBUFS") throw new Error(`${cmd} printed more than this test keeps`);
 	return { code: r.status === null ? `no exit (${r.signal || (r.error && r.error.code)})` : r.status, out: `${r.stdout || ""}${r.stderr || ""}`, stdout: r.stdout || "" };
 }
 function setup(args) {
@@ -135,6 +137,9 @@ function files() {
 	eq("§2 pm2 runs the Node this script links", pm2App.interpreter, "/opt/node22/bin/node");
 	eq("§2 the three sites and their ports", constant("SITES"), `(${SITES.map((s) => s.join(":")).join(" ")})`);
 
+	const filled = new Set([...code.matchAll(/s\|@([A-Z_]+)@\|/g)].map((m) => m[1]));
+	const named = sh("grep", ["-rhoE", "@[A-Z_]+@", path.join(FOLDER, "files")]).stdout.split("\n").filter(Boolean).map((n) => n.slice(1, -1));
+	eq("§2 the script fills in every name its files use", [...new Set(named)].filter((n) => !filled.has(n)), []);
 	const forProduction = namedCommitBlock("f".repeat(40));
 	ok(forProduction.startsWith(`runuser -l ${PRD} -c 'set -e\ncd ${PRD_DIR}\n`) && (forProduction.match(/'/g) || []).length === 2 && !/<|staging|stg/.test(forProduction), "§2 the README's block for a named commit reads the same for production");
 	const profile = read(path.join(ROOT, "scripts", "deploy", "apparmor", "logisx-chromium"));
@@ -588,12 +593,13 @@ async function apps(again) {
 	const printed = as(STG, ["env", "-i", `HOME=/home/${STG}`, "PATH=/opt/node22/bin:/usr/local/bin:/usr/bin:/bin", "/opt/node22/bin/node", "-e", pdf]);
 	ok(printed.code === 0 && /^%PDF- \d{4,}/.test(printed.stdout), "§6 logisx-stg prints a PDF, with Chrome's own sandbox on", printed.out.slice(-800));
 
-	await processManager(again);
-
 	console.log("§6 backups");
 	const r = setup([...RUN, "--apply"]);
 	ok(r.code === 0 && /nightly copy of the upload folders: on, 30 nights/.test(r.out), "§6 with the code there, a run switches the upload copies on", r.out.slice(-800));
 	again("§6 the run after that");
+	await processManager(again);
+
+	console.log("§6 tonight's backup");
 	const fill = `const d = new (require("better-sqlite3"))("app.db"); d.exec("CREATE TABLE made_up (n INTEGER); INSERT INTO made_up VALUES (1)"); d.close();
 		for (const t of ["uploads", "storage", "evidence-archive"]) { require("fs").mkdirSync(t, { recursive: true }); require("fs").writeFileSync(t + "/made-up.txt", "made up"); }`;
 	const filled = as(PRD, ["/opt/node22/bin/node", "-e", fill], { cwd: PRD_DIR });
