@@ -14,6 +14,7 @@
 //      an unusable answer and a hanging one, and for data older than the other's
 //   §4 the restore test: refused when LogisX runs here or nobody answers
 //   §5 there, and back with a row added in between; owner and mode both ways
+//      …and back by a deploy, which starts LogisX itself: that run is recorded
 //   §6 production and staging can't be mixed up; inputs without a default
 //   §7 what the temporary key can and can't do
 //   §8 pm2's list: saved only when no other program would change
@@ -88,7 +89,7 @@ fs.appendFileSync(home + "/calls", a.join(" ") + "|" + process.cwd() + "|" + Obj
 const file = home + "/list.json", list = JSON.parse(fs.readFileSync(file, "utf8"));
 if (a[0] === "jlist") console.log("[PM2] a line that is not the list\\n" + JSON.stringify(list));
 if (a[0] === "save") fs.writeFileSync(home + "/dump.pm2", JSON.stringify(list.map((p) => ({ name: p.name, ...p.pm2_env }))));
-if (a[0] === "start") {
+if (a[0] === "start" || a[0] === "restart") {
 	const name = a.includes("--name") ? a[a.indexOf("--name") + 1] : a.includes("--only") ? a[a.indexOf("--only") + 1] : a[1];
 	const hit = list.find((p) => p.name === name);
 	if (hit) hit.pm2_env.status = "online"; else list.push({ name, pm2_env: { status: "online" } });
@@ -423,6 +424,53 @@ async function restoreTest() {
 	ok("§4 a nightly export is never put in place", r.code === 1 && /needs "final"/.test(r.out), r);
 }
 
+// A deploy restarts the app by its name in pm2, which also starts a stopped one.
+async function deployStart(s) {
+	spawnSync(path.join(BIN, "pm2"), ["restart", PM2_NAME[s.app]], { env: { PATH: BIN, PM2_HOME: s.pm2 }, cwd: s.dir });
+	for (let i = 0; i < 250; i++) { if (await new Promise((r) => http.get({ host: "127.0.0.1", port: s.port }, (q) => { q.resume(); r(true); }).on("error", () => r(false)))) return; await new Promise((r) => setTimeout(r, 20)); }
+}
+
+async function backByDeploy() {
+	const a = await makeServer(), b = await makeServer({ data: false });
+	const ids = (s) => JSON.parse(fs.readFileSync(path.join(s.work, "history.json"), "utf8"));
+	const all = () => picture(a.root, (rel) => rel === "pm2/calls");
+	await exportOn(a, "final");
+	await run(b, "copy", [...to(a), "--install", "--apply"]);
+	await run(b, "start", [...to(a), "--apply"]);
+	await stopCleanly(b); await stopCleanly(a);
+	await exportOn(b, "final");
+	await run(a, "copy", [...to(b), "--install", "--apply"]);
+	let r = await run(a, "start", to(b));
+	ok("§5 deploy: the guard says yes before it, and starts nothing", r.code === 0 && /would start LogisX here/.test(r.out) && !pm2Calls(a).some((x) => /^(re)?start/.test(x)), r);
+
+	await deployStart(a);
+	const before = all(), was = ids(a);
+	eq("§5 deploy: both servers hold the same last run, and a restart would not bring LogisX back", [was.at(-1) === ids(b).at(-1), savedStatus(a, "logistics-app")], [true, "stopped"]);
+	r = await run(a, "start", to(b));
+	ok("§5 deploy: without --apply it only says what it would record", r.code === 0 && /would record this start/.test(r.out) && /would save pm2's list/.test(r.out), r);
+	eq("§5 deploy: …and changes nothing", all(), before);
+	r = await run(a, "start", [...to(b), "--apply"]);
+	eq("§5 deploy: recorded as one new run, and the list is saved", [r.code, ids(a).length, ids(a).slice(0, -1), savedStatus(a, "logistics-app")], [0, was.length + 1, was, "online"]);
+	ok("§5 deploy: …without starting LogisX again", !pm2Calls(a).some((x) => x.startsWith("start")), pm2Calls(a));
+	const after = all();
+	r = await run(a, "start", [...to(b), "--apply"]);
+	ok("§5 deploy: run again, it says that nothing was changed", r.code === 0 && /Nothing was changed/.test(r.out), r);
+	eq("§5 deploy: …and nothing is", all(), after);
+
+	await stopCleanly(a);
+	r = await run(b, "start", [...to(a), "--apply"]);
+	ok("§5 deploy: the other server can't start its older data after that", r.code === 1 && /holds newer records/.test(r.out) && pm2Calls(b).filter((x) => x.startsWith("start")).length === 1, r);
+
+	// Another program differs: the run is recorded all the same, the list is not saved.
+	setList(a, [entry("logistics-app", "stopped"), entry("another-app", "online")], [entry("logistics-app", "stopped")]);
+	fs.writeFileSync(path.join(a.work, "history.json"), JSON.stringify(was));
+	await deployStart(a);
+	r = await run(a, "start", [...to(b), "--apply"]);
+	ok("§5 deploy: another program differs: recorded, but the list is not saved", r.code === 1 && /list was NOT saved: 1 other/.test(r.out) && ids(a).length === was.length + 1 && savedStatus(a, "logistics-app") === "stopped", r);
+	await run(a, "start", [...to(b), "--apply"]);
+	eq("§5 deploy: …and a second try records no second run", ids(a).length, was.length + 1);
+}
+
 async function thereAndBack() {
 	const a = await makeServer(), b = await makeServer({ data: false });
 	const kept = path.join(a.dir, "storage/signed/one.pdf");
@@ -585,6 +633,9 @@ function files() {
 		ok(`§10 SWITCH.md switches ${w} off and on again`, order.includes(`gh workflow disable ${w}`) && order.includes(`gh workflow enable ${w}`));
 		ok(`§10 …and ${w} exists`, fs.existsSync(path.join(__dirname, "..", ".github", "workflows", w)));
 	}
+	const back = order.slice(order.indexOf("#### B. NEW has newer code"), order.indexOf("#### NEW can't be reached"));
+	const at = ["Arvin puts DNS back", "Steps A2, A3 and A4", "put_back before-switch", "   from_other start\n", "gh workflow enable deploy.yml", "gh workflow run deploy.yml", "   from_other start --apply\n"].map((x) => back.indexOf(x));
+	ok("§10 back with newer code: visitors, data and the guard come before the deploy, the record after it", at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), at);
 	for (const m of new Set([...order.matchAll(/\b(?:move|from_other) ([a-z-]+)(?= --|\n|`)/g)].map((x) => x[1]))) ok(`§10 SWITCH.md calls a script that exists: ${m}`, fs.existsSync(path.join(DIR, `${m}.js`)));
 
 	// The root window's own text from SWITCH.md, on a made-up site file.
@@ -613,7 +664,7 @@ function files() {
 	makeTools();
 	try {
 		// Side by side: every part has its own servers, and most of the time is waiting.
-		await Promise.all([cleanCopy, mismatches, startGuard, restoreTest, thereAndBack, appsAndInputs, door, lists].map((part) => part()));
+		await Promise.all([cleanCopy, mismatches, startGuard, restoreTest, thereAndBack, backByDeploy, appsAndInputs, door, lists].map((part) => part()));
 		const shown = screen.join("\n");
 		ok(`§9 the made-up name and setting are on no screen (${screen.length} runs)`, screen.length > 80 && !shown.includes("Zelda") && !shown.includes("Quillfeather") && !shown.includes(SETTING));
 		ok("§9 nor is a file's name", !/license|one\.pdf|e\.json|stranger/.test(shown));

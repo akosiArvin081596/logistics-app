@@ -119,7 +119,7 @@ App window on OLD:
 ```bash
 from_other start
 ```
-**See:** "the other server shows that LogisX is stopped there", then "runs here already and is healthy. Nothing was changed."
+**See:** "the other server shows that LogisX is stopped there", then "runs here already and is healthy" and "Nothing was changed."
 
 ### 1.4 The restore test
 App window on OLD, then on NEW:
@@ -248,9 +248,9 @@ from_other start --apply
 
 **If the guard refuses,** the reason is in the line. There is no option to skip it.
 - *OLD doesn't answer:* Arvin or the lead opens OLD's web console at Hostinger, stops LogisX there by its exact name and saves the list (3.1). Then try the guard again. OLD itself is never switched off.
-- *Only if Hostinger's panel shows OLD as off:* that is the proof. After Arvin's yes, and with the data in place (3.3), in the app window on NEW: production `pm2 start ecosystem.config.js --only logistics-app`, staging `pm2 start server.js --name logisx-staging --interpreter /opt/node22/bin/node`, then `pm2 save`. When OLD is switched on again, its saved list must not start LogisX: check that first, through the web console.
+- *Only if Hostinger's panel shows OLD as off:* that is the proof. After Arvin's yes, and with the data in place (3.3), in the app window on NEW: production `pm2 start ecosystem.config.js --only logistics-app`, staging `pm2 start server.js --name logisx-staging --interpreter /opt/node22/bin/node`, then `pm2 save`. When OLD is switched on again, its saved list must not start LogisX: check that first, through the web console. Then run `from_other start --apply` on NEW once: it records the start by hand, so OLD can't start its older data.
 
-**When the new copy is not healthy:** `tail -n 50 ~/.pm2/logs/"$NAME"-error.log` on the server. A missing setting is the likely cause: fix it, `pm2 restart "$NAME"`, and run `from_other start` again; then `pm2 save`. Not solved in 15 minutes: go back (5.2).
+**When the new copy is not healthy:** `tail -n 50 ~/.pm2/logs/"$NAME"-error.log` on the server. A missing setting is the likely cause: fix it, `pm2 restart "$NAME"`, and run `from_other start --apply` again, which then saves pm2's list. Not solved in 15 minutes: go back (5.2).
 
 ### 3.5 Pass visitors on
 Root window on OLD:
@@ -349,7 +349,7 @@ Each of these needs its own yes from Arvin.
 | When | Go to | Lost |
 |---|---|---|
 | NEW was never started | 5.1 | nothing |
-| NEW has run, for a minute or for weeks | 5.2 | nothing; about the same downtime again |
+| NEW has run, for a minute or for weeks | 5.2 | nothing; about the same downtime again, and a deploy's time if NEW has newer code |
 | More than 30 days later | 5.3 | up to a day |
 
 ### 5.1 NEW was never started
@@ -358,23 +358,70 @@ App window on OLD:
 from_other start --apply
 ```
 **See:** "running here and healthy", "pm2's list is saved". Then switch the workflows on again (4.3, without changing any value). Nginx was not changed yet, apart from the certificate check, which does no harm.
-**If NEW doesn't answer:** NEW holds only LogisX, so it may be switched off in Hostinger's panel. When the panel shows it as off, `pm2 start "$NAME" && pm2 save` on OLD.
+**If NEW doesn't answer:** NEW holds only LogisX, so it may be switched off in Hostinger's panel. When the panel shows it as off, `pm2 start "$NAME" && pm2 save` on OLD. If NEW is used again later, first run `from_other start --apply` on OLD, which records that start.
 
 To give up the move altogether: delete NEW (Arvin), and on OLD `put_back before-certificate`, then reload nginx.
 
 ### 5.2 NEW has run
 The same road in the other direction. The guard on OLD refuses to start before this is done, because NEW holds newer records.
-1. Pause the workflows (3.0).
-2. Both app windows: `git rev-parse HEAD`. The same commit? Go on. If NEW has newer code, OLD needs the same commit first, or it would open a database that is newer than itself. That is not the normal deploy, which would start LogisX: use the code commands of the new server's README in OLD's folder, on Arvin's yes.
-3. App window on NEW: `pm2 stop "$NAME"`, `move state`, `pm2 save`, `move state`. **See:** `STOPPED`.
-4. App window on NEW: `move export --mode=final --apply`.
-5. App window on OLD: `from_other copy --install --apply`. **See:** "everything matches", "in place. What was here before is kept". Files OLD already knew keep the access they had there; new ones are readable by their owner only.
-6. App window on OLD: `from_other start --apply`. **See:** healthy, and saved.
-7. Root window on OLD: `put_back before-switch`, then `systemctl reload nginx`. Put the website's line back to the port in the "From" column, test, reload.
-8. DNS back to the records noted in 1.6, GitHub's four old values back, workflows on (4.3).
-9. The checks of 4.1, on OLD.
 
-**If NEW can't be reached any more:** its newest records are on it. Don't start OLD with the older ones: Hostinger's backup of NEW comes first, and Arvin decides.
+First, both app windows: `git rev-parse HEAD`. The same commit on both: A. NEW has newer code: B.
+
+#### A. The same code on both
+1. Pause the workflows (3.0).
+2. App window on NEW: `pm2 stop "$NAME"`, `move state`, `pm2 save`, `move state`. **See:** `STOPPED`.
+3. App window on NEW: `move export --mode=final --apply`.
+4. App window on OLD: `from_other copy --install --apply`. **See:** "everything matches", "in place. What was here before is kept". Files OLD already knew keep the access they had there; new ones are readable by their owner only.
+5. App window on OLD: `from_other start --apply`. **See:** healthy, and saved.
+6. Root window on OLD: `put_back before-switch`, then `systemctl reload nginx`. Put the website's line back to the port in the "From" column, test, reload.
+7. DNS back to the records noted in 1.6, GitHub's four old values back, workflows on (4.3).
+8. The checks of 4.1, on OLD.
+
+#### B. NEW has newer code
+OLD needs that code too, or it would open a database that is newer than itself. The normal deploy brings it, but a deploy also starts LogisX and asks no other server. So the code can't come first: LogisX would start with the older data. The data comes first, then the guard, then the deploy.
+
+1. Pause the workflows (3.0).
+2. Visitors must reach OLD before the deploy, because production's deploy also opens the site from outside. OLD still passes them on to NEW, so LogisX keeps running during this step. First, from the Mac, is OLD still ready for them?
+   ```bash
+   curl -sS -o /dev/null -w "%{http_code}\n" --resolve "app.logisx.com:443:<OLD's address>" https://app.logisx.com/api/config/maintenance
+   ```
+   **See:** `200`. **If curl names a certificate problem:** stop, and change nothing. OLD's certificate has run out and must be renewed there first, which the lead plans.
+   Then Arvin puts DNS back to the records noted in 1.6. Look until it shows OLD's address, then wait the records' waiting time once more:
+   ```bash
+   curl -sS -o /dev/null -w "%{http_code} %{remote_ip}\n" https://app.logisx.com/api/config/maintenance
+   ```
+   Staging: the same two with each of its names.
+3. Steps A2, A3 and A4: stop NEW, the last export, the data in place on OLD.
+4. Root window on OLD: `put_back before-switch`, then `systemctl reload nginx`. Visitors now get an error page until step 7.
+5. The guard, right before the deploy. App window on OLD, **without** `--apply`:
+   ```bash
+   from_other start
+   ```
+   **See:** "the other server shows that LogisX is stopped there" and "would start LogisX here". **If not:** stop, no deploy.
+6. Arvin or the lead puts GitHub's four old values back (4.3). Then only this workflow goes on:
+   ```bash
+   gh workflow enable deploy.yml -R akosiArvin081596/logistics-app
+   ```
+7. The deploy. For production `target=production`, on Arvin's yes:
+   ```bash
+   gh workflow run deploy.yml -R akosiArvin081596/logistics-app -f target=staging -f ref=main
+   ```
+   **See:** the run ends green. It brought the code and started LogisX.
+8. Record that start. App window on OLD:
+   ```bash
+   from_other start --apply
+   ```
+   **See:** "runs here already and is healthy", "this start is recorded", "pm2's list is saved". Never skip this: without it NEW could later start its older data, and a restart of OLD would not bring LogisX back.
+9. Root window on OLD: the website's line back to the port in the "From" column, test, reload. Then the other workflows on (4.3), and the checks of 4.1, on OLD.
+
+**If the deploy in step 7 fails:** look at OLD first, in the app window: `move state`.
+- *`STOPPED`:* LogisX was not started. Tell the lead what the run says. After it is solved, go on from step 5.
+- *Anything else:* LogisX was started. On production a failed deploy goes back by itself to the code OLD had before, and starts that **older code with the newest data**, also when only the build failed. Staging stays as the deploy left it. So at once: `pm2 stop "$NAME"`, then `move state`. **See:** `STOPPED`.
+
+In both cases run `gh workflow disable deploy.yml -R akosiArvin081596/logistics-app` again, and leave NEW stopped too. Don't start NEW: the newest records may be on OLD by now, and the guard on NEW doesn't know about that start yet, so it would not refuse. The lead decides how to go on.
+
+#### NEW can't be reached any more
+Its newest records are on it. Don't start OLD with the older ones: Hostinger's backup of NEW comes first, and Arvin decides.
 
 ### 5.3 More than 30 days later
 Fix it on NEW. If the data itself is damaged, restore a nightly copy on NEW, on Arvin's yes, in the app window. What was written since that copy is lost:

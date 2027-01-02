@@ -51,6 +51,35 @@ function dataProblem(mine, other) {
 	return other.hasData ? "no copy was made from the other server yet. Copy its data here first." : null;
 }
 
+function saveList(ctx, lists) {
+	const others = c.otherDifferences(ctx, lists);
+	if (others.length) throw new c.Stop(`LogisX runs, but pm2's list was NOT saved: ${others.length} other programs differ from the saved list. Run state.js, settle them, then run "pm2 save".`);
+	c.pm2(ctx, ["save"]);
+	c.say("pm2's list is saved, so a restart of the server brings LogisX back");
+}
+
+// A deploy starts LogisX too, but records no run and saves no list. Without the
+// run, the other server could later start its older data.
+function recordStart(ctx, o, other, lists) {
+	const last = c.history(ctx).pop();
+	const newRun = last !== undefined && last === other.history[other.history.length - 1];
+	const unsaved = !lists.saved.some((p) => p.name === ctx.pm2 && p.status !== "stopped");
+	c.say("LogisX runs here already and is healthy");
+	if (!newRun && !unsaved) return c.say("Nothing was changed.");
+	if (!o.apply) {
+		if (newRun) c.say("dry run: would record this start");
+		if (unsaved) c.say("dry run: would save pm2's list");
+		return c.say("Nothing was changed.");
+	}
+	c.makeWork(ctx);
+	c.lock(ctx);
+	if (newRun) {
+		c.setHistory(ctx, [...c.history(ctx), c.newId()]);
+		c.say("this start is recorded, so the other server can't start its older data");
+	}
+	if (unsaved) saveList(ctx, lists);
+}
+
 async function main(use) {
 	const o = c.options(["other", "key"]);
 	const ctx = c.context(o);
@@ -70,7 +99,7 @@ async function main(use) {
 	const before = await c.look(ctx);
 	const mine = before.lists.running.filter((p) => p.name === ctx.pm2);
 	if (before.runs) {
-		if (mine.some((p) => p.status === "online") && await healthy(ctx.port)) return c.say("LogisX runs here already and is healthy. Nothing was changed.");
+		if (mine.some((p) => p.status === "online") && await healthy(ctx.port)) return recordStart(ctx, o, other, before.lists);
 		throw new c.Stop(`LogisX is neither stopped nor healthy here: ${before.reasons.join("; ")}.`);
 	}
 	if (!o.apply) return c.say("dry run: would start LogisX here. Nothing was changed.");
@@ -82,11 +111,7 @@ async function main(use) {
 	c.pm2(ctx, startCommand(ctx, mine.length > 0));
 	if (!await waitHealthy(ctx)) throw new c.Stop("LogisX was started but is not healthy. See SWITCH.md, \"When the new copy is not healthy\".");
 	c.say("LogisX is running here and healthy");
-
-	const others = c.otherDifferences(ctx, before.lists);
-	if (others.length) throw new c.Stop(`LogisX runs, but pm2's list was NOT saved: ${others.length} other programs differ from the saved list. Run state.js, settle them, then run "pm2 save".`);
-	c.pm2(ctx, ["save"]);
-	c.say("pm2's list is saved, so a restart of the server brings LogisX back");
+	saveList(ctx, before.lists);
 }
 
 if (require.main === module) c.run(main);
