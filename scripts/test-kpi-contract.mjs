@@ -75,13 +75,13 @@ const clone = (v) => JSON.parse(JSON.stringify(v))
 // ══ 1. The §4 shape ═══════════════════════════════════════════════════════════
 const METRIC_KEYS = [
   'freight_tons_stated', 'freight_tons_estimated', 'loads_delivered', 'revenue', 'miles_driven', 'on_time_rate',
-  'fleet_trucks', 'active_units', 'fuel_mpg', 'fuel_savings', 'co2_tonnes', 'ai_tasks', 'automated_tasks',
+  'fleet_trucks', 'active_units', 'fuel_mpg', 'fuel_savings', 'co2_tonnes', 'ai_tasks', 'ai_hours_saved', 'automated_tasks',
   'dispatch_calls', 'truck_utilization', 'paid_mile_share',
   'loaded_miles', 'paid_miles', 'deadhead_miles', 'unloaded_miles',
 ]
 const ENUM = {
   kind: ['real', 'estimate', 'proxy', 'not_tracked'],
-  unit: ['count', 'usd', 'lb_tons', 'miles', 'pct', 'trucks', 'units', 'mpg', 'gallons', 't_co2'],
+  unit: ['count', 'usd', 'lb_tons', 'miles', 'pct', 'trucks', 'units', 'mpg', 'gallons', 't_co2', 'hours'],
   status: ['ok', 'partial', 'missing', 'not_tracked'],
   confidence: ['high', 'medium', 'low', 'none'],
   comparisonKind: ['mom', 'yoy', 't3m_yoy'],
@@ -403,15 +403,15 @@ function shapeErrors(r) {
     ['a missing comparison with a delta', (r) => { r.metrics[0].comparisons[1].deltaPct = 0.1 }],
     ['a stale approval that reads approved', (r) => { r.metrics[1].approval.approved = true }],
     ['a field outside the contract', (r) => { r.metrics[3].driverName = 'Zed Sentinel' }],
-    ['date_not_set carrying a date', (r) => { r.metrics[14].beforeAfter[1].date = '2026-06-01' }],
+    ['date_not_set carrying a date', (r) => { r.metrics[15].beforeAfter[1].date = '2026-06-01' }],
     ['value differing from current.value', (r) => { r.metrics[3].value = 1 }],
     ['months out of order', (r) => { const s = r.metrics[2].series; [s[3], s[4]] = [s[4], s[3]] }],
     ['a missing metric shown as 0', (r) => { r.metrics[9].value = 0; r.metrics[9].current.value = 0 }],
     ['a run status the contract does not name', (r) => { r.job.lastRun.status = 'done' }],
     ['eleven recipients', (r) => { r.settings.recipients = Array.from({ length: 11 }, (_, i) => `r${i}@example.test`) }],
     ['a contract start whose precision does not match its value', (r) => { r.settings.dedicatedStart = { value: '2026-09', source: 'admin', precision: 'day' } }],
-    ['a whole-month side listing a day as a month', (r) => { r.metrics[15].beforeAfter[0].before.months = ['2026-04-01'] }],
-    ['a whole-month entry without its contract-month rows', (r) => { delete r.metrics[15].beforeAfter[0].contractMonth }],
+    ['a whole-month side listing a day as a month', (r) => { r.metrics[16].beforeAfter[0].before.months = ['2026-04-01'] }],
+    ['a whole-month entry without its contract-month rows', (r) => { delete r.metrics[16].beforeAfter[0].contractMonth }],
     // R16
     ['a weekly row starting on a Monday', (r) => { r.metrics[2].weekly.series[0].weekStart = '2026-07-06' }],
     ['a week to date before the last week', (r) => { const s = r.metrics[2].weekly.series; [s[12], s[13]] = [s[13], s[12]] }],
@@ -501,7 +501,7 @@ function shapeErrors(r) {
     derived: outW.derived, snapshots, series, approvals, weekly: true, weeklyRows, weeklySince: since })
   const errorsW = shapeErrors(JSON.parse(JSON.stringify(responseW)))
   check('§6 weekly on: the server-built answer has the contract shape', errorsW.length === 0, errorsW.slice(0, 8).join('\n        '))
-  check('§6 weekly on: every metric has a weekly block, 15 of them weeks', responseW.metrics.every((m) => m.weekly) && responseW.metrics.filter((m) => m.weekly.mode === 'weekly').length === 15)
+  check('§6 weekly on: every metric has a weekly block, 16 of them weeks', responseW.metrics.every((m) => m.weekly) && responseW.metrics.filter((m) => m.weekly.mode === 'weekly').length === 16)
   const byKeyW = (k) => responseW.metrics.find((m) => m.key === k)
   check('§6 weekly on: last week, the week before and when weekly figures began come from the server',
     responseW.weekly?.lastWeek?.weekStart === '2026-09-26' && responseW.weekly?.weekBefore?.weekStart === '2026-09-19' && responseW.weekly?.since === since

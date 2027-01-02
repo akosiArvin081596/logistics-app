@@ -701,6 +701,64 @@
       "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
+      "key": "ai_hours_saved",
+      "label": "Hours saved by AI",
+      "unit": "hours",
+      "kind": "estimate",
+      "group": "automation",
+      "status": "ok",
+      "missingReason": null,
+      "definition": "Hours of work saved by two kinds of AI task: rate confirmations read from email into new loads, and receipts read by AI. Shown as a range, the number of tasks times 5 to 10 minutes each.",
+      "definitionVersion": 1,
+      "assumptions": [
+        "Assumes each task would take a person 5 to 10 minutes, the owner's figure. It is an estimate, not a measurement.",
+        "Counts only rate confirmations read from email and receipts read by AI. Expense insights and questions are not counted, so this covers fewer tasks than Tasks handled by AI.",
+        "A load counts as read by AI when it came in through the email path, which leaves its Contract ID blank."
+      ],
+      "source": null,
+      "warnings": [],
+      "value": 3.5,
+      "display": "3.5 to 7.0 hours",
+      "current": { "from": "2026-09-01", "to": "2026-09-30", "label": "September 2026", "value": 3.5, "display": "3.5 to 7.0 hours" },
+      "totals": [
+        { "label": "All time", "from": "2026-04-01", "to": "2026-10-08", "value": 16.75, "display": "17 to 34 hours" },
+        { "label": "Month to date", "from": "2026-10-01", "to": "2026-10-08", "value": 0.916667, "display": "0.9 to 1.8 hours" }
+      ],
+      "series": [
+        { "period": "2025-04", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-05", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-06", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-07", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-08", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-09", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-10", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-11", "value": null, "display": "No data", "coverage": null },
+        { "period": "2025-12", "value": null, "display": "No data", "coverage": null },
+        { "period": "2026-01", "value": null, "display": "No data", "coverage": null },
+        { "period": "2026-02", "value": null, "display": "No data", "coverage": null },
+        { "period": "2026-03", "value": null, "display": "No data", "coverage": null },
+        { "period": "2026-04", "value": 1.416667, "display": "1.4 to 2.8 hours", "coverage": 1 },
+        { "period": "2026-05", "value": 2.166667, "display": "2.2 to 4.3 hours", "coverage": 1 },
+        { "period": "2026-06", "value": 2.583333, "display": "2.6 to 5.2 hours", "coverage": 1 },
+        { "period": "2026-07", "value": 2.916667, "display": "2.9 to 5.8 hours", "coverage": 1 },
+        { "period": "2026-08", "value": 3.25, "display": "3.3 to 6.5 hours", "coverage": 1 },
+        { "period": "2026-09", "value": 3.5, "display": "3.5 to 7.0 hours", "coverage": 1 },
+        { "period": "2026-10", "value": 0.916667, "display": "0.9 to 1.8 hours", "coverage": 1 }
+      ],
+      "comparisons": [
+        { "kind": "mom", "label": "vs August 2026", "basePeriod": "2026-08", "value": 3.5, "baseValue": 3.25, "deltaPct": 0.077, "display": "+7.7%", "status": "ok" }
+      ],
+      "beforeAfter": [],
+      "coverage": { "num": 201, "den": 201, "ratio": 1, "what": "tasks with a usable date", "from": "2026-04-01", "to": "2026-10-08" },
+      "confidence": "low",
+      "breakdown": [
+        { "label": "Rate confirmations read from email", "value": 120, "display": "120" },
+        { "label": "Receipts read by AI", "value": 81, "display": "81" }
+      ],
+      "computedDay": "2026-10-09",
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
+    },
+    {
       "key": "automated_tasks",
       "label": "Tasks handled by automation (rules, not AI)",
       "unit": "count",

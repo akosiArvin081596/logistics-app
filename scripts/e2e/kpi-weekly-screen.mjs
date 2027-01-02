@@ -17,6 +17,9 @@
 //       it a phone lays a page out at 980 px and zooms it, and nothing could scroll sideways), and
 //       neither's scroll width goes past that layout width (never judged by the window's inner
 //       width, which a phone context widens to fit the page)
+//   KW6 both widths: the "Hours saved by AI" card, right after "Tasks handled by AI", shows the
+//       server's range, reads Estimate and Low confidence and states its assumption; every figure on
+//       it, the monthly list opened, stays inside the card and the page has no sideways scroll
 //   KWx per page: no console error or warning, no page error; KWy: no write but KW3's one PUT
 // The answers come from lib/kpi-metrics.js computeKpis() and buildKpiResponse() over made-up loads,
 // ELD days and receipts, stored as server.js stores them, so the page shows the server's own strings.
@@ -266,6 +269,30 @@ async function noSidewaysScroll(page) {
     return { page: doc.scrollWidth <= window.innerWidth + 1, width: doc.scrollWidth, inner: window.innerWidth }
   })
 }
+async function hoursCard(page, size) {
+  const metric = metricOf('ai_hours_saved')
+  const c = card(page, 'ai_hours_saved')
+  await c.scrollIntoViewIfNeeded().catch(() => {})
+  await c.locator('details.kpi-details > summary').click({ timeout: 5000 })
+  const seen = await c.evaluate((el) => {
+    const words = (q) => [...el.querySelectorAll(q)].map((x) => x.textContent.replace(/\s+/g, ' ').trim())
+    const box = el.getBoundingClientRect()
+    const figures = [...el.querySelectorAll('.kpi-metric-value, dd, .kpi-list-value')]
+    const cards = [...document.querySelectorAll('[role="group"][aria-labelledby^="kpi-"]')].map((x) => x.getAttribute('aria-labelledby'))
+    return {
+      value: words('.kpi-metric-value')[0], badges: words('.kpi-metric-badges > *'), assumption: words('.kpi-bullets li')[0], figures: figures.length,
+      outside: figures.filter((x) => { const b = x.getBoundingClientRect(); return b.left < box.left || b.right > box.right + 1 || (x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 1) }).map((x) => x.textContent.trim()),
+      after: cards[cards.indexOf('kpi-ai_hours_saved') - 1],
+    }
+  })
+  const scroll = await noSidewaysScroll(page)
+  record(`KW6-${size.tag}`, 'Hours saved by AI: the server\'s range, marked an estimate, its assumption stated; every figure inside the card; no sideways scroll',
+    `"${metric.display}"; Estimate, Low confidence; "${metric.assumptions[0]}"; right after Tasks handled by AI; no figure outside; the page fits`,
+    `${JSON.stringify(seen)}; scroll ${JSON.stringify(scroll)}`,
+    seen.value === metric.display && /^[\d.,]+ to [\d.,]+ hours$/.test(seen.value) && seen.badges.includes('Estimate') && seen.badges.includes('Low confidence')
+      && seen.assumption === metric.assumptions[0] && seen.figures > 10 && seen.outside.length === 0 && seen.after === 'kpi-ai_tasks' && scroll.page,
+    await shot(c, `7-hours-saved-${size.tag}`))
+}
 async function judgeConsole(step, issues) {
   record(step, 'The console is clean', 'no console error or warning, no page error', issues.length ? issues.join(' | ') : 'clean', issues.length === 0)
 }
@@ -327,6 +354,7 @@ async function desktopRun(browser) {
     await shot(card(page, 'revenue'), '3b-revenue-after-1280')
     const scroll = await noSidewaysScroll(page)
     record('KW1b', 'No sideways scroll at 1280', 'the page fits', JSON.stringify(scroll), scroll.page)
+    await hoursCard(page, DESKTOP)
   } finally {
     await judgeConsole('KWx-1280', issues)
     await ctx.close()
@@ -353,6 +381,7 @@ async function phoneRun(browser) {
         && !!btn && btn.x >= 0 && btn.x + btn.width <= PHONE.viewport.width && scroll.page,
       blockShot)
     await shot(page, '4b-button-390')
+    await hoursCard(page, PHONE)
   } finally {
     await judgeConsole('KWx-390', issues)
     await ctx.close()
