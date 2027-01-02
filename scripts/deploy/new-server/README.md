@@ -66,7 +66,7 @@ always.
 Do this per app, as its own account. Staging:
 
 ```bash
-runuser -u logisx-stg -- git clone https://github.com/akosiArvin081596/logistics-app.git /var/www/logisx-staging
+runuser -l logisx-stg -c 'git clone https://github.com/akosiArvin081596/logistics-app.git /var/www/logisx-staging'
 ```
 
 ```bash
@@ -181,10 +181,16 @@ Staging's memory limit is in `files/systemd/staging-memory.conf`, and log sizes 
 `files/logrotate.conf`. Change them in the repo, not on the server: the next run puts back what
 the repo says.
 
+Node's version is `NODE_VERSION` and `NODE_SHA256` in `setup.sh`, and `.nvmrc` must name the same one.
+
 pm2's version is `PM2_VERSION` in `setup.sh` and the two files in `files/pm2`, which pin every part
 of it. `overrides` in its `package.json` sets three of those parts by name; with a new pm2, check
-whether they are still needed. The running pm2 keeps its version until its next start, so plan that
-start: it restarts the app. The script never does it by itself.
+whether they are still needed.
+
+The next run installs the new version in a folder of its own, beside the older one. What is running
+keeps the older one until its next start, so plan that start: it restarts the app. The script never
+does it by itself, and it never removes the older folder (`/opt/node-v…-linux-x64` or `/opt/pm2-…`).
+Remove that folder by hand once both apps, and the pm2 of each, were restarted on the new version.
 
 ## Starting over
 

@@ -170,11 +170,69 @@ function files() {
 	const ufw = [...code.matchAll(/\bufw\s+(?!show|status|allow|default|--force enable|ALLOW)[^\n]*/g)].map((m) => m[0]).filter((l) => !/^ufw (fail2ban|>\/dev)/.test(l));
 	eq("§2 no other firewall command (none that could close 22)", ufw.filter((l) => /^ufw (delete|deny|reject|reset|limit|disable|insert|prepend)/.test(l)), []);
 
+	ok(at("IPV6=yes") > 0 && at("IPV6=yes") < at("for port in 22 80 443"), "§2 IPv6 is switched on before the ports are opened, so each port opens for both");
+
+	const settings = (...name) => read(path.join(FOLDER, "files", ...name)).split("\n").filter((l) => l.trim() && !/^\s*#/.test(l));
+	eq("§2 ssh takes keys only", settings("ssh", "logisx.conf").sort(), ["KbdInteractiveAuthentication no", "PasswordAuthentication no", "PermitEmptyPasswords no", "PermitRootLogin prohibit-password", "PubkeyAuthentication yes"]);
+	ok(/put_file "\$FILES\/ssh\/logisx\.conf" "\$path" 644/.test(code) && /local path=\/etc\/ssh\/sshd_config\.d\/00-logisx\.conf /.test(code), "§2 …from a file that sorts first, because ssh keeps the first value it reads");
+	const npm = code.split("\n").filter((l) => /\bnpm (ci|i|install|exec)\b/.test(l) && !/^\s*#/.test(l));
+	ok(npm.length === 1 && / npm ci .*--ignore-scripts /.test(npm[0]), "§2 pm2 is installed without running any part's install script", npm.join(" | "));
+	const nightly = settings("backup.cron").filter((l) => !/^[A-Z]+=/.test(l));
+	ok(nightly.length === 1 && /^0 2 \* \* \* @PRODUCTION_ACCOUNT@ \[ -x @PRODUCTION_DIR@\/backup\.sh \]/.test(nightly[0]), "§2 the nightly backup is one line, run by production's account", nightly.join(" | "));
+	eq("§2 staging's memory limit is 3 GB, with a hard stop at 3.5 GB and 1 GB of swap", settings("systemd", "staging-memory.conf"), ["[Slice]", "MemoryHigh=3G", "MemoryMax=3584M", "MemorySwapMax=1G"]);
+	ok(code.includes('"$FILES/systemd/staging-memory.conf" "/etc/systemd/system/user-$STAGING_UID.slice.d/'), "§2 …on staging's own group");
+	const commands = [...read(path.join(FOLDER, "README.md")).matchAll(/^\s*(runuser .*)$/gm)].map((m) => m[1]);
+	ok(commands.length >= 3 && commands.every((l) => l.startsWith("runuser -l ")), "§2 every README command for an account starts in that account's own home", commands.join(" | "));
+
 	const secret = [...code.matchAll(/^.*(?:\.env|service-account-key|authorized_keys).*$/gm)].map((m) => m[0].trim()).filter((l) => !l.startsWith("#"));
 	ok(secret.length === 5 && secret.every((l) => /^private_file |^local path=\/root\/\.ssh|^grep -q '\^authorizedkeysfile/.test(l)), "§2 settings and key files are only looked at, by private_file", secret.join(" | "));
 	const looker = code.slice(code.indexOf("\nprivate_file() {"), code.indexOf("\n}\n", code.indexOf("\nprivate_file() {")));
 	ok(/stat -c/.test(looker) && !/\b(cat|head|grep|sed|source|read)\b/.test(looker), "§2 private_file never opens the file");
 	ok(!/\b(reboot|shutdown|poweroff)\s/.test(code.replace(/reboot-required/g, "")), "§2 nothing restarts the server");
+}
+
+// Runs one part of setup.sh by itself, with made-up answers from the system around it.
+function part(from, to, before, after = "") {
+	const code = read(SETUP), start = code.indexOf(from);
+	if (start < 0) return { code: "not in setup.sh", out: "" };
+	const text = code.slice(start, code.indexOf(to, start) + to.length);
+	return (env, edit = (t) => t) => sh("bash", ["-c", `set -euo pipefail\nshopt -s nullglob\nfail() { echo "FAILED: $1"; exit 1; }\nforeign() { echo "$1"; }\nPRODUCTION_ACCOUNT=${PRD} STAGING_ACCOUNT=${STG} PRODUCTION_UID=880 STAGING_UID=881\n${before}\n${edit(text)}\n${after}`], { env: { ...process.env, ...env } });
+}
+function parts() {
+	console.log("§2 single parts of the script, with made-up answers");
+	const box = fs.mkdtempSync(path.join(os.tmpdir(), "logisx-setup-"));
+	const opt = path.join(box, "opt");
+	const folders = part("\tfor path in /opt/node*", "\n\tdone\n", `NODE_DIR=${opt}/node-v22.23.2-linux-x64 PM2_DIR=${opt}/pm2-7.1.4 SWAP_FILE=${box}/none`);
+	const found = (ours, names) => {
+		fs.rmSync(opt, { recursive: true, force: true });
+		for (const n of names) fs.mkdirSync(path.join(opt, n), { recursive: true });
+		return folders({ OURS: ours }, (t) => t.replaceAll("/opt/", `${opt}/`)).out.replaceAll(opt, "/opt").split("\n").filter(Boolean);
+	};
+	const now = ["node-v22.23.2-linux-x64", "node22", "pm2-7.1.4"];
+	eq("§2 a server set up before: this Node and pm2 are ours", found("1", now), []);
+	eq("§2 …and so are an older Node and an older pm2", found("1", [...now, "node-v22.0.0-linux-x64", "pm2-7.1.3"]), []);
+	eq("§2 …but no other Node folder", found("1", [...now, "node-20"]), ["another Node or pm2: /opt/node-20"]);
+	for (const name of ["node-v22.0.0-linux-x64", "pm2-7.1.3", "node-v22.23.2-linux-x64", "pm2-7.1.4", "node-20"]) eq(`§2 a server never set up: /opt/${name} is not ours`, found("0", [name]).length, 1);
+
+	const numbers = part('\tfor name in "$PRODUCTION_ACCOUNT:$PRODUCTION_UID"', "\n\tdone\n",
+		'id() { return 1; }\ngetent() { local key; shift; for key in "$@"; do grep -E "^$key:|:$key:" <<<"$MADE_UP" || true; done; }');
+	const groups = (ours, made) => [...new Set(numbers({ OURS: ours, MADE_UP: made }).out.split("\n").filter(Boolean))];
+	eq("§2 group numbers nobody has", groups("0", "users:x:100:"), []);
+	eq("§2 another group with staging's number is named", groups("0", "made-up:x:881:"), ["a group: made-up, number 881"]);
+	eq("§2 …and with production's, on a server set up before too", groups("1", `made-up:x:880:\n${STG}:x:881:`), ["a group: made-up, number 880"]);
+	eq("§2 production's group with another number is named", groups("1", `${PRD}:x:990:\n${STG}:x:881:`), [`a group: ${PRD}, number 990`]);
+	eq("§2 both groups, made by this script", groups("1", `${PRD}:x:880:\n${STG}:x:881:`), []);
+
+	const lists = part("update_lists() {", "\n}\n", 'WORK=$BOX LOG=$BOX/log asked=0\n: >"$LOG"\nsleep() { :; }\napt-get() { asked=$((asked + 1)); echo "$asked" >"$BOX/tries"; [ "$asked" -gt "$BUSY" ] || { echo "$SAYS"; return 100; }; }', "update_lists");
+	const update = (busy, says) => { const r = typeof lists === "function" ? lists({ BOX: box, BUSY: String(busy), SAYS: says }) : lists; return { ...r, tries: Number(read(path.join(box, "tries"))) }; };
+	const LOCKED = "E: Unable to lock directory /var/lib/apt/lists/";
+	const waited = update(3, LOCKED);
+	ok(waited.code === 0 && waited.tries === 4 && (waited.out.match(/waiting/g) || []).length === 1, "§2 while another program updates the package lists, the setup waits and says so once", `exit ${waited.code}, ${waited.tries} tries: ${waited.out}`);
+	const never = update(1e6, LOCKED);
+	ok(never.code === 1 && never.tries === 180 && /still held after 15 minutes/.test(never.out), "§2 …for 15 minutes at most", `exit ${never.code}, ${never.tries} tries: ${never.out}`);
+	const other = update(1e6, "E: The list of sources could not be read.");
+	ok(other.code === 1 && other.tries === 1 && /apt-get update failed/.test(other.out), "§2 any other error stops at once", `exit ${other.code}, ${other.tries} tries: ${other.out}`);
+	fs.rmSync(box, { recursive: true });
 }
 
 // ---------------------------------------------------------------------- §3
@@ -324,6 +382,10 @@ async function refusals() {
 	planted("§6 a server with someone's scheduled jobs", () => fs.writeFileSync("/etc/cron.d/someone", "# made up\n"), () => fs.rmSync("/etc/cron.d/someone"), /scheduled jobs: \/etc\/cron\.d\/someone/);
 	planted("§6 a server with pm2 of root", () => fs.mkdirSync("/root/.pm2"), () => fs.rmSync("/root/.pm2", { recursive: true }), /pm2 of root/);
 
+	for (const folder of OLDER) planted(`§6 a server with ${folder}, not from this script`, () => fs.mkdirSync(folder), () => fs.rmdirSync(folder), new RegExp(`not made by this script: ${folder}`));
+	for (const number of ["880", "881"]) planted(`§6 a server where another group has number ${number}`, () => sh("groupadd", ["--gid", number, "made-up"]), () => sh("groupdel", ["made-up"]), new RegExp(`a group: made-up, number ${number}`));
+	planted("§6 a server where ssh has served no sign-in yet", () => fs.renameSync("/run/sshd", "/run/sshd.aside"), () => fs.renameSync("/run/sshd.aside", "/run/sshd"), /sign in by ssh once, then run this again/);
+
 	const holder = spawn(process.execPath, ["-e", 'require("net").createServer().listen(443, "127.0.0.1")'], { stdio: "ignore" });
 	await sleep(1500);
 	planted("§6 a server where another program holds port 443, even only for itself", () => {}, () => holder.kill(), /a program that answers on 443: node/);
@@ -335,6 +397,8 @@ async function refusals() {
 	planted("§6 a sign-in file ssh would ignore", () => fs.chmodSync(keys, 0o666), () => fs.chmodSync(keys, 0o600), /ssh would ignore root's sign-in key/);
 }
 
+// What an earlier version of the script would have installed.
+const OLDER = ["/opt/node-v22.0.0-linux-x64", "/opt/pm2-7.1.3"];
 const KEY = "/root/made-up-key";
 const PLANTED = { password: `planted-password-${crypto.randomBytes(8).toString("hex")}`, key: `planted-key-${crypto.randomBytes(8).toString("hex")}` };
 const ssh = (who, command, opts = []) => outside(["ssh", "-i", KEY, "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "BatchMode=yes", "-b", NET.old, ...opts, `${who}@${NET.self}`, command]);
@@ -349,12 +413,16 @@ async function empty() {
 	await refusals();
 
 	console.log("§6 the run");
+	firewallIPv6("no");
 	const fresh = snapshot();
 	const dry = setup(RUN);
 	ok(dry.code === 0 && counts(dry.out).changed > 40, "§6 a dry run lists the changes", `exit ${dry.code}: ${dry.out.slice(-600)}`);
 	unchanged("§6 …and makes none", fresh, snapshot());
 
 	const stop = watchPort22();
+	// A new server is often busy with its own updates.
+	spawn("python3", ["-c", 'import fcntl, time; f = open("/var/lib/apt/lists/lock", "w"); fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(20)'], { stdio: "inherit" });
+	await sleep(1500);
 	const first = setup([...RUN, "--apply"]);
 	console.log(first.out.split("\n").map((l) => `        ${l}`).join("\n"));
 	if (!ok(first.code === 0, "§6 the full run ends well", `exit ${first.code}`)) {
@@ -370,13 +438,19 @@ async function empty() {
 		unchanged(`${label}: nothing on the server changed`, before, snapshot());
 		return r;
 	};
+	ok(/waiting .*package lists/.test(first.out), "§6 it waited for another program that held the package lists");
 	const second = again("§6 the second run");
 	const watched = await stop();
 	ok(watched.tries > 50 && watched.failed.length === 0, `§6 port 22 answered all ${watched.tries} times, over IPv4 and IPv6, through both runs`, watched.failed.slice(0, 5).join(", "));
 	ok(/production's code: not there/.test(second.out) && /staging's settings file: not there/.test(second.out) && /logisx-stg's sign-in keys, for deploys: not there/.test(second.out) && /staging-app\.logisx\.com's certificate/.test(second.out),
 		"§6 it lists the code, settings, deploy keys and certificates as still missing");
 
-	signIn();
+	for (const folder of OLDER) fs.mkdirSync(folder);
+	again("§6 a run beside an older Node and an older pm2");
+	ok(OLDER.every((folder) => fs.existsSync(folder)), "§6 …leaves both where they are");
+	for (const folder of OLDER) fs.rmdirSync(folder);
+
+	signIn(again);
 	walls();
 	await sites(again);
 	await apps(again);
@@ -388,7 +462,9 @@ async function empty() {
 	eq("§6 the log is for root only", fs.statSync("/var/log/logisx-setup.log").mode & 0o777, 0o600);
 }
 
-function signIn() {
+const firewallIPv6 = (value) => { if (sh("sed", ["-i", `s/^IPV6=.*/IPV6=${value}/`, "/etc/default/ufw"]).code !== 0) throw new Error("no /etc/default/ufw"); };
+
+function signIn(again) {
 	console.log("§6 sign-in and firewall");
 	const pub = read(`${KEY}.pub`);
 	for (const a of [PRD, STG]) {
@@ -411,6 +487,15 @@ function signIn() {
 		for (const port of [22, 80, 443]) ok(reaches(host, port), `§6 from outside, ${port} answers on ${host}`);
 		for (const port of [3000, 3003, 8080]) ok(!reaches(host, port), `§6 from outside, ${port} is closed on ${host}, though something listens`);
 	}
+	// A firewall that is on, without IPv6, and with a port open for IPv4 only.
+	sh("ufw", ["delete", "allow", "443/tcp"]);
+	firewallIPv6("no");
+	sh("ufw", ["reload"]);
+	sh("ufw", ["allow", "443/tcp"]);
+	ok(reaches(NET.self, 443) && !reaches(NET.self6, 443), "§6 with IPv6 off in the firewall, 443 answers on IPv4 only");
+	const repaired = setup([...RUN, "--apply"]);
+	ok(repaired.code === 0 && [22, 80, 443].every((port) => reaches(NET.self, port) && reaches(NET.self6, port)) && !reaches(NET.self6, 8080), "§6 a run opens the three ports on IPv6 too, and no other", repaired.out.slice(-800));
+	again("§6 the run after that");
 	for (const l of listeners) l.kill();
 	// Spaced out: ssh itself turns an address away for a while after several quick ones.
 	const banned = () => sh("fail2ban-client", ["status", "sshd"]).out;
@@ -556,6 +641,8 @@ function namedCommitBlock(commit) {
 	return block.replaceAll("<commit>", commit).replaceAll(STG_DIR, PRD_DIR).replaceAll(STG, PRD);
 }
 
+const cloneCommand = (account, dir) => ((/^runuser .*git clone .*$/m.exec(read(path.join(FOLDER, "README.md"))) || [])[0] || "false").replaceAll(STG_DIR, dir).replaceAll(STG, account);
+
 // Staging's memory group: its app, its pm2 and its ssh sessions.
 const STG_GROUP = "/sys/fs/cgroup/user.slice/user-881.slice";
 const STG_LIMITS = { "memory.high": String(3 * 1024 ** 3), "memory.max": String(3584 * 1024 ** 2), "memory.swap.max": String(1024 ** 3) };
@@ -615,8 +702,8 @@ async function apps(again) {
 	git("symbolic-ref", "HEAD", "refs/heads/main");
 	for (const [a, dir] of [[STG, STG_DIR], [PRD, PRD_DIR]]) {
 		fs.rmSync(`${dir}/.env`);
-		const clone = as(a, ["git", "clone", "-q", origin, dir]);
-		ok(clone.code === 0, `§6 the code goes into ${a}'s empty folder`, clone.out);
+		const clone = sh("bash", ["-c", cloneCommand(a, dir).replace("https://github.com/akosiArvin081596/logistics-app.git", origin)], { cwd: "/root" });
+		ok(clone.code === 0 && fs.existsSync(`${dir}/.git`), `§6 the README's command, run from root's folder, puts the code into ${a}'s empty folder`, clone.out);
 	}
 	const prd = (...args) => as(PRD, ["git", "-C", PRD_DIR, ...args]);
 	const wrong = sh("bash", ["-c", namedCommitBlock("0".repeat(40))]);
@@ -760,6 +847,7 @@ async function main() {
 	} else {
 		inputs();
 		files();
+		parts();
 		workflow();
 		gate();
 		console.log(`skip: §5 and §6 (a real server set up twice) need a GitHub-hosted Ubuntu 26.04; .github/workflows/new-server-setup.yml runs them (${os.platform()} here)`);

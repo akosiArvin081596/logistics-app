@@ -195,9 +195,13 @@ find_foreign() {
 	for path in /var/lib/mysql /var/lib/postgresql /var/lib/mongodb /var/lib/redis /var/lib/docker; do
 		[ ! -d "$path" ] || [ -z "$(ls -A "$path")" ] || foreign "stored data: $path"
 	done
+	# An older Node or pm2 of ours stays after a change of version: a running app may still use it.
 	for path in /opt/node* /opt/pm2* "$SWAP_FILE" /home/"$PRODUCTION_ACCOUNT" /home/"$STAGING_ACCOUNT"; do
 		[ -e "$path" ] || continue
-		case "$path" in /opt/*) [ "$path" = "$NODE_DIR" ] || [ "$path" = /opt/node22 ] || [ "$path" = "$PM2_DIR" ] || { foreign "another Node or pm2: $path"; continue; } ;; esac
+		case "$path" in
+			/opt/node22 | /opt/node-v*-linux-x64 | /opt/pm2-*) ;;
+			/opt/*) foreign "another Node or pm2: $path"; continue ;;
+		esac
 		[ "$OURS" = 1 ] || foreign "LogisX's own name, not made by this script: $path"
 	done
 	for name in node npm npx pm2; do
@@ -213,6 +217,9 @@ find_foreign() {
 			[ "$OURS" = 1 ] || foreign "an account not made by this script: ${name%:*}"
 			[ "$(id -u "${name%:*}")" = "${name#*:}" ] || foreign "${name%:*} has another account number than ${name#*:}"
 		fi
+		while IFS=: read -r user _ line _; do
+			[ "$OURS" = 1 ] && [ "$user:$line" = "$name" ] || foreign "a group: $user, number $line"
+		done < <(getent group "${name%:*}" "${name#*:}" || true)
 	done
 
 	[ ! -e /root/.pm2 ] || foreign "pm2 of root"
@@ -258,7 +265,8 @@ fi
 # A key that only runs a fixed command (cloud images do this) opens no shell.
 sign_in_ready() {
 	local path=/root/.ssh/authorized_keys part settings
-	[ -d /run/sshd ] || refuse "ssh isn't running, or its settings are not valid"
+	# Ubuntu starts ssh, and makes this folder, at the first sign-in.
+	[ -d /run/sshd ] || refuse "ssh hasn't started yet: sign in by ssh once, then run this again"
 	settings=$(sshd -T -C user=root,host=localhost,addr=127.0.0.1 2>/dev/null) || refuse "ssh isn't running, or its settings are not valid"
 	grep -qx 'port 22' <<<"$settings" && [ "$(grep -c '^port ' <<<"$settings")" = 1 ] || refuse "ssh is not on port 22 alone"
 	grep -q '^authorizedkeysfile .*\.ssh/authorized_keys' <<<"$settings" || refuse "ssh reads its keys from an unexpected place"
@@ -365,6 +373,20 @@ enable_unit() {
 }
 
 # --------------------------------------------------------------- the steps
+# apt's own lock timeout covers installing, not the package lists: there it gives up at once.
+update_lists() {
+	local tries=0
+	until LC_ALL=C apt-get update >"$WORK/update" 2>&1; do
+		cat "$WORK/update" >>"$LOG"
+		grep -qE '^E: (Could not get lock|Unable to lock directory)' "$WORK/update" || fail "apt-get update failed; see the end of $LOG"
+		tries=$((tries + 1))
+		[ "$tries" -lt 180 ] || fail "the package lists are still held after 15 minutes by another program; run this again once it has ended"
+		[ "$tries" -gt 1 ] || echo "  waiting       another program is using the package lists"
+		sleep 5
+	done
+	cat "$WORK/update" >>"$LOG"
+}
+
 base() {
 	step "Packages, clock and updates"
 	local package absent=()
@@ -374,7 +396,7 @@ base() {
 	if [ ${#absent[@]} -eq 0 ]; then
 		same "${#PACKAGES[@]} packages"
 	elif change "install ${#absent[@]} packages: ${absent[*]}"; then
-		run apt-get update
+		update_lists
 		# --no-remove: a package that would push another one out is a stop. A new server is often
 		# busy with its own updates, so this waits for them.
 		run env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y --no-install-recommends --no-remove \
@@ -399,6 +421,18 @@ firewall() {
 		rules=$(ufw show added 2>/dev/null || true)
 		status=$(ufw status verbose)
 	fi
+	# Before the ports: without IPv6, ufw opens them for IPv4 only.
+	if grep -qx 'IPV6=yes' /etc/default/ufw 2>/dev/null; then
+		same "the firewall covers IPv6"
+	else
+		if change "the firewall covers IPv6"; then
+			sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
+			grep -qx 'IPV6=yes' /etc/default/ufw || echo 'IPV6=yes' >>/etc/default/ufw
+			# Only a reload tells a firewall that is on. Until then it lets no IPv6 in, so this closes nothing.
+			if grep -q '^Status: active' <<<"$status"; then run ufw reload; fi
+		fi
+		rules=""
+	fi
 	# 22 comes first: it is allowed before anything is closed or switched on.
 	for port in 22 80 443; do
 		if grep -qx "ufw allow $port/tcp" <<<"$rules"; then
@@ -407,12 +441,6 @@ firewall() {
 			run ufw allow "$port/tcp"
 		fi
 	done
-	if grep -qx 'IPV6=yes' /etc/default/ufw 2>/dev/null; then
-		same "the firewall covers IPv6"
-	elif change "the firewall covers IPv6"; then
-		sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
-		grep -qx 'IPV6=yes' /etc/default/ufw || echo 'IPV6=yes' >>/etc/default/ufw
-	fi
 	if grep -q '^Status: active' <<<"$status" && grep -q '^Default: deny (incoming), allow (outgoing)' <<<"$status"; then
 		same "every other port is closed"
 	elif change "close every other port and switch the firewall on"; then
