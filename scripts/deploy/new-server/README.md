@@ -51,12 +51,19 @@ window is still signed in and can repair it. The hosting company's web console i
 | `FAILED` (exit 1) | One step failed. Its output is at the end of `/var/log/logisx-setup.log`. Fix the cause and run the same command again |
 | `Still missing` | What people have to bring: see the next parts |
 
-Never run `pm2` as root on this server. Each app's pm2 belongs to its own account.
+Never run `pm2` as root on this server. Each app's pm2 belongs to its own account. Both run after
+the setup, with an empty list.
+
+A server where another program holds port 80 or 443 is refused, because nginx needs both.
 
 ## The code, then the data
 
 The code goes first, because git needs an empty folder. The data comes after it, with the move
-scripts. Do this per app, as its own account. Staging:
+scripts. Both app folders are closed to every other account by then (rights `750`, backups `700`),
+and the move scripts copy nothing into a folder that is open. So the setup comes before the data,
+always.
+
+Do this per app, as its own account. Staging:
 
 ```bash
 runuser -u logisx-stg -- git clone https://github.com/akosiArvin081596/logistics-app.git /var/www/logisx-staging
@@ -78,6 +85,10 @@ Then, for each app:
 2. Put the deploy's public key in `/home/<account>/.ssh/authorized_keys`, owned by that account,
    with rights `600`.
 3. Run `setup.sh` without `--apply` and read "Still missing".
+
+**Don't start the apps here.** Only the move's start script does that, the first time too: see
+`scripts/deploy/move-server/SWITCH.md`. It also saves pm2's list. Until then "Still missing" names
+both apps in pm2's list, and no deploy to this server can work.
 
 ## Certificates
 
@@ -118,8 +129,8 @@ prove these, so check them on the server:
 ## The daily check
 
 `logisx-server-check` runs every morning and at each sign-in. It names a certificate that wasn't
-renewed, a failed renewal, a restart that updates need, a stopped service, a full disk, and a
-missing safety profile or lock folder. It changes nothing, and it sends nothing: the result is on
+renewed, a failed renewal, a restart that updates need, a stopped service, a full disk, a home, app
+or backup folder that others can enter, and a missing safety profile or lock folder. It changes nothing, and it sends nothing: the result is on
 the server only, in `systemctl --failed` and at sign-in.
 
 Security updates install by themselves. The server never restarts by itself, and an update never
@@ -139,6 +150,10 @@ bash /root/logisx-setup/scripts/deploy/new-server/setup.sh --production-account 
 Staging's memory limit is in `files/systemd/staging-memory.conf`, and log sizes are in
 `files/logrotate.conf`. Change them in the repo, not on the server: the next run puts back what
 the repo says.
+
+pm2's version is `PM2_VERSION` in `setup.sh` and the two files in `files/pm2`, which pin every part
+of it. The running pm2 keeps its version until its next start, so plan that start: it restarts the
+app. The script never does it by itself.
 
 ## Starting over
 

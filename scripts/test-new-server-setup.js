@@ -125,6 +125,12 @@ function files() {
 	eq("§2 Node is .nvmrc's", constant("NODE_VERSION"), `v${read(path.join(ROOT, ".nvmrc")).trim().replace(/^v/, "")}`);
 	ok(/^[0-9a-f]{64}$/.test(constant("NODE_SHA256") || ""), "§2 Node's checksum is a full sha256");
 	const pm2App = require(path.join(ROOT, "ecosystem.config.js")).apps[0];
+	const own = JSON.parse(read(path.join(FOLDER, "files", "pm2/package.json"))), pinned = JSON.parse(read(path.join(FOLDER, "files", "pm2/package-lock.json")));
+	const parts = Object.entries(pinned.packages).filter(([name]) => name);
+	eq("§2 pm2 is the one package, at the exact version the script names", own.dependencies, { pm2: constant("PM2_VERSION") });
+	eq("§2 …and the lockfile has that version", pinned.packages["node_modules/pm2"].version, constant("PM2_VERSION"));
+	eq("§2 every part of pm2 has a checksum and comes from npm's registry", parts.filter(([, p]) => !/^sha512-/.test(p.integrity || "") || !/^https:\/\/registry\.npmjs\.org\//.test(p.resolved || "")).map(([name]) => name), []);
+	eq("§2 no part runs an install script on Linux", parts.filter(([, p]) => p.hasInstallScript && !(p.os && !p.os.includes("linux"))).map(([name]) => name), []);
 	eq("§2 production's folder is pm2's", constant("PRODUCTION_DIR"), pm2App.cwd);
 	eq("§2 pm2 runs the Node this script links", pm2App.interpreter, "/opt/node22/bin/node");
 	eq("§2 the three sites and their ports", constant("SITES"), `(${SITES.map((s) => s.join(":")).join(" ")})`);
@@ -425,6 +431,7 @@ function walls() {
 		eq(`§6 ${a} is in its own group only`, as(a, ["id", "-Gn"]).stdout.trim(), a);
 		ok(as(a, ["sudo", "-n", "true"]).code !== 0, `§6 ${a} can't become root`);
 		ok(/^\S+ L /.test(sh("passwd", ["-S", a]).stdout), `§6 ${a} has no password`);
+		eq(`§6 ${a} has a normal login shell`, sh("getent", ["passwd", a]).stdout.trim().split(":")[6], "/bin/bash");
 	}
 	const loose = setup(RUN);
 	ok(/production's settings file: others may reach it, its rights are 644/.test(loose.out), "§6 a settings file others may read is reported");
@@ -554,8 +561,11 @@ async function apps(again) {
 	const pdf = `const p = require("${STG_DIR}/node_modules/puppeteer"); (async () => { const b = await p.launch({ headless: true }); const t = await b.newPage();
 		await t.setContent("<h1>Made-up statement</h1>"); const f = await t.pdf(); await b.close(); console.log(Buffer.from(f.slice(0, 5)).toString(), f.length); })().catch((e) => { console.error(e.message); process.exit(1); });`;
 	eq("§6 the kernel keeps unknown programs from making their own sandbox", read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").trim(), "1");
-	const printed = as(STG, ["env", `HOME=/home/${STG}`, "/opt/node22/bin/node", "-e", pdf]);
+	// A clean environment, as pm2's unit gives: this machine's own names folders of another account.
+	const printed = as(STG, ["env", "-i", `HOME=/home/${STG}`, "PATH=/opt/node22/bin:/usr/local/bin:/usr/bin:/bin", "/opt/node22/bin/node", "-e", pdf]);
 	ok(printed.code === 0 && /^%PDF- \d{4,}/.test(printed.stdout), "§6 logisx-stg prints a PDF, with Chrome's own sandbox on", printed.out.slice(-800));
+
+	await processManager(again);
 
 	console.log("§6 backups");
 	const r = setup([...RUN, "--apply"]);
@@ -582,6 +592,63 @@ async function apps(again) {
 	ok(sh("needrestart", ["-b"]).code === 0, "§6 needrestart accepts its settings");
 }
 
+// Made-up apps under the real pm2: production through LogisX's own ecosystem.config.js.
+async function processManager(again) {
+	console.log("§6 pm2");
+	const unit = (a) => `pm2-${a}.service`;
+	const active = (a) => sh("systemctl", ["is-active", unit(a)]).stdout.trim();
+	const pm2 = (a, args, cwd) => as(a, ["env", "-i", `HOME=/home/${a}`, "PATH=/usr/local/bin:/usr/bin:/bin", "pm2", ...args], { cwd });
+	const list = (a) => { const r = pm2(a, ["jlist"], "/"); try { return JSON.parse(r.stdout.slice(r.stdout.indexOf("["))); } catch { return r.out; } };
+	const uid = async (port) => {
+		for (let i = 0; i < 20; i++) {
+			const r = sh("curl", ["-s", "-m", "5", `http://127.0.0.1:${port}/`]);
+			if (r.code === 0) try { return JSON.parse(r.stdout).uid; } catch { return r.stdout; }
+			await sleep(1000);
+		}
+		return "no answer";
+	};
+	const journal = (a) => sh("journalctl", ["-u", unit(a), "-n", "30", "--no-pager"]).out;
+	for (const a of [PRD, STG]) {
+		ok(active(a) === "active", `§6 ${a}'s pm2 runs with nothing saved`, journal(a));
+		eq(`§6 …and has started no app`, list(a), []);
+	}
+	const bare = ssh(STG, "command -v pm2 && pm2 --version");
+	ok(bare.code === 0 && bare.stdout.trim().endsWith("7.1.4"), "§6 a deploy's ssh session finds pm2 by its bare name", bare.out);
+
+	const server = `${PRD_DIR}/server.js`, real = read(server);
+	fs.writeFileSync(server, APP);
+	const started = pm2(PRD, ["start", "ecosystem.config.js"], PRD_DIR);
+	ok(started.code === 0 && pm2(PRD, ["save"], PRD_DIR).code === 0, "§6 production's own pm2 file starts there", started.out.slice(-800));
+	eq("§6 …as production's account", await uid(3000), 880);
+	fs.writeFileSync(`/home/${STG}/made-up-app.js`, APP);
+	const signedIn = ssh(STG, "PORT=3003 pm2 start ~/made-up-app.js --name logisx-staging --interpreter /opt/node22/bin/node && pm2 save");
+	ok(signedIn.code === 0, "§6 staging's starts from an ssh session", signedIn.out.slice(-800));
+	// Past the 10 seconds after which the system clears away a signed-out account's session.
+	await sleep(20000);
+	ok(active(STG) === "active", "§6 staging's pm2 stays after that session ends", journal(STG));
+	eq("§6 …and so does its app", await uid(3003), 881);
+	const group = (a) => list(a).map((p) => read(`/proc/${p.pid}/cgroup`).trim());
+	eq("§6 staging's app is inside staging's memory limit", group(STG), [`0::/user.slice/user-881.slice/${unit(STG)}`]);
+	eq("§6 …which still holds", read("/sys/fs/cgroup/user.slice/user-881.slice/memory.max").trim(), String(2560 * 1024 ** 2));
+	eq("§6 production's app is outside it", group(PRD), [`0::/system.slice/${unit(PRD)}`]);
+
+	const pids = () => [PRD, STG].map((a) => list(a).map((p) => p.pid));
+	const running = pids();
+	again("§6 a run while both apps are up");
+	eq("§6 …restarts neither", pids(), running);
+
+	for (const a of [PRD, STG]) ok(sh("systemctl", ["stop", unit(a)]).code === 0 && active(a) === "inactive", `§6 ${a}'s pm2 stops cleanly`, journal(a));
+	ok(sh("curl", ["-s", "-m", "3", "http://127.0.0.1:3000/"]).code === 7, "§6 …and takes its app with it");
+	for (const a of [PRD, STG]) sh("systemctl", ["start", unit(a)]);
+	eq("§6 after a start, as after a server restart, both apps are back", [await uid(3000), await uid(3003)], [880, 881]);
+	sh("kill", ["-9", read(`/home/${PRD}/.pm2/pm2.pid`).trim()]);
+	await sleep(5000);
+	eq("§6 when pm2 itself is killed, it comes back with its app", [await uid(3000), active(PRD)], [880, "active"]);
+
+	ok(/in place +production's saved pm2 list/.test(setup(RUN).out), "§6 a saved list is no longer missing");
+	fs.writeFileSync(server, real);
+}
+
 function dailyCheck() {
 	console.log("§6 the daily check");
 	const check = () => sh("/usr/local/sbin/logisx-server-check", []).out.split("\n").filter((l) => l && !/a restart is needed|the disk is/.test(l));
@@ -596,6 +663,13 @@ function dailyCheck() {
 	sh("systemctl", ["stop", "fail2ban"]);
 	ok(check().some((l) => /fail2ban\.service is not running/.test(l)), "§6 a stopped service is named");
 	sh("systemctl", ["start", "fail2ban"]);
+	for (const folder of [PRD_DIR, `/home/${STG}`, `${PRD_DIR}/backups`]) {
+		const was = fs.statSync(folder).mode & 0o777;
+		fs.chmodSync(folder, 0o755);
+		ok(check().some((l) => l.includes(`${folder} must be a folder of`)), `§6 ${folder} open to others is named`);
+		fs.chmodSync(folder, was);
+	}
+	eq("§6 …and closed again, nothing is left to say", check().filter((l) => !/no problems/.test(l)), []);
 }
 
 // --------------------------------------------------------------------- main

@@ -20,6 +20,8 @@ UBUNTU=26.04
 NODE_VERSION=v22.23.2
 NODE_SHA256=d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307
 NODE_DIR=/opt/node-$NODE_VERSION-linux-x64
+PM2_VERSION=7.1.4
+PM2_DIR=/opt/pm2-$PM2_VERSION
 
 # The same numbers on every server, so the deploy lock folders and staging's
 # memory group have the same names everywhere.
@@ -193,9 +195,9 @@ find_foreign() {
 	for path in /var/lib/mysql /var/lib/postgresql /var/lib/mongodb /var/lib/redis /var/lib/docker; do
 		[ ! -d "$path" ] || [ -z "$(ls -A "$path")" ] || foreign "stored data: $path"
 	done
-	for path in /opt/node* "$SWAP_FILE" /home/"$PRODUCTION_ACCOUNT" /home/"$STAGING_ACCOUNT"; do
+	for path in /opt/node* /opt/pm2* "$SWAP_FILE" /home/"$PRODUCTION_ACCOUNT" /home/"$STAGING_ACCOUNT"; do
 		[ -e "$path" ] || continue
-		case "$path" in /opt/*) [ "$path" = "$NODE_DIR" ] || [ "$path" = /opt/node22 ] || { foreign "another Node: $path"; continue; } ;; esac
+		case "$path" in /opt/*) [ "$path" = "$NODE_DIR" ] || [ "$path" = /opt/node22 ] || [ "$path" = "$PM2_DIR" ] || { foreign "another Node or pm2: $path"; continue; } ;; esac
 		[ "$OURS" = 1 ] || foreign "LogisX's own name, not made by this script: $path"
 	done
 	for name in node npm npx pm2; do
@@ -371,8 +373,10 @@ base() {
 		same "${#PACKAGES[@]} packages"
 	elif change "install ${#absent[@]} packages: ${absent[*]}"; then
 		run apt-get update
-		# --no-remove: a package that would push another one out is a stop.
+		# --no-remove: a package that would push another one out is a stop. A new server is often
+		# busy with its own updates, so this waits for them.
 		run env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y --no-install-recommends --no-remove \
+			-o DPkg::Lock::Timeout=900 \
 			-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "${absent[@]}"
 	fi
 	case "$(timedatectl show -p Timezone --value)" in
@@ -539,6 +543,36 @@ node() {
 	# Deploys sign in without a login shell and call these by their bare name.
 	local name
 	for name in node npm npx; do put_link "/usr/local/bin/$name" "/opt/node22/bin/$name" "the command $name"; done
+}
+
+# Its own step, so another version is one number here and the two files in files/pm2.
+process_manager() {
+	step "pm2"
+	local unpack pair
+	if [ -f "$PM2_DIR/node_modules/pm2/bin/pm2" ] && cmp -s "$FILES/pm2/package-lock.json" "$PM2_DIR/package-lock.json"; then
+		same "pm2 $PM2_VERSION"
+	elif change "pm2 $PM2_VERSION, every part's checksum verified: $PM2_DIR"; then
+		unpack=$(mktemp -d /opt/.logisx-pm2.XXXXXX)
+		cp "$FILES/pm2/package.json" "$FILES/pm2/package-lock.json" "$unpack/"
+		run env PATH="/opt/node22/bin:$PATH" HOME="$WORK" npm ci --prefix "$unpack" --ignore-scripts --omit=dev --no-audit --no-fund
+		chmod -R u=rwX,go=rX "$unpack"
+		rm -rf "$PM2_DIR"
+		mv "$unpack" "$PM2_DIR"
+	fi
+	put_link /usr/local/bin/pm2 "$PM2_DIR/node_modules/pm2/bin/pm2" "the command pm2"
+	# A changed unit is read, and used from the next start: restarting pm2 would restart LogisX.
+	PENDING=systemd
+	for pair in "$PRODUCTION_ACCOUNT:system.slice" "$STAGING_ACCOUNT:user-$STAGING_UID.slice"; do
+		ACCOUNT=${pair%:*}
+		SLICE=${pair#*:}
+		put_file "$FILES/systemd/pm2.service" "/etc/systemd/system/pm2-$ACCOUNT.service" 644 "pm2 for $ACCOUNT"
+	done
+	ACCOUNT="" SLICE=""
+	PENDING=""
+	reload_systemd
+	# Each starts with an empty list: no app runs until someone adds it.
+	enable_unit "pm2-$PRODUCTION_ACCOUNT.service"
+	enable_unit "pm2-$STAGING_ACCOUNT.service"
 }
 
 pdf_browser() {
@@ -714,7 +748,7 @@ still_missing() {
 		if [ -e "/home/$name/.pm2/dump.pm2" ]; then
 			printf '  in place      %s\n' "$label's saved pm2 list"
 		else
-			missing "$label in pm2's saved list: a deploy needs it there first"
+			missing "$label in pm2's list: only the move's start script adds it (scripts/deploy/move-server/SWITCH.md), and deploys come after that"
 		fi
 	done
 	for pair in "${SITES[@]}"; do
@@ -743,6 +777,7 @@ accounts
 sign_in
 memory
 node
+process_manager
 pdf_browser
 web_server
 certificates

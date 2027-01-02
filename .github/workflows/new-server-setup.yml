@@ -87,6 +87,15 @@ jobs:
             /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pm2
           sudo iptables -F && sudo iptables -t nat -F && sudo iptables -X && sudo iptables -P FORWARD ACCEPT
           sudo swapoff -a && sudo rm -f /swapfile
+          # Background updates would change the machine between two looks at it. Their timers stay:
+          # the setup switches those on.
+          for unit in apt-daily apt-daily-upgrade; do
+            sudo mkdir -p "/etc/systemd/system/$unit.service.d"
+            printf '[Service]\nExecStart=\nExecStart=/usr/bin/true\n' | sudo tee "/etc/systemd/system/$unit.service.d/quiet.conf" >/dev/null
+          done
+          sudo systemctl daemon-reload
+          sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+          sudo systemctl mask --now snapd.socket snapd.service || true
           df -h / && free -m
           sudo ss -Hltnp
 

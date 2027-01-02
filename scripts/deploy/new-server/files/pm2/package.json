@@ -1,0 +1,9 @@
+{
+  "name": "logisx-server-pm2",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The pm2 that setup.sh installs on the server, every part pinned by the lockfile. Not part of LogisX's own packages.",
+  "dependencies": {
+    "pm2": "7.1.4"
+  }
+}
