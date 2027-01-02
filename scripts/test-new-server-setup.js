@@ -480,13 +480,18 @@ function signIn(again) {
 	const bare = ssh(STG, "command -v node npm && node --version");
 	ok(bare.code === 0 && bare.out.includes("v22."), "§6 a deploy's ssh session finds node and npm by their bare names", bare.out);
 
-	const listeners = [];
-	for (const port of [3000, 3003, 8080]) listeners.push(spawn(process.execPath, ["-e", `require("net").createServer((s) => s.end()).listen(${port}, "::")`], { stdio: "ignore" }));
-	sh("sleep", ["2"]);
+	const listen = () => {
+		const all = [3000, 3003, 8080].map((port) => spawn(process.execPath, ["-e", `require("net").createServer((s) => s.end()).listen(${port}, "::")`], { stdio: "ignore" }));
+		sh("sleep", ["2"]);
+		return () => { for (const l of all) l.kill(); sh("sleep", ["1"]); };
+	};
+	let silence = listen();
 	for (const host of [NET.self, NET.self6]) {
 		for (const port of [22, 80, 443]) ok(reaches(host, port), `§6 from outside, ${port} answers on ${host}`);
 		for (const port of [3000, 3003, 8080]) ok(!reaches(host, port), `§6 from outside, ${port} is closed on ${host}, though something listens`);
 	}
+	// The setup refuses a server where unknown programs answer.
+	silence();
 	// A firewall that is on, without IPv6, and with a port open for IPv4 only.
 	sh("ufw", ["delete", "allow", "443/tcp"]);
 	firewallIPv6("no");
@@ -494,9 +499,11 @@ function signIn(again) {
 	sh("ufw", ["allow", "443/tcp"]);
 	ok(reaches(NET.self, 443) && !reaches(NET.self6, 443), "§6 with IPv6 off in the firewall, 443 answers on IPv4 only");
 	const repaired = setup([...RUN, "--apply"]);
-	ok(repaired.code === 0 && [22, 80, 443].every((port) => reaches(NET.self, port) && reaches(NET.self6, port)) && !reaches(NET.self6, 8080), "§6 a run opens the three ports on IPv6 too, and no other", repaired.out.slice(-800));
+	ok(repaired.code === 0 && counts(repaired.out).changed === 4, "§6 a run switches IPv6 on and opens the three ports again", repaired.out.slice(-800));
 	again("§6 the run after that");
-	for (const l of listeners) l.kill();
+	silence = listen();
+	eq("§6 …and from outside those three answer on IPv6 too, and no other", [22, 80, 443, 3000, 3003, 8080].filter((port) => reaches(NET.self6, port)), [22, 80, 443]);
+	silence();
 	// Spaced out: ssh itself turns an address away for a while after several quick ones.
 	const banned = () => sh("fail2ban-client", ["status", "sshd"]).out;
 	for (let i = 0; i < 12 && !banned().includes(NET.guesser); i++) {
