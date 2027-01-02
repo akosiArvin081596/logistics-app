@@ -373,6 +373,17 @@ async function startGuard() {
 	addRow(c, "written after the copy");
 	r = await run(d, "start", [...to(c), "--apply"]);
 	ok("§3 …and the copy made before that can't start any more", r.code === 1 && /holds newer records/.test(r.out), r);
+
+	// The new server stopped in the middle of putting the copy in place.
+	const e = await makeServer(), g = await makeServer({ data: false });
+	await exportOn(e, "final");
+	await run(g, "copy", [...to(e), "--apply"]);
+	fs.renameSync(path.join(g.work, "incoming", "app.db"), path.join(g.dir, "app.db"));
+	fs.writeFileSync(path.join(g.work, "placing"), "");
+	r = await run(g, "start", [...to(e), "--apply"]);
+	ok("§3 given up half-way through placing: the new server can't start", r.code === 1 && /half put in place/.test(r.out) && !pm2Calls(g).some((x) => x.startsWith("start")), r);
+	r = await run(e, "start", [...to(g), "--apply"]);
+	ok("§3 …and the old copy starts again, with all its rows", r.code === 0 && /healthy/.test(r.out) && rows(path.join(e.dir, "app.db")) === 40, r);
 	eq("§3 a server with data that was never copied", dataProblem([], { history: [], hasData: true }) !== null, true);
 	eq("§3 an empty new server doesn't hold the old one back", dataProblem([], { history: [], hasData: false }), null);
 }
