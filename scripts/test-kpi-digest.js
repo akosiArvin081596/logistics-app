@@ -26,9 +26,9 @@
  *    response appear in neither the subject, the HTML nor the text.
  * §9 the module is pure: no require, no process.env.
  * §10 MUTANTS: one-change copies of the module, each caught by a check here.
- * §11 R10 hold: the five mile metrics are absent from both bodies while
+ * §11 R10 hold: the five mile metrics and hours saved by AI are absent from both bodies while
  *    DIGEST_HOLD is on (the default), every other metric's row unchanged,
- *    truck utilization included; the held list is exactly those five.
+ *    truck utilization included; the held list is exactly those six.
  * §12 a month-mode before/after entry: one line (months named, the
  *    contract-month label or the two exact-date rows) and the month-to-date
  *    note, in a numbered note the metric's row points to; an equal-window
@@ -329,8 +329,9 @@ function escapeChecks(d) {
 }
 
 // R10: the five mile metrics are held out of the digest until the user lifts
-// the hold; truck utilization (its figure unchanged) is not.
-const HELD = ["loaded_miles", "paid_miles", "deadhead_miles", "unloaded_miles", "paid_mile_share"];
+// the hold, and so is hours saved by AI; truck utilization (its figure
+// unchanged) is not.
+const HELD = ["loaded_miles", "paid_miles", "deadhead_miles", "unloaded_miles", "paid_mile_share", "ai_hours_saved"];
 const MONTH_MODE = {
 	event: "dedicated", date: "2026-09", precision: "month", status: "insufficient",
 	before: { value: 65.3, n: 52, display: "65.3%", months: ["2026-07", "2026-08"], label: "July-August 2026", dropped: ["2026-06"], coverage: { num: 49, den: 52 }, loadedLegOnly: 0, nothingOnFile: 3 },
@@ -356,6 +357,7 @@ function holdFixture() {
 		metric("paid_miles", "Paid miles (rate confirmations)", { display: "20,669 mi" }),
 		metric("deadhead_miles", "Deadhead miles", { display: "3,505 mi", status: "partial" }),
 		metric("unloaded_miles", "Unloaded miles (ELD total minus loaded)", { display: "5,081 mi" }),
+		metric("ai_hours_saved", "Hours saved by AI", { kind: "estimate", display: "12 to 24 hours" }),
 	);
 	return f;
 }
@@ -363,13 +365,13 @@ function holdChecks(d) {
 	const out = [];
 	const t = (cond, name) => out.push({ ok: !!cond, name });
 	t(d.DIGEST_HOLD && d.DIGEST_HOLD.enabled === true && Object.isFrozen(d.DIGEST_HOLD) && Object.isFrozen(d.DIGEST_HOLD.keys), "§11 the hold is on by default, and frozen");
-	t(d.DIGEST_HOLD && JSON.stringify([...d.DIGEST_HOLD.keys].sort()) === JSON.stringify([...HELD].sort()) && d.DIGEST_HOLD.keys.length === 5, "§11 the held list is exactly the five mile metrics");
+	t(d.DIGEST_HOLD && JSON.stringify([...d.DIGEST_HOLD.keys].sort()) === JSON.stringify([...HELD].sort()) && d.DIGEST_HOLD.keys.length === 6, "§11 the held list is exactly the five mile metrics and hours saved by AI");
 	const digest = d.buildDigest({ response: holdFixture(), preview: false, asOfDay: "2026-10-14" });
 	const plain = d.buildDigest({ response: fixture(), preview: false, asOfDay: "2026-10-14" });
-	for (const label of ["Loaded miles", "Paid miles (rate confirmations)", "Deadhead miles", "Unloaded miles", "Paid-mile share"]) {
+	for (const label of ["Loaded miles", "Paid miles (rate confirmations)", "Deadhead miles", "Unloaded miles", "Paid-mile share", "Hours saved by AI"]) {
 		t(!digest.html.includes(label) && !digest.text.includes(label), `§11 "${label}" is in neither body while the hold is on`);
 	}
-	t(!/17,164|20,669|3,505|5,081|92\.9%/.test(digest.html + digest.text), "§11 no held figure is printed");
+	t(!/17,164|20,669|3,505|5,081|92\.9%|12 to 24 hours/.test(digest.html + digest.text), "§11 no held figure is printed");
 	const month = read.htmlSection(digest.html, MONTHLY);
 	t(read.htmlCell(month, N.util, "Number") === "71.0%\nSeptember 2026", "§11 truck utilization is not held");
 	t(month && month.rows.length === fixture().metrics.length + 1, "§11 every other metric keeps its row");
@@ -958,7 +960,8 @@ console.log("\n§10 MUTANTS");
 			swap(SRC, "const ba = beforeAfterLines(m);", "const ba = [...beforeAfterLines(m), ...(Array.isArray(m.breakdown) ? m.breakdown : []).map((b) => `${b.label}: ${b.display}`)];")],
 		["the hold switched off", swap(SRC, "\tenabled: true,\n\tkeys: Object.freeze([", "\tenabled: false,\n\tkeys: Object.freeze([")],
 		["a mile metric missing from the held list", swap(SRC, "\"loaded_miles\", \"paid_miles\", \"deadhead_miles\", \"unloaded_miles\", \"paid_mile_share\"", "\"loaded_miles\", \"paid_miles\", \"unloaded_miles\", \"paid_mile_share\"")],
-		["truck utilization held too", swap(SRC, "\"unloaded_miles\", \"paid_mile_share\"]),", "\"unloaded_miles\", \"paid_mile_share\", \"truck_utilization\"]),")],
+		["truck utilization held too", swap(SRC, "\"paid_mile_share\", \"ai_hours_saved\"]),", "\"paid_mile_share\", \"ai_hours_saved\", \"truck_utilization\"]),")],
+		["hours saved by AI not held", swap(SRC, ", \"ai_hours_saved\"]),", "]),")],
 		["equal-window entries printed", swap(SRC, "(b.precision !== \"month\" && b.precision !== \"day\")) continue;", "false) continue;")],
 		["the month-to-date note dropped", swap(SRC, "if (mtd && line(mtd.label, 60)) out.push(", "if (false) out.push(")],
 		["the confidence dropped from the month table", swap(SRC, "meta.push(part(`How sure: ${CONFIDENCE_TEXT[m.confidence] || \"None\"}`));", "void 0;")],

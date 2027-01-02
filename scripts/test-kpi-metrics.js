@@ -19,7 +19,8 @@
  * §8  fleet: today's count applies Inactive, history never does, snapshots win.
  * §9  fuel: MPG over months with both, savings vs a baseline (missing without
  *     one), $/gal from receipts with gallons, CO2 at 10.18 kg/gal, Rejected out.
- * §10 tasks: AI and automation counts by kind; dispatch calls not tracked.
+ * §10 tasks: AI and automation counts by kind; dispatch calls not tracked; hours
+ *     saved by AI, a range from the two kinds of task the owner named.
  * §11 catalog: keys, order, constants, settingsHashFor(), approvalIsValid().
  * §12 buildKpiResponse(): the GET /api/admin/kpis shape, approvals and stale
  *     approvals, a missing snapshot, a broken payload, payload size.
@@ -63,6 +64,10 @@ const Module = require("module");
 // taken from the base before weekly figures existed. Re-pin only for a change
 // to the monthly figures that is meant, and say why in its PR.
 const BASE_DIGEST = "c5643af762a1ea4748a4e1485fd66daf61ccb7fd4739a3e201d21748a3950dce";
+// A metric added after the pin is left out of the comparison, so the same digest
+// still proves that no other figure moved.
+const ADDED_SINCE_PIN = ["ai_hours_saved"];
+const withoutNew = (o) => ({ ...o, metrics: o.metrics.filter((m) => !ADDED_SINCE_PIN.includes(m.key)) });
 
 const ROOT = path.join(__dirname, "..");
 const LIB = path.join(ROOT, "lib");
@@ -549,21 +554,41 @@ function battery(mods, srcs = SOURCES) {
 		const calls = get(out, "dispatch_calls");
 		t(calls.status === "not_tracked" && calls.missingReason === "No call or voice system records dispatch calls." && calls.value === null
 			&& calls.confidence === "none" && calls.series.every((s) => s.value === null && s.display === "Not tracked"), "§10 dispatch calls: not tracked");
+
+		// Hours saved by AI: the tasks times 5 to 10 minutes, always a range.
+		const hrs = get(out, "ai_hours_saved") || { totals: [], series: [], comparisons: [], breakdown: [], assumptions: [], coverage: {} };
+		const allHrs = hrs.totals.find((x) => x.label === "All time") || {};
+		t(hrs.display === "0.2 to 0.3 hours" && close(hrs.value, 2 * 5 / 60, 1e-5), "§10 hours saved in September: 2 receipts, not the insight nor the cancelled email load", JSON.stringify([hrs.value, hrs.display]));
+		t(allHrs.display === "0.6 to 1.2 hours" && hrs.coverage.num === 7 && hrs.coverage.den === 8, "§10 hours saved, all time: 4 email loads + 3 receipts", JSON.stringify([allHrs, hrs.coverage]));
+		t((ser(hrs, "2025-07") || {}).display === "No records" && (ser(hrs, "2025-07") || {}).value === null && (ser(hrs, "2025-05") || {}).display === "No data",
+			"§10 hours saved: a month with no task is No records, never 0 hours");
+		t(JSON.stringify(hrs.breakdown.map((b) => [b.label, b.display])) === JSON.stringify([["Rate confirmations read from email", "4"], ["Receipts read by AI", "3"]]),
+			"§10 hours saved shows the count behind it, by kind", JSON.stringify(hrs.breakdown));
+		const hrsDef = C.metricByKey("ai_hours_saved") || { assumptions: [] };
+		t(hrsDef.kind === "estimate" && hrs.confidence === "low"
+			&& hrsDef.assumptions[0] === "Assumes each task would take a person 5 to 10 minutes, the owner's figure. It is an estimate, not a measurement.",
+		"§10 hours saved is an estimate that states its assumption", JSON.stringify([hrsDef.kind, hrs.confidence, hrsDef.assumptions[0]]));
+		const few = M.computeKpis({ asOfDay: AS_OF, activity: { aiReceipts: ["2026-08-04", "2026-09-04", "2026-09-18"], aiExpenseInsights: ["2026-07-07", "2026-06-07"] } });
+		const fewHrs = get(few, "ai_hours_saved") || { series: [], comparisons: [] };
+		t((ser(fewHrs, "2026-07") || {}).display === "No data" && (fewHrs.comparisons[0] || {}).display === "+100.0%" && (fewHrs.comparisons[0] || {}).display === get(few, "ai_tasks").comparisons[0].display,
+			"§10 hours saved: insights alone start nothing, and a change reads as the tasks' own", JSON.stringify(fewHrs.comparisons[0]));
+		t(M.formatDisplay("hours", 12) === "12 to 24 hours" && M.formatDisplay("hours", 119 * 5 / 60) === "9.9 to 19.8 hours" && M.formatDisplay("hours", null) === "No data",
+			"§10 hours display: one decimal while the low end is under 10 hours, whole hours from there", JSON.stringify([M.formatDisplay("hours", 12), M.formatDisplay("hours", 119 * 5 / 60)]));
 	}
 
 	// §11 catalog
 	{
 		const keys = ["freight_tons_stated", "freight_tons_estimated", "loads_delivered", "revenue", "miles_driven", "on_time_rate", "fleet_trucks",
-			"active_units", "fuel_mpg", "fuel_savings", "co2_tonnes", "ai_tasks", "automated_tasks", "dispatch_calls", "truck_utilization", "paid_mile_share",
+			"active_units", "fuel_mpg", "fuel_savings", "co2_tonnes", "ai_tasks", "ai_hours_saved", "automated_tasks", "dispatch_calls", "truck_utilization", "paid_mile_share",
 			"loaded_miles", "paid_miles", "deadhead_miles", "unloaded_miles"];
-		t(JSON.stringify(C.METRIC_KEYS) === JSON.stringify(keys), "§11 the twenty keys, in order");
+		t(JSON.stringify(C.METRIC_KEYS) === JSON.stringify(keys), "§11 the twenty-one keys, in order");
 		t(JSON.stringify(out.metrics.map((m) => m.key)) === JSON.stringify(keys), "§11 computeKpis returns them in that order");
 		t(C.CO2_KG_PER_GALLON_DIESEL === 10.18 && C.LB_PER_TON === 2000 && C.KPI_SERIES_START === "2025-04", "§11 constants");
 		t(/EPA-420-F-23-014/.test(C.CO2_SOURCE.label) && C.CO2_SOURCE.url === "https://www.epa.gov/greenvehicles/greenhouse-gas-emissions-typical-passenger-vehicle", "§11 the EPA source");
 		t(C.metricByKey("co2_tonnes").assumptions[0] === "Tailpipe CO2 only, from receipt gallons; gallons for trailer refrigeration units on the same receipts are included.", "§11 CO2 assumption text");
 		t(C.metricByKey("fuel_savings").assumptions[0] === "Compared with a truck at the baseline MPG set on this page driving the same ELD miles, priced at the average $/gal actually paid.", "§11 savings assumption text");
 		t(C.metricByKey("freight_tons_estimated").assumptions[0] === "Loads with no stated weight are assumed to weigh the average of loads that state one.", "§11 estimate assumption text");
-		const kinds = { freight_tons_estimated: "estimate", fuel_savings: "estimate", active_units: "proxy", dispatch_calls: "not_tracked" };
+		const kinds = { freight_tons_estimated: "estimate", fuel_savings: "estimate", ai_hours_saved: "estimate", active_units: "proxy", dispatch_calls: "not_tracked" };
 		// At version 2: the fuel metrics (their receipts leave out what a driver
 		// bought for himself, Personal receipts) and paid_mile_share (R10's paid
 		// miles); every other metric is at 1.
@@ -637,7 +662,7 @@ function battery(mods, srcs = SOURCES) {
 			coverage: m.coverage, warnings: m.warnings, assumptions: m.assumptions, breakdown: m.breakdown, missingReason: m.missingReason }), "utf8"));
 		t(Math.max(...big) <= 4096, "§12 every payload fits in 4 KB", `largest ${Math.max(...big)} bytes`);
 		const empty = M.computeKpis({ asOfDay: AS_OF });
-		t(empty.errors.length === 0 && empty.metrics.length === 20 && empty.metrics.every((m) => m.status === (m.key === "dispatch_calls" ? "not_tracked" : "missing")),
+		t(empty.errors.length === 0 && empty.metrics.length === 21 && empty.metrics.every((m) => m.status === (m.key === "dispatch_calls" ? "not_tracked" : "missing")),
 			"§12 no inputs at all: every metric missing, nothing thrown", JSON.stringify(empty.metrics.filter((m) => m.status !== "missing").map((m) => m.key)));
 		t(out.errors.length === 0 && out2.errors.length === 0, "§12 no metric failed on the fixtures", JSON.stringify(out.errors));
 	}
@@ -780,7 +805,7 @@ function battery(mods, srcs = SOURCES) {
 		}
 		t(wOf(wk, "dispatch_calls").mode === "not_tracked" && !("rows" in wOf(wk, "dispatch_calls")), "§15 dispatch calls: not tracked, no weekly rows");
 		const weeklyKeys = C.METRIC_KEYS.filter((k) => wOf(wk, k).mode === "weekly");
-		t(weeklyKeys.length === 15, "§15 15 of the 20 metrics are weekly", weeklyKeys.join());
+		t(weeklyKeys.length === 16, "§15 16 of the 21 metrics are weekly", weeklyKeys.join());
 		t(rowsOf(wk, "paid_miles").length === 14 && rowsOf(wk, "paid_miles").every((x) => x.value === null),
 			"§15 a weekly metric with no figure this run still has its 14 weeks, none a number");
 
@@ -792,7 +817,8 @@ function battery(mods, srcs = SOURCES) {
 		const strip = (o) => ({ ...o, metrics: o.metrics.map((m) => { const { weekly: _w, ...rest } = m; return rest; }) });
 		t(JSON.stringify(strip(wk)) === JSON.stringify(off), "§15 weekly figures change nothing monthly: the rest of the output equals the weekly-off run");
 		t(!/sentinel/i.test(JSON.stringify(wk)) && !/sentinel/i.test(JSON.stringify(wk31)), "§15 nothing identifying in the weekly rows");
-		const digest = crypto.createHash("sha256").update(JSON.stringify([off, out2, M.computeKpis({ asOfDay: AS_OF }), response])).digest("hex");
+		const pinned = [off, out2, M.computeKpis({ asOfDay: AS_OF }), response].map(withoutNew);
+		const digest = crypto.createHash("sha256").update(JSON.stringify(pinned)).digest("hex");
 		t(digest === BASE_DIGEST, "§15 with weekly off, computeKpis() and buildKpiResponse() are byte for byte the base's (pinned)", digest);
 
 		// buildKpiResponse(): the weekly block from stored rows, only with weekly: true.
@@ -978,7 +1004,7 @@ if (process.env.KPI_BASE_LIB) {
 	const baseCat = compileLib("kpi-catalog.js", read("kpi-catalog.js"));
 	const base = compileLib("kpi-metrics.js", read("kpi-metrics.js"), { "./kpi-catalog": baseCat });
 	const both = [world(), world({ asOfDay: "2026-11-09" }), { asOfDay: AS_OF }, { ...world(), weekly: false }];
-	const same = both.every((inputs) => JSON.stringify(base.computeKpis(inputs)) === JSON.stringify(REAL.metrics.computeKpis(inputs)));
+	const same = both.every((inputs) => JSON.stringify(withoutNew(base.computeKpis(inputs))) === JSON.stringify(withoutNew(REAL.metrics.computeKpis(inputs))));
 	console.log(`§15 against ${baseDir}: weekly-off output ${same ? "identical" : "DIFFERS"}`);
 	record([{ ok: same, name: "§15 the weekly-off output equals the named base's, byte for byte" }]);
 }
@@ -988,6 +1014,8 @@ console.log("\n§14 mutants");
 const MUTANTS = [
 	["delivered regex widened (/deliver/ matches Delivery Scheduled)", "§2", { metrics: [["const DELIVERED_STATUS_RE = /^(delivered|completed|pod received)$/i;", "const DELIVERED_STATUS_RE = /deliver|completed|pod received/i;"]] }],
 	["cancelled rows kept", "§10", { metrics: [["const live = arr(input.loads).filter((l) => l && !DROPPED_STATUS_RE.test(trimmed(l.status)));", "const live = arr(input.loads).filter((l) => l);"]] }],
+	["expense insights counted as hours saved", "§10", { metrics: [["f.kind === RATECON_TASK || f.kind === RECEIPT_TASK", "true"]] }],
+	["hours saved shown as one number", "§10", { metrics: [["return `${fixed(value, digits)} to ${fixed(high, digits)} hours`;", "return `${fixed(value, digits)} hours`;"]] }],
 	["YoY on a zero base", "§1", { metrics: [["if (v == null || b == null || b === 0) {", "if (v == null || b == null) {"]] }],
 	["gap months read as 0", "§2", { metrics: [["if (!m.rows) return { value: null, display: NO_RECORDS, coverage, present: false };", "if (!m.rows) return { value: 0, display: formatDisplay(unit, 0), coverage, present: true };"]] }],
 	["2,204.6 lb per ton", "§3", { metrics: [["return lb / catalog.LB_PER_TON;", "return lb / 2204.6;"]] }],
