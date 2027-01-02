@@ -332,7 +332,7 @@ About two jobs a day never reach the box, and their packets never arrive there, 
 
 **What the public log shows.** The runner's IP, which belongs to a temporary GitHub machine, and the addresses of the network companies' routers. The box's own address is written as `SERVER`; if it is still in the text after that, no route is printed.
 
-**Never in the way.** It stops itself after 45 s, always ends ok and prints no error annotation, because `deploy-rerun.yml` re-runs a deploy only when "never connected" is its only error. The cost is a re-run that starts up to 45 s later.
+**Never in the way.** It stops itself after 45 s, always ends ok and prints no error annotation, because `deploy-rerun.yml` re-runs a deploy only when "never connected" is its only error. The cost is a re-run that starts up to 45 s later. The step has its own 2-minute limit as a safety net only: reaching it would log an error, and the deploy would then not re-run.
 
 ---
 

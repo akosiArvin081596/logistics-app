@@ -215,6 +215,7 @@ jobs:
       # would stop deploy-rerun.yml's re-run, hence the || true.
       - name: Record this runner's IP and route if ssh never connected
         if: failure()
+        timeout-minutes: 2
         env:
           HOST: ${{ secrets.VPS_HOST }}
         run: |
@@ -296,6 +297,7 @@ jobs:
       # would stop deploy-rerun.yml's re-run, hence the || true.
       - name: Record this runner's IP and route if ssh never connected
         if: failure()
+        timeout-minutes: 2
         env:
           HOST: ${{ secrets.VPS_HOST }}
         run: |

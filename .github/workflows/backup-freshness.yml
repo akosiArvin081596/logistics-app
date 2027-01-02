@@ -148,6 +148,7 @@ jobs:
       # README.md, "Runner trace". Last, so nothing waits for it; it never fails.
       - name: Record this runner's IP and route if ssh never connected
         if: failure()
+        timeout-minutes: 2
         env:
           HOST: ${{ secrets.VPS_HOST }}
         run: |

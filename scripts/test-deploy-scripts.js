@@ -2151,12 +2151,17 @@ function traceStepPins(texts, tag = "") {
 	const jobs = jobSteps(texts);
 	const connects = Object.keys(jobs).filter((j) => /ssh-retry\.sh|actions\/vps-deploy/.test(jobs[j].join(""))).sort();
 	r.push([connects.join() === CONNECTING_JOBS.join(), `${tag}§20 the jobs that connect to the box are the five with a trace step (got ${connects.join(", ")})`]);
+	// A step that reaches its own limit logs an error, and deploy-rerun.yml would
+	// then not re-run the deploy. So the trace must end long before.
+	const scriptS = Number((/^LIMIT_S=\$\{TRACE_LIMIT_S:-(\d+)\}$/m.exec(fs.readFileSync(TRACE, "utf8")) || [])[1]);
 	for (const job of CONNECTING_JOBS) {
 		const steps = jobs[job] || [];
 		const last = steps[steps.length - 1] || "";
 		const keys = [...last.matchAll(/^ {6}(?:- | {2})([\w-]+):/gm)].map((m) => m[1]);
 		r.push([/trace-path\.sh/.test(last) && steps.filter((s) => /trace-path\.sh/.test(s)).length === 1, `${tag}§20 ${job}: the trace is the job's last step, once`]);
-		r.push([/^ {8}if: failure\(\)$/m.test(last) && keys.join() === "name,if,env,run", `${tag}§20 ${job}: it runs only when the job has already failed, with no other setting (keys ${keys.join()})`]);
+		r.push([/^ {8}if: failure\(\)$/m.test(last) && keys.join() === "name,if,timeout-minutes,env,run", `${tag}§20 ${job}: it runs only when the job has already failed, with a time limit and no other setting (keys ${keys.join()})`]);
+		const stepS = 60 * Number((/^ {8}timeout-minutes: (\d+)$/m.exec(last) || [])[1]);
+		r.push([stepS === 120 && scriptS > 0 && scriptS <= stepS / 2, `${tag}§20 ${job}: the step has a 2-minute limit, and the trace stops itself in half that or less (step ${stepS} s, trace ${scriptS} s)`]);
 		r.push([/^ {8}env:\n {10}HOST: \$\{\{ secrets\.VPS_HOST \}\}\n {8}run:/m.test(last), `${tag}§20 ${job}: the server's address reaches it through env, and nothing else does`]);
 		const at = last.indexOf("run: |\n");
 		const script = at < 0 ? "exit 99" : last.slice(at + 7).replace(/^ {10}/gm, "");
@@ -2192,6 +2197,8 @@ function traceMutants() {
 		mutant("the trace skips its last check for the server's address", traceWith("cannotRemove", '[[ "$route" == *"$secret"* ]]', "false")),
 		mutant("the trace prints the route with workflow commands on", traceWith("fails", 'echo "::stop-commands::$tok"', ":")),
 		mutant("the trace step runs after a job that passed", stepWith("if: failure()", "if: always()")),
+		mutant("the trace step has no time limit", stepWith("        timeout-minutes: 2\n        env:\n          HOST:", "        env:\n          HOST:")),
+		mutant("the trace step may outlast two minutes", stepWith("timeout-minutes: 2\n", "timeout-minutes: 20\n")),
 		mutant("the trace step ignores the note", stepWith(`if [ -f "$RUNNER_TEMP/${NOTE}" ]; then`, "if true; then")),
 		mutant("the trace step can fail", stepWith("trace-path.sh || true", "trace-path.sh")),
 	];
