@@ -3,7 +3,7 @@
 //
 // The server limits the database routes to the accounts in
 // RATECON_PDF_VIEWER_IDS and answers everyone else 403 DB_DOWNLOAD_RESTRICTED
-// with its own sentence ("limited to the owner", or "sign in again" for an
+// with its own sentence ("limited to approved accounts", or "sign in again" for an
 // out-of-date session). That refusal is about the account, not about where the
 // request came from, so it gets no cross-site hint. Any other 403 is the
 // cross-site guard or the role check and keeps the wording it always had.
@@ -13,7 +13,7 @@
 
 export const DB_DOWNLOAD_RESTRICTED = 'DB_DOWNLOAD_RESTRICTED'
 export const DB_DOWNLOAD_RESTRICTED_TITLE = 'Not available for this account.'
-export const DB_DOWNLOAD_RESTRICTED_TEXT = 'Downloading the database is limited to the owner.'
+export const DB_DOWNLOAD_RESTRICTED_TEXT = 'Downloading the database in the app is limited to approved accounts.'
 
 export function dbExportRefusalText(status, data) {
   if (status !== 403) return null

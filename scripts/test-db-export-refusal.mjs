@@ -34,7 +34,7 @@ try {
   ok(`client/src/lib/dbExportRefusal.js loads (${e.code || e.message})`, false)
 }
 
-const RESTRICTED = 'Downloading the database is limited to the owner.'
+const RESTRICTED = 'Downloading the database in the app is limited to approved accounts.'
 const SIGN_IN = 'Your session is out of date. Sign in again to download the database.'
 const CROSS_SITE_HINT = 'Open LogisX directly rather than through a link from another site, then try again.'
 

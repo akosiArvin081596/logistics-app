@@ -36225,7 +36225,7 @@ purgeOrphanedDbExports();
 const { sessionAccountId: dbAccessAccountId } = require("./lib/listed-accounts.js");
 const DB_ACCESS_CODE = "DB_DOWNLOAD_RESTRICTED";
 const DB_ACCESS_MESSAGES = Object.freeze({
-	restricted: "Downloading the database is limited to the owner.",
+	restricted: "Downloading the database in the app is limited to approved accounts.",
 	signInAgain: "Your session is out of date. Sign in again to download the database.",
 });
 // The reasons that mean "this session no longer speaks for an allowed account".

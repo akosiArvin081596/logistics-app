@@ -60,7 +60,7 @@ const crypto = require("crypto");
 // true = nobody uses them in the app.
 const UNSET_REFUSES_EVERYONE = true;
 
-const RESTRICTED_MESSAGE = "Downloading the database is limited to the owner.";
+const RESTRICTED_MESSAGE = "Downloading the database in the app is limited to approved accounts.";
 const SIGN_IN_AGAIN_MESSAGE = "Your session is out of date. Sign in again to download the database.";
 const NOTICE_TYPE = "db-download-refused";
 const TEST_IP = "203.0.113.9";
