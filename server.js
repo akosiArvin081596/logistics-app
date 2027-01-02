@@ -36218,9 +36218,9 @@ function purgeOrphanedDbExports() {
 purgeOrphanedDbExports();
 
 // ---------------------------------------------------------------------------
-// These routes hand over every table, SSNs and bank numbers included, so only the
-// accounts on RATECON_PDF_VIEWER_IDS may use them. Unlike the rate-con gates, an
-// unset or invalid list refuses everyone: nothing is handed out until it is set.
+// These routes hand over every table, SSNs and bank numbers included: only the accounts on
+// RATECON_PDF_VIEWER_IDS use them, and an unset or invalid list refuses everyone. A refusal
+// never carries the setting's text (scripts/test-db-download-listed-only.js lifts this block).
 // ---------------------------------------------------------------------------
 const { sessionAccountId: dbAccessAccountId } = require("./lib/listed-accounts.js");
 const DB_ACCESS_CODE = "DB_DOWNLOAD_RESTRICTED";
@@ -36265,7 +36265,6 @@ function noticeDbDownloadRefused(req, user) {
 		const now = Date.now();
 		const last = dbAccessNoticeSentAt.get(key);
 		if (last !== undefined && now - last < DB_ACCESS_NOTICE_EVERY_MS) return;
-		dbAccessNoticeSentAt.set(key, now);
 		const who = id === null
 			? "A session without an account id"
 			: `Account #${id} (${auditHeaderValue(user && user.username, 60)})`;
@@ -36277,6 +36276,8 @@ function noticeDbDownloadRefused(req, user) {
 			metadata: { accountId: id, at: new Date(now).toISOString() },
 		};
 		insertDispatchNotification.run(notice.type, notice.title, notice.body, JSON.stringify(notice.metadata));
+		// Only once stored, so a failed save is tried again on the next refusal.
+		dbAccessNoticeSentAt.set(key, now);
 		io.to("super-admin").emit("dispatch-notification", notice);
 	} catch (err) {
 		console.error("db download refusal notice failed:", err.message);

@@ -397,7 +397,7 @@ async function main() {
 	await expectRoleRefusal("listed Dispatcher 9", "1,9", DISPATCHER, 403, "Forbidden");
 
 	// ── §3 unset ──────────────────────────────────────────────────────────────
-	console.log(`\n§3 RATECON_PDF_VIEWER_IDS unset (D3: ${UNSET_REFUSES_EVERYONE ? "nobody downloads in the app" : "every Super Admin, as before"})`);
+	console.log(`\n§3 RATECON_PDF_VIEWER_IDS unset (${UNSET_REFUSES_EVERYONE ? "nobody downloads in the app" : "every Super Admin, as before"})`);
 	if (UNSET_REFUSES_EVERYONE) {
 		await expectRestricted("Super Admin 1, list unset", undefined, OWNER, RESTRICTED_MESSAGE, "list unset");
 		await expectRestricted("Super Admin 5, list unset", undefined, STAFF, RESTRICTED_MESSAGE, "list unset");
@@ -432,18 +432,18 @@ async function main() {
 		ok("found the RATECON_PDF_VIEWER_IDS start-up messages", !!unsetMeans && !!invalidMeans);
 		ok("the unset warning says what it means for the database download", /database/i.test(unsetMeans));
 		if (UNSET_REFUSES_EVERYONE) {
-			ok("...and says nobody downloads it (D3 = B)", /(nobody|no one)[^.;]*database/i.test(unsetMeans));
+			ok("...and says nobody downloads it", /(nobody|no one)[^.;]*database/i.test(unsetMeans));
 		}
 		ok("the invalid error says what it means for the database download", /database/i.test(invalidMeans));
 		const ex = fs.readFileSync(path.join(ROOT, ".env.example"), "utf8");
 		const block = ex.slice(ex.indexOf("# --- Rate-con viewers and protected accounts"), ex.indexOf("# RATECON_PDF_VIEWER_IDS="));
 		ok(".env.example says the list also limits the database download", /database/i.test(block));
-		ok("...and that unset means nobody downloads the database in the app (D10)", /(nobody|no one)[^.]*database/i.test(block));
+		ok("...and that unset means nobody downloads the database in the app", /(nobody|no one)[^.]*database/i.test(block));
 	}
 
 	// ── §7 the GET routes ─────────────────────────────────────────────────────
 	for (const kind of ["tables", "query"]) {
-		console.log(`\n§7 GET ${ROUTE_PATHS[kind]} (D8)`);
+		console.log(`\n§7 GET ${ROUTE_PATHS[kind]}`);
 		await expectAllowed(`listed account 1, ${kind}`, "1,7", OWNER, kind);
 		await expectRestricted(`unlisted Super Admin 5, ${kind}`, "1,7", STAFF, RESTRICTED_MESSAGE, "unlisted", [], kind);
 		await expectRestricted(`a session without an account id, ${kind}`, "1,7", NO_ID, SIGN_IN_AGAIN_MESSAGE, "no account id", [], kind);
@@ -486,10 +486,14 @@ async function main() {
 		w.close();
 	}
 	{
-		const w = world("1,7", { noticeThrows: true });
+		const opts = { noticeThrows: true };
+		const w = world("1,7", opts);
 		const r = await w.post(STAFF);
 		ok(`the notice store failing: still 403 DB_DOWNLOAD_RESTRICTED (${r.status} ${code(r)})`, r.status === 403 && code(r) === "DB_DOWNLOAD_RESTRICTED");
 		ok("...and still one db_download_blocked row", w.audits("db_download_blocked").length === 1);
+		opts.noticeThrows = false;
+		await w.post(STAFF);
+		ok(`...and the next refusal the same day stores the notice that failed (${w.seen.notices.length})`, w.seen.notices.length === 1 && w.seen.live.length === 1);
 		w.close();
 	}
 
