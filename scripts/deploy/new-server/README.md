@@ -182,8 +182,9 @@ Staging's memory limit is in `files/systemd/staging-memory.conf`, and log sizes 
 the repo says.
 
 pm2's version is `PM2_VERSION` in `setup.sh` and the two files in `files/pm2`, which pin every part
-of it. The running pm2 keeps its version until its next start, so plan that start: it restarts the
-app. The script never does it by itself.
+of it. `overrides` in its `package.json` sets three of those parts by name; with a new pm2, check
+whether they are still needed. The running pm2 keeps its version until its next start, so plan that
+start: it restarts the app. The script never does it by itself.
 
 ## Starting over
 

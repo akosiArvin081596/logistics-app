@@ -131,6 +131,9 @@ function files() {
 	const parts = Object.entries(pinned.packages).filter(([name]) => name);
 	eq("§2 pm2 is the one package, at the exact version the script names", own.dependencies, { pm2: constant("PM2_VERSION") });
 	eq("§2 …and the lockfile has that version", pinned.packages["node_modules/pm2"].version, constant("PM2_VERSION"));
+	const pins = { "js-yaml": "4.3.3", semver: "7.8.6", ws: "8.23.4" };
+	eq("§2 three of pm2's parts are pinned by name", own.overrides, pins);
+	eq("§2 …and the lockfile has each once, at that version", parts.filter(([name]) => pins[name.split("node_modules/").pop()]).map(([name, p]) => `${name} ${p.version}`).sort(), Object.entries(pins).map(([name, v]) => `node_modules/${name} ${v}`).sort());
 	eq("§2 every part of pm2 has a checksum and comes from npm's registry", parts.filter(([, p]) => !/^sha512-/.test(p.integrity || "") || !/^https:\/\/registry\.npmjs\.org\//.test(p.resolved || "")).map(([name]) => name), []);
 	eq("§2 no part runs an install script on Linux", parts.filter(([, p]) => p.hasInstallScript && !(p.os && !p.os.includes("linux"))).map(([name]) => name), []);
 	eq("§2 production's folder is pm2's", constant("PRODUCTION_DIR"), pm2App.cwd);
