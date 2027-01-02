@@ -136,7 +136,9 @@ You see them in the portal but you don't actively manage their renewal — Logis
 
 ## Adding documents
 
-You don't directly upload documents to your portal. If you have something to add (e.g., proof of capital contribution, additional bank info), share it with operations and they'll add it on their end.
+You don't directly upload documents to your portal. If you have something to add (e.g., proof of capital contribution, additional bank info), share it with operations and they'll add it on their end. The same goes for removing a document.
+
+If your account is view-only, the upload and delete controls for legal documents aren't shown. You can still open and download everything that is yours.
 
 ## When a document is missing
 
