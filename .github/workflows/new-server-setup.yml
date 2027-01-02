@@ -88,6 +88,7 @@ jobs:
           sudo iptables -F && sudo iptables -t nat -F && sudo iptables -X && sudo iptables -P FORWARD ACCEPT
           sudo swapoff -a && sudo rm -f /swapfile
           df -h / && free -m
+          sudo ss -Hltnp
 
       - name: Refusals, the setup, and the setup again
         run: sudo --preserve-env=RUNNER_ENVIRONMENT "$(command -v node)" scripts/test-new-server-setup.js --privileged empty

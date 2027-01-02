@@ -224,10 +224,13 @@ find_foreign() {
 		[ "$(basename "$path")" != logisx-backup ] || [ "$OURS" = 0 ] || continue
 		dpkg-query -S "$path" >/dev/null 2>&1 || foreign "scheduled jobs: $path"
 	done
-	# Programs that answer the outside. What listens on the server itself only
-	# can't be reached, and the checks above cover what matters there.
+	# Programs that answer the outside. What listens on the server itself only can't be reached,
+	# but on 80 or 443 it would keep nginx from taking the port.
 	while read -r _ _ _ name _ line; do
-		case "$name" in 127.* | \[::1\]:* | \[::ffff:127.*) continue ;; esac
+		case "$name" in
+			*:80 | *:443) ;;
+			127.* | \[::1\]:* | \[::ffff:127.*) continue ;;
+		esac
 		user=$(sed -n 's/^users:(("\([^"]*\)".*/\1/p' <<<"$line")
 		pid=$(sed -n 's/^[^,]*,pid=\([0-9]*\).*/\1/p' <<<"$line")
 		case "$user" in sshd* | systemd* | nginx) continue ;; esac

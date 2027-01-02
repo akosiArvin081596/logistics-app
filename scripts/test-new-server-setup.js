@@ -288,7 +288,7 @@ function planted(name, make, unmake, why, args = RUN) {
 	try { refusedCleanly(name, args, why); } finally { unmake(); }
 }
 
-function refusals() {
+async function refusals() {
 	console.log("§6 refusals on an empty server");
 	const keys = "/root/.ssh/authorized_keys";
 	refusedCleanly("§6 another server than the one named", [...ACCOUNTS, "--this-server", "198.51.100.7", "--old-server", NET.old], /not the server named in --this-server/);
@@ -308,6 +308,10 @@ function refusals() {
 	planted("§6 a server with someone's scheduled jobs", () => fs.writeFileSync("/etc/cron.d/someone", "# made up\n"), () => fs.rmSync("/etc/cron.d/someone"), /scheduled jobs: \/etc\/cron\.d\/someone/);
 	planted("§6 a server with pm2 of root", () => fs.mkdirSync("/root/.pm2"), () => fs.rmSync("/root/.pm2", { recursive: true }), /pm2 of root/);
 
+	const holder = spawn(process.execPath, ["-e", 'require("net").createServer().listen(443, "127.0.0.1")'], { stdio: "ignore" });
+	await sleep(1500);
+	planted("§6 a server where another program holds port 443, even only for itself", () => {}, () => holder.kill(), /a program that answers on 443: node/);
+
 	const good = fs.readFileSync(keys);
 	planted("§6 no sign-in key", () => fs.rmSync(keys), () => fs.writeFileSync(keys, good, { mode: 0o600 }), /root has no sign-in key/);
 	planted("§6 a sign-in file without a valid key", () => fs.writeFileSync(keys, "ssh-ed25519 notakey made-up\n"), () => fs.writeFileSync(keys, good), /root has no valid sign-in key/);
@@ -326,7 +330,7 @@ const APP = `require("http").createServer((q, s) => { let n = 0; q.on("data", (d
 .on("upgrade", (q, s) => s.end("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n")).listen(process.env.PORT || 3000);\n`;
 
 async function empty() {
-	refusals();
+	await refusals();
 
 	console.log("§6 the run");
 	const fresh = snapshot();
@@ -338,11 +342,11 @@ async function empty() {
 	const first = setup([...RUN, "--apply"]);
 	console.log(first.out.split("\n").map((l) => `        ${l}`).join("\n"));
 	if (!ok(first.code === 0, "§6 the full run ends well", `exit ${first.code}`)) {
+		console.log(sh("ss", ["-Hltnp"]).out);
 		console.log(read("/var/log/logisx-setup.log").split("\n").slice(-80).join("\n"));
 		await stop();
 		return;
 	}
-	console.log(sh("ss", ["-Hltnp", "( sport = :80 or sport = :443 )"]).out + read("/var/log/nginx/error.log").slice(-1500));
 	const again = (label, args = RUN) => {
 		const before = snapshot();
 		const r = setup([...args, "--apply"]);
