@@ -36,6 +36,13 @@ async function waitHealthy(ctx) {
 	return false;
 }
 
+// Production's settings for pm2 are in the repo; staging has no file, so its
+// fixed values are here. Its memory limit is set on the account, not in pm2.
+function startCommand(ctx, known) {
+	if (ctx.name === "production") return ["start", "ecosystem.config.js", "--only", ctx.pm2];
+	return known ? ["start", ctx.pm2] : ["start", "server.js", "--name", ctx.pm2, "--interpreter", c.NODE];
+}
+
 // The other server's data is older than ours, or the same, when our history
 // holds its last run. With data but no history it was never part of a copy.
 function dataProblem(mine, other) {
@@ -72,8 +79,7 @@ async function main(use) {
 	c.lock(ctx);
 	// Before the start, so that data written from now on always counts as newer.
 	c.setHistory(ctx, [...c.history(ctx), c.newId()]);
-	const known = mine.length && !ctx.firstStart.includes("ecosystem.config.js");
-	c.pm2(ctx, known ? ["start", ctx.pm2] : ctx.firstStart);
+	c.pm2(ctx, startCommand(ctx, mine.length > 0));
 	if (!await waitHealthy(ctx)) throw new c.Stop("LogisX was started but is not healthy. See SWITCH.md, \"When the new copy is not healthy\".");
 	c.say("LogisX is running here and healthy");
 

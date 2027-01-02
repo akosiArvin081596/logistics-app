@@ -12,14 +12,8 @@ const { rowCounts } = require("../../replica/remote/manifest.js");
 
 const NODE = "/opt/node22/bin/node";
 const APPS = {
-	production: {
-		dir: "/var/www/logistics-app", pm2: "logistics-app", port: 3000,
-		firstStart: ["start", "ecosystem.config.js", "--only", "logistics-app"],
-	},
-	staging: {
-		dir: "/var/www/logisx-staging", pm2: "logisx-staging", port: 3003,
-		firstStart: ["start", "server.js", "--name", "logisx-staging", "--interpreter", NODE],
-	},
+	production: { dir: "/var/www/logistics-app", pm2: "logistics-app", port: 3000 },
+	staging: { dir: "/var/www/logisx-staging", pm2: "logisx-staging", port: 3003 },
 };
 const TREES = ["uploads", "storage", "evidence-archive"];
 // Rebuilt by the app on demand, so scripts/backup-trees.sh leaves them out too.
@@ -52,7 +46,7 @@ function context(o) {
 	const app = APPS[o.app];
 	const dir = root + app.dir;
 	return {
-		...app, dir, root, name: o.app, script: `${app.dir}/server.js`, appDir: app.dir,
+		...app, dir, root, name: o.app, appDir: app.dir,
 		port: root ? Number(fs.readFileSync(`${root}/port`, "utf8")) : app.port,
 		work: path.join(dir, "backups", "move"),
 		// From the account, not the shell: sudo can leave another account's HOME set.
@@ -272,7 +266,7 @@ function processFound(ctx) {
 	const pids = fs.readdirSync(`${ctx.root}/proc`).filter((n) => /^\d+$/.test(n));
 	if (!pids.length) throw new Stop("the list of running programs could not be read.");
 	return pids.some((p) => {
-		try { return fs.readFileSync(`${ctx.root}/proc/${p}/cmdline`, "utf8").includes(ctx.script); } catch (e) {
+		try { return fs.readFileSync(`${ctx.root}/proc/${p}/cmdline`, "utf8").includes(`${ctx.appDir}/server.js`); } catch (e) {
 			if (e.code === "ENOENT" || e.code === "ESRCH") return false;
 			throw new Stop("the list of running programs could not be read.");
 		}
@@ -339,7 +333,7 @@ async function run(main) {
 }
 
 module.exports = {
-	TREES, Stop, say, options, context, checkAccount, makeWork, writeJson, readJson, details, lock, needSpace,
+	NODE, TREES, Stop, say, options, context, checkAccount, makeWork, writeJson, readJson, details, lock, needSpace,
 	history, setHistory, newId, placing, machine, sha256, listFiles, dropSideFiles, readCopy, diffFiles, compare,
 	pm2, pm2Lists, otherDifferences, portOpen, look, sshArgs, ask, run,
 };
