@@ -556,6 +556,52 @@ function namedCommitBlock(commit) {
 	return block.replaceAll("<commit>", commit).replaceAll(STG_DIR, PRD_DIR).replaceAll(STG, PRD);
 }
 
+// Staging's memory group: its app, its pm2 and its ssh sessions.
+const STG_GROUP = "/sys/fs/cgroup/user.slice/user-881.slice";
+const STG_LIMITS = { "memory.high": String(3 * 1024 ** 3), "memory.max": String(3584 * 1024 ** 2), "memory.swap.max": String(1024 ** 3) };
+const stagingLimits = () => Object.fromEntries(Object.keys(STG_LIMITS).map((name) => [name, read(`${STG_GROUP}/${name}`).trim()]));
+const limitStaging = (high, max, swap) => sh("systemctl", ["set-property", "--runtime", "user-881.slice", `MemoryHigh=${high}`, `MemoryMax=${max}`, `MemorySwapMax=${swap}`]);
+const stagingBuild = () => ssh(STG, `cd ${STG_DIR} && rm -rf client/dist && npm ci --no-audit --no-fund --loglevel=error && npm run build:client >/dev/null && ls client/dist/index.html`);
+
+function measuredBuild(label) {
+	const events = () => Object.fromEntries(read(`${STG_GROUP}/memory.events`).trim().split("\n").map((l) => l.split(" ")).map(([name, n]) => [name, Number(n)]));
+	// Each build reads its files from disk again: what an earlier one left in memory would favour the later one.
+	sh("bash", ["-c", "sync; echo 3 >/proc/sys/vm/drop_caches"]);
+	// A reset counts only for the handle that wrote it.
+	const peak = fs.openSync(`${STG_GROUP}/memory.peak`, "r+");
+	fs.writeSync(peak, "reset\n");
+	const before = events(), start = Date.now();
+	const build = stagingBuild();
+	const seconds = (Date.now() - start) / 1000, after = events(), bytes = Buffer.alloc(64);
+	const size = fs.readSync(peak, bytes, 0, 64, 0);
+	fs.closeSync(peak);
+	const count = Object.fromEntries(["high", "max", "oom_kill"].map((name) => [name, after[name] - before[name]]));
+	console.log(`        ${label}: ${seconds.toFixed(1)} s, peak ${Math.round(Number(bytes.toString("utf8", 0, size)) / 1024 ** 2)} MB, high ${count.high}, max ${count.max}, oom_kill ${count.oom_kill}`);
+	return { code: build.code, out: build.out, ...count };
+}
+
+// The same build with staging's limit and without it, in turns.
+function compareBuilds() {
+	const limited = [], free = [];
+	try {
+		for (let i = 0; i < 2; i++) {
+			limited.push(measuredBuild("with the limit   "));
+			limitStaging("infinity", "infinity", "infinity");
+			eq("§6 staging's limit is off for a comparison", Object.values(stagingLimits()), ["max", "max", "max"]);
+			free.push(measuredBuild("without the limit"));
+			limitStaging("3G", "3584M", "1G");
+		}
+	} finally {
+		limitStaging("3G", "3584M", "1G");
+		fs.rmSync("/run/systemd/system.control/user-881.slice.d", { recursive: true, force: true });
+		sh("systemctl", ["daemon-reload"]);
+	}
+	ok([...limited, ...free].every((b) => b.code === 0), "§6 every one of those builds ends well", [...limited, ...free].map((b) => b.out.slice(-400)).join("\n"));
+	eq("§6 with the limit, no build reaches the hard limit or loses a process", limited.map((b) => [b.max, b.oom_kill]), [[0, 0], [0, 0]]);
+	eq("§6 staging's limit is back", stagingLimits(), STG_LIMITS);
+	eq("§6 …from the setup's own file", sh("systemctl", ["show", "-p", "MemoryHigh", "-p", "MemoryMax", "-p", "MemorySwapMax", "--value", "user-881.slice"]).stdout.split("\n").filter(Boolean).sort(), Object.values(STG_LIMITS).sort());
+}
+
 async function apps(again) {
 	console.log("§6 LogisX itself");
 	// The first copy of the code, as the README describes it. Main has one commit more than this checkout.
@@ -579,15 +625,13 @@ async function apps(again) {
 	ok(brought.code === 0 && brought.stdout.trim().endsWith(`client/dist/index.html\nready at ${named}`), "§6 the README's block brings production's code to the named commit and builds it", `exit ${brought.code}: ${brought.out.slice(-1500)}`);
 	eq("§6 …with no tracked file changed, on the branch a deploy moves", [prd("status", "--porcelain", "--untracked-files=no").stdout, prd("symbolic-ref", "--short", "HEAD").stdout.trim()], ["", "main"]);
 	ok(prd("merge-base", "--is-ancestor", "main", later).code === 0 && prd("checkout", "main").code === 0 && prd("merge", "--ff-only", later).code === 0, "§6 …so a deploy of a later commit can move it forward");
-	// The group is there only while the account is signed in, so the session reads it itself.
-	const group = "/sys/fs/cgroup/user.slice/user-881.slice";
-	const build = ssh(STG, `cd ${STG_DIR} && npm ci --no-audit --no-fund --loglevel=error && npm run build:client >/dev/null && ls client/dist/index.html && echo "limit $(cat ${group}/memory.max)" && echo "peak $(cat ${group}/memory.peak)"`);
+	const build = stagingBuild();
 	if (!ok(build.code === 0, "§6 logisx-stg installs and builds LogisX over ssh, inside staging's memory limit", `exit ${build.code}: ${build.out.slice(-1500)}`)) {
 		console.log(ssh(STG, "true", ["-v", "-o", "LogLevel=DEBUG1"]).out.slice(-2500));
 		console.log(sh("fail2ban-client", ["status", "sshd"]).out, sh("journalctl", ["-u", "ssh", "-n", "25", "--no-pager"]).out);
 	}
-	eq("§6 staging's limit is 2.5 GB", (/^limit (\d+)$/m.exec(build.out) || [])[1], String(2560 * 1024 ** 2));
-	console.log(`        the build's peak: ${Math.round(Number((/^peak (\d+)$/m.exec(build.out) || [])[1]) / 1024 ** 2)} MB`);
+	eq("§6 staging's limit is 3 GB, with a hard stop at 3.5 GB and 1 GB of swap", stagingLimits(), STG_LIMITS);
+	compareBuilds();
 
 	const pdf = `const p = require("${STG_DIR}/node_modules/puppeteer"); (async () => { const b = await p.launch({ headless: true }); const t = await b.newPage();
 		await t.setContent("<h1>Made-up statement</h1>"); const f = await t.pdf(); await b.close(); console.log(Buffer.from(f.slice(0, 5)).toString(), f.length); })().catch((e) => { console.error(e.message); process.exit(1); });`;
@@ -660,7 +704,7 @@ async function processManager(again) {
 	eq("§6 …and so does its app", await uid(3003), 881);
 	const group = (a) => list(a).map((p) => read(`/proc/${p.pid}/cgroup`).trim());
 	eq("§6 staging's app is inside staging's memory limit", group(STG), [`0::/user.slice/user-881.slice/${unit(STG)}`]);
-	eq("§6 …which still holds", read("/sys/fs/cgroup/user.slice/user-881.slice/memory.max").trim(), String(2560 * 1024 ** 2));
+	eq("§6 …which still holds", stagingLimits(), STG_LIMITS);
 	eq("§6 production's app is outside it", group(PRD), [`0::/system.slice/${unit(PRD)}`]);
 
 	const pids = () => [PRD, STG].map((a) => list(a).map((p) => p.pid));
