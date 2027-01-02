@@ -111,6 +111,11 @@
  *      nothing touched, and never takes the lock anywhere else. A missing
  *      folder is made 0700 (even under umask 000) where its parent allows
  *      it, and refused where it does not.
+ *   §20 THE RUNNER'S IP AND ROUTE. ssh-retry.sh leaves a note only after a last
+ *      attempt that timed out, its output and exit code unchanged. The last
+ *      step of the five jobs that connect then runs trace-path.sh, which ends
+ *      ok whatever hangs, fails or is missing, adds no annotation and never
+ *      prints the server's address. On GitHub one case runs the real mtr.
  *
  * The verified-deploy record is tested by scripts/test-deploy-record.js (§12),
  * and the started mark, the LIVE commit and the vps-deploy action by
@@ -1911,6 +1916,315 @@ function exitScannerSelfCheck() {
 		`§11 the scan covers every scripts/deploy/remote-*.sh (got ${names.join(", ")})`);
 }
 
+// ─────────────────────── §20 the runner's IP and route, when ssh never connected
+// ssh-retry.sh leaves a note after a last attempt that timed out, and each
+// connecting job's last step then runs trace-path.sh. How long an attempt took
+// is read off a stub clock that the stub ssh moves on, so no case waits 20 s.
+const TRACE = path.join(DEPLOY_DIR, "trace-path.sh");
+const NOTE = "vps-unreached";
+// An empty text when the file is missing, so its checks fail one by one.
+const textOf = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "");
+const codeLines = (text) => text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+
+let clockBin = null;
+function clockBinDir() {
+	if (clockBin) return clockBin;
+	clockBin = path.join(T, "clock-bin");
+	fs.mkdirSync(clockBin);
+	writeExec(path.join(clockBin, "date"), '#!/bin/bash\n[ "$1" = +%s ] && exec cat "$STUB_CLOCK"\nexec /bin/date "$@"\n');
+	writeExec(path.join(clockBin, "ssh"), `#!/bin/bash
+n=$(( $(cat "$STUB_SSH_COUNT" 2>/dev/null || echo 0) + 1 ))
+echo $(( $(cat "$STUB_CLOCK") + $(sed -n "\${n}p" "$STUB_SSH_SECS") )) > "$STUB_CLOCK"
+exec "${path.join(D.bin, "ssh")}" "$@"
+`);
+	return clockBin;
+}
+// `attempts`: [exit code, seconds it took] for each.
+function runTimedRetry(attempts, script = RETRY, env = {}) {
+	const temp = fs.mkdtempSync(path.join(T, "runner-temp-"));
+	const clock = path.join(T, "stub-clock");
+	const secs = path.join(T, "ssh-secs");
+	fs.writeFileSync(clock, "1000\n");
+	fs.writeFileSync(secs, `${attempts.map(([, s]) => s).join("\n")}\n`);
+	const x = runRetry(attempts.map(([c]) => c), "0", script, { STUB_CLOCK: clock, STUB_SSH_SECS: secs, RUNNER_TEMP: temp, PATH: `${clockBinDir()}:${ENV.PATH}`, ...env });
+	return { ...x, left: fs.readdirSync(temp) };
+}
+const GAVE_UP_OUTPUT = "::warning::ssh transport failure (255), attempt 1/2 — retrying in 0s\n"
+	+ `${GIVE_UP.replace("after 3 attempts", "after 2 attempts")}\n`;
+function notePins(script = RETRY, tag = "") {
+	const r = [];
+	const timedOut = runTimedRetry([[255, 20], [255, 20]], script);
+	r.push([timedOut.left.join() === NOTE, `${tag}§20 a last attempt that timed out (20 s) leaves the note ${NOTE} in RUNNER_TEMP (left ${JSON.stringify(timedOut.left)})`]);
+	for (const [what, attempts, code] of [
+		["a success", [[0, 1]], 0],
+		["a deploy that connected and took 90 s", [[0, 90]], 0],
+		["a deploy that connected and failed after 90 s", [[3, 90]], 3],
+		["a connection that recovered on its second try", [[255, 20], [0, 2]], 0],
+		["a refusal", [[255, 0], [255, 0]], 255],
+		["a timeout, then a refusal", [[255, 20], [255, 1]], 255],
+	]) {
+		const x = runTimedRetry(attempts, script);
+		r.push([x.code === code && x.n === attempts.length && x.left.length === 0, `${tag}§20 ${what} leaves no note (exit ${x.code}, ${x.n} attempts, left ${JSON.stringify(x.left)})`]);
+	}
+	// The deploy action calls it up to four times in one job, on one RUNNER_TEMP:
+	// the note is about the latest call only.
+	for (const [what, calls, noted] of [
+		["a call that timed out, then one that connected", [[[255, 20], [255, 20]], [[0, 2]]], false],
+		["a call that timed out, then one that was refused", [[[255, 20], [255, 20]], [[255, 0], [255, 0]]], false],
+		["two calls that timed out", [[[255, 20], [255, 20]], [[255, 20], [255, 20]]], true],
+		["a call that connected, then one that timed out", [[[0, 2]], [[255, 20], [255, 20]]], true],
+	]) {
+		const temp = fs.mkdtempSync(path.join(T, "one-job-"));
+		const codes = calls.map((attempts) => runTimedRetry(attempts, script, { RUNNER_TEMP: temp }).code);
+		const left = fs.readdirSync(temp);
+		r.push([codes.join() === calls.map((attempts) => attempts[attempts.length - 1][0]).join() && left.join() === (noted ? NOTE : ""),
+			`${tag}§20 ${what}, in one job: ${noted ? "the note is there" : "no note is left"} (exits ${codes.join()}, left ${JSON.stringify(left)})`]);
+	}
+	// A folder in the note's place: rm fails, and nobody may notice.
+	const stuck = fs.mkdtempSync(path.join(T, "stuck-note-"));
+	fs.mkdirSync(path.join(stuck, NOTE));
+	const worked = runTimedRetry([[0, 1]], script);
+	const workedStuck = runTimedRetry([[0, 1]], script, { RUNNER_TEMP: stuck });
+	r.push([workedStuck.code === 0 && workedStuck.out === worked.out, `${tag}§20 a note that cannot be cleared changes neither the exit code nor the output (exit ${workedStuck.code}, ${JSON.stringify(workedStuck.out)})`]);
+	const refused = runTimedRetry([[255, 0], [255, 0]], script);
+	const nowhere = runTimedRetry([[255, 20], [255, 20]], script, { RUNNER_TEMP: path.join(T, "no-such-folder") });
+	const unset = runTimedRetry([[255, 20], [255, 20]], script, { RUNNER_TEMP: "" });
+	for (const [what, x] of [["with the note", timedOut], ["without it", refused], ["with no folder to leave it in", nowhere], ["with RUNNER_TEMP unset", unset]]) {
+		r.push([x.code === 255 && x.out === GAVE_UP_OUTPUT, `${tag}§20 ssh-retry.sh gives up with the same exit 255 and the same two lines ${what} (exit ${x.code}, ${JSON.stringify(x.out)})`]);
+	}
+	r.push([!/trace-path|\bmtr\b|checkip/.test(codeLines(fs.readFileSync(script, "utf8"))), `${tag}§20 ssh-retry.sh never runs the trace itself: a production rollback would wait for it`]);
+	return r;
+}
+
+// The trace's own tools. curl, mtr and getent are stubs; STUB_CURL and STUB_MTR
+// pick what they do. timeout(1) is the real one, or a perl stand-in on a Mac.
+// Nothing else is on PATH, so "mtr is missing" is real on every machine.
+const RUNNER_IP = "198.51.100.7";
+const SERVER_IP = "203.0.113.9";
+const HANG = "trap '' TERM\n(trap '' TERM; sleep 60) &\nsleep 60\nsleep 60\n";
+function traceBinDir(withMtr) {
+	const dir = path.join(T, withMtr ? "trace-bin" : "trace-bin-no-mtr");
+	if (fs.existsSync(dir)) return dir;
+	fs.mkdirSync(dir);
+	for (const tool of ["bash", "cat", "date", "od", "perl", "sleep", "tr", "timeout"]) {
+		const at = spawnSync("sh", ["-c", `command -v ${tool}`], { env: { PATH: process.env.PATH }, encoding: "utf8" }).stdout.trim();
+		if (at) fs.symlinkSync(at, path.join(dir, tool));
+	}
+	if (!fs.existsSync(path.join(dir, "timeout"))) {
+		writeExec(path.join(dir, "timeout"), `#!/usr/bin/perl
+# timeout -k <kill after> <seconds> <command>: TERM, then KILL, to the whole group.
+use strict; shift @ARGV; my $k = shift @ARGV; my $s = shift @ARGV;
+my $pid = fork; if (!$pid) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV or do { print STDERR "timeout: failed to run command\\n"; exit 127 } }
+my $late = 0;
+$SIG{ALRM} = sub { kill($late ? "KILL" : "TERM", -$pid); alarm $k unless $late++; };
+alarm $s; 1 while waitpid($pid, 0) < 0; my $st = $?;
+exit($late ? ($late > 1 ? 137 : 124) : $st & 127 ? 128 + ($st & 127) : $st >> 8);
+`);
+	}
+	writeExec(path.join(dir, "curl"), `#!/bin/bash
+printf '%s\\n' "$*" >> "$STUB_LOG_DIR/trace-curl"
+case "$STUB_CURL" in
+	hang) ${HANG} ;;
+	fail) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+	junk) echo "::error::not an address" ;;
+	*) echo "${RUNNER_IP}" ;;
+esac
+`);
+	writeExec(path.join(dir, "getent"), `#!/bin/bash
+[ "$2" = nowhere.example.test ] && exit 2
+echo "${SERVER_IP} STREAM $2"
+echo "${SERVER_IP} DGRAM"
+echo "2001:db8::9 STREAM"
+`);
+	if (withMtr) {
+		writeExec(path.join(dir, "mtr"), `#!/bin/bash
+printf '%s\\n' "$*" >> "$STUB_LOG_DIR/trace-mtr"
+case "$STUB_MTR" in hang) ${HANG} ;; esac
+printf '%s' "$STUB_MTR_OUT"
+[ "$STUB_MTR" = fail ] && exit 1
+exit 0
+`);
+	}
+	return dir;
+}
+const report = (...hops) => ["Start: 2027-01-02T10:00:00+0000", "HOST: runner    Loss%   Snt   Last   Avg  Best  Wrst StDev",
+	...hops.map((h, i) => `  ${i + 1}.|-- ${h}   0.0%    10    1.0   1.0   1.0   1.0   0.0`)].join("\n") + "\n";
+function runTrace(script, { mtr = "", out = report("192.0.2.1", SERVER_IP), curl = "", host = SERVER_IP, limit = "", missing = false, realPath = "" } = {}) {
+	for (const f of ["trace-curl", "trace-mtr"]) fs.rmSync(path.join(D.logs, f), { force: true });
+	const t0 = Date.now();
+	const x = spawnSync("bash", [script], {
+		env: {
+			PATH: realPath || traceBinDir(!missing), HOME: D.home, LC_ALL: "C", STUB_LOG_DIR: D.logs,
+			HOST: host, STUB_MTR: mtr, STUB_MTR_OUT: out, STUB_CURL: curl, ...(limit ? { TRACE_LIMIT_S: limit } : {}),
+		},
+		encoding: "utf8", timeout: 50000, killSignal: "SIGKILL",
+	});
+	return { code: x.status, out: `${x.stdout}${x.stderr}`, ms: Date.now() - t0, curl: textOf(path.join(D.logs, "trace-curl")), mtr: textOf(path.join(D.logs, "trace-mtr")) };
+}
+// Ends ok, with nothing GitHub would turn into an annotation, and never names
+// the server: what every trace must do, whatever happened to it.
+const harmless = (x, secrets = [SERVER_IP]) => x.code === 0 && annotationsFrom(commandLines(x.out)).length === 0
+	&& !secrets.some((s) => x.out.toLowerCase().includes(s.toLowerCase()));
+const said = (x) => `(exit ${x.code}, ${x.ms} ms, ${JSON.stringify(x.out.slice(0, 400))})`;
+const saysIp = (x) => x.out.split("\n").includes(`runner public IP: ${RUNNER_IP}`);
+const TRACE_CASES = {
+	works(script, tag) {
+		const x = runTrace(script);
+		const p = pausedBetween(x.out);
+		const shown = p.lines.slice(p.start + 1, p.end);
+		return [
+			[harmless(x) && saysIp(x), `${tag}§20 the trace prints the runner's public IP and ends ok ${said(x)}`],
+			[p.start >= 0 && p.end > p.start && shown.some((l) => /1\.\|-- 192\.0\.2\.1 /.test(l)) && shown.some((l) => /2\.\|-- SERVER /.test(l)),
+				`${tag}§20 …and the route, SERVER in place of the server's address, with workflow commands off ${said(x)}`],
+			[x.curl === "-fsS --max-time 10 https://checkip.amazonaws.com\n", `${tag}§20 the IP is asked for in one plain request that carries nothing of ours (got ${JSON.stringify(x.curl)})`],
+			[["-4", "--no-dns", "--tcp", "--port 22", "--report-wide"].every((o) => ` ${x.mtr} `.includes(` ${o} `)) && x.mtr.trimEnd().endsWith(` ${SERVER_IP}`) && x.mtr.split("\n").length === 2,
+				`${tag}§20 …and the route in one mtr report, over TCP to port 22, IPv4, without looking names up (got ${JSON.stringify(x.mtr)})`],
+			[/^LIMIT_S=\$\{TRACE_LIMIT_S:-45\}$/m.test(textOf(script)), `${tag}§20 the trace's limit is 45 s in all`],
+		];
+	},
+	hostName(script, tag) {
+		const x = runTrace(script, { host: "box.example.test", out: report("192.0.2.1", SERVER_IP, "box.example.test", "2001:db8::9") });
+		return [[harmless(x, [SERVER_IP, "box.example.test", "2001:db8::9"]) && (x.out.match(/\|-- SERVER /g) || []).length === 3,
+			`${tag}§20 when the secret is a name, the name and every address it has become SERVER ${said(x)}`]];
+	},
+	cannotRemove(script, tag) {
+		const x = runTrace(script, { host: "box.example.test", out: report("192.0.2.1", "BOX.Example.test") });
+		return [[harmless(x, ["box.example.test"]) && saysIp(x) && !x.out.includes("192.0.2.1") && /^route not printed/m.test(x.out),
+			`${tag}§20 a server address the swap misses → no route at all, and it says so ${said(x)}`]];
+	},
+	swapBroken(script, tag) {
+		if (!fs.existsSync(script)) return [[false, `${tag}§20 no trace-path.sh to break`]];
+		const broken = path.join(T, `trace-no-swap-${Math.random().toString(36).slice(2)}.sh`);
+		fs.writeFileSync(broken, swap(fs.readFileSync(script, "utf8"), "/SERVER}", "/$secret}"));
+		const x = runTrace(broken);
+		return [[harmless(x) && !x.out.includes("192.0.2.1") && /^route not printed/m.test(x.out), `${tag}§20 with the swap broken, the last check still keeps the route out of the log ${said(x)}`]];
+	},
+	hangs(script, tag) {
+		const x = runTrace(script, { mtr: "hang", limit: "5" });
+		return [[harmless(x) && saysIp(x) && x.ms < 7500, `${tag}§20 an mtr that hangs and ignores TERM is stopped inside the limit (5 s here), and the IP is still printed ${said(x)}`]];
+	},
+	ipHangs(script, tag) {
+		const x = runTrace(script, { curl: "hang", limit: "5" });
+		return [[harmless(x) && x.ms < 7500, `${tag}§20 an IP lookup that hangs ends ok inside the limit too ${said(x)}`]];
+	},
+	fails(script, tag) {
+		const x = runTrace(script, { mtr: "fail", out: `mtr: cannot reach ${SERVER_IP}\n::error::boom\nx\r::error::after a carriage return\n` });
+		return [[harmless(x) && saysIp(x) && /cannot reach SERVER/.test(x.out) && /mtr failed \(exit 1\)/.test(x.out),
+			`${tag}§20 an mtr that fails ends ok, says why without the address, and its text never becomes an annotation ${said(x)}`]];
+	},
+	missing(script, tag) {
+		const x = runTrace(script, { missing: true });
+		return [[harmless(x) && saysIp(x) && /mtr is not on this runner/.test(x.out), `${tag}§20 with no mtr on the runner it ends ok and says so ${said(x)}`]];
+	},
+	noIp(script, tag) {
+		const fail = runTrace(script, { curl: "fail" });
+		const junk = runTrace(script, { curl: "junk" });
+		return [fail, junk].map((x, i) => [harmless(x) && /^runner public IP: not available$/m.test(x.out) && /\|-- SERVER /.test(x.out),
+			`${tag}§20 an IP lookup that ${i ? "answers something else" : "fails"} prints "not available", and the route all the same ${said(x)}`]);
+	},
+	noTarget(script, tag) {
+		return ["nowhere.example.test", "", "-x"].map((host) => {
+			const x = runTrace(script, { host });
+			return [harmless(x, host ? [host] : []) && saysIp(x) && x.mtr === "" && /^route not recorded/m.test(x.out),
+				`${tag}§20 a server address that is ${JSON.stringify(host)} → no mtr, no route, and it ends ok ${said(x)}`];
+		});
+	},
+};
+
+// The real mtr, on GitHub's runner image only (the image these jobs run on),
+// against this machine's own port 22: a closed port answers too. Its time goes
+// to the run's summary page, since a passing runner's output is not printed.
+const ON_GITHUB = process.env.GITHUB_ACTIONS === "true";
+function realMtrCase() {
+	const dir = path.join(T, "real-mtr-bin");
+	fs.mkdirSync(dir);
+	fs.symlinkSync(path.join(traceBinDir(false), "curl"), path.join(dir, "curl"));
+	const x = runTrace(TRACE, { host: "127.0.0.1", realPath: `${dir}:${process.env.PATH}` });
+	ok(harmless(x, ["127.0.0.1"]) && /^\s*1\.\|-- SERVER\s+0\.0%\s+10\s/m.test(x.out), `§20 the real mtr reaches a local port over TCP, and the report names it SERVER ${said(x)}`);
+	ok(x.ms < 45000, `§20 …inside the trace's 45 s (${x.ms} ms)`);
+	if (process.env.GITHUB_STEP_SUMMARY) {
+		fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Runner trace: the real mtr against a local port took ${(x.ms / 1000).toFixed(1)} s (limit 45 s).\n\n\`\`\`\n${commandLines(x.out)}\n\`\`\`\n`);
+	}
+}
+
+// The workflows' half: the last step of every job that connects.
+const WORKFLOWS = path.join(__dirname, "..", ".github", "workflows");
+const workflowTexts = () => Object.fromEntries(fs.readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f)).map((f) => [f, fs.readFileSync(path.join(WORKFLOWS, f), "utf8")]));
+// { "<file> <job id>": [its steps' texts, comments dropped] }, by indentation.
+function jobSteps(texts) {
+	const out = {};
+	for (const [file, text] of Object.entries(texts)) {
+		const lines = codeLines(text).split("\n");
+		let steps = null;
+		for (const l of lines.slice(lines.indexOf("jobs:") + 1)) {
+			const id = (/^ {2}([\w-]+):\s*$/.exec(l) || [])[1];
+			if (id) steps = out[`${file} ${id}`] = [];
+			else if (steps && /^ {6}- /.test(l)) steps.push(`${l}\n`);
+			else if (steps && steps.length && l.trim()) steps[steps.length - 1] += `${l}\n`;
+		}
+	}
+	return out;
+}
+const CONNECTING_JOBS = ["backup-freshness.yml check", "deploy-drift.yml check", "deploy-drift.yml heal", "deploy.yml production", "deploy.yml staging"];
+function traceStepPins(texts, tag = "") {
+	const r = [];
+	const jobs = jobSteps(texts);
+	const connects = Object.keys(jobs).filter((j) => /ssh-retry\.sh|actions\/vps-deploy/.test(jobs[j].join(""))).sort();
+	r.push([connects.join() === CONNECTING_JOBS.join(), `${tag}§20 the jobs that connect to the box are the five with a trace step (got ${connects.join(", ")})`]);
+	// A step that reaches its own limit logs an error, and deploy-rerun.yml would
+	// then not re-run the deploy. So the trace must end long before.
+	const scriptS = Number((/^LIMIT_S=\$\{TRACE_LIMIT_S:-(\d+)\}$/m.exec(fs.readFileSync(TRACE, "utf8")) || [])[1]);
+	for (const job of CONNECTING_JOBS) {
+		const steps = jobs[job] || [];
+		const last = steps[steps.length - 1] || "";
+		const keys = [...last.matchAll(/^ {6}(?:- | {2})([\w-]+):/gm)].map((m) => m[1]);
+		r.push([/trace-path\.sh/.test(last) && steps.filter((s) => /trace-path\.sh/.test(s)).length === 1, `${tag}§20 ${job}: the trace is the job's last step, once`]);
+		r.push([/^ {8}if: failure\(\)$/m.test(last) && keys.join() === "name,if,timeout-minutes,env,run", `${tag}§20 ${job}: it runs only when the job has already failed, with a time limit and no other setting (keys ${keys.join()})`]);
+		const stepS = 60 * Number((/^ {8}timeout-minutes: (\d+)$/m.exec(last) || [])[1]);
+		r.push([stepS === 120 && scriptS > 0 && scriptS <= stepS / 2, `${tag}§20 ${job}: the step has a 2-minute limit, and the trace stops itself in half that or less (step ${stepS} s, trace ${scriptS} s)`]);
+		r.push([/^ {8}env:\n {10}HOST: \$\{\{ secrets\.VPS_HOST \}\}\n {8}run:/m.test(last), `${tag}§20 ${job}: the server's address reaches it through env, and nothing else does`]);
+		const at = last.indexOf("run: |\n");
+		const script = at < 0 ? "exit 99" : last.slice(at + 7).replace(/^ {10}/gm, "");
+		const dir = fs.mkdtempSync(path.join(T, "trace-step-"));
+		fs.mkdirSync(path.join(dir, "scripts", "deploy"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "scripts", "deploy", "trace-path.sh"), 'echo "traced $HOST"\nexit 3\n');
+		const run = () => spawnSync("bash", ["-e", "-c", script], { cwd: dir, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, HOST: "h" }, encoding: "utf8" });
+		const without = run();
+		fs.writeFileSync(path.join(dir, NOTE), "");
+		const withNote = run();
+		r.push([without.status === 0 && without.stdout === "", `${tag}§20 ${job}: with no note it does nothing (exit ${without.status}, ${JSON.stringify(without.stdout)})`]);
+		r.push([withNote.status === 0 && withNote.stdout === "traced h\n", `${tag}§20 ${job}: with the note it runs the trace, and is ok even if the trace is not (exit ${withNote.status}, ${JSON.stringify(withNote.stdout)})`]);
+	}
+	return r;
+}
+function traceMutants() {
+	const retryWith = (from, to) => () => {
+		const p = path.join(T, `retry-note-mutant-${Math.random().toString(36).slice(2)}.sh`);
+		fs.writeFileSync(p, swap(fs.readFileSync(RETRY, "utf8"), from, to));
+		return notePins(p, M);
+	};
+	const traceWith = (name, from, to) => () => {
+		const p = path.join(T, `trace-mutant-${Math.random().toString(36).slice(2)}.sh`);
+		fs.writeFileSync(p, swap(fs.readFileSync(TRACE, "utf8"), from, to));
+		return TRACE_CASES[name](p, M);
+	};
+	const stepWith = (from, to) => () => {
+		const texts = workflowTexts();
+		return traceStepPins({ ...texts, "backup-freshness.yml": swap(texts["backup-freshness.yml"], from, to) }, M);
+	};
+	return [
+		mutant("ssh-retry leaves its note after a refusal too", retryWith('[ "$took" -ge "$CONNECT_TIMEOUT_S" ]', "true")),
+		mutant("ssh-retry never clears an earlier call's note", retryWith('[ -z "${RUNNER_TEMP:-}" ] || rm -f "$RUNNER_TEMP/vps-unreached" 2>/dev/null\n', "")),
+		mutant("the trace skips its last check for the server's address", traceWith("cannotRemove", '[[ "$route" == *"$secret"* ]]', "false")),
+		mutant("the trace prints the route with workflow commands on", traceWith("fails", 'echo "::stop-commands::$tok"', ":")),
+		mutant("the trace step runs after a job that passed", stepWith("if: failure()", "if: always()")),
+		mutant("the trace step has no time limit", stepWith("        timeout-minutes: 2\n        env:\n          HOST:", "        env:\n          HOST:")),
+		mutant("the trace step may outlast two minutes", stepWith("timeout-minutes: 2\n", "timeout-minutes: 20\n")),
+		mutant("the trace step ignores the note", stepWith(`if [ -f "$RUNNER_TEMP/${NOTE}" ]; then`, "if true; then")),
+		mutant("the trace step can fail", stepWith("trace-path.sh || true", "trace-path.sh")),
+	];
+}
+
 // ─────────────────────────────────────────────────────────────── running it
 // Run one after another, these checks took ~45 s on a Mac: some 730 processes,
 // a few hundred ms per real deploy, and lock waits that only time can prove.
@@ -1947,7 +2261,12 @@ const ALL_JOBS = [
 	job("§11 exit pins", () => record(exitPins(REMOTE_SCRIPTS))),
 	...caseJobs("§19", LOCK_FOLDER_CASES, { writableByOthers: 1, created: 1 }),
 	job("§19 lock-folder pins", () => record(lockFolderPins(REAL))),
+	job("§20 the note", () => record(notePins()), 1),
+	...Object.entries(TRACE_CASES).map(([name, fn]) => job(`§20 ${name}`, () => record(fn(TRACE, "")), /hangs/i.test(name) ? 4 : 0)),
+	...(ON_GITHUB ? [job("§20 the real mtr", realMtrCase, 20)] : []),
+	job("§20 the workflows' trace steps", () => record(traceStepPins(workflowTexts()))),
 	...mutants(),
+	...traceMutants(),
 ];
 const JOBS = [...ALL_JOBS].sort((a, b) => b.secs - a.secs);
 
@@ -2007,6 +2326,7 @@ function runWorker(i, nextJob) {
 async function coordinate() {
 	console.log(`flock: ${hasRealFlock ? "real flock(1) from PATH" : "perl flock(2) shim (no flock(1) on this machine)"}`);
 	console.log(`${JOBS.length} jobs in ${WORKERS} worker processes`);
+	if (!ON_GITHUB) console.log("§20 the real mtr: NOT run here, only on GitHub's runner");
 	let next = 0;
 	const nextJob = () => (next < JOBS.length ? next++ : null);
 	await Promise.all(Array.from({ length: WORKERS }, (_, i) => runWorker(i, nextJob)));

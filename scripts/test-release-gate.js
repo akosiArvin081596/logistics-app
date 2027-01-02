@@ -493,6 +493,8 @@ const DEPLOY_YML = path.join(ROOT, ".github/workflows/deploy.yml");
 const CI_YML = path.join(ROOT, ".github/workflows/ci.yml");
 const ACTION_YML = path.join(ROOT, ".github/actions/vps-deploy/action.yml");
 const STAGING_IF = "github.event_name == 'push' || github.event.inputs.target == 'staging'";
+const STAGING_ORDER = "§4 the staging job runs its deploy, then checks staging serves this commit, then the smoke, then the CI wait";
+const TRACE_RUN = 'if [ -f "$RUNNER_TEMP/vps-unreached" ]; then bash scripts/deploy/trace-path.sh || true; fi\n';
 
 function checkDeployGate(deployText, ciText, tag = "") {
 	const r = [];
@@ -504,8 +506,12 @@ function checkDeployGate(deployText, ciText, tag = "") {
 	const iServes = at(/- name: Staging serves this run's commit\s*$/m);
 	const iSmoke = at(/run:\s*bash scripts\/deploy\/staging-smoke\.sh\s*$/m);
 	const iWait = at(/run:\s*bash scripts\/deploy\/wait-for-ci\.sh\s*$/m);
-	r.push([iDeploy >= 0 && iServes === iDeploy + 1 && iSmoke === iServes + 1 && iWait === iSmoke + 1 && iWait === steps.length - 1,
-		`${tag}§4 the staging job runs its deploy, then checks staging serves this commit, then the smoke, then the CI wait, last (deploy ${iDeploy}, serves ${iServes}, smoke ${iSmoke}, wait ${iWait} of ${steps.length})`]);
+	// Only the runner trace may follow the CI wait: it runs on a failed job only,
+	// and is known by what it runs, not by its name.
+	const after = steps.slice(iWait + 1);
+	const waitLast = after.length === 0 || (after.length === 1 && stepKey(after[0], "if") === "failure()" && runText(after[0]) === TRACE_RUN);
+	r.push([iDeploy >= 0 && iServes === iDeploy + 1 && iSmoke === iServes + 1 && iWait === iSmoke + 1 && waitLast,
+		`${tag}${STAGING_ORDER}, last but for the runner trace (deploy ${iDeploy}, serves ${iServes}, smoke ${iSmoke}, wait ${iWait} of ${steps.length})`]);
 	r.push([/^ {6}- id: deploy\s*$/m.test(steps[iDeploy] || ""), `${tag}§4 the staging deploy step has id: deploy, which the serves check reads`]);
 	r.push([(/^ {4}if:\s*(.+?)\s*$/m.exec(noComments(staging)) || [])[1] === STAGING_IF, `${tag}§4 the staging job's if: is exactly "${STAGING_IF}"`]);
 	r.push([!/continue-on-error/.test(noComments(staging)), `${tag}§4 nothing in the staging job, job or step, has continue-on-error: any failure stops production`]);
@@ -992,6 +998,33 @@ function mutants() {
 	]) {
 		ok(text !== deployText, `§5 mutant '${name}' must actually differ from deploy.yml`);
 		ok(checkDeployGate(text, ciText, "[mutant] ").some(([c]) => !c), `§5 mutant '${name}' must be caught by §4`);
+	}
+	// What may follow the staging job's CI wait. Each case must fail the order
+	// check itself, so another check can't hide a hole in it. The staging job
+	// comes first in the file, so a plain replace changes its trace step only.
+	const traceStep = (/\n {6}- name: Record this runner's IP[^\n]*\n(?: {8}.*\n)+/.exec(deployText) || [""])[0];
+	const waitStep = (/\n {6}- name: [^\n]*\n(?: {8}.*\n)*? {8}run: bash scripts\/deploy\/wait-for-ci\.sh\n/.exec(deployText) || [""])[0];
+	ok(!!traceStep && !!waitStep && deployText.indexOf(traceStep) < deployText.indexOf("\n  production:\n"),
+		"§5 the staging job's CI wait and trace steps can be found in deploy.yml");
+	const other = "\n      - name: Another step\n        if: failure()\n        run: echo made-up\n";
+	const orderHolds = (text) => checkDeployGate(text, ciText, "[mutant] ").some(([c, m]) => c && m.includes(STAGING_ORDER));
+	const traceAs = (to) => deployText.replace(traceStep, () => to);
+	ok(orderHolds(traceAs("\n")), "§5 the order check still passes a staging job that ends at its CI wait");
+	for (const [name, text] of [
+		["another step after the CI wait, in the trace's place", traceAs(other)],
+		["another step under the trace's name", traceAs(traceStep.replace(/ {8}run: \|\n.*\n/, "        run: echo made-up\n"))],
+		["another step between the CI wait and the trace", traceAs(other + traceStep)],
+		["a second step after the trace", traceAs(traceStep + other)],
+		["the trace twice", traceAs(traceStep + traceStep)],
+		["the trace with if: always()", traceAs(traceStep.replace("if: failure()", "if: always()"))],
+		["the trace with a wider if:", traceAs(traceStep.replace("if: failure()", "if: failure() || cancelled()"))],
+		["the trace with no if:", traceAs(traceStep.replace("        if: failure()\n", ""))],
+		["the trace without the note check", traceAs(traceStep.replace('if [ -f "$RUNNER_TEMP/vps-unreached" ]; then bash scripts/deploy/trace-path.sh || true; fi', "bash scripts/deploy/trace-path.sh || true"))],
+		["the trace step running one more command", traceAs(traceStep.replace(/\n$/, "\n          echo made-up\n"))],
+		["the trace before the CI wait", traceAs("\n").replace(waitStep, () => traceStep + waitStep)],
+	]) {
+		ok(text !== deployText, `§5 mutant '${name}' must actually differ from deploy.yml`);
+		ok(!orderHolds(text), `§5 mutant '${name}' must be caught by §4's staging order check`);
 	}
 	const servesLoose = deployText.replace('if [ "$TO" != "$SHA" ]; then', "if false; then");
 	ok(servesLoose !== deployText && checkServes(servesLoose, "[mutant] ").some(([c]) => !c), "§5 mutant 'the serves check accepts a newer build' must be caught by §4");
