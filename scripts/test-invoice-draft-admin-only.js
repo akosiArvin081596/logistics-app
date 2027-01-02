@@ -17,7 +17,8 @@
  *        scripts/test-invoice-lines-admin-only.js)
  * and the dashboard offers them to nobody else: CompletedLoadsTab.vue shows the
  * Draft Invoice button, the approved-draft line and its Review link to Super
- * Admin only, and asks GET …/invoice-draft for nobody else.
+ * Admin only, and asks GET …/invoice-draft for nobody else (when the load dialog
+ * opens, after an approve, and in the Approve re-check while automatic drafts are on).
  *
  * WHAT IS REAL. Each registration is lifted from server.js whole and executed
  * against a capturing `app`, with the real requireRole (self-contained by
@@ -37,6 +38,12 @@
  * cross-site check; and CompletedLoadsTab.vue shows their chip, toggle, dialog
  * line and settings dialog, and calls them, for a Super Admin only. Each gate is
  * broken in turn and must be caught.
+ *
+ * The factoring routes too (§6): lib/factoring-routes.js mounts marking,
+ * "Handled in Triumph's process" and the button draft's "Check Gmail"
+ * (POST /api/loads/:loadId/invoice-draft-inflight/resolve), from server.js's
+ * <factoring-wiring> block; each admits Super Admin alone, then the cross-site
+ * guard.
  *
  * Pure: no server, no port, no app.db, no network.
  * Run: node scripts/test-invoice-draft-admin-only.js
@@ -163,7 +170,7 @@ function call(route, verb, user, query = {}) {
 const USERS = {
 	"Super Admin": { id: 1, role: "Super Admin", username: "super_admin" },
 	Dispatcher: { id: 2, role: "Dispatcher", username: "dispatch1" },
-	Driver: { id: 3, role: "Driver", username: "LogisX-1001", driverName: "Desoren King" },
+	Driver: { id: 3, role: "Driver", username: "LogisX-1001", driverName: "Desilas Knox" },
 	Investor: { id: 4, role: "Investor", username: "investor1" },
 };
 
@@ -219,7 +226,7 @@ function clientViolations(src) {
 	if (!line.length) v.push("the approved-draft line was not found");
 	line.forEach((i) => { if (!gatedAt(src, i)) v.push("the approved-draft line (recipient) is not Super Admin only"); });
 	const gets = all("/invoice-draft`");
-	if (gets.length !== 2) v.push(`expected two GET …/invoice-draft call sites, found ${gets.length}`);
+	if (gets.length !== 3) v.push(`expected three GET …/invoice-draft call sites (the dialog's open, after an approve, the Approve re-check), found ${gets.length}`);
 	for (const i of gets) {
 		const fnStart = Math.max(src.lastIndexOf("\nasync function ", i), src.lastIndexOf("\nfunction ", i));
 		if (!src.slice(fnStart, i).includes("auth.isSuperAdmin")) v.push(`the GET …/invoice-draft at offset ${i} is not skipped for other roles`);
@@ -306,6 +313,7 @@ for (const [name, from, to] of [
 	["the Draft Invoice button shows to every role", '<button v-if="auth.isSuperAdmin" type="button" :disabled="drafting" :style="draftBtnStyle"', '<button type="button" :disabled="drafting" :style="draftBtnStyle"'],
 	["the approved-draft line and Review link show to every role", '<template v-if="auth.isSuperAdmin">\n            <div v-if="draftResult"', '<template v-if="true">\n            <div v-if="draftResult"'],
 	["openDetail asks every role for GET …/invoice-draft", "if (lid && auth.isSuperAdmin) p.push(api.get(`/api/loads/${encodeURIComponent(lid)}/invoice-draft`)", "if (lid) p.push(api.get(`/api/loads/${encodeURIComponent(lid)}/invoice-draft`)"],
+	["the Approve re-check reads every role's drafts", "async function beforeApproveDraft() {\n  if (!auth.isSuperAdmin || ", "async function beforeApproveDraft() {\n  if ("],
 ]) {
 	if (TAB.split(from).length - 1 !== 1) { ok(`client mutant anchor found once: ${name}`, false); continue; }
 	ok(`MUTANT ${name}: caught`, clientViolations(TAB.replace(from, to)).length > 0);
@@ -374,7 +382,7 @@ function autoGateViolations(jobSrc) {
 	const end = SRC.indexOf("// </auto-invoice-wiring>");
 	const block = start >= 0 && end > start ? SRC.slice(start, end) : "";
 	ok("server.js mounts them from its <auto-invoice-wiring> block, with its own requireRole and refuseCrossSite",
-		block.split("autoInvoice.mount(").length === 2 && /autoInvoice\.mount\(app, \{ requireRole, refuseCrossSite \}\);/.test(block) &&
+		block.split("autoInvoice.mount(").length === 2 && /autoInvoice\.mount\(app, \{\n\t\trequireRole,\n\t\trefuseCrossSite,\n\t\tstopLimiter: rateLimit\(/.test(block) &&
 		!/\b(requireRole|refuseCrossSite)\s*=|function\s+(requireRole|refuseCrossSite)\b/.test(block) &&
 		/^const refuseCrossSite = /m.test(SRC) && /^function requireRole\(/m.test(SRC));
 	ok("...and nowhere else", SRC.split("autoInvoice.mount(").length === 2 && !/["']\/api\/auto-invoice\//.test(SRC));
@@ -401,7 +409,7 @@ function autoClientViolations(src) {
 	// The tag carries v-if="auth.isSuperAdmin…" itself, before the needle.
 	const ownGate = (at) => /\bv-if="auth\.isSuperAdmin(?:"|\s*&&)/.test(src.slice(src.lastIndexOf("<", at), at));
 	for (const [needle, what] of [
-		['@click="autoAttentionOnly = !autoAttentionOnly"', "the Needs attention toggle"],
+		["@click=\"pressQuick('attention')\"", "the Needs attention toggle"],
 		['@click="openAutoSettings"', "the settings button"],
 		['class="auto-chip"', "the row chip"],
 		[':open="autoSettingsOpen"', "the settings dialog"],
@@ -422,16 +430,18 @@ function autoClientViolations(src) {
 	if (!/const autoChip = \(job\) => \(auth\.isSuperAdmin && /.test(script)) v.push("autoChip() does not refuse a non-Super-Admin first");
 	if (!/const autoAttentionCount = computed\(\(\) => \(auth\.isSuperAdmin \? /.test(script)) v.push("the Needs attention count is not Super Admin only");
 	if (!/const m = auth\.isSuperAdmin && dashboard\.data/.test(script)) v.push("the automatic drafts' mode is not read for a Super Admin only");
-	for (const fn of ["autoInvoiceAction", "openAutoSettings", "saveAutoSettings"]) {
+	// stopAutoSend(): "Stop automatic sending" in the settings dialog.
+	const GATED = ["autoInvoiceAction", "openAutoSettings", "saveAutoSettings", "stopAutoSend"];
+	for (const fn of GATED) {
 		if (!new RegExp(`async function ${fn}\\([^)]*\\) \\{\\n\\s*if \\(!auth\\.isSuperAdmin\\b`).test(script)) v.push(`${fn}() does not refuse a non-Super-Admin first`);
 	}
 	const calls = [];
 	for (let i = script.indexOf("/api/auto-invoice/"); i >= 0; i = script.indexOf("/api/auto-invoice/", i + 1)) calls.push(i);
-	if (calls.length !== 3) v.push(`expected three /api/auto-invoice/ call sites, found ${calls.length}`);
+	if (calls.length !== 4) v.push(`expected four /api/auto-invoice/ call sites, found ${calls.length}`);
 	for (const i of calls) {
 		const fnStart = script.lastIndexOf("\nasync function ", i);
 		const name = (/^\nasync function (\w+)/.exec(script.slice(fnStart)) || [])[1];
-		if (!["autoInvoiceAction", "openAutoSettings", "saveAutoSettings"].includes(name)) v.push(`an /api/auto-invoice/ call at offset ${i} is outside the gated functions`);
+		if (!GATED.includes(name)) v.push(`an /api/auto-invoice/ call at offset ${i} is outside the gated functions`);
 	}
 	return v;
 }
@@ -449,7 +459,7 @@ function autoClientViolations(src) {
 	ok(`the automatic drafts' routes are called only by CompletedLoadsTab.vue (${callers.join(", ")})`, callers.join() === "client/src/components/dashboard/CompletedLoadsTab.vue");
 	for (const [name, from, to] of [
 		["the row chip shows to every role", '<span v-if="auth.isSuperAdmin && autoChip(job)" class="auto-chip"', '<span v-if="autoChip(job)" class="auto-chip"'],
-		["the Needs attention toggle shows to every role", 'v-if="auth.isSuperAdmin && autoAttentionCount > 0"', 'v-if="autoAttentionCount > 0"'],
+		["the Needs attention toggle shows to every role", 'v-if="auth.isSuperAdmin && (autoAttentionCount > 0 || autoAttentionOnly)"', 'v-if="autoAttentionCount > 0 || autoAttentionOnly"'],
 		["the settings dialog mounts for every role", '<Dialog v-if="auth.isSuperAdmin" :open="autoSettingsOpen"', '<Dialog :open="autoSettingsOpen"'],
 		["Try again runs for every role", "async function autoInvoiceAction(kind) {\n  if (!auth.isSuperAdmin || ", "async function autoInvoiceAction(kind) {\n  if ("],
 		["autoChip() words every role's rows", "const autoChip = (job) => (auth.isSuperAdmin && job ? ", "const autoChip = (job) => (job ? "],
@@ -457,6 +467,73 @@ function autoClientViolations(src) {
 		if (TAB.split(from).length - 1 !== 1) { ok(`client mutant anchor found once: ${name}`, false); continue; }
 		ok(`MUTANT ${name}: caught`, autoClientViolations(TAB.replace(from, to)).length > 0);
 	}
+}
+
+// ===========================================================================
+console.log("\n§6  the factoring routes (and the button draft's \"Check Gmail\") admit Super Admin alone");
+// ===========================================================================
+// lib/factoring-routes.js mount(), from the module's text, registered on a
+// capturing app with the real requireRole: marking (its switch), "Handled in
+// Triumph's process" and the in-flight draft's resolve (no switch). Each answers
+// anyone but Super Admin at its first middleware, before the cross-site check.
+const FACTORING_FILE = path.join(ROOT, "lib", "factoring-routes.js");
+const FACTORING_SRC = fs.existsSync(FACTORING_FILE) ? fs.readFileSync(FACTORING_FILE, "utf8") : "";
+function factoringRoutes(src) {
+	const mod = { exports: {} };
+	new Function("module", "exports", "require", src)(mod, mod.exports, require("module").createRequire(FACTORING_FILE));
+	const regs = [];
+	const app = {};
+	for (const verb of ["get", "put", "post", "patch", "delete", "all", "use"]) app[verb] = (p, ...chain) => { regs.push({ verb, paths: [p], chain }); };
+	mod.exports.create({ db: null, env: {} }).mount(app, { requireRole, refuseCrossSite: passThrough });
+	return regs;
+}
+function factoringGateViolations(src) {
+	const v = [];
+	for (const route of factoringRoutes(src)) {
+		const label = `${route.verb.toUpperCase()} ${route.paths[0]}`;
+		if (!call(route, route.verb, USERS["Super Admin"]).reached) v.push(`${label}: Super Admin does not reach the handler`);
+		for (const role of ["Dispatcher", "Driver", "Investor"]) {
+			const r = call(route, route.verb, USERS[role]);
+			if (r.reached || r.status !== 403) v.push(`${label}: ${role} gets ${r.reached ? "the handler" : r.status}`);
+			else if (r.stubCalls) v.push(`${label}: ${role}'s refusal ran ${r.stubCalls} middleware after the gate`);
+		}
+		const anon = call(route, route.verb, null);
+		if (anon.reached || anon.status !== 401) v.push(`${label}: no session gets ${anon.reached ? "the handler" : anon.status}`);
+		const first = route.chain[0] && route.chain[0].toString();
+		if (!first || !/roles\.includes/.test(first)) v.push(`${label}: the role gate is not the first middleware`);
+		if (route.chain.length !== 3 || route.chain[1] !== passThrough) v.push(`${label}: the cross-site guard does not follow the role gate`);
+	}
+	return v;
+}
+{
+	ok("lib/factoring-routes.js exists (FAILS ON THE OLD CODE)", FACTORING_SRC.length > 0);
+	const routes = FACTORING_SRC ? factoringRoutes(FACTORING_SRC) : [];
+	const fPaths = routes.map((r) => `${r.verb.toUpperCase()} ${r.paths[0]}`).sort();
+	ok(`the factoring routes are exactly the known five, Process with Triumph's two among them (${fPaths.join(", ")})`, fPaths.join() === [
+		"POST /api/factoring/loads/:loadKey",
+		"POST /api/factoring/loads/:loadKey/handled-outside",
+		"POST /api/factoring/process-with-triumph",
+		"POST /api/factoring/triumph-retry",
+		"POST /api/loads/:loadId/invoice-draft-inflight/resolve",
+	].join());
+	const fv = FACTORING_SRC ? factoringGateViolations(FACTORING_SRC) : ["no module"];
+	ok("every one admits Super Admin alone, at its first middleware, then the cross-site guard", fv.length === 0, fv.join("; "));
+	const start = SRC.indexOf("// <factoring-wiring>");
+	const end = SRC.indexOf("// </factoring-wiring>");
+	const block = start >= 0 && end > start ? SRC.slice(start, end) : "";
+	ok("server.js mounts them from its <factoring-wiring> block, with its own requireRole and refuseCrossSite, and nowhere else",
+		block.split("factoringRoutes.mount(").length === 2 && /factoringRoutes\.mount\(app, \{ requireRole, refuseCrossSite, assistantBodyRule, assistantMoneyGuard: assistantMoney\.route \}\);/.test(block) &&
+		SRC.split("factoringRoutes.mount(").length === 2 && !/["']\/api\/factoring\//.test(SRC) && !/invoice-draft-inflight/.test(SRC));
+	const from = 'requireRole("Super Admin")';
+	if (FACTORING_SRC.split(from).length - 1 !== 5) ok("factoring mutant anchor found on each of the five routes", false);
+	else {
+		const v = factoringGateViolations(FACTORING_SRC.split(from).join('requireRole("Super Admin", "Dispatcher")'));
+		ok(`MUTANT Dispatcher re-admitted to the factoring routes: caught (${v.length} violation(s))`, v.filter((s) => s.includes("Dispatcher gets the handler")).length === 5);
+	}
+	const xs = "const crossSite = refuseCrossSite ? [refuseCrossSite] : [];";
+	if (FACTORING_SRC.split(xs).length - 1 !== 1) ok("factoring cross-site mutant anchor found once", false);
+	else ok("MUTANT the cross-site guard dropped from the factoring routes: caught",
+		factoringGateViolations(FACTORING_SRC.replace(xs, "const crossSite = [];")).some((s) => s.includes("cross-site")));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

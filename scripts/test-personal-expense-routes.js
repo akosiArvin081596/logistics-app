@@ -41,6 +41,32 @@
  *      no receipt date, or a date after today
  *   §15 W18 GET /api/expenses/all carries personalReceiptWeek (the flag), for
  *      the Mark dialog's text
+ * The status recorder (RECEIPT_STATUS_RECORDER_ENABLED, on only when exactly "true"):
+ *   §16 off: the mark prepares today's one status write exactly, writes no
+ *      recorder column and audits its approval as today
+ *   §17 on: a mark on a Pending receipt records the marker and approves it; on
+ *      an Approved one it records the marker and writes no "Pending -> Approved"
+ *      row; on a closed-month receipt the row is left byte for byte; on one dated
+ *      in a closed month but booked to an open one it approves as today and
+ *      records nothing; a person's approval during the mark's render gets no
+ *      second audit row; a person's Undo during it is left as the person set it;
+ *      a refused status write records nothing; never stamped unless in place
+ * The Personal tab's list (GET /api/expenses/personal/lines, read only):
+ *   §18 Super Admin only: Dispatcher, Driver and Investor 403, signed out 401,
+ *      and nothing is read before the gate refuses; its own read-sized limiter,
+ *      per user, after the gate
+ *   §19 with the receipt's week on: one row per Personal line (a receipt marked
+ *      again after a reversal lists both), newest receipt date first, each with
+ *      its driver, receipt date, merchant and the summary the receipts get
+ *      (personalSummaryByExpense()); the total counts every state but reversed;
+ *      voided lines are not listed; the driver box matches any spelling
+ *      (normalizeDriverName()); from/to on the line's receipt date
+ *   §20 refusals: a date that is not a real YYYY-MM-DD, a driver that is not one
+ *      string of at most 100 characters (400); more than 5,000 lines in the
+ *      dates (422), never a cut list with a wrong total
+ *   §21 the marks switched off, and the receipt's week off: the lines still list
+ *   §22 two spellings of one driver: the box names him once (the spelling on
+ *      most of his lines) and picking him lists both spellings' lines
  *
  * Pure: no server, no app.db, no network.
  * Run: node scripts/test-personal-expense-routes.js    # exits 1 on failure
@@ -53,12 +79,74 @@ const { check, section, finish } = makeChecker();
 
 const ON = { PERSONAL_EXPENSE_DEDUCTIONS_ENABLED: "true" };
 const WEEK_ON = { ...ON, PERSONAL_RECEIPT_WEEK_ENABLED: "true" };
+const RECORDER_ON = { ...ON, RECEIPT_STATUS_RECORDER_ENABLED: "true" };
 const world = (env = ON, opts = {}) => buildPersonalWorld({ env, ...opts });
+// The recorder's four columns on a receipt, or the error reading them.
+const STAMP_COLS = ["status_by_role", "status_by_id", "status_by_name", "status_at"];
+const EMPTY_STAMP = ["", null, "", ""];
+function stampOf(w, id) {
+	try {
+		const r = w.db.prepare(`SELECT ${STAMP_COLS.join(", ")} FROM expenses WHERE id = ?`).get(id);
+		return r ? STAMP_COLS.map((c) => r[c]) : "row missing";
+	} catch (e) {
+		return `unreadable: ${e.message}`;
+	}
+}
+const MARKER = ["Super Admin", 1, "super_admin"];
+const statusOf = (w, id) => w.db.prepare("SELECT status FROM expenses WHERE id = ?").get(id).status;
+// A person's status write as the recorder makes it, for the races below.
+const personSets = (w, id, status) => w.db.prepare("UPDATE expenses SET status = ?, status_by_role = 'Dispatcher', status_by_id = 2, status_by_name = 'dispatch_a', status_at = '2026-10-15T16:00:00.000Z' WHERE id = ?").run(status, id);
 // A receipt of the runner's own, beyond the world's eleven (made up, Approved).
 function addReceipt(w, { id, driver = "Test Driver A", type = "Food", amount = 45.5, date, vendor = "EXAMPLE DINER #3", truck = "T-1", owner = 7 }) {
 	const day = date || "2026-10-15";
 	w.db.prepare(`INSERT INTO expenses (id, timestamp, driver, type, amount, date, status, vendor, truck_unit, owner_id, created_at, description)
 		VALUES (?, ?, ?, ?, ?, ?, 'Approved', ?, ?, ?, ?, '')`).run(id, `${day}T15:00:00.000Z`, driver, type, amount, date, vendor, truck, owner, `${day} 15:00:00`);
+}
+
+// The Personal tab's list, lifted beside the world's routes. A build without it
+// answers "no route", so each of its checks fails instead of the runner.
+const LINES_HEAD = 'app.get("/api/expenses/personal/lines", requireRole("Super Admin"), personalLinesLimiter, (req, res) => {';
+const LINES_EXTRA = { routes: { personalLines: LINES_HEAD }, tag: "personal-lines" };
+async function readLines(w, query = {}, as = "admin") {
+	try {
+		return await w.call("GET", "/api/expenses/personal/lines", { as, query });
+	} catch (e) {
+		return { status: `no route (${e.message})`, body: null };
+	}
+}
+const listed = (r) => ((r.body && r.body.lines) || []).map((l) => [l.expense_id, l.personal && l.personal.state]);
+const totalsOf = (r) => (r.body && r.body.totals) || null;
+const totals = (cents, text, lines, reversedCents, reversedText, reversedLines) =>
+	({ cents, text, lines, reversed_cents: reversedCents, reversed_text: reversedText, reversed_lines: reversedLines });
+// A reversal as the reverse route leaves one (made-up): a 'reverse' row naming the
+// receipt's live charge, and the charge pointing back at it. Neither is on an invoice.
+function reverseByHand(w, expenseId) {
+	const d = w.lines("expense_id = ? AND kind = 'deduct' AND voided_at = '' AND reversed_by_id IS NULL", expenseId)[0];
+	const id = Number(w.db.prepare(`INSERT INTO expense_personal (expense_id, kind, reverses_id, cents, receipt_cents, merchant, receipt_date, cost_period, in_place, book_date, week_start, created_at, created_by, created_by_id, created_role)
+		VALUES (?, 'reverse', ?, ?, ?, ?, ?, ?, ?, ?, ?, 't', 'super_admin', 1, 'Super Admin')`)
+		.run(expenseId, d.id, d.cents, d.receipt_cents, d.merchant, d.receipt_date, d.cost_period, d.in_place, d.book_date, d.week_start).lastInsertRowid);
+	w.db.prepare("UPDATE expense_personal SET reversed_by_id = ? WHERE id = ?").run(id, d.id);
+}
+// The tab's made-up lines, the receipt's week on (clock Thu 2026-10-15):
+//   A   R1 $200 and R5 $50 marked, then on A's Draft for the week of Oct 10;
+//       R50 $25 marked and reversed, then marked again for $10 (on the same Draft)
+//   B   R11 $30 waiting; R51 $80 dated Sep 28 (closed September), carried
+//   Op  R8 marked, then undone (voided)
+async function seedLines(w) {
+	addReceipt(w, { id: 50, type: "Food", amount: 25, date: "2026-10-12" });
+	addReceipt(w, { id: 51, driver: "Test Driver B", type: "Fuel", amount: 80, date: "2026-09-28", vendor: "EXAMPLE FUEL #12", truck: "T-3", owner: 0 });
+	const out = [];
+	out.push(await w.call("POST", "/api/expenses/1/personal", { body: {} }));
+	out.push(await w.call("POST", "/api/expenses/5/personal", { body: { amount: 50 } }));
+	out.push(await w.call("POST", "/api/expenses/50/personal", { body: {} }));
+	reverseByHand(w, 50);
+	out.push(await w.call("POST", "/api/expenses/11/personal", { body: {} }));
+	out.push(await w.call("POST", "/api/expenses/51/personal", { body: {} }));
+	out.push(await w.call("POST", "/api/expenses/8/personal", { body: {} }));
+	out.push(await w.call("DELETE", "/api/expenses/8/personal", { body: {} }));
+	const g = await w.generate("Test Driver A");
+	out.push(await w.call("POST", "/api/expenses/50/personal", { body: { amount: 10 } }));
+	return { statuses: out.map((r) => r.status), generated: g.status };
 }
 
 (async () => {
@@ -258,7 +346,7 @@ function addReceipt(w, { id, driver = "Test Driver A", type = "Food", amount = 4
 	section("§10 every Personal route is rate limited, after its gate");
 	{
 		const heads = [
-			'app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
+			'app.post("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, assistantBodyRule, personalMoneyGuard, personalRouteLimiter, async (req, res) => {',
 			'app.delete("/api/expenses/:id/personal", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
 			'app.post("/api/expenses/:id/personal/reverse", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
 			'app.post("/api/invoices/personal-corrections", requireRole("Super Admin"), refuseCrossOrigin, personalRouteLimiter, async (req, res) => {',
@@ -385,6 +473,262 @@ function addReceipt(w, { id, driver = "Test Driver A", type = "Food", amount = 4
 			w.cleanup();
 		}
 		check("GET /api/expenses/all: personalReceiptWeek true only when the flag is exactly \"true\"", got, [true, false, false]);
+	}
+
+	section("§16 the status recorder off: the mark's write is today's");
+	for (const [label, env] of [["unset", ON], ["'1'", { ...ON, RECEIPT_STATUS_RECORDER_ENABLED: "1" }], ["'TRUE'", { ...ON, RECEIPT_STATUS_RECORDER_ENABLED: "TRUE" }]]) {
+		const w = world(env);
+		const seen = [];
+		const prepare = w.db.prepare.bind(w.db);
+		w.db.prepare = (sql) => { seen.push(sql); return prepare(sql); };
+		const r = await w.call("POST", "/api/expenses/2/personal", { body: {} });
+		w.db.prepare = prepare;
+		check(`recorder ${label}: marking Pending R2 approves it, as today`, [r.status, statusOf(w, 2)], [201, "Approved"]);
+		check(`recorder ${label}: its one status write is today's statement exactly`,
+			seen.filter((s) => /^\s*UPDATE expenses\b/.test(s)), ["UPDATE expenses SET status = 'Approved' WHERE id = ? AND status = 'Pending'"]);
+		check(`recorder ${label}: no statement names a recorder column`, seen.filter((s) => /status_by_|status_at/.test(s)), []);
+		check(`recorder ${label}: R2 keeps the four columns empty`, stampOf(w, 2), EMPTY_STAMP);
+		check(`recorder ${label}: the approval's audit row, as today`, w.audits("update_expense_status").map((a) => a.entity_id), ["2"]);
+		w.cleanup();
+	}
+
+	section("§17 the status recorder on: the mark records the marker, in open months only");
+	{
+		const w = world(RECORDER_ON);
+		const r2 = await w.call("POST", "/api/expenses/2/personal", { body: {} });
+		const s2 = stampOf(w, 2);
+		check("a mark on Pending R2 (open month): 201, approved, the marker recorded", [r2.status, statusOf(w, 2), Array.isArray(s2) ? s2.slice(0, 3) : s2], [201, "Approved", MARKER]);
+		// The world's clock: the stamp is taken at the write, no earlier than the line it placed.
+		const line2 = w.lines("expense_id = 2")[0] || {};
+		check("…at the write, ISO-8601 UTC", Array.isArray(s2) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s2[3]) && s2[3] >= String(line2.created_at || "~"), true);
+		check("…and its implied approval audited once", w.audits("update_expense_status").map((a) => [a.entity_id, /Pending -> Approved \(marked Personal/.test(a.details)]), [["2", true]]);
+
+		const r1 = await w.call("POST", "/api/expenses/1/personal", { body: {} });
+		const s1 = stampOf(w, 1);
+		check("a mark on Approved R1: 201, still Approved, the marker recorded", [r1.status, statusOf(w, 1), Array.isArray(s1) ? s1.slice(0, 3) : s1], [201, "Approved", MARKER]);
+		check("…and no \"Pending -> Approved\" row for R1", w.audits("update_expense_status").filter((a) => a.entity_id === "1").length, 0);
+
+		const rej = await w.call("PUT", "/api/expenses/1/status", { as: "dispatcher", body: { status: "Rejected" } });
+		check("a status write refused for the Personal line (409 EXPENSE_PERSONAL) records nothing", [rej.status, rej.body && rej.body.code, stampOf(w, 1)], [409, "EXPENSE_PERSONAL", s1]);
+
+		const before3 = w.db.prepare("SELECT * FROM expenses WHERE id = 3").get();
+		const r3 = await w.call("POST", "/api/expenses/3/personal", { body: {} });
+		check("a mark on Pending R3 in closed August: 201, a credit in the open month", [r3.status, w.lines("expense_id = 3").map((l) => l.in_place)], [201, [0]]);
+		check("…and R3's row is byte for byte as it was", w.db.prepare("SELECT * FROM expenses WHERE id = 3").get(), before3);
+
+		addReceipt(w, { id: 30, type: "Fuel", vendor: "EXAMPLE FUEL #12", date: "2026-08-20" });
+		w.db.prepare("UPDATE expenses SET status = 'Pending', posted_period = '2026-10' WHERE id = 30").run();
+		const r30 = await w.call("POST", "/api/expenses/30/personal", { body: {} });
+		check("a mark on a receipt dated in closed August, booked to October: approved as today, nothing recorded",
+			[r30.status, statusOf(w, 30), stampOf(w, 30), w.audits("update_expense_status").filter((a) => a.entity_id === "30").length], [201, "Approved", EMPTY_STAMP, 1]);
+		w.cleanup();
+	}
+	{
+		// Pending when marked; a person approves it while the invoice is drawn.
+		const w = world(RECORDER_ON);
+		addReceipt(w, { id: 40, type: "Fuel", vendor: "EXAMPLE FUEL #12", date: "2026-10-12", amount: 45.5 });
+		w.db.prepare("UPDATE expenses SET status = 'Pending' WHERE id = 40").run();
+		const g = await w.generate("Test Driver A");
+		w.db.prepare("UPDATE invoices SET status = 'Submitted' WHERE id = ?").run(g.body.invoice.id);
+		let drawn = 0;
+		w.hooks.render = async (t, d, def) => { drawn++; personSets(w, 40, "Approved"); return def(t, d); };
+		const r = await w.call("POST", "/api/expenses/40/personal", { body: {} });
+		const s = stampOf(w, 40);
+		check("a person approves during the mark's render: 201, Approved, the marker recorded last",
+			[r.status, drawn > 0, statusOf(w, 40), Array.isArray(s) ? s.slice(0, 3) : s], [201, true, "Approved", MARKER]);
+		check("…and the mark writes no \"Pending -> Approved\" row (it approved nothing)", w.audits("update_expense_status").filter((a) => a.entity_id === "40").length, 0);
+		w.cleanup();
+	}
+	{
+		// Approved when marked; a person undoes it to Pending while the invoice is drawn.
+		const w = world(RECORDER_ON);
+		addReceipt(w, { id: 41, type: "Fuel", vendor: "EXAMPLE FUEL #12", date: "2026-10-12", amount: 45.5 });
+		const g = await w.generate("Test Driver A");
+		w.db.prepare("UPDATE invoices SET status = 'Submitted' WHERE id = ?").run(g.body.invoice.id);
+		let drawn = 0;
+		w.hooks.render = async (t, d, def) => { drawn++; personSets(w, 41, "Pending"); return def(t, d); };
+		const r = await w.call("POST", "/api/expenses/41/personal", { body: {} });
+		check("a person's Undo during the mark's render stands: Pending, the person still recorded, no audit row",
+			[r.status, drawn > 0, statusOf(w, 41), stampOf(w, 41), w.audits("update_expense_status").filter((a) => a.entity_id === "41").length],
+			[201, true, "Pending", ["Dispatcher", 2, "dispatch_a", "2026-10-15T16:00:00.000Z"], 0]);
+		w.cleanup();
+	}
+	{
+		// Dated in closed August, booked to October, Approved when marked; a person
+		// undoes it while the invoice is drawn. The mark approves only what it found Pending.
+		const w = world(RECORDER_ON);
+		addReceipt(w, { id: 42, type: "Fuel", vendor: "EXAMPLE FUEL #12", date: "2026-08-20", amount: 45.5 });
+		w.db.prepare("UPDATE expenses SET posted_period = '2026-10' WHERE id = 42").run();
+		const g = await w.generate("Test Driver A");
+		w.db.prepare("UPDATE invoices SET status = 'Submitted' WHERE id = ?").run(g.body.invoice.id);
+		let drawn = 0;
+		w.hooks.render = async (t, d, def) => { drawn++; personSets(w, 42, "Pending"); return def(t, d); };
+		const r = await w.call("POST", "/api/expenses/42/personal", { body: {} });
+		check("…the same Undo on a receipt booked out of a closed month stands too: Pending, the person recorded, no audit row",
+			[r.status, drawn > 0, statusOf(w, 42), stampOf(w, 42), w.audits("update_expense_status").filter((a) => a.entity_id === "42").length],
+			[201, true, "Pending", ["Dispatcher", 2, "dispatch_a", "2026-10-15T16:00:00.000Z"], 0]);
+		w.cleanup();
+	}
+	{
+		// The rule itself: no stamp unless the line is placed in place, whatever the row's months.
+		const w = world(RECORDER_ON);
+		let out;
+		try {
+			const recorder = require("../lib/receipt-status-recorder");
+			out = recorder.markPersonalWrite(w.db, { id: 1, user: { id: 1, username: "super_admin", role: "Super Admin" }, at: "2026-10-15T17:00:00.000Z", inPlace: false, approve: false, rowLocked: () => false });
+		} catch (e) {
+			out = `unavailable: ${e.message}`;
+		}
+		check("a line not placed in place stamps nothing, even on an Approved receipt in an open month",
+			[out, stampOf(w, 1), statusOf(w, 1)], [{ approved: false, stamped: false }, EMPTY_STAMP, "Approved"]);
+		w.cleanup();
+	}
+
+	section("§18 the Personal tab's list: Super Admin only, refused before any read");
+	{
+		const w = world(WEEK_ON, { extra: LINES_EXTRA });
+		await w.call("POST", "/api/expenses/1/personal", { body: {} });
+		const seen = [];
+		const prepare = w.db.prepare.bind(w.db);
+		w.db.prepare = (sql) => { seen.push(sql); return prepare(sql); };
+		const got = [];
+		for (const as of ["dispatcher", "driverA", "investor", null]) {
+			const r = await readLines(w, {}, as);
+			got.push([r.status, r.body && r.body.lines !== undefined]);
+		}
+		w.db.prepare = prepare;
+		check("Dispatcher, Driver, Investor 403; signed out 401; none gets a list", got, [[403, false], [403, false], [403, false], [401, false]]);
+		check("…and nothing was read for them", seen, []);
+		const ok = await readLines(w);
+		check("Super Admin: 200 with the one line", [ok.status, listed(ok)], [200, [[1, "pending"]]]);
+		check("the route is mounted with requireRole(\"Super Admin\") first, then its own limiter", SRC.split(`\n${LINES_HEAD}\n`).length - 1, 1);
+		const at = SRC.indexOf("\nconst personalLinesLimiter = rateLimit({");
+		const decl = at < 0 ? "" : SRC.slice(at, SRC.indexOf("\n});", at));
+		check("…a read-sized express-rate-limit, per signed-in user (the IP only without a session), declared before the route",
+			[/windowMs: [\d* ]+,/.test(decl), Number((decl.match(/max: (\d+),/) || [])[1]) >= 600,
+				/keyGenerator: \(req\) => \{\s*const id = req\.session\?\.user\?\.id;\s*return id \? `u:\$\{id\}` : `ip:\$\{ipKeyGenerator\(req\.ip\)\}`;\s*\},/.test(decl),
+				at >= 0 && at < SRC.indexOf(`\n${LINES_HEAD}`)],
+			[true, true, true, true]);
+		w.cleanup();
+	}
+
+	section("§19 the Personal tab's list, the receipt's week on: each line, its state, and the total");
+	{
+		const w = world(WEEK_ON, { extra: LINES_EXTRA });
+		const seeded = await seedLines(w);
+		check("setup: the marks, the undo, the generation and the second mark of R50 all went through", seeded, { statuses: [201, 201, 201, 201, 201, 201, 200, 201], generated: 200 });
+		const all = await readLines(w);
+		check("all drivers: one row per line, newest receipt date first (R50's reversed line and its new one both listed; R8's voided line not)",
+			[all.status, listed(all)], [200, [[11, "pending"], [50, "invoiced"], [50, "reversed"], [1, "invoiced"], [5, "invoiced"], [51, "carried"]]]);
+		check("…the total counts every line but the reversed one: $30 + $10 + $200 + $50 + $80",
+			totalsOf(all), totals(37000, "$370.00", 5, 2500, "$25.00", 1));
+		check("…the driver box lists each driver with a line (Op's only line is voided)", all.body && all.body.drivers, ["Test Driver A", "Test Driver B"]);
+		const byLine = (r, expenseId, state) => ((r.body && r.body.lines) || []).find((l) => l.expense_id === expenseId && l.personal && l.personal.state === state) || {};
+		check("each row names the receipt's driver, its date and the line's merchant",
+			[[1, "invoiced"], [51, "carried"]].map(([id, s]) => { const l = byLine(all, id, s); return [l.driver, l.receipt_date, l.merchant]; }),
+			[["Test Driver A", "2026-10-12", "Pilot #123"], ["Test Driver B", "2026-09-28", "EXAMPLE FUEL #12"]]);
+		const carried = byLine(all, 51, "carried").personal || {};
+		check("the carried line says why, in the server's words",
+			[carried.amount_text, carried.wait_text], ["$80.00", "the week of Sep 26 - Oct 2, 2026 touches closed September; it goes on the next weekly invoice"]);
+		const onDraft = byLine(all, 1, "invoiced").personal || {};
+		check("a line on the Draft names its invoice and is not final", [/^\S+$/.test(String(onDraft.invoice_number || "")), onDraft.final], [true, false]);
+		const rows = Object.fromEntries(((await w.call("GET", "/api/expenses/all")).body.expenses || []).map((e) => [e.id, e]));
+		const strip = (p) => { if (!p) return null; const { can_undo, can_reverse, ...rest } = p; return rest; };
+		check("each live line carries exactly the summary its receipt shows on All Expenses (less the Undo and Reverse buttons' fields)",
+			[[1, "invoiced"], [5, "invoiced"], [50, "invoiced"], [11, "pending"], [51, "carried"]].map(([id, s]) => JSON.stringify(byLine(all, id, s).personal) === JSON.stringify(strip(rows[id] && rows[id].personal))),
+			[true, true, true, true, true]);
+		const wire = JSON.parse(JSON.stringify(all.body || {}));
+		check("…and on the wire no row carries the ledger row behind it", (wire.lines || []).some((l) => "row" in (l.personal || {}) || "created_by" in l || "created_by" in (l.personal || {})), false);
+
+		const a = await readLines(w, { driver: "Test Driver A" });
+		check("Test Driver A: his four lines, $260.00 over 3 (the reversed $25.00 apart)",
+			[listed(a), totalsOf(a)], [[[50, "invoiced"], [50, "reversed"], [1, "invoiced"], [5, "invoiced"]], totals(26000, "$260.00", 3, 2500, "$25.00", 1)]);
+		const spelled = await readLines(w, { driver: "  test   DRIVER a " });
+		check("…any spelling of his name finds the same lines", [listed(spelled), totalsOf(spelled)], [listed(a), totalsOf(a)]);
+		const b = await readLines(w, { driver: "Test Driver B" });
+		check("Test Driver B: waiting and carried, $110.00 over 2, nothing reversed", [listed(b), totalsOf(b)], [[[11, "pending"], [51, "carried"]], totals(11000, "$110.00", 2, 0, "$0.00", 0)]);
+		const bOct = await readLines(w, { driver: "Test Driver B", from: "2026-10-01", to: "2026-10-31" });
+		check("…from Oct 1 to Oct 31 on the receipt date: R11 only, $30.00", [listed(bOct), totalsOf(bOct)], [[[11, "pending"]], totals(3000, "$30.00", 1, 0, "$0.00", 0)]);
+		const bEdges = await readLines(w, { driver: "Test Driver B", from: "2026-09-28", to: "2026-10-13" });
+		check("…from Sep 28 to Oct 13, the two receipt dates themselves: both lines (each end counts)", listed(bEdges), [[11, "pending"], [51, "carried"]]);
+		const sep = await readLines(w, { to: "2026-09-30" });
+		check("all drivers to Sep 30: R51 only", [listed(sep), totalsOf(sep)], [[[51, "carried"]], totals(8000, "$80.00", 1, 0, "$0.00", 0)]);
+		const op = await readLines(w, { driver: "Test Owner Op" });
+		check("Test Owner Op (his one line undone): no rows, $0.00", [op.status, listed(op), totalsOf(op)], [200, [], totals(0, "$0.00", 0, 0, "$0.00", 0)]);
+		const before = JSON.stringify(w.db.prepare("SELECT * FROM expense_personal ORDER BY id").all());
+		const auditsBefore = w.db.prepare("SELECT COUNT(*) AS n FROM audit_trail").get().n;
+		const n = w.notifications.length;
+		await readLines(w);
+		await readLines(w, { driver: "Test Driver A" });
+		check("reading writes nothing: the ledger, the audit trail and the notifications as they were",
+			[JSON.stringify(w.db.prepare("SELECT * FROM expense_personal ORDER BY id").all()) === before, w.db.prepare("SELECT COUNT(*) AS n FROM audit_trail").get().n, w.notifications.length],
+			[true, auditsBefore, n]);
+		w.cleanup();
+	}
+
+	section("§20 the Personal tab's list: refusals");
+	{
+		const w = world(WEEK_ON, { extra: LINES_EXTRA });
+		await w.call("POST", "/api/expenses/1/personal", { body: {} });
+		const refused = [];
+		for (const query of [{ from: "2026-13-01" }, { to: "2026-02-30" }, { from: "10/01/2026" }, { from: ["2026-10-01", "2026-10-02"] }, { to: ["2026-10-31"] }]) {
+			const r = await readLines(w, query);
+			refused.push([r.status, r.body && r.body.code]);
+		}
+		check("a date that is not one real YYYY-MM-DD (a one-item list included): 400 INVALID_DATE", refused,
+			[[400, "INVALID_DATE"], [400, "INVALID_DATE"], [400, "INVALID_DATE"], [400, "INVALID_DATE"], [400, "INVALID_DATE"]]);
+		const drivers = [];
+		for (const driver of [["Test Driver A", "Test Driver B"], "x".repeat(101), { a: 1 }]) {
+			const r = await readLines(w, { driver });
+			drivers.push([r.status, r.body && r.body.code]);
+		}
+		check("a driver that is not one string of at most 100 characters: 400 INVALID_DRIVER", drivers, [[400, "INVALID_DRIVER"], [400, "INVALID_DRIVER"], [400, "INVALID_DRIVER"]]);
+		const fits = await readLines(w, { driver: "x".repeat(100) });
+		check("…100 characters is a driver with no lines", [fits.status, listed(fits)], [200, []]);
+		// Made-up reversed $1.00 lines dated Jan 5 (reversed, so no live-line index stands in the way).
+		const ins = w.db.prepare(`INSERT INTO expense_personal (expense_id, kind, cents, receipt_cents, merchant, receipt_date, cost_period, in_place, book_date, week_start, reversed_by_id, created_at, created_by, created_by_id, created_role)
+			VALUES (5, 'deduct', 100, 30000, 'Pilot #123', '2026-01-05', '2026-01', 1, '2026-01-05', '2026-01-03', 999999, 't', 'super_admin', 1, 'Super Admin')`);
+		w.db.transaction(() => { for (let i = 0; i < 4999; i++) ins.run(); })();
+		const full = await readLines(w);
+		check("exactly 5,000 lines in the dates: 200, all listed, R1's $200.00 counted and the 4,999 reversed apart",
+			[full.status, ((full.body && full.body.lines) || []).length, totalsOf(full)], [200, 5000, totals(20000, "$200.00", 1, 499900, "$4,999.00", 4999)]);
+		ins.run();
+		const many = await readLines(w);
+		check("more than 5,000 lines in the dates: 422 PERSONAL_LINES_TOO_MANY, no list and no total",
+			[many.status, many.body && many.body.code, many.body && many.body.lines, many.body && many.body.totals], [422, "PERSONAL_LINES_TOO_MANY", undefined, undefined]);
+		const narrowed = await readLines(w, { from: "2026-10-01" });
+		check("…narrowed to October: 200, R1's line", [narrowed.status, listed(narrowed)], [200, [[1, "pending"]]]);
+		w.cleanup();
+	}
+
+	section("§21 the marks switched off, and the receipt's week off: the lines still list");
+	{
+		const w = world({}, { extra: LINES_EXTRA });
+		w.db.prepare(`INSERT INTO expense_personal (expense_id, kind, cents, receipt_cents, merchant, receipt_date, cost_period, in_place, book_date, week_start, created_at, created_by, created_by_id, created_role)
+			VALUES (1, 'deduct', 1500, 20000, 'Pilot #123', '2026-10-12', '2026-10', 1, '2026-10-12', '2026-10-10', 't', 'super_admin', 1, 'Super Admin')`).run();
+		const r = await readLines(w);
+		check("marks off: a line marked before still lists, with its total", [r.status, listed(r), totalsOf(r)], [200, [[1, "pending"]], totals(1500, "$15.00", 1, 0, "$0.00", 0)]);
+		w.cleanup();
+		const w2 = world(ON, { extra: LINES_EXTRA });
+		await w2.call("POST", "/api/expenses/1/personal", { body: {} });
+		const r2 = await readLines(w2);
+		const p = (r2.body && r2.body.lines && r2.body.lines[0] && r2.body.lines[0].personal) || {};
+		check("the receipt's week off: the line lists as the receipts show it (no wait_text or final)", [r2.status, p.state, "wait_text" in p, "final" in p], [200, "pending", false, false]);
+		w2.cleanup();
+	}
+
+	section("§22 two spellings of one driver: one name in the box, every line under it");
+	{
+		const w = world(WEEK_ON, { extra: LINES_EXTRA });
+		addReceipt(w, { id: 60, driver: "  test driver A ", type: "Food", amount: 12, date: "2026-10-13" });
+		for (const id of [1, 5, 60]) await w.call("POST", `/api/expenses/${id}/personal`, { body: {} });
+		const all = await readLines(w);
+		check("the box names him once, in the spelling on most of his lines", all.body && all.body.drivers, ["Test Driver A"]);
+		const a = await readLines(w, { driver: "Test Driver A" });
+		check("…and picking him lists all three lines, the stray spelling's included, $512.00",
+			[listed(a), ((a.body && a.body.lines) || []).map((l) => l.driver), totalsOf(a) && totalsOf(a).text],
+			[[[60, "pending"], [1, "pending"], [5, "pending"]], ["test driver A", "Test Driver A", "Test Driver A"], "$512.00"]);
+		w.cleanup();
 	}
 
 	finish();

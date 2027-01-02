@@ -132,13 +132,13 @@ try {
 		const { file, db } = makeDb("sessions");
 		const ins = db.prepare("INSERT INTO users (id, username, role, disabled_at) VALUES (?, ?, ?, ?)");
 		ins.run(7, "owner_named", "Super Admin", null);
-		ins.run(8, "arvin_named", "Super Admin", STAMP);
+		ins.run(8, "devel_named", "Super Admin", STAMP);
 		ins.run(20, "desk_one", "Dispatcher", null);
 		const later = new Date(Date.now() + 86400000).toISOString();
 		const sess = db.prepare("INSERT INTO sessions (sid, sess, expire) VALUES (?, ?, ?)");
 		const user = (u) => JSON.stringify({ cookie: {}, user: u });
 		sess.run("s1", user({ id: 7, username: "owner_named", role: "Super Admin" }), later);
-		sess.run("s2", user({ id: 8, username: "arvin_named", role: "Super Admin" }), later);
+		sess.run("s2", user({ id: 8, username: "devel_named", role: "Super Admin" }), later);
 		sess.run("s3", user({ id: 99, username: "ghost_user", role: "Dispatcher" }), later);
 		sess.run("s4", user({ id: 20, username: "desk_one", role: "Super Admin" }), later);
 		sess.run("s5", user({ username: "desk_one", role: "Dispatcher" }), later);
@@ -156,7 +156,7 @@ try {
 			/sessions read: 9 \(live: 5; not counted: 2 expired, 1 signed out, 1 unreadable\)/.test(r.out) &&
 			/would stay signed in: 1 \(Super Admin 1\)/.test(r.out) &&
 			/would be signed out: 4 \(Dispatcher: account not found 1, Dispatcher: no account id 1, Super Admin: disabled 1, Super Admin: role changed 1\)/.test(r.out), r.out);
-		ok("§2 no usernames and no account ids in its output", !/owner_named|arvin_named|ghost_user|desk_one|#\d|\b99\b/.test(r.out), r.out);
+		ok("§2 no usernames and no account ids in its output", !/owner_named|devel_named|ghost_user|desk_one|#\d|\b99\b/.test(r.out), r.out);
 		ok("§2 the database is opened read-only (the file is unchanged)", sha(file) === hash);
 		const fine = makeDb("fine");
 		fine.db.prepare("INSERT INTO users (id, username, role) VALUES (7, 'owner_named', 'Super Admin')").run();

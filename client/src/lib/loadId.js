@@ -16,7 +16,7 @@
 //      Taking either keeps this correct if the alias is ever dropped.
 //
 //   2. COMPARE THE SAME WAY THE SERVER DOES. Job Tracking holds both
-//      `513987502` and `#513987502`, and an expense stores whichever string its
+//      `990100020` and `#990100020`, and an expense stores whichever string its
 //      form sent, so an exact match hides real rows. loadIdKey() is the
 //      server's own comparison key — loadBelongsToDriver() and deduplicateLoads()
 //      in server.js, normalizeLoadId() in lib/ratecon-load.js: trim, lowercase,

@@ -32,20 +32,29 @@
             <div v-for="doc in onboardingDocs" :key="doc.doc_key" class="ob-doc-item" @click="openOnboardingDoc(doc)">
               <div class="ob-doc-icon" v-html="doc.signed ? '&#9989;' : '&#9723;'"></div>
               <div class="ob-doc-name">{{ doc.doc_name }}</div>
-              <div class="ob-doc-action">{{ doc.signed ? 'View' : 'Sign' }}</div>
+              <div class="ob-doc-action">{{ docAction(doc) }}</div>
             </div>
             <!-- Emergency contacts: only when the payload carries the counts (the server's flag) -->
-            <div v-if="signingStep.item" class="ob-doc-item ob-contacts" data-testid="ob-contacts">
+            <div
+              v-if="signingStep.item"
+              class="ob-doc-item ob-contacts"
+              :class="{ 'ob-contacts-open': canEditContacts }"
+              data-testid="ob-contacts"
+              @click="openContactsForm"
+            >
               <div class="ob-doc-icon" v-html="signingStep.item.done ? '&#9989;' : '&#9723;'"></div>
               <div class="ob-doc-name">
                 Emergency contacts
                 <div class="ob-contacts-sub">At least {{ signingStep.item.required }} people we can call if something happens on the road</div>
                 <div class="ob-contacts-count" data-testid="ob-contacts-count">{{ signingStep.item.label }}</div>
               </div>
-              <button v-if="canEditContacts" type="button" class="ob-doc-action ob-contacts-btn" data-testid="ob-contacts-btn" @click="showContactsForm = true">{{ signingStep.item.action }}</button>
+              <button v-if="canEditContacts" type="button" class="ob-doc-action ob-contacts-btn" data-testid="ob-contacts-btn" @click.stop="openContactsForm">{{ signingStep.item.action }}</button>
             </div>
           </div>
         </div>
+
+        <!-- Optional passenger authorization: never part of the step or its count -->
+        <PassengerAuthorizationsCard compact :driver-name="driverStore.driverName" :truck-unit="String(driverStore.truck?.unit_number ?? '')" />
 
         <!-- Next steps once the server has accepted the signing step -->
         <div v-if="stepAccepted" class="card ob-step">
@@ -62,6 +71,9 @@
             <p><b>The LogisX Safety Team</b></p>
           </div>
         </div>
+
+        <!-- Training videos: only where the server's placement says, from its status -->
+        <DriverTrainingVideos v-if="driverStore.trainingVideos === 'onboarding'" variant="onboarding" />
 
         <!-- Step 2: Complete -->
         <div class="card ob-step">
@@ -109,6 +121,29 @@
 
     <!-- NORMAL DRIVER UI — shown when fully onboarded (or no onboarding record) -->
     <template v-else>
+    <!-- Emergency contacts: asked once per app start until two are on file, never over
+         another window or while the truck reads as moving (contactsPromptDue()). -->
+    <EmergencyContactsPrompt v-if="canEditContacts" :show="showContactsPrompt" @add="contactsPromptAdd" @later="contactsPromptLater" />
+    <EmergencyContactsForm v-if="canEditContacts" :show="showContactsForm" @close="showContactsForm = false" @saved="contactsRevision++" />
+
+    <!-- Right after a sign-in: "What's new" or a first-time driver's tour offer, and the tour over
+         the real screens. Nothing here shows with the kill switch off. -->
+    <DriverReleaseNote
+      :view="releaseNote"
+      @acknowledge="release.noteAcknowledge"
+      @show-me="release.noteShowMe"
+      @take-tour="release.offerTake"
+      @skip-offer="release.offerSkip"
+    />
+    <DriverAppTour
+      v-if="releaseTour"
+      :view="releaseTour"
+      :videos="driverStore.trainingVideos === 'kit'"
+      @next="release.tourNext"
+      @skip="release.tourSkip"
+      @videos="tourToVideos"
+    />
+
     <!-- Welcome / Activation Modal — shown once when a driver first lands here after becoming fully onboarded -->
     <div v-if="showWelcomeModal" class="welcome-overlay" tabindex="-1" @click.self="dismissWelcome" @keydown.esc="dismissWelcome">
       <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
@@ -140,6 +175,8 @@
       :driver-name="driverName"
       :socket-connected="socket.isConnected.value"
       :has-ever-connected="socket.hasEverConnected.value"
+      fuel-chip-taps
+      @fuel-tap="handleFuelTap"
       @logout="handleLogout"
     />
 
@@ -147,6 +184,11 @@
     <main class="app-content">
       <!-- LOADS TAB -->
       <section v-if="currentTab === 'loads'" class="tab-panel">
+        <!-- His own week at a glance, at the top of the list and of a load's own page alike: only
+             with a good answer from the server, and with no word why otherwise. The place is
+             held from the first paint, so the buttons below it never move under his thumb. -->
+        <DriverWeekBar v-if="weekSlotHeld && showsMyWeek(auth.user?.role)" :bar="weekBar" @open="handleTabSwitch('performance')" />
+
         <!-- Load Detail Page -->
         <LoadDetail
           v-if="detailLoad"
@@ -156,6 +198,7 @@
           :has-active-job="driverStore.hasActiveJob"
           :truck="driverStore.truck"
           :load-expenses="detailLoadExpenses"
+          :open-fuel="fuelTapRow === detailLoad._rowIndex"
           :responding="isResponding(detailLoad)"
           :driver-position="driverPosition"
           :phone-gps-mode-active="phoneGpsModeActive"
@@ -167,6 +210,7 @@
           @accept="handleAcceptLoad"
           @decline="handleDeclineLoad"
           @enable-phone-gps="enablePhoneGps"
+          @fuel-opened="fuelTapRow = null"
         />
 
         <!-- Load List -->
@@ -177,6 +221,10 @@
                controls. The active-load action hero (status stepper,
                documents, expense form) lives BELOW the list.
                ============================================================ -->
+
+          <!-- A fresh signature a Super Admin asked for: only when the payload marks a
+               document with resign_requested (ONBOARDING_RESIGN_ENABLED). -->
+          <ResignRequestCard v-if="resignDocs.length" :docs="resignDocs" @sign="openOnboardingDoc" />
 
           <!-- His time off (R11 follow-up): one line while he is off and in
                the 7 days before. Only when the payload carried `timeOff`. -->
@@ -287,14 +335,28 @@
             :profile-picture-url="driverStore.profilePictureUrl"
             :driver-id="driverStore.driverDirectoryId"
           />
-          <!-- "My time off" (R11 follow-up), read-only. Only when the payload
-               carried `timeOff`; with no key the Kit is as it was. -->
+          <!-- "My time off" (R11 follow-up). Only when the payload carried
+               `timeOff`; with no key the Kit is as it was. With drivers'
+               requests on it also asks for days off. -->
           <DriverTimeOffCard
             v-if="driverStore.timeOff"
             :time-off="driverStore.timeOff"
             @message-dispatch="handleTabSwitch('messages')"
           />
         </template>
+        <!-- His emergency contacts: outside the loading template, so a refresh never re-reads them -->
+        <DriverEmergencyContactsCard v-if="canEditContacts" :revision="contactsRevision" @edit="openContactsForm" />
+        <!-- Passenger authorizations: outside the loading swap too, so a refresh never closes a form being signed -->
+        <PassengerAuthorizationsCard :driver-name="driverStore.driverName" :truck-unit="String(driverStore.truck?.unit_number ?? '')" />
+        <!-- Outside the loading swap: every refresh sets isLoading, and a playing video
+             must survive it. -->
+        <DriverTrainingVideos v-if="driverStore.trainingVideos === 'kit'" variant="kit" />
+        <section v-if="releaseFeatureOn" class="card tour-kit" data-testid="tour-kit-card">
+          <h3 class="tour-kit-title">{{ RELEASE_WORDS.kitTitle }}</h3>
+          <p class="tour-kit-text">{{ RELEASE_WORDS.kitText }}</p>
+          <button type="button" class="tour-kit-btn" data-testid="tour-kit-start" @click="release.startAppTour">{{ RELEASE_WORDS.kitButton }}</button>
+        </section>
+
       </section>
 
       <!-- NOTIFICATIONS TAB -->
@@ -332,6 +394,13 @@
         <div class="section-header">Invoices</div>
         <InvoiceTab />
       </section>
+
+      <!-- PERFORMANCE TAB: only after the server has answered for this viewer -->
+      <section v-if="currentTab === 'performance' && performanceTab" class="tab-panel" data-testid="perf-panel">
+        <div class="section-header">Past Performance</div>
+        <DriverPerformanceTab v-if="showsMyWeek(auth.user?.role)" @gone="performanceTab = false" />
+        <DriverPerformanceBoard v-else @gone="performanceTab = false" />
+      </section>
     </main>
 
     <!-- Bottom Navigation -->
@@ -339,7 +408,17 @@
       :current-tab="currentTab"
       :unread-count="driverStore.unreadCount"
       :unread-notif-count="driverStore.unreadNotifCount"
+      :show-performance="performanceTab"
       @switch="handleTabSwitch"
+    />
+
+    <!-- The signing window, for a document asked to be signed again -->
+    <DocumentSignModal
+      :show="showSignModal"
+      :doc="selectedDoc"
+      :driver-name="driverStore.driverName"
+      @close="showSignModal = false"
+      @signed="onDocSigned"
     />
 
     <!-- Decline confirmation overlay -->
@@ -383,12 +462,19 @@ import { useSocket } from '../composables/useSocket'
 import { useToast } from '../composables/useToast'
 import { useApi } from '../composables/useApi'
 import { useDriverPosition } from '../composables/useDriverPosition'
+import { fuelTapLoad } from '../lib/driverFuelView'
+import { statusPriorityScore } from '../lib/loadProgress'
 import { expensesForLoad } from '../lib/loadId'
 import { instructionsKey, isInstructionsEvent } from '../lib/loadInstructions'
 import { useVoiceNotesFeature } from '../composables/useVoiceNotesFeature'
 import { recordGate } from '../lib/voiceNoteGate'
 import { voiceNoteTitle } from '../lib/voiceNoteText'
-import { signingStepView } from '../lib/emergencyContacts'
+import { ONBOARDING_DOC_KEYS, contactsPromptDue, requiredSignedCount, signingStepView } from '../lib/emergencyContacts'
+import { LIVE_EVENT, NOTICE_TYPE, docAction, noticeDocKey, requestedDocs } from '../lib/resignRequest'
+import { isGoneAnswer, showsMyWeek, tabAfterAnswer, tabProbeUrl, weekBarView, weekFromAnswer } from '../lib/driverPerformance'
+import { WORDS as RELEASE_WORDS } from '../lib/driverReleaseNotices'
+import { takeSignIn } from '../lib/signInMoment'
+import { useDriverRelease } from '../composables/useDriverRelease'
 
 import DriverHeader from '../components/driver/DriverHeader.vue'
 import BottomNav from '../components/driver/BottomNav.vue'
@@ -402,9 +488,19 @@ import DocumentList from '../components/driver/DocumentList.vue'
 import LoadAssignedBanner from '../components/driver/LoadAssignedBanner.vue'
 import NotificationList from '../components/driver/NotificationList.vue'
 import DocumentSignModal from '../components/driver/DocumentSignModal.vue'
+import ResignRequestCard from '../components/driver/ResignRequestCard.vue'
 import EmergencyContactsForm from '../components/driver/EmergencyContactsForm.vue'
+import EmergencyContactsPrompt from '../components/driver/EmergencyContactsPrompt.vue'
+import DriverEmergencyContactsCard from '../components/driver/DriverEmergencyContactsCard.vue'
+import PassengerAuthorizationsCard from '../components/driver/PassengerAuthorizationsCard.vue'
 import InvoiceTab from '../components/driver/InvoiceTab.vue'
 import DriverTimeOffCard from '../components/driver/DriverTimeOffCard.vue'
+import DriverTrainingVideos from '../components/driver/DriverTrainingVideos.vue'
+import DriverPerformanceTab from '../components/driver/DriverPerformanceTab.vue'
+import DriverPerformanceBoard from '../components/driver/DriverPerformanceBoard.vue'
+import DriverWeekBar from '../components/driver/DriverWeekBar.vue'
+import DriverReleaseNote from '../components/driver/DriverReleaseNote.vue'
+import DriverAppTour from '../components/driver/DriverAppTour.vue'
 import EmptyState from '../components/shared/EmptyState.vue'
 import StatusBadge from '../components/shared/StatusBadge.vue'
 
@@ -436,11 +532,14 @@ const isOnboarding = computed(() => {
   return !!ob?.status && ob.status !== 'fully_onboarded'
 })
 const onboardingDocs = computed(() => driverStore.onboarding?.documents || [])
-const totalDocs = computed(() => driverStore.onboarding?.totalDocs || 6)
-const signedCount = computed(() => onboardingDocs.value.filter(d => d.signed).length)
+// Signed documents a Super Admin asked to be signed again (the payload's resign_requested).
+const resignDocs = computed(() => requestedDocs(driverStore.onboarding?.documents))
+const totalDocs = computed(() => driverStore.onboarding?.totalDocs || ONBOARDING_DOC_KEYS.length)
+// The five documents the server's step counts; a signed one under another key never counts.
+const signedCount = computed(() => requiredSignedCount(onboardingDocs.value))
 // Drug test progress is intentionally NOT shown to drivers (legal requirement).
-// Progress reflects the signing step only (the documents, and the emergency
-// contacts while the step is open); admin handles the final activation.
+// Progress is the signing step only: the documents, and the emergency contacts
+// while the step is open or once on file; admin handles the final activation.
 const signingStep = computed(() => signingStepView({
   status: driverStore.onboarding?.status,
   signed: signedCount.value,
@@ -452,6 +551,11 @@ const stepAccepted = computed(() => driverStore.onboarding?.status === 'document
 // The contacts item's button and form: a Driver only, as the routes behind them.
 const canEditContacts = computed(() => auth.user?.role === 'Driver' && !!driverStore.emergencyContacts)
 const showContactsForm = ref(false)
+function openContactsForm() {
+  if (canEditContacts.value) showContactsForm.value = true
+}
+// Moved on by each save in the form, so the Kit card reads the list again.
+const contactsRevision = ref(0)
 
 const currentTab = ref('loads')
 const selectedStatusRowIndex = ref(null)
@@ -658,24 +762,6 @@ const detailLoadExpenses = computed(() => {
 // load they're physically moving with, not the most recently sheet-rowed one.
 // A manual override (persisted per-driver) wins when the chosen load is
 // still in workingLoads; otherwise we fall back to priority-based pick.
-const STATUS_PRIORITY = [
-  /^in transit$/i,
-  /^at receiver$/i,
-  /^unloading$/i,
-  /^at shipper$/i,
-  /^loading$/i,
-  /^heading to shipper$/i,
-  /^assigned$/i,
-]
-
-function statusPriorityScore(status) {
-  const s = (status || '').trim()
-  for (let i = 0; i < STATUS_PRIORITY.length; i++) {
-    if (STATUS_PRIORITY[i].test(s)) return i
-  }
-  return STATUS_PRIORITY.length
-}
-
 function statusLoadStorageKey() {
   return `logisx_driver_status_load_${(driverName.value || 'anon').toLowerCase()}`
 }
@@ -755,6 +841,48 @@ function getLoadStatus(load) {
   return col ? (load[col] || '').trim() : ''
 }
 
+// The Performance tab exists only after the server answers 200 for this viewer: with the kill
+// switch off, or for a driver with no week to show, the app stays as it was.
+const performanceTab = ref(false)
+// Whether the server has said yes or no yet. A failed read says neither: "What's new" can't open
+// without this, or it would be read and marked seen without the Performance lines.
+const performanceKnown = ref(false)
+// The answer behind the load page's bar: here only, never the store or the browser's storage, so
+// a shared phone never shows the previous driver's week.
+const performanceWeek = ref(null)
+const weekBar = computed(() => (performanceTab.value ? weekBarView(performanceWeek.value) : null))
+// The bar's place on the page. It is held from the first paint, and a read only notes what it
+// should be: it changes when the page itself changes, so no answer moves a button under his thumb.
+const weekSlotHeld = ref(true)
+let weekSlotWanted = true
+let performanceReads = 0
+async function checkPerformanceTab() {
+  const role = auth.user?.role
+  const url = tabProbeUrl(role)
+  if (!url || isOnboarding.value) return
+  const mine = ++performanceReads
+  let status = 200
+  let answer = null
+  try {
+    answer = await api.get(url)
+  } catch (err) {
+    status = err.status ?? 0
+  }
+  if (!isMounted || mine !== performanceReads) return
+  performanceTab.value = tabAfterAnswer(status, performanceTab.value)
+  if (status === 200 || isGoneAnswer(status)) performanceKnown.value = true
+  performanceWeek.value = weekFromAnswer(role, status, answer)
+  weekSlotWanted = tabAfterAnswer(status, weekSlotWanted)
+}
+watch(performanceTab, (shown) => {
+  if (!shown && currentTab.value === 'performance') handleTabSwitch('loads')
+})
+// He moves between the list and a load's page, or comes back to the tab: the bar reads his week again.
+watch(() => (currentTab.value === 'loads' ? (detailLoad.value ? 'load' : 'list') : ''), (place) => {
+  weekSlotHeld.value = weekSlotWanted
+  if (place) checkPerformanceTab()
+})
+
 // Tab switching
 function handleTabSwitch(tab) {
   currentTab.value = tab
@@ -794,6 +922,14 @@ function handleNotificationTap(notif) {
       detailRowIndex.value = meta.rowIndex
     } else if (notif.type === 'message') {
       currentTab.value = 'messages'
+    } else if (notif.type === NOTICE_TYPE) {
+      // Still asked for: open its signing window. Signed again or withdrawn: the Kit lists it.
+      const doc = resignDocs.value.find((d) => d.doc_key === noticeDocKey(notif))
+      if (doc) openOnboardingDoc(doc)
+      else currentTab.value = 'kit'
+    } else if (notif.type === 'time-off') {
+      // An answer to a request, or a change by dispatch: the Kit's "My time off" card shows it.
+      currentTab.value = 'kit'
     }
   } catch {
     // ignore parse errors
@@ -870,6 +1006,25 @@ function handleLoadSelect(load) {
   detailRowIndex.value = load._rowIndex
 }
 
+// A tap on the header's fuel chip opens a load's Fuel section, so it never does nothing.
+// With no load to open, the chip's own line shows instead, for long enough to read.
+const FUEL_LINE_MS = 6000
+const fuelTapRow = ref(null)
+function handleFuelTap(title) {
+  const onScreen = currentTab.value === 'loads' ? detailLoad.value : null
+  const load = fuelTapLoad({ onScreen, underWay: driverStore.inProgressLoads, queued: driverStore.queuedLoads, statusOf: getLoadStatus })
+  if (!load) {
+    toast.show(title, 'success', FUEL_LINE_MS)
+    return
+  }
+  if (load !== onScreen) {
+    handleTabSwitch('loads')
+    driverStore.loadSubTab = 'active'
+  }
+  fuelTapRow.value = load._rowIndex
+  detailRowIndex.value = load._rowIndex
+}
+
 function handleLoadChat({ loadId }) {
   chatLoadId.value = loadId || ''
   currentTab.value = 'messages'
@@ -885,6 +1040,7 @@ async function handleRefresh() {
   try {
     await driverStore.loadData()
     toast.show('Data refreshed')
+    checkPerformanceTab()
   } catch {
     toast.show('Failed to load data', 'error')
   }
@@ -906,6 +1062,8 @@ async function handleStatusUpdate({ newStatus, load }) {
   try {
     await driverStore.updateStatus(loadId, newStatus, load._rowIndex, load)
     toast.show(`Status updated to ${newStatus}`)
+    // The bar sits right above these buttons, so its figure follows the tap.
+    checkPerformanceTab()
   } catch (err) {
     if (err && err.code === 'POD_REQUIRED') {
       // POD gate: surface the server message and keep the driver on the Loads
@@ -944,7 +1102,83 @@ async function handleSendVoiceNote({ clip, loadId }) {
   await driverStore.sendVoiceNote(clip, loadId)
 }
 
+// The emergency contacts prompt. The answer is kept in this view only, so it returns
+// at the next app start (each sign-in mounts the view afresh); ready waits a moment
+// after the first load so the truck's first ELD read can hold it back, and for the
+// "What's new" note's one look, so a slow sign-in can't have it take that look.
+const CONTACTS_PROMPT_SETTLE_MS = 3000
+const contactsPromptAnswered = ref(false)
+const contactsPromptReady = ref(false)
+let contactsPromptTimer = null
+function scheduleContactsPrompt() {
+  if (contactsPromptReady.value || contactsPromptTimer) return
+  contactsPromptTimer = setTimeout(() => {
+    contactsPromptTimer = null
+    if (isMounted) contactsPromptReady.value = true
+  }, CONTACTS_PROMPT_SETTLE_MS)
+}
+const showContactsPrompt = computed(() => contactsPromptDue({
+  role: auth.user?.role,
+  counts: driverStore.emergencyContacts,
+  onboarding: isOnboarding.value,
+  loaded: contactsPromptReady.value && release.lookDone.value,
+  answered: contactsPromptAnswered.value,
+  welcomeOpen: showWelcomeModal.value,
+  loadOpen: !!detailLoad.value,
+  dialogOpen: showSignModal.value || showDeclineConfirm.value || showContactsForm.value || release.onScreen.value,
+  motionAllowed: voiceGate.value.allowed,
+}))
+function contactsPromptAdd() {
+  contactsPromptAnswered.value = true
+  openContactsForm()
+}
+function contactsPromptLater() {
+  contactsPromptAnswered.value = true
+}
+
+// "What's new" and the tour offer, right after a sign-in (composables/useDriverRelease.js). It asks the
+// server once, as the view opens (attemptInitialLoad), and nothing on an open page asks again. It has no
+// way to sign anyone out: handleLogout isn't handed to it.
+// Each step shows the real screen, without handleTabSwitch(): a tab they open themselves marks its
+// messages and alerts read, and walking past them isn't reading them.
+function showTourStep(step) {
+  currentTab.value = step.tab
+  const load = step.id === 'load-page' ? (currentActiveLoad.value || driverStore.historicalLoads[0]) : null
+  detailRowIndex.value = load ? load._rowIndex : null
+}
+const release = useDriverRelease({
+  api,
+  role: () => auth.user?.role,
+  takeSignIn,
+  has: () => ({ performance: performanceTab.value }),
+  motionAllowed: () => voiceGate.value.allowed,
+  noteInputs: () => ({
+    onboarding: isOnboarding.value,
+    partsKnown: performanceKnown.value,
+    tab: currentTab.value,
+    loadOpen: detailLoad.value != null,
+    welcomeOpen: showWelcomeModal.value,
+    dialogOpen: showSignModal.value || showDeclineConfirm.value || showContactsForm.value,
+  }),
+  place: () => currentTab.value,
+  showStep: showTourStep,
+  restorePlace: (tab) => {
+    currentTab.value = tab
+    detailRowIndex.value = null
+  },
+  toast: (text, type) => toast.show(text, type),
+})
+const releaseFeatureOn = release.featureOn
+const releaseNote = release.noteView
+const releaseTour = release.tourView
+function tourToVideos() {
+  release.tourFinish()
+  handleTabSwitch('kit')
+}
+
 function handleMarkRead(ids) {
+  // The tour passing through Messages isn't them reading them.
+  if (release.tourOpen.value) return
   driverStore.markMessagesRead(ids)
 }
 
@@ -960,6 +1194,7 @@ function scheduleDriverRefetch() {
   refetchTimer = setTimeout(() => {
     refetchTimer = null
     driverStore.loadData()
+    checkPerformanceTab()
   }, 250)
 }
 
@@ -1027,6 +1262,8 @@ function viewAssignedLoad() {
   const ri = assignedNotification.value?.rowIndex
   assignedNotification.value = null
   if (ri) {
+    // A new load's banner sits above the tour: tapping it leaves the tour for the load.
+    release.closeTour()
     currentTab.value = 'loads'
     driverStore.loadSubTab = 'active'
     detailRowIndex.value = ri
@@ -1039,6 +1276,23 @@ function viewAssignedLoad() {
 function onInstructionsChanged(payload) {
   if (!isMounted || !isInstructionsEvent(payload)) return
   if (instructionsKey(payload.loadId) === instructionsKey(detailLoadId.value)) driverStore.fetchLoadInstructions(detailLoadId.value)
+  scheduleDriverRefetch()
+}
+
+// A Super Admin asked for a fresh signature (the event carries a document key and a
+// notice id only): the refetch brings the notice and the "Please sign again" card.
+function onResignRequested() {
+  if (!isMounted) return
+  toast.show('You have a document to sign again.')
+  scheduleDriverRefetch()
+}
+
+// Dispatch answered a time-off request of his, or changed time off that began as
+// one (the event carries a notice id only): the refetch brings the notice and
+// the card's new state.
+function onTimeOffUpdated() {
+  if (!isMounted) return
+  toast.show('Your time off was updated. See My time off.')
   scheduleDriverRefetch()
 }
 
@@ -1197,6 +1451,10 @@ async function attemptInitialLoad() {
     await driverStore.loadData()
     initialLoadFailed.value = false
     maybeShowWelcome()
+    scheduleContactsPrompt()
+    // Both reads start together; the note's one look waits for the Performance answer as well,
+    // since its lines depend on it.
+    release.check(checkPerformanceTab())
   } catch {
     initialLoadFailed.value = true
     toast.show('Failed to load data', 'error')
@@ -1212,6 +1470,8 @@ async function attemptInitialLoad() {
     socket.on('geofence-trigger', onGeofenceTrigger)
     socket.on('location-update', onLocationUpdate)
     socket.on('driver-instructions-changed', onInstructionsChanged)
+    socket.on(LIVE_EVENT, onResignRequested)
+    socket.on('time-off-updated', onTimeOffUpdated)
     socketSetupDone = true
   }
 }
@@ -1255,6 +1515,7 @@ onUnmounted(() => {
   // torn-down view. `isMounted` guards the socket handlers that SCHEDULE it, not
   // the timer already scheduled, so the timer itself has to be cleared.
   if (refetchTimer) { clearTimeout(refetchTimer); refetchTimer = null }
+  if (contactsPromptTimer) { clearTimeout(contactsPromptTimer); contactsPromptTimer = null }
   // Stops the ELD poll, the freshness clock AND the phone watcher — leaving the
   // geolocation watcher running after the driver app unmounts would keep the
   // GPS radio (and the battery drain) alive for the rest of the session.
@@ -1265,6 +1526,8 @@ onUnmounted(() => {
   socket.off('geofence-trigger', onGeofenceTrigger)
   socket.off('location-update', onLocationUpdate)
   socket.off('driver-instructions-changed', onInstructionsChanged)
+  socket.off(LIVE_EVENT, onResignRequested)
+  socket.off('time-off-updated', onTimeOffUpdated)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   socket.disconnect()
 })
@@ -1273,11 +1536,22 @@ onUnmounted(() => {
 <style scoped>
 .driver-app {
   min-height: 100vh;
-  padding-top: calc(52px + env(safe-area-inset-top, 0px));
+  /* DriverHeader reports its real height: the fuel row makes it taller on a phone. */
+  padding-top: var(--driver-header-height, calc(52px + env(safe-area-inset-top, 0px)));
   /* Bottom buffer lives on .app-content (see comment there) — keep this
      small so the flex math at the App-shell level doesn't double-pad. */
   padding-bottom: 0;
   font-size: 0.95rem;
+}
+
+/* The Kit's way into the app tour */
+.tour-kit { margin-top: 1rem; }
+.tour-kit-title { margin: 0 0 0.25rem; font-size: 0.95rem; font-weight: 700; }
+.tour-kit-text { margin: 0 0 0.75rem; font-size: 0.85rem; color: var(--text-dim); }
+.tour-kit-btn {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px;
+  padding: 0.5rem 0.75rem; border: 1px solid var(--accent); border-radius: var(--radius, 8px);
+  background: transparent; color: #0369a1; font-family: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
 }
 
 /* Onboarding Lock Screen */
@@ -1326,14 +1600,17 @@ onUnmounted(() => {
   font-size: 0.72rem; font-weight: 700; color: var(--accent);
   padding: 0.2rem 0.6rem; border-radius: 99px; background: var(--accent-dim);
 }
-/* The contacts row is not one tap target like a document's: its button is. */
+/* For a Driver the whole contacts row opens the form, as a document row opens its
+   document; for anyone else it is a status line. */
 .ob-contacts { cursor: default; align-items: flex-start; }
 .ob-contacts:active { background: none; }
+.ob-contacts-open { cursor: pointer; }
+.ob-contacts-open:active { background: var(--bg); }
 .ob-contacts-sub { font-size: 0.72rem; font-weight: 400; color: var(--text-dim); margin-top: 0.1rem; line-height: 1.35; }
 .ob-contacts-count { font-size: 0.72rem; font-weight: 600; margin-top: 0.15rem; }
 .ob-contacts-btn {
   border: none; font-family: inherit; cursor: pointer; flex-shrink: 0;
-  min-height: 36px; padding: 0.35rem 0.95rem; font-size: 0.78rem;
+  min-height: 44px; padding: 0.35rem 0.95rem; font-size: 0.78rem;
 }
 .ob-next-steps {
   margin-top: 1rem; padding: 1rem; background: #f0fdf4; border-radius: 10px;

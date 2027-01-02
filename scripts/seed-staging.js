@@ -23,50 +23,50 @@ const hash = bcrypt.hashSync(password, 10);
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name, company_name) VALUES (?, ?, ?, ?, ?, ?, ?)")
   .run("kevin", hash, "Investor", "", "kevin@example.test", "Kevin Testinvestor", "Example Test Trucking LLC");
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name, company_name) VALUES (?, ?, ?, ?, ?, ?, ?)")
-  .run("desoren", hash, "Investor", "", "desorenking@example.com", "Desoren King", "ABC Inc");
+  .run("desilas", hash, "Investor", "", "desilasknox@example.com", "Desilas Knox", "ABC Inc");
 
 const kevin = db.prepare("SELECT id FROM users WHERE username = ?").get("kevin");
-const desoren = db.prepare("SELECT id FROM users WHERE username = ?").get("desoren");
+const desilas = db.prepare("SELECT id FROM users WHERE username = ?").get("desilas");
 
 // -- Drivers --
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
-  .run("leonora", hash, "Driver", "Leonora Johnson", "leonorajohnson@example.com", "Leonora Johnson");
+  .run("lavinia", hash, "Driver", "Lavinia Jamison", "laviniajamison@example.com", "Lavinia Jamison");
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
-  .run("kendall", hash, "Driver", "Kendall Davis", "kendalldavis@example.com", "Kendall Davis");
+  .run("kennard", hash, "Driver", "Kennard Delby", "kennarddelby@example.com", "Kennard Delby");
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
-  .run("andrew", hash, "Driver", "Andrew Rutherford", "andrewruth@example.com", "Andrew Rutherford");
+  .run("anselm", hash, "Driver", "Anselm Ravenstock", "anselmrave@example.com", "Anselm Ravenstock");
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
-  .run("marcus", hash, "Driver", "Milton Williams", "miltonwilliams@example.com", "Milton Williams");
+  .run("marcus", hash, "Driver", "Merrow Wendlock", "merrowwendlock@example.com", "Merrow Wendlock");
 
 // -- Dispatcher --
 db.prepare("INSERT INTO users (username, password_hash, role, driver_name, email, full_name) VALUES (?, ?, ?, ?, ?, ?)")
-  .run("dispatch1", hash, "Dispatcher", "", "dispatch@logisx.com", "Azure Estelle");
+  .run("dispatch1", hash, "Dispatcher", "", "dispatch@logisx.com", "Aveny Ellmore");
 
 // -- Kevin's trucks (2) --
 db.prepare(`INSERT INTO trucks (unit_number, make, model, year, vin, license_plate, status, assigned_driver, owner_id,
   purchase_price, title_status, maintenance_fund_monthly, insurance_monthly, eld_monthly, hvut_annual, irp_annual, driver_pay_daily, admin_fee_pct)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   .run("TRK-101", "Freightliner", "Cascadia", 2022, "3AKJHHDR5NSLA1234", "TX-8472-KL", "Active",
-    "Leonora Johnson", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50);
+    "Lavinia Jamison", kevin.id, 58000, "Clean", 800, 250, 45, 550, 1800, 250, 50);
 
 db.prepare(`INSERT INTO trucks (unit_number, make, model, year, vin, license_plate, status, assigned_driver, owner_id,
   purchase_price, title_status, maintenance_fund_monthly, insurance_monthly, eld_monthly, hvut_annual, irp_annual, driver_pay_daily, admin_fee_pct)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   .run("TRK-102", "Kenworth", "T680", 2023, "1XKYD49X1NJ456789", "TX-9381-MR", "Active",
-    "Kendall Davis", kevin.id, 65000, "Clean", 900, 275, 45, 550, 1800, 275, 50);
+    "Kennard Delby", kevin.id, 65000, "Clean", 900, 275, 45, 550, 1800, 275, 50);
 
-// -- Desoren's trucks (2) --
+// -- Desilas's trucks (2) --
 db.prepare(`INSERT INTO trucks (unit_number, make, model, year, vin, license_plate, status, assigned_driver, owner_id,
   purchase_price, title_status, maintenance_fund_monthly, insurance_monthly, eld_monthly, hvut_annual, irp_annual, driver_pay_daily, admin_fee_pct)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   .run("TRK-201", "Peterbilt", "579", 2021, "2NP2HJ7X5MM987654", "LA-5521-DK", "Active",
-    "Andrew Rutherford", desoren.id, 52000, "Clean", 750, 230, 40, 550, 1600, 240, 50);
+    "Anselm Ravenstock", desilas.id, 52000, "Clean", 750, 230, 40, 550, 1600, 240, 50);
 
 db.prepare(`INSERT INTO trucks (unit_number, make, model, year, vin, license_plate, status, assigned_driver, owner_id,
   purchase_price, title_status, maintenance_fund_monthly, insurance_monthly, eld_monthly, hvut_annual, irp_annual, driver_pay_daily, admin_fee_pct)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   .run("TRK-202", "Volvo", "VNL 760", 2024, "4V4NC9EH3RN112233", "LA-6632-DK", "Active",
-    "Milton Williams", desoren.id, 72000, "Lien", 1000, 300, 50, 550, 2000, 280, 50);
+    "Merrow Wendlock", desilas.id, 72000, "Lien", 1000, 300, 50, 550, 2000, 280, 50);
 
 // -- Print summary --
 const users = db.prepare("SELECT id, username, role, full_name, company_name FROM users WHERE role != 'Super Admin'").all();

@@ -52,11 +52,11 @@ const SRC = require("./lib/server-source").serverSource();
 const SA = { id: 1, role: "Super Admin", username: "boss_q", driverName: "" };
 const DISP = { id: 2, role: "Dispatcher", username: "desk_q", driverName: "" };
 // Full names that differ from the sign-in usernames.
-const INV_A = { id: 50, username: "fenwick_q", fullName: "Marla Fenwick" };
-const INV_B = { id: 51, username: "oduya_q", fullName: "Benedict Oduya" };
+const INV_A = { id: 50, username: "felbrin_q", fullName: "Marla Felbrin" };
+const INV_B = { id: 51, username: "obeki_q", fullName: "Benedict Obeki" };
 // A directory row whose user_id names a Dispatcher account, and one with none.
-const MISLINKED = { fullName: "Cyrus Lamb", userId: DISP.id };
-const UNLINKED = { fullName: "Anouk Prell" };
+const MISLINKED = { fullName: "Cyrus Lisk", userId: DISP.id };
+const UNLINKED = { fullName: "Anouk Pralo" };
 
 function makeDb() {
 	const db = new Database(":memory:");
@@ -75,10 +75,10 @@ function makeDb() {
 	addUser.run(INV_A.id, INV_A.username, "Investor", INV_A.fullName);
 	addUser.run(INV_B.id, INV_B.username, "Investor", INV_B.fullName);
 	const addInv = db.prepare("INSERT INTO investors (user_id, full_name, carrier_name) VALUES (?, ?, ?)");
-	addInv.run(INV_B.id, INV_B.fullName, "Oduya Haulage");
-	addInv.run(INV_A.id, INV_A.fullName, "Fenwick Freight");
-	addInv.run(MISLINKED.userId, MISLINKED.fullName, "Lamb Lines");
-	addInv.run(null, UNLINKED.fullName, "Prell Transport");
+	addInv.run(INV_B.id, INV_B.fullName, "Obeki Haulage");
+	addInv.run(INV_A.id, INV_A.fullName, "Felbrin Freight");
+	addInv.run(MISLINKED.userId, MISLINKED.fullName, "Lisk Lines");
+	addInv.run(null, UNLINKED.fullName, "Pralo Transport");
 	return db;
 }
 

@@ -42,7 +42,7 @@ No. The driver tab reports your position only while it's open. Close the tab —
 The geofence works most of the time, but GPS in dense urban areas, parking lots, or close to large buildings can be unreliable. When auto-update misses, you can update the status manually from the Loads or Status tab.
 
 **Q. How is my pay calculated?**
-For most drivers, it's a daily rate times the number of unique calendar days you were active on a load. A multi-day load (Monday pickup, Wednesday delivery) counts every day. Two loads on the same day count as one day. For owner-operators, pay is a percentage of the load revenue. Your administrator can tell you which rate applies to you.
+For most drivers, it's a daily rate times the number of unique calendar days you were active on a load. A multi-day load (Monday pickup, Wednesday delivery) counts every day. Two loads on the same day count as one day. For percentage drivers, pay is a percentage of the load revenue. Your administrator can tell you which rate applies to you.
 
 **Q. Why is an invoice showing wrong?**
 Two common reasons: the pay_type on your account doesn't match the rate that was actually used, or a load's dates in the sheet are wrong, which changes the active-day count. Message dispatch with the invoice number.
@@ -59,7 +59,7 @@ Per a 2026-04-19 client decision, cancellation is restricted to Super Admins. Yo
 Drivers come from approved applications. Send them to the public driver application form (`/apply`), then Super Admin approves the application, which auto-creates the driver record and user account.
 
 **Q. Why are some driver names case-different in the sheet vs. the dashboard?**
-Driver matching is case-insensitive. The system handles "LEONORA JOHNSON" and "Leonora Johnson" as the same driver. If you see a driver showing in two places under different spellings, that's a data-entry issue — escalate to a Super Admin to run **Fix Driver Name** to merge them.
+Driver matching is case-insensitive. The system handles "LAVINIA JAMISON" and "Lavinia Jamison" as the same driver. If you see a driver showing in two places under different spellings, that's a data-entry issue — escalate to a Super Admin to run **Fix Driver Name** to merge them.
 
 **Q. Does the system warn me before I assign a driver who's already on a load?**
 A driver can't transition into an active status (At Shipper, Loading, In Transit, At Receiver) if they already have a load in one of those statuses — the system blocks the change with a 409 Conflict. Assignments themselves don't block; you assign and the driver decides whether to accept.

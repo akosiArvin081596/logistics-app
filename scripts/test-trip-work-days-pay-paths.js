@@ -127,7 +127,7 @@ function ruleDWorld(env) {
 		{ driver: "Abe Heading", pickup: TUE, dropoff: WED, assigned: MON, done: WED, want: [MON, TUE, WED], // D01
 			status: [["Dispatched", MON, "08:00"], ["Heading to Shipper", MON, "09:30"], ["At Shipper", TUE, "08:00"], ["Loading", TUE, "09:00"], ["In Transit", TUE, "13:00"], ["At Receiver", WED, "10:00"], ["Delivered", WED, "11:30"]],
 			feed: (f) => f.drive(MON, { miles: 200 }).drive(TUE, { miles: 250 }).drive(WED, { miles: 150 }) },
-		{ driver: "Bea Walk", pickup: TUE, dropoff: WED, assigned: SAT, done: WED, want: [SUN, MON, TUE, WED], // D03
+		{ driver: "Bea Wisp", pickup: TUE, dropoff: WED, assigned: SAT, done: WED, want: [SUN, MON, TUE, WED], // D03
 			status: [["Dispatched", SAT, "12:00"], ["At Shipper", MON, "16:00"], ["Loading", TUE, "08:00"], ["In Transit", TUE, "11:00"], ["At Receiver", WED, "09:00"], ["Delivered", WED, "10:00"]],
 			feed: (f) => f.park(SAT).drive(SUN, { miles: 300 }).drive(MON, { miles: 300 }).drive(TUE, { miles: 200 }).drive(WED, { miles: 100 }) },
 		{ driver: "Cy Wait", pickup: MON, dropoff: THU, assigned: MON, done: THU, want: [MON, WED, THU], // D07
@@ -178,7 +178,7 @@ function ruleDWorld(env) {
 // load's completion date is edited into W41 (M2-M4). `manual` changes the Draft:
 // its lines, paidDays, status, a soft delete or the Personal correction flag.
 async function skWorld(env, status = [], manual = {}) {
-	const D = "Sol Kane";
+	const D = "Sol Kebb";
 	const w = W.startWorld({
 		env, status,
 		drivers: [{ name: D }],
@@ -204,7 +204,7 @@ async function skWorld(env, status = [], manual = {}) {
 }
 
 // Case a: four loads in W39 (B1, B8).
-const ADA = "Ada Quill";
+const ADA = "Ada Quarn";
 function caseA(env) {
 	return W.startWorld({
 		env,
@@ -242,7 +242,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B2 [Q1, Q2] Late Delivered tap and a Sunday local move (no override row): a load arriving Fri 9/25 20:33 ET with Delivered tapped Mon ends Fri; the next load (Pickup Appointment Sun 15:15, no At Shipper, In Transit Mon 18:44 ET) starts Mon although the truck made a 10-mile move Sun: Sat 9/26 and Sun 9/27 unpaid, Mon-Fri paid on all paths. Base: Sun paid", async ({ eq }) => {
-		const D = "Bo Crane";
+		const D = "Bo Crull";
 		const V = W.feed(100000).drive("2026-09-24", { miles: 300 }).drive("2026-09-25", { miles: 250 }).park("2026-09-26")
 			.drive("2026-09-27", { miles: 10, from: 9, to: 11 }).drive("2026-09-28", { miles: 200 }).drive("2026-09-29", { miles: 250 })
 			.drive("2026-09-30", { miles: 200 }).drive("2026-10-01", { miles: 250 }).drive("2026-10-02", { miles: 150 }).park("2026-10-03").pings;
@@ -272,7 +272,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B3 [Q8, revised 2026-10-14] Week boundary: a load At Shipper Thu 10/1, Delivered Mon 10/5. W39, made Fri 10/2 20:00 ET, pays nothing from it (not completed). When W40 is made, Thu 10/1 and Fri 10/2 go onto W39 itself (still a Draft: updated in place, its status kept), never onto W40; W40 pays Sat-Mon; ledger and investor view Thu-Mon in its Assigned month; no day paid twice. Base: Thu and Fri paid by no invoice", async ({ eq }) => {
-		const D = "Bea Lark";
+		const D = "Bea Lusk";
 		const w = boundaryWorld(D);
 		const g39 = await W.generate(w, D, W39);
 		eq("W39 days (nothing from the open load)", invDays(g39, W39), ["2026-09-28", "2026-09-29"]);
@@ -296,7 +296,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B4 Blank Pickup Appointment and no Assigned Date, with timestamps (At Shipper Tue, Delivered Wed): paid on all three paths, in the days' own month. Base: the invoice and the ledger skip it", async ({ eq }) => {
-		const D = "Cal Reed";
+		const D = "Cal Rist";
 		const w = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: D }],
@@ -312,7 +312,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B5 [revised 2026-10-14] A completed load with blank Status Update and Completion Date (At Shipper Tue, Delivered Wed): the invoice pays Tue and Wed. And a load delivered Fri 22:00 ET, after its week's invoice was made: the next week, which holds none of its days, answers 400 \"No completed loads\" for itself, while the run puts Thu and Fri onto the earlier week's own invoice. Base: 400, and Thu and Fri paid by no invoice", async ({ eq }) => {
-		const D = "Dee Moss";
+		const D = "Dee Mabe";
 		const w = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: D }],
@@ -324,7 +324,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 		eq("undated load: invoice days", invDays(g, W39), ["2026-09-29", "2026-09-30"]);
 		parity(eq, invDays(g, W39), await monthViews(w, D), WEEK39);
 
-		const E = "Eli Fogg";
+		const E = "Eli Fesk";
 		const w2 = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: E }],
@@ -347,8 +347,8 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B6 FROM=2026-10: two drivers on the same trip (At Shipper Tue 9/29, Delivered Fri 10/2; appointments 9/28-10/1). Assigned Sep: today's rule on all paths, Sep bucket; Assigned Oct: trip days 9/29-10/2 on all paths, Oct bucket; the boundary week pays each its own way. Base: the Oct load pays its appointment window", async ({ eq }) => {
-		const P = "Fay Pine";
-		const Q = "Gus Hale";
+		const P = "Fay Pirn";
+		const Q = "Gus Hobb";
 		const stamps = (lid) => [s(lid, "At Shipper", "2026-09-29 13:00:00"), s(lid, "Delivered", "2026-10-02 20:00:00")];
 		const w = W.startWorld({
 			env: TRIP("2026-10"),
@@ -372,7 +372,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B7 FROM=2026-10: a load settling before FROM (Assigned Sep) pays exactly as today on all three paths, with September open or closed (no lock read)", async ({ eq }) => {
-		const D = "Hal Moor";
+		const D = "Hal Murn";
 		const fixture = (env, locks = []) => W.startWorld({
 			env, locks,
 			drivers: [{ name: D }],
@@ -402,8 +402,8 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B9 FROM=2026-10: 9/29 claimed by a Sep- and an Oct-assigned load counts in Sep only; 8/31 claimed by Aug- and Sep-assigned loads stays counted in both (before FROM); closing September changes nothing. Base: 9/29 in both Sep and Oct", async ({ eq }) => {
-		const X = "Ida Rowe";
-		const Y = "Jo Vance";
+		const X = "Ida Rade";
+		const Y = "Jo Velto";
 		const fixture = (locks) => W.startWorld({
 			env: TRIP("2026-10"), locks,
 			drivers: [{ name: X }, { name: Y }],
@@ -433,8 +433,8 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B10 [rule d, Q3] Pre-dispatch flag and trip flag both on (FROM=2026-10): a load with a full trip ignores the pre-dispatch filter (its idle 12 km day before dispatch pays, At Shipper that day); a load with only Dispatched and Delivered follows rule d too, each anchor on its own; with no arrival tap its trip starts at the latest of its Pickup Appointment (Wed), its dispatch (Thu) and its Assigned Date (Thu) (money review M2), so the idle Wed before the dispatch is unpaid, as the pre-dispatch filter had it. Base: both lose the idle day", async ({ eq }) => {
-		const K = "Kit Lane";
-		const L = "Lou Penn";
+		const K = "Kit Lask";
+		const L = "Lou Pelk";
 		const track = (odo) => W.feed(odo).park("2026-09-25").drive("2026-09-30", { miles: 7.5 })
 			.drive("2026-10-01", { miles: 200, visit: W.PICKUP }).drive("2026-10-02", { miles: 300 }).park("2026-10-03").pings;
 		const w = W.startWorld({
@@ -465,7 +465,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B11 Percentage (owner-operator) driver: the invoice and the ledger are identical with the flag on and off (trip times that differ from the appointments change nothing)", async ({ eq }) => {
-		const D = "Max Quay";
+		const D = "Max Quix";
 		const fixture = (env) => W.startWorld({
 			env,
 			drivers: [{ name: D, payType: "percentage", payPct: 30, payDaily: 0 }],
@@ -489,7 +489,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B12 [revised 2026-10-14] Overrides: a remove row removes a rule day in the grid (Sun 10/4) and among the late days (Fri 10/2); an add row adds a day (Wed 10/7); an add row in a closed month (9/30, September closed) goes on no invoice. With September closed, W39 (its week touches September) is left as made and the late Thu 10/1 goes on a correction invoice for that week, a Draft dated 10/1-10/2 in the open month, never on W40. Base: Thu paid by no invoice", async ({ eq, ok }) => {
-		const D = "Ned Ross";
+		const D = "Ned Rask";
 		const w = W.startWorld({
 			env: TRIP(),
 			drivers: [{ name: D }],
@@ -521,7 +521,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B13 [Q13; revised 2026-10-21, one pricing rule] Rate $280, then $320 from Wed 9/30 (pay_rate_history), a full week worked. The trip rule alone reads no dated rate: the invoice and the ledger both pay 7 x $320 = $2,240. With the daily-rate rule on too (DRIVER_RATE_ONLY from 2026-09) both price each day at its dated rate, Sat-Tue $280 and Wed-Fri $320: $2,080 on both. Before: the invoice read the dated rates with the trip rule alone ($2,080) while the ledger paid $2,240", async ({ eq }) => {
-		const D = "Ola Stone";
+		const D = "Ola Stoyt";
 		const weekAt = (env) => W.startWorld({
 			env,
 			drivers: [{ name: D, payDaily: 320 }],
@@ -544,7 +544,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B14 Late-known day (FROM=2026-10): a load Assigned Oct, At Shipper and delivered Fri 10/30, is marked Delivered on the sheet only after October closed. Its 10/30 is not carried onto the November invoice (closed month) and is listed in `warnings`; October's frozen ledger items are untouched", async ({ eq, ok }) => {
-		const D = "Pia Tate";
+		const D = "Pia Tibb";
 		const w = W.startWorld({
 			env: TRIP("2026-10"),
 			drivers: [{ name: D }],
@@ -575,7 +575,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B15 [Q8, 2026-10-14] Late days for a week whose invoice is Submitted (not approved): that invoice is updated in place and stays Submitted, its admin adjustment (a deduction, which cannot be paying a missed day) kept and printed; W40 carries none of them; W39 holds Thu and Fri", async ({ eq }) => {
-		const D = "Cy Dunn";
+		const D = "Cy Durl";
 		const w = boundaryWorld(D);
 		const g39 = await W.generate(w, D, W39);
 		w.db.prepare("UPDATE invoices SET status = 'Submitted', submitted_at = '2026-10-03T00:00:00.000Z', adjustment = -25, adjustment_note = 'advance', adjusted_by = 'super_admin', adjusted_at = '2026-10-03T01:00:00.000Z' WHERE id = ?").run(g39.invoice.id);
@@ -590,7 +590,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B16 [Q8, 2026-10-14] Late days for a week whose invoice is Approved: a separate correction invoice for that same week, a Draft for the owner to approve, one $260 line per day naming the approved invoice (an INV-M- number); the approved invoice and W40 are left alone; regenerating W40 adds nothing more (the correction holds the days)", async ({ eq, ok }) => {
-		const D = "Di Earl";
+		const D = "Di Elko";
 		const w = boundaryWorld(D);
 		const g39 = await W.generate(w, D, W39);
 		w.db.prepare("UPDATE invoices SET status = 'Approved', approved_at = '2026-10-04T00:00:00.000Z', approved_by = 'super_admin' WHERE id = ?").run(g39.invoice.id);
@@ -612,11 +612,11 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B17 A driver generating his own invoice settles no late day (only a Super Admin's run does, the Friday batch included); the next Super Admin run does", async ({ eq }) => {
-		const D = "Ed Fox";
+		const D = "Ed Fyn";
 		const w = boundaryWorld(D);
 		const g39 = await W.generate(w, D, W39);
 		deliverBoundaryLoad(w);
-		const own = await W.call(w.api.generateInvoiceHandler, { session: { user: { id: 9, role: "Driver", username: "efox", driverName: D } }, headers: {}, query: {}, params: {}, body: { weekEnd: W40 } });
+		const own = await W.call(w.api.generateInvoiceHandler, { session: { user: { id: 9, role: "Driver", username: "efyn", driverName: D } }, headers: {}, query: {}, params: {}, body: { weekEnd: W40 } });
 		eq("the driver's own W40: 200, W39 untouched, no late-day report", [own.status, W.dayList(storedGrid(w, g39.invoice.id, W39)), own.body && own.body.lateWorkDays],
 			[200, ["2026-09-28", "2026-09-29"], undefined]);
 		const admin = await W.generate(w, D, W40);
@@ -624,7 +624,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B18 R3: a Personal line on an invoice that late days are added to stays on it and printed; pay is the four days ($1,040), the line $50", async ({ eq }) => {
-		const D = "Flo Gale";
+		const D = "Flo Gisk";
 		const w = boundaryWorld(D);
 		w.db.exec(require(path.join(W.ROOT, "lib", "personal-expense.js")).SCHEMA_SQL);
 		const g39 = await W.generate(w, D, W39);
@@ -645,7 +645,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 		const warned = (g, day) => (g.warnings || []).some((x) => String(x).includes(day));
 		const manualFor = (w, D, lines, period) => W.route(w, "POST /api/invoices/manual", { body: { payee: D, periodStart: period[0], periodEnd: period[1], lineItems: lines } });
 		{
-			const D = "Gus Holt";
+			const D = "Gus Hesk";
 			const w = boundaryWorld(D);
 			const g39 = await W.generate(w, D, W39);
 			const m = await manualFor(w, D, [{ date: "2026-10-01", description: "Missed day, Thursday", amount: 260 }], ["2026-10-01", "2026-10-01"]);
@@ -656,7 +656,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 			ok("dated line: Thu named in warnings, with the manual invoice", warned(g40, "2026-10-01") && (g40.warnings || []).some((x) => x.includes(m.body.invoice.invoice_number)), JSON.stringify(g40.warnings));
 		}
 		{
-			const D = "Hal Iver";
+			const D = "Hal Isel";
 			const w = boundaryWorld(D);
 			const g39 = await W.generate(w, D, W39);
 			const m = await manualFor(w, D, [{ description: "Catch-up pay", amount: 520 }], ["2026-10-01", "2026-10-02"]);
@@ -667,7 +667,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 			ok("undated line: both named in warnings", warned(g40, "2026-10-01") && warned(g40, "2026-10-02"), JSON.stringify(g40.warnings));
 		}
 		{
-			const D = "Ike Jory";
+			const D = "Ike Jask";
 			const w = boundaryWorld(D);
 			const g39 = await W.generate(w, D, W39);
 			w.db.prepare("UPDATE invoices SET adjustment = 260, adjustment_note = 'missed day', adjusted_by = 'super_admin', adjusted_at = '2026-10-03T01:00:00.000Z' WHERE id = ?").run(g39.invoice.id);
@@ -691,44 +691,44 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 		const manualFor = (w, D, body) => W.route(w, "POST /api/invoices/manual", { body: { payee: D, lineItems: [{ date: "2026-10-20", description: "Catch-up", amount: 260 }], periodStart: "2026-10-20", periodEnd: "2026-10-20", ...body } });
 		const BOTH = ["2026-09-28", "2026-09-29", "2026-10-01", "2026-10-02"];
 		{
-			const r = await run("Jo Kerr", (w, g39) => manualFor(w, "Jo Kerr", { lineItems: [{ date: "2026-10-20", description: `Missed Thu Oct 1 (${g39.invoice.invoice_number})`, amount: 260 }] }));
+			const r = await run("Jo Korb", (w, g39) => manualFor(w, "Jo Korb", { lineItems: [{ date: "2026-10-20", description: `Missed Thu Oct 1 (${g39.invoice.invoice_number})`, amount: 260 }] }));
 			eq("a line naming W39, dated 10/20: W39 gains nothing", r.grid, ["2026-09-28", "2026-09-29"]);
 			ok("…and the warning names the manual invoice", (r.g40.warnings || []).some((x) => /names INV-/.test(x)), JSON.stringify(r.g40.warnings));
 		}
 		{
-			const r = await run("Kai Lowe", (w, g39) => manualFor(w, "Kai Lowe", { notes: `Correction to ${g39.invoice.invoice_number}` }));
+			const r = await run("Kai Lorb", (w, g39) => manualFor(w, "Kai Lorb", { notes: `Correction to ${g39.invoice.invoice_number}` }));
 			eq("notes naming W39: W39 gains nothing", r.grid, ["2026-09-28", "2026-09-29"]);
 		}
 		{
-			const r = await run("Lu Mars", (w, g39) => { w.db.prepare("UPDATE invoices SET adjustment = 25, adjustment_note = 'bonus' WHERE id = ?").run(g39.invoice.id); });
+			const r = await run("Lu Mirk", (w, g39) => { w.db.prepare("UPDATE invoices SET adjustment = 25, adjustment_note = 'bonus' WHERE id = ?").run(g39.invoice.id); });
 			eq("a $25 bonus: Thu and Fri go on W39", r.grid, BOTH);
 		}
 		{
-			const r = await run("Mo Nash", async (w, g39) => {
-				const m = await manualFor(w, "Mo Nash", { lineItems: [{ date: "2026-10-01", description: `Missed day (${g39.invoice.invoice_number})`, amount: 260 }], periodStart: "2026-10-01", periodEnd: "2026-10-01" });
+			const r = await run("Mo Nyle", async (w, g39) => {
+				const m = await manualFor(w, "Mo Nyle", { lineItems: [{ date: "2026-10-01", description: `Missed day (${g39.invoice.invoice_number})`, amount: 260 }], periodStart: "2026-10-01", periodEnd: "2026-10-01" });
 				w.db.prepare("UPDATE invoices SET status = 'Rejected' WHERE id = ?").run(m.body.invoice.id);
 				return m;
 			});
 			eq("a Rejected manual invoice does not block", r.grid, BOTH);
 		}
 		{
-			const r = await run("Ned Oaks", async (w, g39) => {
-				const m = await manualFor(w, "Ned Oaks", { lineItems: [{ date: "2026-10-01", description: `Missed day (${g39.invoice.invoice_number})`, amount: 260 }], periodStart: "2026-10-01", periodEnd: "2026-10-01" });
+			const r = await run("Ned Olby", async (w, g39) => {
+				const m = await manualFor(w, "Ned Olby", { lineItems: [{ date: "2026-10-01", description: `Missed day (${g39.invoice.invoice_number})`, amount: 260 }], periodStart: "2026-10-01", periodEnd: "2026-10-01" });
 				w.db.prepare("UPDATE invoices SET deleted_at = '2026-10-05T00:00:00.000Z', deleted_by = 'super_admin' WHERE id = ?").run(m.body.invoice.id);
 				return m;
 			});
 			eq("a soft-deleted manual invoice dated Thu, not a correction or missed-week draft: it holds nothing (money review L2)", r.grid, BOTH);
 		}
 		{
-			const r = await run("Oli Pratt", async (w, g39) => {
-				const m = await manualFor(w, "Oli Pratt", { lineItems: [{ date: "2026-10-01", description: `Personal line (${g39.invoice.invoice_number})`, amount: 20 }], periodStart: "2026-10-01", periodEnd: "2026-10-01" });
+			const r = await run("Oli Pravo", async (w, g39) => {
+				const m = await manualFor(w, "Oli Pravo", { lineItems: [{ date: "2026-10-01", description: `Personal line (${g39.invoice.invoice_number})`, amount: 20 }], periodStart: "2026-10-01", periodEnd: "2026-10-01" });
 				w.db.prepare("UPDATE invoices SET is_correction = 1 WHERE id = ?").run(m.body.invoice.id);
 				return m;
 			});
 			eq("a Personal correction does not block", r.grid, BOTH);
 		}
 		{
-			const r = await run("Pam Quin", (w, g39) => manualFor(w, "Pam Quin", { days: ["2026-10-20"], notes: `Follows ${g39.invoice.invoice_number}` }));
+			const r = await run("Pam Quen", (w, g39) => manualFor(w, "Pam Quen", { days: ["2026-10-20"], notes: `Follows ${g39.invoice.invoice_number}` }));
 			eq("a manual invoice naming its days (another day) does not block, though its notes name W39", r.grid, BOTH);
 		}
 	});
@@ -741,7 +741,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 		const claimsFor = (w) => claimRows(w).filter(([d]) => d === "2026-10-01" || d === "2026-10-02");
 		const refusedIn = (g) => (g.warnings || []).some((x) => /may already (be paid|pay them)/.test(x));
 		{
-			const D = "Quinn Ray";
+			const D = "Quinn Rux";
 			const w = boundaryWorld(D);
 			const g39 = await W.generate(w, D, W39);
 			deliverBoundaryLoad(w);
@@ -753,7 +753,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 			ok("…and the refusal is in warnings", refusedIn(g40), JSON.stringify(g40.warnings));
 		}
 		{
-			const D = "Rae Sloan";
+			const D = "Rae Skell";
 			const w = boundaryWorld(D);
 			const g39 = await W.generate(w, D, W39);
 			w.db.prepare("UPDATE invoices SET status = 'Approved' WHERE id = ?").run(g39.invoice.id);
@@ -764,7 +764,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 			ok("…and the refusal is in warnings", refusedIn(g40), JSON.stringify(g40.warnings));
 		}
 		{
-			const D = "Sid Tate";
+			const D = "Sid Tibb";
 			const w = boundaryWorld(D);
 			const g39 = await W.generate(w, D, W39);
 			w.db.prepare("UPDATE invoices SET status = 'Approved' WHERE id = ?").run(g39.invoice.id);
@@ -777,7 +777,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B22 (the owner's decision of 2026-10-15) Late days start at FROM's first week, not at the rule's first invoice: with FROM=2026-10, W40 (10/3-10/9) made before the rule's first invoice week (the stored marker says 10/10) still takes the late Thu 10/8 and Fri 10/9 of a load delivered after it, in place; W41 pays its own Sat-Mon. Base: refused as before the floor", async ({ eq, ok }) => {
-		const D = "Tam Vale";
+		const D = "Tal Vogt";
 		const w = W.startWorld({
 			env: TRIP("2026-10"),
 			drivers: [{ name: D }],
@@ -806,7 +806,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B23 (money review of 1cf2c20) An Approved W39 made while the rule was off has no paid-day rows (the start-up backfill did not run); with the rule on, its correction carries only the late Thu and Fri ($520), never the Mon and Tue already on its own grid", async ({ eq }) => {
-		const D = "Vic Wynn";
+		const D = "Vic Wolk";
 		const w = boundaryWorld(D);
 		const g39 = await W.generate(w, D, W39);
 		// As made with the rule off: no invoice_paid_days row holds its days.
@@ -818,7 +818,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("B24 (re-review of 410ae4f) The Mon and Tue left out because the Approved W39's own grid already shows them are recorded as paid by W39 (invoice_paid_days), its amount and grid unchanged, so no later check reads them as unrecorded", async ({ eq }) => {
-		const D = "Vic Wynn";
+		const D = "Vic Wolk";
 		const w = boundaryWorld(D);
 		const g39 = await W.generate(w, D, W39);
 		w.db.prepare("DELETE FROM invoice_paid_days").run();
@@ -845,7 +845,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 
 	await R.test("P2 (control) Flags off, and TRIP_WORK_DAYS_FROM set with the flag off: the same world pays today's window rule on all three paths (window days the truck's ELD shows travel on, the full window without a feed), and reads nothing the trip rule reads (the device-link table gone changes nothing)", async ({ eq }) => {
 		const today = {
-			"Abe Heading": ["2026-10-13", "2026-10-14"], "Bea Walk": ["2026-10-13", "2026-10-14"], "Cy Wait": ["2026-10-12", "2026-10-14", "2026-10-15"],
+			"Abe Heading": ["2026-10-13", "2026-10-14"], "Bea Wisp": ["2026-10-13", "2026-10-14"], "Cy Wait": ["2026-10-12", "2026-10-14", "2026-10-15"],
 			"Dee Dock": ["2026-10-12", "2026-10-13"], "Eli Rest": ["2026-10-12", "2026-10-14"], "Fay Appt": ["2026-10-13"], "Gil Part": ["2026-10-13"],
 			"Hal Late": ["2026-10-12", "2026-10-13"], "Ivy Multi": ["2026-10-12"], "Jay NoEld": ["2026-10-12", "2026-10-13", "2026-10-14"],
 		};
@@ -862,7 +862,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("P3 (control; the MR 10/2 shape) FROM=2026-10, W39 Approved without Thu and Fri, a live correction Draft dating Thu 10/1 and Fri 10/2: the late-day settle adds neither (no second correction), both named in warnings as possibly paid", async ({ eq, ok }) => {
-		const D = "Mo Reyes";
+		const D = "Mo Ruvas";
 		const w = boundaryWorld(D, { env: TRIP("2026-10") });
 		const g39 = await W.generate(w, D, W39);
 		w.db.prepare("UPDATE invoices SET status = 'Approved' WHERE id = ?").run(g39.invoice.id);
@@ -926,7 +926,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 	});
 
 	await R.test("M1 (added 2026-10-21 item 2; the MR 10/2 shape as it stands; money review L2) The correction Draft for Thu 10/1 and Fri 10/2 (scripts/create-correction-invoice-draft.js's lines) was deleted by a Super Admin: neither day is carried again automatically (no correction), each named in warnings with the deleted invoice; a deleted missed-week Draft dating Thu holds Thu the same way; a deleted manual invoice dating another day (10/20), or a deleted ordinary manual invoice dating Thu, holds nothing. Base: a correction for both", async ({ eq, ok }) => {
-		const D = "Mo Reyes";
+		const D = "Mo Ruvas";
 		const setup = async (linesFor) => {
 			const w = boundaryWorld(D, { env: TRIP("2026-10") });
 			const g39 = await W.generate(w, D, W39);
@@ -977,14 +977,14 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 			{ date: "2026-10-14", description: "Bonus", amount: 50 },
 		] });
 		const holds = new Function("db", "require", "console", "process", `${lift.text}\nreturn weeklyManualInvoiceHolds;`)(w.db, require, console, process);
-		const args = { driverNorm: "sol kane", days: ["2026-10-12", "2026-10-14", "2026-10-15"], weekStart: "2026-10-10", weekEnd: W41 };
+		const args = { driverNorm: "sol kebb", days: ["2026-10-12", "2026-10-14", "2026-10-15"], weekStart: "2026-10-10", weekEnd: W41 };
 		eq("rate $0: Thu (the missed-week line) only", [...holds({ ...args, rateOf: () => 0 }).held.keys()], ["2026-10-15"]);
 		eq("rate $260: Thu only too (the $50 bonus is under one day's pay)", [...holds({ ...args, rateOf: () => 260 }).held.keys()], ["2026-10-15"]);
 	});
 
 	await R.test("M2 (added 2026-10-21 item 1; flag off) A missed-week Draft pays Thu 10/15 of a week with no weekly invoice (W41); the load's completion date is then edited into W41 and W41 generated: the weekly invoice leaves Thu off (named in warnings with the manual invoice) and bills Mon. Base: Thu billed twice", async ({ eq, ok }) => {
 		const { w, number } = await skWorld({});
-		const g = await W.generate(w, "Sol Kane", W41);
+		const g = await W.generate(w, "Sol Kebb", W41);
 		eq("W41 bills Mon only", [g.status, invDays(g, W41)], [200, ["2026-10-12"]]);
 		eq("Total Due", g.data && g.data.totalDue, 260);
 		ok("Thu named in warnings with the manual invoice", (g.warnings || []).some((x) => x.includes("2026-10-15") && x.includes(number)), JSON.stringify(g.warnings));
@@ -993,7 +993,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 
 	await R.test("M3 (added 2026-10-21 item 1; TRIP_WORK_DAYS on, FROM=2026-10) The same: the weekly invoice is made (no 409), leaves Thu off and claims only Mon. Base: Thu billed twice and claimed by the weekly invoice", async ({ eq }) => {
 		const { w } = await skWorld(TRIP("2026-10"), [s("Q4102", "At Shipper", "2026-10-15 13:00:00"), s("Q4102", "Delivered", "2026-10-15 21:00:00"), s("Q4101", "At Shipper", "2026-10-12 13:00:00"), s("Q4101", "Delivered", "2026-10-12 21:00:00")]);
-		const g = await W.generate(w, "Sol Kane", W41);
+		const g = await W.generate(w, "Sol Kebb", W41);
 		eq("W41: 200, Mon only", [g.status, invDays(g, W41)], [200, ["2026-10-12"]]);
 		eq("the weekly invoice claims Mon only", claimRows(w).filter(([, id]) => id === (g.invoice && g.invoice.id)).map(([d]) => d), ["2026-10-12"]);
 	});
@@ -1011,7 +1011,7 @@ const R = W.createRunner("B12 B: trip work days on the weekly invoice, the inves
 		];
 		for (const [label, manual, want] of cases) {
 			const { w, number } = await skWorld({}, [], manual);
-			const g = await W.generate(w, "Sol Kane", W41);
+			const g = await W.generate(w, "Sol Kebb", W41);
 			eq(`${label}: W41 days`, invDays(g, W41), want);
 			if (label === "undated line" || label === "dated $50 bonus") ok(`${label}: named in warnings to check`, (g.warnings || []).some((x) => x.startsWith("CHECK") && x.includes(number)), JSON.stringify(g.warnings));
 		}

@@ -31,7 +31,9 @@
  *   §4 the incident, replayed: the old statement hides a cancelled load from a
  *      second reader; the view does not
  *   §5 the readers that must NOT see dropped loads now filter them themselves
- *      (they used to lean, unknowingly, on another route's in-place filter)
+ *      (they used to lean, unknowingly, on another route's in-place filter);
+ *      §5b the geofence's own write, run to the end on a deep-frozen cache,
+ *      hands the history row the arrival recorder's facts and writes nothing back
  *   §6 DISCRIMINATION — mutants of the helper, and of server.js for the sweep
  *   §7 the dashboard's search references (`_refs`, lib/load-search-refs.js)
  *      land on the view's rows, never on the cache
@@ -52,10 +54,9 @@
 // would pass against a helper that tried to write it.
 "use strict";
 
-const fs = require("fs");
 const path = require("path");
 
-const SRC = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+const SRC = require("./lib/server-source").serverSource();
 
 let failed = 0;
 function ok(name, cond) {
@@ -104,8 +105,8 @@ const FINDCOL_SRC = liftFn("findCol");
 const CANCELED_RE_SRC = (SRC.match(/const CANCELED_STATUS_RE = [^\n]+;/) || [""])[0];
 if (!CANCELED_RE_SRC) { console.error("FAIL  could not locate CANCELED_STATUS_RE"); process.exit(1); }
 
-const DELETED_ID = "209875716";
-const CANCELLED_ID = "564446669";
+const DELETED_ID = "990100905";
+const CANCELLED_ID = "990100390";
 const LOADKEYSET_SRC = liftFn("loadKeySet");
 const { normalizeLoadId } = require("../lib/ratecon-load");
 function buildView(viewSrc = VIEW_SRC) {
@@ -122,10 +123,10 @@ function makeCache() {
 	return {
 		headers: [...HEADERS],
 		data: [
-			{ _rowIndex: 2, "Load ID": "564157463", Driver: "Desoren King", "Job Status": "In Transit", "Pickup Address": "4528 W Royal Ln, Irving, TX 75063" },
+			{ _rowIndex: 2, "Load ID": "990100380", Driver: "Desilas Knox", "Job Status": "In Transit", "Pickup Address": "4528 W Royal Ln, Irving, TX 75063" },
 			{ _rowIndex: 3, "Load ID": CANCELLED_ID, Driver: "", "Job Status": "Cancelled", "Pickup Address": "" },
 			{ _rowIndex: 4, "Load ID": DELETED_ID, Driver: "", "Job Status": "Unassigned", "Pickup Address": "" },
-			{ _rowIndex: 5, "Load ID": "30080873", Driver: "Soren King", "Job Status": "Delivered", "Pickup Address": "" },
+			{ _rowIndex: 5, "Load ID": "99000201", Driver: "Silas Knox", "Job Status": "Delivered", "Pickup Address": "" },
 		],
 	};
 }
@@ -146,7 +147,7 @@ console.log("\n§1  liveJobTrackingView() on a deep-frozen cache (strict mode)")
 	try { view = liveJobTrackingView(cache); } catch (e) { threw = e; }
 	ok("building the view writes nothing to the cache (a write would throw here)", threw === null);
 	ok("the view drops the cancelled and the soft-deleted load",
-		idsOf(view.data).join() === ["564157463", "30080873"].join());
+		idsOf(view.data).join() === ["990100380", "99000201"].join());
 	ok("...by the same rule as excludeDroppedLoads() (one rule, not a copy)",
 		idsOf(view.data).join() === idsOf(excludeDroppedLoads(cache.data, cache.headers)).join());
 	ok("fresh object, fresh arrays", view !== cache && view.data !== cache.data && view.headers !== cache.headers);
@@ -192,7 +193,7 @@ for (const [verb, route] of [
 		`"use strict";\nreturn (async () => { ${BINDING} return jobTracking; })();`);
 	pending.push(run(liveJobTrackingView, async () => cache).then((jt) => {
 		ok(`${route}: the extracted binding, executed, yields live copies and leaves the cache alone`,
-			idsOf(jt.data).join() === "564157463,30080873" && jt.data[0] !== cache.data[0]);
+			idsOf(jt.data).join() === "990100380,99000201" && jt.data[0] !== cache.data[0]);
 	}, (e) => ok(`${route}: the extracted binding executes (${e.message})`, false)));
 }
 
@@ -296,8 +297,10 @@ for (const f of live.findings) console.log(`      ${f}`);
 ok("no caller writes to the shared cache, its arrays or its rows — or reads another route's annotations off them",
 	live.findings.length === 0);
 const kinds = live.sites.reduce((a, s) => ((a[s.kind] = (a[s.kind] || 0) + 1), a), {});
+// Five read through the view: the four routes of §2 and the C.H. Robinson
+// recorder's sheet reader (server.js's <chr-wiring> block).
 ok(`found the callers (${live.sites.length}: ${kinds.raw || 0} raw, ${kinds.view || 0} view, ${kinds.prime || 0} prime) — ` +
-	"a sweep that finds nothing proves nothing", live.sites.length >= 25 && (kinds.view || 0) === 4);
+	"a sweep that finds nothing proves nothing", live.sites.length >= 25 && (kinds.view || 0) === 5);
 ok("every allow-listed annotation still exists (a stale allow-list hides nothing but lies)",
 	ANNOTATION_ALLOW.every((a) => liftFn(a.fn).includes(a.write)));
 
@@ -356,17 +359,61 @@ function geofenceReads(geoSrc, loadId) {
 		() => new Set([DELETED_ID]),
 		async () => { reads++; throw new Error("sheet read"); },
 		{ error() {}, warn() {}, log() {} });
-	return geo({ latitude: 32.85, longitude: -96.95, driverName: "Desoren King", loadId, speedMps: 20 })
+	return geo({ latitude: 32.85, longitude: -96.95, driverName: "Desilas Knox", loadId, speedMps: 20 })
 		.then((r) => ({ r, reads }));
 }
 pending.push(Promise.all([
 	geofenceReads(GEO_SRC, "#" + DELETED_ID),
-	geofenceReads(GEO_SRC, "564157463"),
+	geofenceReads(GEO_SRC, "990100380"),
 ]).then(([deleted, liveLoad]) => {
 	ok("tryGeofenceAdvance() never touches a soft-deleted load — returns before reading the sheet ('#' spelling too)",
 		deleted.r === null && deleted.reads === 0);
 	ok("...and still reads the sheet for a live one", liveLoad.reads === 1);
 }));
+
+// §5b The geofence's own write, run to the end on a deep-frozen cache: the
+// arrival recorder's facts (lib/arrival-recorder.js) come from the loads the
+// position path asked, read and never written.
+{
+	const { closure } = require("./lib/server-lift");
+	const PROVIDED = ["getDeletedLoadIds", "getJobTrackingCached", "console", "require", "getSheets", "SPREADSHEET_ID", "jtCacheInvalidate",
+		"recordStatusChange", "insertNotification", "io", "emitLoadEventToDispatch", "insertDispatchNotification", "emitDispatchNotice",
+		"findDriverAccountSpelling", "ensureLoadCoordinates", "prevCleanFixStmt", "loadCoordsStmt", "ARRIVAL_PICKUP_RECORDER_ENABLED"];
+	const lifted = closure(SRC, { roots: ["tryGeofenceAdvance"], provided: PROVIDED, denied: ["app", "server", "db"] });
+	const PICKUP = { lat: 32.5, lng: -97.25 };
+	const cache = deepFreeze({
+		headers: ["Load ID", "Driver", "Job Status"],
+		data: [
+			{ _rowIndex: 2, "Load ID": "QA-1200", Driver: "Driver Able", "Job Status": "In Transit" },
+			{ _rowIndex: 3, "Load ID": "QA-1201", Driver: "Driver Able", "Job Status": "Dispatched" },
+		],
+	});
+	const before = JSON.stringify(cache);
+	const recorded = [];
+	const coords = { "QA-1200": { origin_lat: 30.1, origin_lng: -95.4, dest_lat: 29.4, dest_lng: -98.5 }, "QA-1201": { origin_lat: PICKUP.lat, origin_lng: PICKUP.lng, dest_lat: 33.2, dest_lng: -96.6 } };
+	const room = { emit() {}, except() { return room; } };
+	const deps = {
+		getDeletedLoadIds: () => new Set(), getJobTrackingCached: async () => cache, console: { error() {}, warn() {}, log() {} },
+		require: require("module").createRequire(path.join(__dirname, "..", "server.js")),
+		getSheets: async () => ({ spreadsheets: { values: { update: async () => ({}) } } }), SPREADSHEET_ID: "sheet-test", jtCacheInvalidate: () => {},
+		recordStatusChange: (row) => { recorded.push(row); }, insertNotification: { run: () => ({ lastInsertRowid: 1 }) }, io: { to: () => room },
+		emitLoadEventToDispatch: () => {}, insertDispatchNotification: { run() {} }, emitDispatchNotice: () => {}, findDriverAccountSpelling: (n) => n,
+		ensureLoadCoordinates: async () => false, prevCleanFixStmt: { get: () => ({ latitude: PICKUP.lat + 0.008, longitude: PICKUP.lng }) },
+		loadCoordsStmt: { get: (id) => coords[id] }, ARRIVAL_PICKUP_RECORDER_ENABLED: true,
+	};
+	const geo = new Function(...PROVIDED, `"use strict";\n${lifted.text}\nreturn tryGeofenceAdvance;`)(...PROVIDED.map((k) => deps[k]));
+	const fixMs = Date.UTC(2026, 10, 20, 14, 40, 0);
+	const candidates = cache.data.map((r) => ({ loadId: r["Load ID"], status: r["Job Status"] }));
+	pending.push(geo({ latitude: PICKUP.lat + 0.008, longitude: PICKUP.lng, driverName: "Driver Able", loadId: "QA-1201", routemateVehicleId: "DEV-701", speedMps: 0, fixMs, candidates })
+		.then((trigger) => {
+			const row = recorded[0] || {};
+			ok("§5b tryGeofenceAdvance() runs to its write on a deep-frozen cache, which stays byte-identical",
+				trigger === "At Shipper" && recorded.length === 1 && JSON.stringify(cache) === before);
+			ok("§5b ...and hands the history row the arrival recorder's facts: system, the ping's time, inside, the zone, another load under way",
+				row.source === "geofence" && row.actorRole === "system" && row.fixMs === fixMs && row.pickupZone === "inside"
+				&& row.localTz === "America/Chicago" && row.otherLoadHauling === 1 && row.pickupDistanceM > 850 && row.pickupDistanceM < 950);
+		}, (e) => ok(`§5b tryGeofenceAdvance() runs on a frozen cache (${e.message})`, false)));
+}
 
 // ===========================================================================
 console.log("\n§6  DISCRIMINATION — each mutant must be caught");

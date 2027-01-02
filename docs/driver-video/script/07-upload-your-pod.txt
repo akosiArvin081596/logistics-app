@@ -20,7 +20,7 @@ Then tap Upload. Once it's through, the Delivered button appears — and that lo
 --- ON-SCREEN CUES ---
 
 - tap "Active"
-- tap "566293352"
+- tap "990000777"
 - highlight 1 element(s)
 - tap "Documents"
 - tap ".doc-upload .scan-btn"

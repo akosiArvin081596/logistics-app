@@ -61,7 +61,7 @@ const { loadRow } = M;
 
 const FLAG_ON = { MARK_PAID_CLOSED_MONTH_ENABLED: "true" };
 const FLAG_OFF = {};
-const AMY = "Amy Birch";
+const AMY = "Amy Byrle";
 const NOW = Date.parse("2026-10-15T16:00:00Z");
 const SEP_LOCKED_AT = "2026-10-08T04:00:00.000Z";
 const ROWS = [

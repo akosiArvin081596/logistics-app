@@ -75,11 +75,11 @@ jobs:
         run: |
           set -euo pipefail
           # Same transport retry as every deploy and drift check. Read-only on
-          # the box: no lock, no writes, no restarts.
+          # the box: no lock, no writes, no restarts. Teed to stderr, so a
+          # give-up's lines reach the log even when set -e ends the step here.
           out=$(bash scripts/deploy/ssh-retry.sh "$USER@$HOST" \
                 "DIR='/var/www/logistics-app' bash -s" \
-                < scripts/deploy/remote-backup-check.sh)
-          echo "$out"
+                < scripts/deploy/remote-backup-check.sh | tee /dev/stderr)
           get() { printf '%s' "$out" | grep -m1 -oE "^$1=.*" | cut -d= -f2- || true; }
           {
             echo "state=$(get BACKUP_STATE)"

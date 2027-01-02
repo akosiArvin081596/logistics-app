@@ -83,7 +83,7 @@
         { "label": "Weight on the rate confirmation", "value": 22.2, "display": "22 t" }
       ],
       "computedDay": "2026-10-09",
-      "approval": { "approved": true, "by": "fixture-admin", "at": "2026-10-09T14:02:11.000Z", "stale": false }
+      "approval": { "approved": true, "by": "fixture-admin", "at": "2026-10-09T14:02:11.000Z", "stale": false, "coversWeekly": false }
     },
     {
       "key": "freight_tons_estimated",
@@ -137,7 +137,7 @@
       "confidence": "low",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": "fixture-admin", "at": "2026-10-01T15:30:00.000Z", "stale": true }
+      "approval": { "approved": false, "by": "fixture-admin", "at": "2026-10-01T15:30:00.000Z", "stale": true, "coversWeekly": false }
     },
     {
       "key": "loads_delivered",
@@ -190,7 +190,31 @@
       "confidence": "high",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": true, "by": "fixture-admin", "at": "2026-10-09T14:05:40.000Z", "stale": false }
+      "approval": { "approved": true, "by": "fixture-admin", "at": "2026-10-09T14:05:40.000Z", "stale": false, "coversWeekly": true },
+      "weekly": {
+        "mode": "weekly",
+        "weekRule": "Weeks run Saturday to Friday, the same week as the drivers' turns and their invoices. Load dates use the US Eastern calendar; ELD miles use each truck's local day, as invoices count them. A week can cross a month, so weeks don't add up to the month.",
+        "series": [
+          { "weekStart": "2026-07-04", "weekEnd": "2026-07-10", "to": "2026-07-10", "label": "Jul 4-10, 2026", "value": 9, "display": "9", "coverage": null, "partial": false },
+          { "weekStart": "2026-07-11", "weekEnd": "2026-07-17", "to": "2026-07-17", "label": "Jul 11-17, 2026", "value": 11, "display": "11", "coverage": null, "partial": false },
+          { "weekStart": "2026-07-18", "weekEnd": "2026-07-24", "to": "2026-07-24", "label": "Jul 18-24, 2026", "value": null, "display": "No records", "coverage": null, "partial": false },
+          { "weekStart": "2026-07-25", "weekEnd": "2026-07-31", "to": "2026-07-31", "label": "Jul 25-31, 2026", "value": 10, "display": "10", "coverage": null, "partial": false },
+          { "weekStart": "2026-08-01", "weekEnd": "2026-08-07", "to": "2026-08-07", "label": "Aug 1-7, 2026", "value": 12, "display": "12", "coverage": null, "partial": false },
+          { "weekStart": "2026-08-08", "weekEnd": "2026-08-14", "to": "2026-08-14", "label": "Aug 8-14, 2026", "value": 13, "display": "13", "coverage": null, "partial": false },
+          { "weekStart": "2026-08-15", "weekEnd": "2026-08-21", "to": "2026-08-21", "label": "Aug 15-21, 2026", "value": 8, "display": "8", "coverage": null, "partial": false },
+          { "weekStart": "2026-08-22", "weekEnd": "2026-08-28", "to": "2026-08-28", "label": "Aug 22-28, 2026", "value": 11, "display": "11", "coverage": null, "partial": false },
+          { "weekStart": "2026-08-29", "weekEnd": "2026-09-04", "to": "2026-09-04", "label": "Aug 29-Sep 4, 2026", "value": 12, "display": "12", "coverage": null, "partial": false },
+          { "weekStart": "2026-09-05", "weekEnd": "2026-09-11", "to": "2026-09-11", "label": "Sep 5-11, 2026", "value": 10, "display": "10", "coverage": null, "partial": false },
+          { "weekStart": "2026-09-12", "weekEnd": "2026-09-18", "to": "2026-09-18", "label": "Sep 12-18, 2026", "value": 9, "display": "9", "coverage": null, "partial": false },
+          { "weekStart": "2026-09-19", "weekEnd": "2026-09-25", "to": "2026-09-25", "label": "Sep 19-25, 2026", "value": 12, "display": "12", "coverage": null, "partial": false },
+          { "weekStart": "2026-09-26", "weekEnd": "2026-10-02", "to": "2026-10-02", "label": "Sep 26-Oct 2, 2026", "value": 14, "display": "14", "coverage": null, "partial": false },
+          { "weekStart": "2026-10-03", "weekEnd": "2026-10-09", "to": "2026-10-09", "label": "Oct 3-9, 2026 (to date)", "value": 3, "display": "3", "coverage": null, "partial": true }
+        ],
+        "current": { "weekStart": "2026-09-26", "weekEnd": "2026-10-02", "to": "2026-10-02", "label": "Sep 26-Oct 2, 2026", "value": 14, "display": "14", "coverage": null, "partial": false },
+        "previous": { "weekStart": "2026-09-19", "weekEnd": "2026-09-25", "to": "2026-09-25", "label": "Sep 19-25, 2026", "value": 12, "display": "12", "coverage": null, "partial": false },
+        "toDate": { "weekStart": "2026-10-03", "weekEnd": "2026-10-09", "to": "2026-10-09", "label": "Oct 3-9, 2026 (to date)", "value": 3, "display": "3", "coverage": null, "partial": true },
+        "comparison": { "kind": "wow", "label": "vs Sep 19-25", "display": "+16.7%", "status": "ok", "note": "" }
+      }
     },
     {
       "key": "revenue",
@@ -243,7 +267,20 @@
       "confidence": "high",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": true, "by": "fixture-admin", "at": "2026-10-08T10:00:00.000Z", "stale": false, "coversWeekly": false },
+      "weekly": {
+        "mode": "weekly",
+        "weekRule": "Weeks run Saturday to Friday, the same week as the drivers' turns and their invoices. Load dates use the US Eastern calendar; ELD miles use each truck's local day, as invoices count them. A week can cross a month, so weeks don't add up to the month.",
+        "series": [
+          { "weekStart": "2026-09-19", "weekEnd": "2026-09-25", "to": "2026-09-25", "label": "Sep 19-25, 2026", "value": 31500, "display": "$31,500", "coverage": 1, "partial": false },
+          { "weekStart": "2026-09-26", "weekEnd": "2026-10-02", "to": "2026-10-02", "label": "Sep 26-Oct 2, 2026", "value": 27250, "display": "$27,250", "coverage": 0.8571, "partial": false },
+          { "weekStart": "2026-10-03", "weekEnd": "2026-10-09", "to": "2026-10-09", "label": "Oct 3-9, 2026 (to date)", "value": 6000, "display": "$6,000", "coverage": 1, "partial": true }
+        ],
+        "current": { "weekStart": "2026-09-26", "weekEnd": "2026-10-02", "to": "2026-10-02", "label": "Sep 26-Oct 2, 2026", "value": 27250, "display": "$27,250", "coverage": 0.8571, "partial": false },
+        "previous": { "weekStart": "2026-09-19", "weekEnd": "2026-09-25", "to": "2026-09-25", "label": "Sep 19-25, 2026", "value": 31500, "display": "$31,500", "coverage": 1, "partial": false },
+        "toDate": { "weekStart": "2026-10-03", "weekEnd": "2026-10-09", "to": "2026-10-09", "label": "Oct 3-9, 2026 (to date)", "value": 6000, "display": "$6,000", "coverage": 1, "partial": true },
+        "comparison": { "kind": "wow", "label": "vs Sep 19-25", "display": "Not available", "status": "withheld", "note": "A weekly comparison is shown only where at least 90% of each week's loads have the figure; last week or the week before falls short, so it is not shown." }
+      }
     },
     {
       "key": "miles_driven",
@@ -295,7 +332,7 @@
       "confidence": "medium",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "on_time_rate",
@@ -351,7 +388,7 @@
         { "label": "Verdicts that change within ±1 h", "value": 6, "display": "6" }
       ],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "fleet_trucks",
@@ -399,7 +436,7 @@
       "confidence": "high",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "active_units",
@@ -449,7 +486,7 @@
       "confidence": "medium",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "fuel_mpg",
@@ -500,7 +537,12 @@
       "confidence": "high",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": true, "by": "fixture-admin", "at": "2026-10-08T10:05:00.000Z", "stale": false, "coversWeekly": false },
+      "weekly": {
+        "mode": "monthly_only",
+        "weekRule": "Weeks run Saturday to Friday, the same week as the drivers' turns and their invoices. Load dates use the US Eastern calendar; ELD miles use each truck's local day, as invoices count them. A week can cross a month, so weeks don't add up to the month.",
+        "reason": "Monthly only: fuel receipts don't line up with weeks."
+      }
     },
     {
       "key": "fuel_savings",
@@ -548,7 +590,7 @@
       "confidence": "none",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "co2_tonnes",
@@ -601,7 +643,7 @@
       "confidence": "high",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "ai_tasks",
@@ -656,7 +698,7 @@
         { "label": "AI expense insights", "value": 10, "display": "10" }
       ],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "automated_tasks",
@@ -710,7 +752,7 @@
         { "label": "Invoice runs", "value": 8, "display": "8" }
       ],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "dispatch_calls",
@@ -736,7 +778,12 @@
       "confidence": "none",
       "breakdown": null,
       "computedDay": null,
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false },
+      "weekly": {
+        "mode": "not_tracked",
+        "weekRule": "Weeks run Saturday to Friday, the same week as the drivers' turns and their invoices. Load dates use the US Eastern calendar; ELD miles use each truck's local day, as invoices count them. A week can cross a month, so weeks don't add up to the month.",
+        "reason": "Not tracked, so there are no weekly figures."
+      }
     },
     {
       "key": "truck_utilization",
@@ -799,7 +846,7 @@
       "confidence": "medium",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "paid_mile_share",
@@ -866,7 +913,7 @@
       "confidence": "medium",
       "breakdown": null,
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "loaded_miles",
@@ -917,7 +964,7 @@
       "confidence": "high",
       "breakdown": [{ "label": "Loaded miles stated on the rate confirmation", "value": 118, "display": "118 loads" }],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "paid_miles",
@@ -968,7 +1015,7 @@
       "confidence": "high",
       "breakdown": [{ "label": "Fully known", "value": 114, "display": "114 loads" }],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "deadhead_miles",
@@ -1019,7 +1066,7 @@
       "confidence": "medium",
       "breakdown": [{ "label": "Empty movement stated on the rate confirmation", "value": 66, "display": "66 loads" }],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     },
     {
       "key": "unloaded_miles",
@@ -1070,7 +1117,14 @@
       "confidence": "high",
       "breakdown": [{ "label": "Loads with known loaded miles", "value": 118, "display": "118 loads" }],
       "computedDay": "2026-10-09",
-      "approval": { "approved": false, "by": null, "at": null, "stale": false }
+      "approval": { "approved": false, "by": null, "at": null, "stale": false, "coversWeekly": false }
     }
-  ]
+  ],
+  "weekly": {
+    "weekRule": "Weeks run Saturday to Friday, the same week as the drivers' turns and their invoices. Load dates use the US Eastern calendar; ELD miles use each truck's local day, as invoices count them. A week can cross a month, so weeks don't add up to the month.",
+    "approvalNote": "This approval also covers its weekly figures.",
+    "since": "2026-10-09T14:03:00.000Z",
+    "lastWeek": { "weekStart": "2026-09-26", "weekEnd": "2026-10-02", "label": "Sep 26-Oct 2, 2026", "shortLabel": "Sep 26-Oct 2" },
+    "weekBefore": { "weekStart": "2026-09-19", "weekEnd": "2026-09-25", "label": "Sep 19-25, 2026", "shortLabel": "Sep 19-25" }
+  }
 }

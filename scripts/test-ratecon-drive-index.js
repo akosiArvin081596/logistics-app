@@ -18,9 +18,9 @@
  *   §5  money matching that latches onto a zip code or a weight
  *   §6  a scan that grows without bound as the archive grows
  *
- * The fixtures are the real 2026-08-19 incident: Job Tracking load 30080873,
- * filed in Drive as "Subject: Bison Transport Order #7101850", $1,800.00,
- * tholmes@bisontransport.com. That pair is the regression being locked.
+ * The fixtures are the real 2026-08-19 incident: Job Tracking load 99000201,
+ * filed in Drive as "Subject: Bison Transport Order #9900310", $1,800.00,
+ * thalvey@bisontransport.com. That pair is the regression being locked.
  *
  * Run: node scripts/test-ratecon-drive-index.js
  */
@@ -51,10 +51,10 @@ function ok(cond, msg) {
 
 // The real load, as the sheet knows it.
 const LOAD = {
-	loadId: "30080873",
+	loadId: "99000201",
 	totalRate: 1800,
-	brokerEmail: "tholmes@bisontransport.com",
-	trailerNumber: "24045",
+	brokerEmail: "thalvey@bisontransport.com",
+	trailerNumber: "99045",
 	pickupAddress: "3311 EAST LINCOLN WAY, AMES, IA 50010",
 	dropoffAddress: "2930 114TH STREET, GRAND PRAIRIE, TX 75050",
 	assignedDate: "2026-08-18",
@@ -66,15 +66,15 @@ const LOAD = {
 // matters most: our load id is the LEG #, flanked by letters, which is why the
 // fracture guard in §1 does not cost us this match.
 const RATECON_TEXT = [
-	"Billing Information: Order #: 7101850 LEG #: 30080873 PO #: 2795482 Move #: 20110086",
-	"Trailer: 24045",
+	"Billing Information: Order #: 9900310 LEG #: 99000201 PO #: 9900403 Move #: 99000103",
+	"Trailer: 99045",
 	"Total Rate: $1,800.00",
-	"Questions: tholmes@bisontransport.com",
+	"Questions: thalvey@bisontransport.com",
 	"MURPHY - BARILLA AMES PLANT, AMES, IA 50010",
 	"GXO - GRAND PRAIRIE TX 75050",
 ].join("\n");
 
-const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", createdTime: "2026-08-17T12:04:49Z" };
+const FILE = { id: "drv1", name: "Subject: Bison Transport Order #9900310", createdTime: "2026-08-17T12:04:49Z" };
 
 // ---------------------------------------------------------------- §0 baseline
 {
@@ -91,19 +91,19 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 
 // -------------------------------------------------- §1 whole-token boundaries
 {
-	ok(idx.textHasToken("Load 30080873 x", "30080873"), "§1 a clean token must match");
-	ok(idx.textHasToken("(30080873)", "30080873"), "§1 punctuation must still bound a token");
-	ok(idx.textHasToken("30080873", "30080873"), "§1 a bare token at both string edges must match");
-	ok(!idx.textHasToken("300808731", "30080873"), "§1 LEAK: matched a longer number with our id as a prefix");
-	ok(!idx.textHasToken("130080873", "30080873"), "§1 LEAK: matched a longer number with our id as a suffix");
+	ok(idx.textHasToken("Load 99000201 x", "99000201"), "§1 a clean token must match");
+	ok(idx.textHasToken("(99000201)", "99000201"), "§1 punctuation must still bound a token");
+	ok(idx.textHasToken("99000201", "99000201"), "§1 a bare token at both string edges must match");
+	ok(!idx.textHasToken("990002011", "99000201"), "§1 LEAK: matched a longer number with our id as a prefix");
+	ok(!idx.textHasToken("199000201", "99000201"), "§1 LEAK: matched a longer number with our id as a suffix");
 	// "_" IS a boundary here, on purpose. \b would count it as a word character
-	// and refuse "SHIPMENT_30080873", which is an ordinary way to print our id.
+	// and refuse "SHIPMENT_99000201", which is an ordinary way to print our id.
 	// The dangerous case is digit adjacency, asserted above, and \b buys nothing
 	// there because both rules already reject it.
-	ok(idx.textHasToken("SHIPMENT_30080873", "30080873"), "§1 an underscore-separated ref was refused — \\b semantics have crept in");
-	ok(!/\b30080873\b/.test("SHIPMENT_30080873"), "§1 CONTROL: \\b really would have refused that ref, which is why the rule is hand-written");
+	ok(idx.textHasToken("SHIPMENT_99000201", "99000201"), "§1 an underscore-separated ref was refused — \\b semantics have crept in");
+	ok(!/\b99000201\b/.test("SHIPMENT_99000201"), "§1 CONTROL: \\b really would have refused that ref, which is why the rule is hand-written");
 	// And the same guarantee through the public scorer, not just the helper.
-	const v = idx.scoreRateConMatch(LOAD, "reference 300808731 only", FILE);
+	const v = idx.scoreRateConMatch(LOAD, "reference 990002011 only", FILE);
 	ok(v.idHit === false, "§1 LEAK: scoreRateConMatch accepted a superstring hit");
 }
 
@@ -119,7 +119,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 // ------------------------------- §3 an uncorroborated id hit is NOT acceptable
 {
 	// Our id is present, but nothing else about the load is.
-	const lonely = "Load 30080873 appears here and nothing else does.";
+	const lonely = "Load 99000201 appears here and nothing else does.";
 	const v = idx.scoreRateConMatch(LOAD, lonely, FILE);
 	ok(v.idHit === true, "§3 the id should still be seen");
 	ok(v.corroborations === 0, "§3 nothing should have corroborated");
@@ -131,13 +131,13 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// domain WILL corroborate — so the load-id gate is the only thing standing
 	// between us and mailing this customer's rate to the wrong invoice.
 	const otherLoad = [
-		"Bison Transport Order # 7086762",
-		"PO # 1119988  Trailer: 51237",
+		"Bison Transport Order # 9900309",
+		"PO # 1119988  Trailer: 99237",
 		"Load 29997001",
 		"Total Rate: $2,450.00",
-		"Questions: tholmes@bisontransport.com",
+		"Questions: thalvey@bisontransport.com",
 	].join("\n");
-	const v = idx.scoreRateConMatch(LOAD, otherLoad, { id: "drv9", name: "Subject: Bison Transport Order #7086762", createdTime: "2026-08-17T09:00:00Z" });
+	const v = idx.scoreRateConMatch(LOAD, otherLoad, { id: "drv9", name: "Subject: Bison Transport Order #9900309", createdTime: "2026-08-17T09:00:00Z" });
 	ok(v.idHit === false, "§4 LEAK: another load's rate-con matched ours");
 	ok(v.score === 0, "§4 LEAK: another load's rate-con scored above zero");
 	// The corroborating signals alone must never be enough.
@@ -155,7 +155,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	ok(figs.includes(2940), "§5 CONTROL: a money-shaped piece count is indistinguishable by shape alone");
 
 	// A total that does not agree must not corroborate.
-	const wrong = idx.scoreRateConMatch({ ...LOAD, brokerEmail: "" }, "Load 30080873 Total Rate: $2,450.00", FILE);
+	const wrong = idx.scoreRateConMatch({ ...LOAD, brokerEmail: "" }, "Load 99000201 Total Rate: $2,450.00", FILE);
 	ok(wrong.idHit === true && wrong.corroborations === 0, "§5 LEAK: a mismatched total corroborated anyway");
 }
 
@@ -186,14 +186,14 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 
 // ---------------------------------------- §7 pickRateConForLoad end-to-end
 (async () => {
-	const OTHER = { id: "drv9", name: "Subject: Bison Transport Order #7086762", createdTime: "2026-08-17T09:00:00Z" };
-	const REPLY = { id: "drv2", name: "Subject: RE: Bison Transport Order #7101850", createdTime: "2026-08-17T12:10:45Z" };
+	const OTHER = { id: "drv9", name: "Subject: Bison Transport Order #9900309", createdTime: "2026-08-17T09:00:00Z" };
+	const REPLY = { id: "drv2", name: "Subject: RE: Bison Transport Order #9900310", createdTime: "2026-08-17T12:10:45Z" };
 	const UNREADABLE = { id: "drv3", name: "Subject: scanned copy", createdTime: "2026-08-17T13:00:00Z" };
 
 	const texts = {
 		drv1: RATECON_TEXT,
 		drv2: RATECON_TEXT,
-		drv9: "Bison Transport Order # 7086762\nLoad 29997001\nTotal Rate: $2,450.00\ntholmes@bisontransport.com",
+		drv9: "Bison Transport Order # 9900309\nLoad 29997001\nTotal Rate: $2,450.00\nthalvey@bisontransport.com",
 		drv3: null,
 	};
 	const readText = async (f) => {
@@ -212,7 +212,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// A document that names our load but agrees with nothing about it: reported,
 	// never attached. The load DOES carry corroborating facts (otherwise the scan
 	// is skipped outright, see below) — they simply are not in this document.
-	const lonely = await idx.pickRateConForLoad(LOAD, [FILE], async () => "LEG #: 30080873 and nothing else", {});
+	const lonely = await idx.pickRateConForLoad(LOAD, [FILE], async () => "LEG #: 99000201 and nothing else", {});
 	ok(lonely.accepted.length === 0, "§7 LEAK: an uncorroborated match was accepted for attachment");
 	ok(lonely.unconfirmed.length === 1, "§7 an uncorroborated match must still be surfaced to a human");
 
@@ -221,7 +221,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// pickup city for weeks.
 	const oneOnly = await idx.pickRateConForLoad(
 		LOAD, [FILE],
-		async () => "LEG #: 30080873 Total Rate: $1,800.00",
+		async () => "LEG #: 99000201 Total Rate: $1,800.00",
 		{},
 	);
 	ok(oneOnly.accepted.length === 0, "§7 LEAK: a SINGLE corroboration was enough to attach");
@@ -230,7 +230,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// A load with NOTHING to check a match against must not spend the downloads
 	// at all — every result would be unconfirmed by construction.
 	const blind = await idx.pickRateConForLoad(
-		{ loadId: "30080873", totalRate: 0, brokerEmail: "", trailerNumber: "" },
+		{ loadId: "99000201", totalRate: 0, brokerEmail: "", trailerNumber: "" },
 		[FILE], async () => { throw new Error("must not be called"); }, {},
 	);
 	ok(blind.scanned === 0 && blind.skipped === "no-corroborating-facts",
@@ -313,20 +313,20 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// route does not: it feeds it brokerInvoice.extractPdfText() output, and that
 	// function harvests each `(...)` literal and SPACE-JOINS them. PDF kerning
 	// splits numbers across literals routinely — real files in this corpus
-	// extract with runs like "2216467 0", "54406 1", "3575 7" — so a longer
+	// extract with runs like "9900211 0", "54406 1", "3575 7" — so a longer
 	// number arrives pre-fractured and a pure boundary test reports a hit for a
 	// load the document never mentioned. That is a mailed data leak, and it
 	// passed 47 green assertions because none of them went through the extractor.
 	{
-		// The document's only number is 300808731. NOT our load 30080873.
+		// The document's only number is 990002011. NOT our load 99000201.
 		const fractured = textOf(
-			"BT [(Order # )-2(30080873)-140(1)] TJ (Total Rate: $1,800.00) Tj " +
-			"(AMES IA and GRAND PRAIRIE TX) Tj (tholmes@bisontransport.com) Tj ET",
+			"BT [(Order # )-2(99000201)-140(1)] TJ (Total Rate: $1,800.00) Tj " +
+			"(AMES IA and GRAND PRAIRIE TX) Tj (thalvey@bisontransport.com) Tj ET",
 		);
-		ok(/30080873 1/.test(fractured),
+		ok(/99000201 1/.test(fractured),
 			"§9 CONTROL: the extractor no longer fractures kerned digits — if this fails, re-derive the guard rather than deleting it");
-		ok(!idx.textHasToken(fractured, "30080873"),
-			"§9 LEAK: a kerned 300808731 was read as our load 30080873");
+		ok(!idx.textHasToken(fractured, "99000201"),
+			"§9 LEAK: a kerned 990002011 was read as our load 99000201");
 		const v = idx.scoreRateConMatch(LOAD, fractured, { id: "x", name: "Subject: someone else" });
 		ok(v.idHit === false, "§9 LEAK: the fractured document matched through the scorer");
 		ok(v.corroborations === 0, "§9 LEAK: it even corroborated — every load-specific fact was present but the load was not");
@@ -335,10 +335,10 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 		// And the true document must still survive the same path. Our id is the
 		// LEG #, flanked by letters, exactly as Bison prints it.
 		const real = textOf(
-			"BT (Billing Information: Order #: 7101850 LEG #: 30080873 PO #: 2795482) Tj " +
+			"BT (Billing Information: Order #: 9900310 LEG #: 99000201 PO #: 9900403) Tj " +
 			"(Total Rate: $1,800.00) Tj (AMES, IA 50010) Tj (GRAND PRAIRIE, TX 75050) Tj ET",
 		);
-		ok(idx.textHasToken(real, "30080873"), "§9 the REAL document stopped matching — the fracture guard is too strict");
+		ok(idx.textHasToken(real, "99000201"), "§9 the REAL document stopped matching — the fracture guard is too strict");
 		const v = idx.scoreRateConMatch(LOAD, real, FILE);
 		ok(v.idHit && v.corroborations >= idx.MIN_CORROBORATIONS,
 			`§9 the REAL document would no longer be attached (corroborations=${v.corroborations})`);
@@ -348,8 +348,8 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// An alias permanently suppresses a reconcileRateCons() gap alert, so a wrong
 	// one is a monitoring hole with no expiry.
 	{
-		const t = idx.subjectRefTokens("Subject: FW: Rate Confirmation 7101850 - AMES IA 50010 - PU 20260818");
-		ok(t.includes("7101850"), "§10 the real reference was not recorded as an alias");
+		const t = idx.subjectRefTokens("Subject: FW: Rate Confirmation 9900310 - AMES IA 50010 - PU 20260818");
+		ok(t.includes("9900310"), "§10 the real reference was not recorded as an alias");
 		ok(!t.includes("50010"), "§10 LEAK: a 5-digit ZIP was recorded as a load alias");
 		ok(!t.includes("20260818"), "§10 LEAK: a YYYYMMDD date was recorded as a load alias");
 		ok(idx.MIN_ALIAS_LEN >= 7, "§10 the alias floor dropped back to zip-code length");
@@ -362,7 +362,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 	// could not find.
 	{
 		// A clean numeric id behaves the obvious way.
-		ok(idx.filenameCarriesLoadId("Subject: Booked Load #: 563367203", "563367203") === true,
+		ok(idx.filenameCarriesLoadId("Subject: Booked Load #: 990100350", "990100350") === true,
 			"§11 the predicate stopped matching an ordinary file name");
 		// A PUNCTUATED id does not — the id is stripped to "LDMP4W4LP1" while the
 		// name keeps its hyphen, so "LD-MP4W4LP1.pdf" is a miss. That is not a
@@ -373,7 +373,7 @@ const FILE = { id: "drv1", name: "Subject: Bison Transport Order #7101850", crea
 		// honestly sends them to the by-content scan, which reads them instead.
 		ok(idx.filenameCarriesLoadId("LD-MP4W4LP1.pdf", "LD-MP4W4LP1") === false,
 			"§11 the predicate diverged from the Drive query it has to mirror");
-		ok(idx.filenameCarriesLoadId("Subject: Bison Transport Order #7101850", "30080873") === false,
+		ok(idx.filenameCarriesLoadId("Subject: Bison Transport Order #9900310", "99000201") === false,
 			"§11 the predicate claims the incident file carries our load id, which is the whole bug");
 		ok(idx.safeIdToken("#LD-MP4W4LP1") === "LDMP4W4LP1", "§11 id sanitisation drifted from the Drive query's");
 	}

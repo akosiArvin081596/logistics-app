@@ -27,6 +27,24 @@
  *     fixtures is a sentinel, and neither output contains one.
  * §14 MUTANTS: each plausible regression, applied to the shipped source, must
  *     fail the section that guards it.
+ * §15 weekly figures (R16, computeKpis({ weekly: true })): Saturday-Friday weeks
+ *     (DST Sundays, a year end, a month-straddling week), 13 complete weeks plus
+ *     the week to date (never compared), each week the sum of its days, ELD rows
+ *     in the week of their stored day, parity with the monthly series over whole
+ *     weeks, "No data" / "No records" / a straddling week, comparisons withheld
+ *     under 90% coverage, the Friday fleet count, the four monthly-only metrics
+ *     and their reasons; weekly only for exactly true, nothing monthly changed,
+ *     the weekly-off output pinned to the base's bytes; buildKpiResponse()'s
+ *     weekly block from stored rows only. Set KPI_BASE_LIB=<a base checkout's
+ *     lib/> to also compare against that base directly. A comparison withheld
+ *     when only the week before is thin (L1); a Saturday and a Friday load
+ *     counted in their own week (L2, loads and revenue).
+ * §16 R4, the Monday email's fields: last week, the week before and each
+ *     metric's previous week from stored rows only (a year end, a week with no
+ *     figure, a week with no stored row); kpi.weekly_since passed through and
+ *     approval.coversWeekly at its boundaries (K29); stored weekly rows served
+ *     only when their week to date runs to the answer's day (L5); a weekly
+ *     failure leaves the metric's monthly figure and never fails the run (L6).
  *
  * Fixtures are fake ("Zed Sentinel" names, sentinel ids). Pure: no server, no
  * database, no files written.
@@ -35,9 +53,16 @@
  */
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const Module = require("module");
+
+// §15: sha256 of the weekly-off output on these fixtures (computeKpis() as of
+// 2026-10-09 and 2026-11-09, with no inputs, and §12's buildKpiResponse()),
+// taken from the base before weekly figures existed. Re-pin only for a change
+// to the monthly figures that is meant, and say why in its PR.
+const BASE_DIGEST = "c5643af762a1ea4748a4e1485fd66daf61ccb7fd4739a3e201d21748a3950dce";
 
 const ROOT = path.join(__dirname, "..");
 const LIB = path.join(ROOT, "lib");
@@ -256,8 +281,19 @@ function weekdaysIn(from, to) {
 }
 const close = (a, b, eps) => typeof a === "number" && Math.abs(a - b) <= (eps == null ? 1e-9 : eps);
 
+// The weekly rows as server.js kpiStoreResult() stores them, newest metric last.
+function storedWeekly(o) {
+	return o.metrics.flatMap((m) => (m.weekly && m.weekly.mode === "weekly" ? m.weekly.rows : []).map((x) => ({
+		metric_key: m.key, week_start: x.weekStart, week_end: x.weekEnd, to_day: x.to, partial: x.partial ? 1 : 0, label: x.label, value: x.value,
+		display: x.display, coverage: x.coverage, vs_label: x.vs ? x.vs.label : null, vs_display: x.vs ? x.vs.display : null,
+		vs_status: x.vs ? x.vs.status : null, computed_at: "2026-10-09T08:00:00.000Z",
+	})));
+}
+
 // ── the battery ──────────────────────────────────────────────────────────────
-function battery(mods) {
+// `srcs` are the sources `mods` were compiled from, for the cases that compile
+// them again over a catalog that throws (§16 L6).
+function battery(mods, srcs = SOURCES) {
 	const r = [];
 	const t = (cond, name, detail) => r.push({ ok: !!cond, name: detail === undefined ? name : `${name} (${detail})` });
 	const M = mods.metrics;
@@ -612,6 +648,301 @@ function battery(mods) {
 		t(!leaks(out) && !leaks(out2), "§13 computeKpis output holds no load id, driver key or truck id");
 		t(!leaks(response), "§13 the response holds none either (an extra payload key is never read)");
 	}
+
+	// §15 weekly figures (R16)
+	{
+		const W = (o) => ({ ...world(o), weekly: true });
+		let wk;
+		let wk31;
+		let thinOut;
+		try {
+			wk = M.computeKpis(W());
+			wk31 = M.computeKpis(W({ asOfDay: "2026-10-31" }));
+			thinOut = M.computeKpis(W({ unpaid: "2026-09-29" }));
+		} catch (e) {
+			t(false, "§15 computeKpis runs with weekly: true", e && e.message);
+			return r;
+		}
+		const wOf = (o, key) => (get(o, key) || {}).weekly || {};
+		const rowsOf = (o, key) => (Array.isArray(wOf(o, key).rows) ? wOf(o, key).rows : []);
+		const ws = typeof M.weekStartOf === "function" ? M.weekStartOf : () => null;
+		const wl = typeof M.weekLabel === "function" ? M.weekLabel : () => null;
+		t(typeof M.weekStartOf === "function" && typeof M.weekLabel === "function", "§15 weekStartOf() and weekLabel() are exported");
+		t(ws("2026-10-03") === "2026-10-03" && ws("2026-10-09") === "2026-10-03" && ws("2026-10-04") === "2026-10-03" && ws("2026-10-10") === "2026-10-10",
+			"§15 a Saturday starts a week and a Friday ends it");
+		t(ws("2026-03-08") === "2026-03-07" && ws("2026-11-01") === "2026-10-31", "§15 the DST Sundays stay in their Saturday's week");
+		t(ws("2027-01-01") === "2026-12-26" && ws("2026-12-31") === "2026-12-26" && ws("2027-01-02") === "2027-01-02", "§15 a week across the year end is one week");
+		t(wl("2026-10-17", "2026-10-23") === "Oct 17-23, 2026" && wl("2026-10-31", "2026-11-06") === "Oct 31-Nov 6, 2026"
+			&& wl("2026-12-26", "2027-01-01") === "Dec 26, 2026-Jan 1, 2027" && wl("2026-10-31", "2026-10-31") === "Oct 31, 2026",
+		"§15 week labels", JSON.stringify([wl("2026-10-17", "2026-10-23"), wl("2026-10-31", "2026-11-06"), wl("2026-12-26", "2027-01-01")]));
+
+		// The series: 13 complete weeks, oldest first, then the week to date.
+		const ld = rowsOf(wk, "loads_delivered");
+		const starts = [];
+		for (let i = 13; i >= 0; i--) starts.push(dayAdd("2026-10-03", -7 * i));
+		t(wOf(wk, "loads_delivered").mode === "weekly" && ld.length === 14 && JSON.stringify(ld.map((x) => x.weekStart)) === JSON.stringify(starts),
+			"§15 13 complete weeks plus the week to date, oldest first", JSON.stringify(ld.map((x) => x.weekStart)));
+		t(ld.length === 14 && ld.slice(0, 13).every((x) => x.partial === false && x.weekEnd === dayAdd(x.weekStart, 6) && x.to === x.weekEnd && weekday(x.weekStart) === 6 && x.vs),
+			"§15 each complete week runs Saturday to Friday and carries its comparison");
+		const open = ld[13] || {};
+		t(open.partial === true && open.to === AS_OF && open.weekStart === "2026-10-03" && open.label === "Oct 3-9, 2026 (to date)" && open.vs === null,
+			"§15 the week to date runs to the as-of day, says so, and is never compared", JSON.stringify(open));
+		t(ld[12] && ld[12].label === "Sep 26-Oct 2, 2026", "§15 a week crossing a month end is one week", ld[12] && ld[12].label);
+
+		// Each week is the sum of its days, from the fixture directly.
+		const fx = world();
+		const isDel = (l) => /^(delivered|completed|pod received)$/i.test(String(l.status).trim());
+		const live = fx.loads.filter((l) => !/^(cancel|canceled|cancelled)$/i.test(String(l.status).trim()) && l.day);
+		const expLd = (w) => { const rows = live.filter((l) => l.day >= w.weekStart && l.day <= w.to); return rows.length ? rows.filter(isDel).length : null; };
+		t(ld.length === 14 && ld.every((x) => x.value === expLd(x)), "§15 loads delivered: each week counts its days' deliveries (cancelled rows out)",
+			JSON.stringify(ld.map((x) => [x.weekStart, x.value, expLd(x)])));
+		const rv = rowsOf(wk, "revenue");
+		const expRv = (w) => {
+			const d = live.filter((l) => isDel(l) && l.day >= w.weekStart && l.day <= w.to && l.revenue > 0);
+			return d.length ? Math.round(d.reduce((s, l) => s + l.revenue, 0) * 100) / 100 : null;
+		};
+		t(rv.length === 14 && rv.every((x) => (x.value === null ? expRv(x) === null : close(x.value, expRv(x), 0.001))),
+			"§15 revenue: each week adds its delivered loads' Payment (cancelled and dropped rows out)", JSON.stringify(rv.map((x) => [x.weekStart, x.value, expRv(x)])));
+		const md = rowsOf(wk, "miles_driven");
+		t(md.length === 14 && md.every((x) => close(x.value, Math.round(eldMilesIn(x.weekStart, x.to) * 10) / 10, 0.001)),
+			"§15 miles driven: each week adds its ELD days", JSON.stringify(md.map((x) => [x.weekStart, x.value])));
+
+		// M1: an ELD row counts in the week of its stored (truck-local) day.
+		const eldX = W();
+		eldX.eldDaily = eldX.eldDaily.concat([{ day: "2026-10-03", truckId: TRUCK(1), miles: 777 }]);
+		const mdX = rowsOf(M.computeKpis(eldX), "miles_driven");
+		t(mdX.length === 14 && md.length === 14 && close(mdX[13].value, md[13].value + 777, 0.001) && mdX[12].value === md[12].value,
+			"§15 an ELD row on a Saturday stays in that Saturday's week: its stored day, never converted", JSON.stringify([mdX[12], mdX[13]]));
+
+		// Parity: with the as-of day 2026-10-31, the 14 weeks are exactly August to October.
+		const r31 = rowsOf(wk31, "loads_delivered");
+		t(r31.length === 14 && r31[0].weekStart === "2026-08-01" && r31[13].to === "2026-10-31", "§15 as of 2026-10-31 the 14 weeks cover August 1 to October 31");
+		const TOL = { count: 0, usd: 0.2, lb_tons: 1, t_co2: 1, miles: 1 };
+		for (const key of ["loads_delivered", "revenue", "miles_driven", "freight_tons_stated", "freight_tons_estimated", "co2_tonnes", "ai_tasks", "automated_tasks"]) {
+			const weeks = rowsOf(wk31, key).reduce((s, x) => s + (x.value || 0), 0);
+			const months = ["2026-08", "2026-09", "2026-10"].reduce((s, p) => s + ((ser(get(wk31, key), p) || {}).value || 0), 0);
+			t(rowsOf(wk31, key).length === 14 && Math.abs(weeks - months) <= TOL[C.metricByKey(key).unit] + 1e-9,
+				`§15 parity: ${key}'s weeks add up to its August-October months`, `${weeks} vs ${months}`);
+		}
+
+		// Before the records, gaps, and a week that straddles the first record.
+		const em = rowsOf(M.computeKpis(W({ asOfDay: "2026-07-10" })), "miles_driven");
+		const straddle = em.find((x) => x.weekStart === "2026-05-23");
+		t(em.length === 14 && em.filter((x) => x.to < "2026-05-28").every((x) => x.value === null && x.display === "No data") && straddle && straddle.value === 800,
+			"§15 weeks before the ELD records read No data; the week holding the first record is measured from it", JSON.stringify(straddle));
+		const gl = rowsOf(M.computeKpis(W({ asOfDay: "2026-01-09" })), "loads_delivered");
+		const dec = gl.find((x) => x.weekStart === "2025-12-06");
+		const oct = gl.find((x) => x.weekStart === "2025-10-11");
+		t(dec && dec.value === null && dec.display === "No records" && oct && oct.value === 0 && oct.display === "0",
+			"§15 a week with no rows reads No records; a week with rows but no delivery reads 0", JSON.stringify([dec, oct]));
+
+		// Comparisons: last week against the week before, under the monthly coverage rule.
+		const cur = rv[12] || {};
+		t(cur.vs && cur.vs.kind === "wow" && cur.vs.status === "ok" && cur.vs.label === "vs Sep 19-25" && close(cur.vs.value, rv[12].value) && close(cur.vs.baseValue, rv[11].value),
+			"§15 revenue: last week compared with the week before", JSON.stringify(cur.vs));
+		const thin = rowsOf(thinOut, "revenue");
+		t(thin[12] && thin[12].coverage === 0.5 && thin[12].vs && thin[12].vs.status === "withheld" && thin[12].vs.deltaPct === null,
+			"§15 a comparison is withheld when a week's revenue coverage is under 90%", JSON.stringify(thin[12]));
+		const ldThin = rowsOf(thinOut, "loads_delivered");
+		t(ldThin[12] && ldThin[12].vs && ldThin[12].vs.status === "ok", "§15 ...while a metric without the coverage rule still compares");
+		// L1: only the week before is thin (Sep 19-25, one of its two loads unpaid).
+		const thinBase = rowsOf(M.computeKpis(W({ unpaid: "2026-09-21" })), "revenue");
+		t(thinBase[11] && thinBase[11].coverage === 0.5 && thinBase[12] && thinBase[12].coverage === 1 && thinBase[12].vs && thinBase[12].vs.status === "withheld" && thinBase[12].vs.deltaPct === null,
+			"§15 L1: a comparison is withheld when only the week before is under 90%", JSON.stringify(thinBase[12] && thinBase[12].vs));
+
+		// L2: a load on a week's Saturday and one on its Friday count in that week.
+		const edge = W();
+		edge.loads.push(load("2026-09-19", "Delivered", { id: "LOAD-SENTINEL-SAT", driver: DRIVER("c"), revenue: 1111 }), load("2026-09-25", "Delivered", { id: "LOAD-SENTINEL-FRI", driver: DRIVER("d"), revenue: 2222 }));
+		const edgeOut = M.computeKpis(edge);
+		const edgeLive = edge.loads.filter((l) => !/^(cancel|canceled|cancelled)$/i.test(String(l.status).trim()) && l.day);
+		const edgeLd = (w) => { const rows = edgeLive.filter((l) => l.day >= w.weekStart && l.day <= w.to); return rows.length ? rows.filter(isDel).length : null; };
+		const edgeRv = (w) => {
+			const d = edgeLive.filter((l) => isDel(l) && l.day >= w.weekStart && l.day <= w.to && l.revenue > 0);
+			return d.length ? Math.round(d.reduce((s, l) => s + l.revenue, 0) * 100) / 100 : null;
+		};
+		const eLd = rowsOf(edgeOut, "loads_delivered");
+		const eRv = rowsOf(edgeOut, "revenue");
+		t(eLd.length === 14 && eLd.every((x) => x.value === edgeLd(x)) && eLd[11].value === 4,
+			"§15 L2: a Saturday load and a Friday load count in their own week (loads)", JSON.stringify(eLd.slice(10, 13).map((x) => [x.weekStart, x.value, edgeLd(x)])));
+		t(eRv.length === 14 && eRv.every((x) => (x.value === null ? edgeRv(x) === null : close(x.value, edgeRv(x), 0.001))) && close(eRv[11].value, edgeRv(eRv[11]), 0.001),
+			"§15 L2: ...and their Payment in that week's revenue", JSON.stringify(eRv.slice(10, 13).map((x) => [x.weekStart, x.value, edgeRv(x)])));
+
+		// Trucks in fleet: each week's Friday count; this week's is today's.
+		const ft = rowsOf(wk, "fleet_trucks");
+		t(ft.length === 14 && ft[12].value === 4 && ft[13].value === 3 && ft[13].partial === true && ft[12].vs && ft[12].vs.label === "vs Sep 19-25",
+			"§15 trucks in fleet: the Friday count, and today's for this week", JSON.stringify(ft.slice(11)));
+
+		// Which metrics are weekly.
+		for (const key of ["fuel_mpg", "fuel_savings", "paid_mile_share", "unloaded_miles"]) {
+			const b = wOf(wk, key);
+			t(b.mode === "monthly_only" && typeof b.reason === "string" && /^Monthly only: /.test(b.reason) && !("rows" in b),
+				`§15 ${key} is monthly only, with its reason and no weekly rows`, JSON.stringify(b));
+		}
+		t(wOf(wk, "dispatch_calls").mode === "not_tracked" && !("rows" in wOf(wk, "dispatch_calls")), "§15 dispatch calls: not tracked, no weekly rows");
+		const weeklyKeys = C.METRIC_KEYS.filter((k) => wOf(wk, k).mode === "weekly");
+		t(weeklyKeys.length === 15, "§15 15 of the 20 metrics are weekly", weeklyKeys.join());
+		t(rowsOf(wk, "paid_miles").length === 14 && rowsOf(wk, "paid_miles").every((x) => x.value === null),
+			"§15 a weekly metric with no figure this run still has its 14 weeks, none a number");
+
+		// Off is today: weekly only for exactly true, nothing monthly changed.
+		const off = M.computeKpis(world());
+		const strict = [false, "true", 1, "yes"].map((v) => M.computeKpis({ ...world(), weekly: v }));
+		t(strict.every((o) => JSON.stringify(o) === JSON.stringify(off)) && !/"weekly"/.test(JSON.stringify(off)),
+			"§15 weekly only for exactly true: false, \"true\", 1 and \"yes\" leave the output with no weekly field");
+		const strip = (o) => ({ ...o, metrics: o.metrics.map((m) => { const { weekly: _w, ...rest } = m; return rest; }) });
+		t(JSON.stringify(strip(wk)) === JSON.stringify(off), "§15 weekly figures change nothing monthly: the rest of the output equals the weekly-off run");
+		t(!/sentinel/i.test(JSON.stringify(wk)) && !/sentinel/i.test(JSON.stringify(wk31)), "§15 nothing identifying in the weekly rows");
+		const digest = crypto.createHash("sha256").update(JSON.stringify([off, out2, M.computeKpis({ asOfDay: AS_OF }), response])).digest("hex");
+		t(digest === BASE_DIGEST, "§15 with weekly off, computeKpis() and buildKpiResponse() are byte for byte the base's (pinned)", digest);
+
+		// buildKpiResponse(): the weekly block from stored rows, only with weekly: true.
+		const stored = (o) => o.metrics.flatMap((m) => (m.weekly && m.weekly.mode === "weekly" ? m.weekly.rows : []).map((x) => ({
+			metric_key: m.key, week_start: x.weekStart, week_end: x.weekEnd, to_day: x.to, partial: x.partial ? 1 : 0, label: x.label, value: x.value,
+			display: x.display, coverage: x.coverage, vs_label: x.vs ? x.vs.label : null, vs_display: x.vs ? x.vs.display : null,
+			vs_status: x.vs ? x.vs.status : null, computed_at: "2026-10-09T08:00:00.000Z", extra: "LOAD-SENTINEL-77",
+		}))).reverse();
+		const baseArgs = { asOfDay: AS_OF, timeZone: "America/New_York", settings: { recipients: [] }, derived: out.derived, snapshots: [], series: [], approvals: [], generatedAt: "2026-10-09T13:00:00Z" };
+		const plain = M.buildKpiResponse(baseArgs);
+		t(JSON.stringify(M.buildKpiResponse({ ...baseArgs, weekly: "true", weeklyRows: stored(wk) })) === JSON.stringify(plain) && !("weekly" in plain),
+			"§15 buildKpiResponse(): without weekly: true, stored weekly rows are never read");
+		const unknownRow = { metric_key: "zed_unknown", week_start: "2026-10-03", week_end: "2026-10-09", to_day: "2026-10-09", partial: 1, label: "x", value: 1, display: "1", coverage: null, vs_label: null, vs_display: null, vs_status: null };
+		const resp = M.buildKpiResponse({ ...baseArgs, weekly: true, weeklyRows: stored(thinOut).concat([unknownRow]) });
+		const rw = (key) => ((resp.metrics || []).find((m) => m.key === key) || {}).weekly || {};
+		t(resp.weekly && resp.weekly.weekRule === C.WEEK_RULE && resp.weekly.approvalNote === "This approval also covers its weekly figures."
+			&& /Saturday to Friday/.test(C.WEEK_RULE) && /each truck's local day/.test(C.WEEK_RULE), "§15 the answer names the week rule and the approve dialog's sentence", JSON.stringify(resp.weekly));
+		const lw = rw("loads_delivered");
+		t(lw.mode === "weekly" && lw.weekRule === C.WEEK_RULE && Array.isArray(lw.series) && lw.series.length === 14 && lw.series[0].weekStart === "2026-07-04"
+			&& lw.current && lw.current.weekStart === "2026-09-26" && lw.toDate && lw.toDate.partial === true && lw.toDate.to === AS_OF,
+		"§15 the weekly block from stored rows, oldest first: last week and this week so far", JSON.stringify({ c: lw.current, d: lw.toDate }));
+		t(lw.series && lw.series[0] && JSON.stringify(Object.keys(lw.series[0])) === JSON.stringify(["weekStart", "weekEnd", "to", "label", "value", "display", "coverage", "partial"]),
+			"§15 a week row carries exactly its fields");
+		t(lw.comparison && lw.comparison.kind === "wow" && lw.comparison.label === "vs Sep 19-25" && lw.comparison.status === "ok" && lw.comparison.note === "",
+			"§15 the comparison is last week's stored one", JSON.stringify(lw.comparison));
+		const rvw = rw("revenue");
+		t(rvw.comparison && rvw.comparison.status === "withheld" && rvw.comparison.display === "Not available" && /90%/.test(rvw.comparison.note),
+			"§15 a withheld comparison carries its note", JSON.stringify(rvw.comparison));
+		t(rw("fuel_mpg").mode === "monthly_only" && /^Monthly only/.test(rw("fuel_mpg").reason) && !("series" in rw("fuel_mpg")) && rw("dispatch_calls").mode === "not_tracked",
+			"§15 a monthly-only or not-tracked metric's block is its reason");
+		t(!/sentinel/i.test(JSON.stringify(resp)) && !(resp.metrics || []).some((m) => m.key === "zed_unknown"), "§15 only the named columns of known metrics are read from a stored row");
+		const none = M.buildKpiResponse({ ...baseArgs, weekly: true, weeklyRows: [] });
+		const nw = ((none.metrics || []).find((m) => m.key === "loads_delivered") || {}).weekly || {};
+		t(nw.mode === "weekly" && Array.isArray(nw.series) && nw.series.length === 0 && nw.current === null && nw.toDate === null && nw.comparison === null,
+			"§15 before the first weekly run: an empty block, nothing computed", JSON.stringify(nw));
+	}
+
+	// §16 R4: the Monday email's fields, L5 and L6.
+	{
+		const W = (o) => ({ ...world(o), weekly: true });
+		const SINCE = "2026-10-05T12:00:00.000Z";
+		let wk;
+		let wkYear;
+		let wkGap;
+		try {
+			wk = M.computeKpis(W());
+			wkYear = M.computeKpis(W({ asOfDay: "2027-01-08" }));
+			wkGap = M.computeKpis(W({ asOfDay: "2026-01-09" }));
+		} catch (e) {
+			t(false, "§16 computeKpis runs with weekly: true", e && e.message);
+			return r;
+		}
+		const baseArgs = { asOfDay: AS_OF, timeZone: "America/Chicago", settings: { recipients: [] }, derived: wk.derived, snapshots: [], series: [], approvals: [], generatedAt: "2026-10-09T13:00:00Z" };
+		const on = (over) => M.buildKpiResponse({ ...baseArgs, weekly: true, weeklyRows: storedWeekly(wk), weeklySince: SINCE, ...(over || {}) });
+		const wOf = (resp, key) => (((resp.metrics || []).find((m) => m.key === key) || {}).weekly) || {};
+		const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+		// Last week and the week before, from the stored rows.
+		const resp = on();
+		const top = resp.weekly || {};
+		t(same(Object.keys(top), ["weekRule", "approvalNote", "since", "lastWeek", "weekBefore"]) && top.since === SINCE,
+			"§16 the answer's weekly fields: the week rule, the approve sentence, kpi.weekly_since, last week and the week before", JSON.stringify(Object.keys(top)));
+		t(/^Weeks run Saturday to Friday, the same week as the drivers' turns and their invoices\. Load dates use the US Central calendar; /.test(top.weekRule || ""),
+			"§16 the week rule's first sentence names the drivers' turns and their invoices, then the business calendar", top.weekRule);
+		t(same(top.lastWeek, { weekStart: "2026-09-26", weekEnd: "2026-10-02", label: "Sep 26-Oct 2, 2026", shortLabel: "Sep 26-Oct 2" }),
+			"§16 last week is the last complete stored week, labelled by the server", JSON.stringify(top.lastWeek));
+		t(same(top.weekBefore, { weekStart: "2026-09-19", weekEnd: "2026-09-25", label: "Sep 19-25, 2026", shortLabel: "Sep 19-25" }),
+			"§16 the week before is the stored week just before it", JSON.stringify(top.weekBefore));
+		const lw = wOf(resp, "loads_delivered");
+		t(same(Object.keys(lw), ["mode", "weekRule", "series", "current", "previous", "toDate", "comparison"]) && lw.previous && same(lw.previous, lw.series[11]) && same(lw.current, lw.series[12])
+			&& lw.previous.partial === false, "§16 each weekly metric's previous is its stored row of the week before, next to current", JSON.stringify(lw.previous));
+		t("previous" in lw && !("previous" in wOf(resp, "fuel_mpg")) && !("previous" in wOf(resp, "dispatch_calls")), "§16 a monthly-only or not-tracked block has no previous");
+		const ye = M.buildKpiResponse({ ...baseArgs, asOfDay: "2027-01-08", weekly: true, weeklyRows: storedWeekly(wkYear), weeklySince: SINCE });
+		t(ye.weekly && same(ye.weekly.lastWeek, { weekStart: "2026-12-26", weekEnd: "2027-01-01", label: "Dec 26, 2026-Jan 1, 2027", shortLabel: "Dec 26-Jan 1" })
+			&& same(ye.weekly.weekBefore, { weekStart: "2026-12-19", weekEnd: "2026-12-25", label: "Dec 19-25, 2026", shortLabel: "Dec 19-25" })
+			&& wOf(ye, "loads_delivered").previous && wOf(ye, "loads_delivered").previous.weekStart === "2026-12-19",
+		"§16 a last week across the year end", JSON.stringify(ye.weekly && ye.weekly.lastWeek));
+		const gap = M.buildKpiResponse({ ...baseArgs, asOfDay: "2026-01-09", weekly: true, weeklyRows: storedWeekly(wkGap), weeklySince: SINCE });
+		const gp = wOf(gap, "loads_delivered").previous || {};
+		t(gap.weekly && gap.weekly.lastWeek && gap.weekly.lastWeek.weekStart === "2025-12-27" && gp.weekStart === "2025-12-20" && gp.value === null && gp.display === "No records",
+			"§16 a week with no figure is the week before as stored: \"No records\", never 0", JSON.stringify(gp));
+		const noLd = on({ weeklyRows: storedWeekly(wk).filter((x) => !(x.metric_key === "loads_delivered" && x.week_start === "2026-09-19")) });
+		t(wOf(noLd, "loads_delivered").previous === null && noLd.weekly.weekBefore && wOf(noLd, "revenue").previous && wOf(noLd, "revenue").previous.weekStart === "2026-09-19",
+			"§16 a metric with no stored row for the week before has previous null; the others keep theirs");
+		const noWb = on({ weeklyRows: storedWeekly(wk).filter((x) => x.week_start !== "2026-09-19") });
+		t(noWb.weekly.weekBefore === null && noWb.weekly.lastWeek && noWb.weekly.lastWeek.weekStart === "2026-09-26" && wOf(noWb, "revenue").previous === null,
+			"§16 no stored week before at all: weekBefore null, and no previous is taken from an older week");
+
+		// K29: an approval covers the weekly figures only when given at or after kpi.weekly_since.
+		const ap = (key, at, extra) => ({ metric_key: key, approved: 1, definition_version: C.metricByKey(key).definitionVersion, settings_hash: "", approved_by: "super_admin", approved_at: at, ...(extra || {}) });
+		const approvals = [
+			ap("loads_delivered", SINCE), ap("revenue", "2026-10-05T11:59:59.999Z"), ap("miles_driven", "2026-10-06T08:00:00.000Z"),
+			ap("on_time_rate", "2026-10-05 12:00:00"), ap("active_units", "2026-10-05 11:59:59"),
+			ap("co2_tonnes", "2026-10-07T08:00:00.000Z", { definition_version: 0 }), ap("ai_tasks", "2026-10-07T08:00:00.000Z", { approved: 0 }),
+		];
+		const k = on({ approvals });
+		const cov = (resp2, key) => ((resp2.metrics || []).find((m) => m.key === key) || {}).approval || {};
+		t(cov(k, "loads_delivered").approved === true && cov(k, "loads_delivered").coversWeekly === true, "§16 K29: an approval given at kpi.weekly_since covers the weekly figures");
+		t(cov(k, "revenue").approved === true && cov(k, "revenue").coversWeekly === false, "§16 K29: one given a millisecond before it does not; the monthly approval stands");
+		t(cov(k, "miles_driven").coversWeekly === true, "§16 K29: one given after it does");
+		t(cov(k, "on_time_rate").coversWeekly === true && cov(k, "active_units").coversWeekly === false, "§16 K29: a stored SQLite stamp is read as UTC, at and before");
+		t(cov(k, "co2_tonnes").approved === false && cov(k, "co2_tonnes").coversWeekly === false && cov(k, "ai_tasks").coversWeekly === false && cov(k, "fleet_trucks").coversWeekly === false,
+			"§16 K29: an invalid, unapproved or absent approval covers nothing");
+		t((k.metrics || []).every((m) => typeof m.approval.coversWeekly === "boolean") && same(Object.keys(cov(k, "revenue")), ["approved", "by", "at", "stale", "coversWeekly"]),
+			"§16 every metric's approval says whether it covers the weekly figures");
+		const noSince = on({ approvals, weeklySince: null });
+		const badSince = on({ approvals, weeklySince: "soon" });
+		t((noSince.metrics || []).every((m) => m.approval.coversWeekly === false) && (badSince.metrics || []).every((m) => m.approval.coversWeekly === false)
+			&& noSince.weekly.since === null && cov(noSince, "loads_delivered").approved === true, "§16 K29: no readable kpi.weekly_since, nothing covers the weekly figures");
+		const off = M.buildKpiResponse({ ...baseArgs, approvals, weeklySince: SINCE, weeklyRows: storedWeekly(wk) });
+		t(!("weekly" in off) && (off.metrics || []).every((m) => !("coversWeekly" in m.approval) && !("weekly" in m)), "§16 weekly off: no new field, whatever is passed");
+
+		// L5: the stored rows are served only when their week to date runs to the answer's day.
+		const later = on({ asOfDay: "2026-10-10" });
+		const lb = wOf(later, "loads_delivered");
+		t(later.weekly && later.weekly.lastWeek === null && later.weekly.weekBefore === null && later.weekly.since === SINCE
+			&& C.METRIC_KEYS.filter((key) => wOf(later, key).mode === "weekly").every((key) => {
+				const b = wOf(later, key);
+				return b.series.length === 0 && b.current === null && b.previous === null && b.toDate === null && b.comparison === null;
+			}), "§16 L5: rows from an earlier day's run are never served: every weekly block empty, no last week", JSON.stringify(lb));
+		const mixed = storedWeekly(wk).map((x) => (x.metric_key === "revenue" && x.partial === 1 ? { ...x, to_day: "2026-10-08" } : x));
+		t(on({ weeklyRows: mixed }).weekly.lastWeek === null, "§16 L5: one week to date from another day is enough to hold them all back");
+		t(!!on().weekly.lastWeek && on().weekly.lastWeek.weekStart === "2026-09-26" && wOf(on(), "loads_delivered").series.length === 14, "§16 L5: rows from the answer's own day are served");
+
+		// L6: a weekly failure leaves the metric's monthly figure and never fails the run.
+		const strip = (m) => { const { weekly: _w, ...rest } = m || {}; return rest; };
+		const throwing = (key, always) => {
+			let calls = 0;
+			return { ...C, weeklyModeOf: (k2) => { if (k2 === key && (always || calls++ === 0)) throw new Error("weekly failure under test"); return C.weeklyModeOf(k2); } };
+		};
+		const runOver = (cat) => {
+			try {
+				return compileLib("kpi-metrics.js", srcs.metrics, { "./kpi-catalog": cat }).computeKpis(W());
+			} catch (e) {
+				return { threw: e && e.message };
+			}
+		};
+		const once = runOver(throwing("revenue", false));
+		const onceRv = once.metrics ? get(once, "revenue") : null;
+		t(onceRv && same(strip(onceRv), strip(get(wk, "revenue"))) && same(once.errors, [{ metric: "revenue", code: "KPI_WEEKLY_FAILED" }]),
+			"§16 L6: a weekly failure leaves the monthly figure as it was and records a code", JSON.stringify(once.threw || once.errors));
+		t(onceRv && onceRv.status !== "missing" && onceRv.weekly && onceRv.weekly.mode === "weekly" && onceRv.weekly.rows.length === 14 && onceRv.weekly.rows.every((x) => x.value === null && x.display === "Not available")
+			&& same(get(once, "loads_delivered").weekly, get(wk, "loads_delivered").weekly), "§16 L6: ...its weeks read Not available, and every other metric's weeks are unchanged");
+		const always = runOver(throwing("revenue", true));
+		t(always.metrics && same(strip(get(always, "revenue")), strip(get(wk, "revenue"))) && same(get(always, "revenue").weekly, { mode: "weekly", rows: [] }),
+			"§16 L6: a failure in the empty weeks too never fails the run", JSON.stringify(always.threw || (always.metrics && get(always, "revenue").weekly)));
+		const shell = runOver(throwing("dispatch_calls", true));
+		t(shell.metrics && same(strip(get(shell, "dispatch_calls")), strip(get(wk, "dispatch_calls"))) && same(shell.errors, [{ metric: "dispatch_calls", code: "KPI_WEEKLY_FAILED" }]),
+			"§16 L6: a metric whose weekly block is only its reason fails safe too", JSON.stringify(shell.threw || shell.errors));
+	}
 	return r;
 }
 
@@ -634,7 +965,23 @@ for (const x of real) {
 	if (x.ok) e.ok++;
 }
 for (const [s, e] of bySection) console.log(`${s}: ${e.ok}/${e.n} checks`);
+// Listed here as well as at the end, so they show even when a stale mutant
+// anchor stops the run below.
+for (const x of real) if (!x.ok) console.log(`  ✗ ${x.name}`);
 record(real);
+
+// §15 against a base checkout's lib/ itself, when one is named: the weekly-off
+// output of both, byte for byte, on the same fixtures.
+if (process.env.KPI_BASE_LIB) {
+	const baseDir = path.resolve(process.env.KPI_BASE_LIB);
+	const read = (f) => fs.readFileSync(path.join(baseDir, f), "utf8");
+	const baseCat = compileLib("kpi-catalog.js", read("kpi-catalog.js"));
+	const base = compileLib("kpi-metrics.js", read("kpi-metrics.js"), { "./kpi-catalog": baseCat });
+	const both = [world(), world({ asOfDay: "2026-11-09" }), { asOfDay: AS_OF }, { ...world(), weekly: false }];
+	const same = both.every((inputs) => JSON.stringify(base.computeKpis(inputs)) === JSON.stringify(REAL.metrics.computeKpis(inputs)));
+	console.log(`§15 against ${baseDir}: weekly-off output ${same ? "identical" : "DIFFERS"}`);
+	record([{ ok: same, name: "§15 the weekly-off output equals the named base's, byte for byte" }]);
+}
 
 // §14 MUTANTS: each must fail a check in the section that guards it.
 console.log("\n§14 mutants");
@@ -659,6 +1006,29 @@ const MUTANTS = [
 	["the rate con's weight before the details'", "§3", { metrics: [["return fromDetails || fromRatecon;", "return fromRatecon || fromDetails;"]] }],
 	["a load id leaks into the breakdown", "§13", { metrics: [["display: formatDisplay(\"count\", undatedDelivered.length) }", "display: undatedDelivered.map((l) => l.loadId).join(\", \") }"]] }],
 	["a driver key leaks into the breakdown", "§13", { metrics: [["display: formatDisplay(\"units\", drivers.size) }", "display: [...drivers].join(\", \") }"]] }],
+	// R16: the weekly figures.
+	["a Monday-based week", "§15", { metrics: [["return addDays(day, -((new Date(noon(day)).getUTCDay() + 1) % 7));", "return addDays(day, -((new Date(noon(day)).getUTCDay() + 6) % 7));"]] }],
+	["ELD days converted to Eastern", "§15", { metrics: [[".map((r) => ({ truckId: trimmed(r.truckId), day: r.day, miles: r.miles }));", ".map((r) => ({ truckId: trimmed(r.truckId), day: new Date(r.day).toLocaleDateString(\"en-CA\", { timeZone }), miles: r.miles }));"]] }],
+	["Friday left out of its week", "§15", { metrics: [["const weekEnd = addDays(weekStart, 6);", "const weekEnd = addDays(weekStart, 5);"]] }],
+	["the week to date compared", "§15", { metrics: [["const vs = w.partial ? null : ", "const vs = "]] }],
+	["the weekly coverage rule skipped", "§15", { metrics: [["if (isNum(min) && !(isNum(c.coverage) && c.coverage >= min)) {", "if (false) {"]] }],
+	["a monthly-only metric given a series", "§15", { catalog: [["\tfuel_mpg: FUEL_MONTHLY,\n", ""]] }],
+	["the flag read as any truthy value", "§15", { metrics: [["const weekly = input.weekly === true;", "const weekly = !!input.weekly;"]] }],
+	["weekly figures folded into the monthly series", "§15", { metrics: [["\t\tif (block) res.weekly = block;\n",
+		"\t\tif (block) { res.weekly = block; res.series = res.series.concat(block.rows.map((w) => ({ period: w.weekStart, value: w.value, display: w.display, coverage: w.coverage }))); }\n"]] }],
+	["a stored weekly row read whole", "§15", { metrics: [["\t\t\trow: { weekStart: r.week_start, weekEnd: r.week_end, to: r.to_day,", "\t\t\trow: { ...r, weekStart: r.week_start, weekEnd: r.week_end, to: r.to_day,"]] }],
+	// PR 1's review: L1's mutant C and L2's mutant A.
+	["the week before's coverage ignored (L1)", "§15", { metrics: [["baseValue: side(base.c, flag), unit,", "baseValue: side(base.c, { blocked: false }), unit,"]] }],
+	["the weekly measured window a day late (L2)", "§15", { metrics: [["c: cellOf(w.weekStart, w.to, w) }));", "c: cellOf(addDays(w.weekStart, 1), addDays(w.to, 1), w) }));"]] }],
+	// R4: the Monday email's fields, L5 and L6.
+	["stored rows served when they are not current (L5)", "§16", { metrics: [["const current = open.length > 0 && open.every((r) => r.to_day === asOfDay);", "const current = true;"]] }],
+	["an approval covers the weekly figures whenever it is valid (K29)", "§16", { metrics: [["approval.coversWeekly = valid && Number.isFinite(sinceMs) && Date.parse(approval.at) >= sinceMs;", "approval.coversWeekly = valid;"]] }],
+	["last week taken from the week to date", "§16", { metrics: [["for (const r of list) if (r.partial !== 1 && isDay(r.week_start)", "for (const r of list) if (isDay(r.week_start)"]] }],
+	["the week before taken from any older stored week", "§16", { metrics: [["if (starts.has(addDays(latest, -7))) weekBefore = week(addDays(latest, -7));", "{ const older = [...starts].sort().filter((s2) => s2 < latest).pop(); if (older) weekBefore = week(older); }"]] }],
+	["previous taken from the series' second-to-last row", "§16", { metrics: [["previous: before ? before.row : null,", "previous: weeks.length > 2 ? weeks[weeks.length - 3].row : null,"]] }],
+	["a weekly failure blanks the monthly figure (L6)", "§16", { metrics: [["\t\tctx.weeklyFailed.add(key);\n\t\treturn weeklyShellSafe(key, ctx);", "\t\tthrow _e;"]] }],
+	["the empty weeks unguarded (L6)", "§16", { metrics: [["\t\tfor (const m of metrics) if (!m.weekly) m.weekly = weeklyShellSafe(m.key, ctx);", "\t\tfor (const m of metrics) if (!m.weekly) m.weekly = weeklyShell(m.key, ctx);"]] }],
+	["a weekly failure left out of the run's codes (L6)", "§16", { metrics: [["\t\tfor (const key of ctx.weeklyFailed) errors.push({ metric: key, code: WEEKLY_FAILED });\n", ""]] }],
 ];
 for (const [name, section, edits] of MUTANTS) {
 	let catalogSrc = SOURCES.catalog;
@@ -669,7 +1039,7 @@ for (const [name, section, edits] of MUTANTS) {
 	try {
 		const cat = compileLib("kpi-catalog.js", catalogSrc);
 		const met = compileLib("kpi-metrics.js", metricsSrc, { "./kpi-catalog": cat });
-		results = battery({ metrics: met, catalog: cat });
+		results = battery({ metrics: met, catalog: cat }, { metrics: metricsSrc, catalog: catalogSrc });
 	} catch (e) {
 		results = [{ ok: false, name: `${section} the mutant threw: ${e && e.message}` }];
 	}

@@ -628,7 +628,7 @@ const blockedAudit = (a) => a && a.action === "create_driver_pay_blocked" && a.e
 			// session's copy of the flag is refreshed from the row (as on every
 			// request), so a stale `false` there changes nothing.
 			const { db, createUser } = reset({ namedLogins: true });
-			await createUser({ username: "arvin_named", password: STRONG, role: "Super Admin" });
+			await createUser({ username: "devel_named", password: STRONG, role: "Super Admin" });
 			await createUser({ username: "new_driver", password: STRONG, role: "Driver", driverName: "New Hire" });
 			const quiet = { error() {}, log() {}, warn() {} };
 			const guard = new Function("db", "console",
@@ -641,7 +641,7 @@ const blockedAudit = (a) => a && a.action === "create_driver_pay_blocked" && a.e
 				guard.refreshPasswordChangeFlag(req, res, () => guard.requireAuth(req, res, () => { out.passed = true; }));
 				return out;
 			};
-			const sa = firstRequest("arvin_named");
+			const sa = firstRequest("devel_named");
 			check(`§7 the new Super Admin's first request is 403 PASSWORD_CHANGE_REQUIRED (got ${sa.status} ${(sa.body || {}).code || ""})`,
 				!sa.passed && sa.status === 403 && sa.body.code === "PASSWORD_CHANGE_REQUIRED");
 			const dr = firstRequest("new_driver");

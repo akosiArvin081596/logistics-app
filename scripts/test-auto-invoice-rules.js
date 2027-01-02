@@ -20,6 +20,14 @@
 //   §10 server.js parity: the completed and cancelled patterns, the load key, the
 //       rate-con types and the draft route's date and email columns
 //   §11 the module stays pure
+//   §12 the message digest's parts: HTML as text, the invoice text masked, the
+//       invoice attachment, the digest and the comparison of two, retention and
+//       the Friday quiet window
+//   §13 advance lines (AUTO_INVOICE_ADVANCE_LINES_ENABLED, PR A1): the switch, exactly
+//       "true"; the facts carry the lines only while it's on; the free check lets a load
+//       with one through only then; the closed label list and no reference; the marks;
+//       the fingerprint holds a sent load on a line added or voided, and a fingerprint
+//       without the field (saved before the switch, or read with it off) holds nothing
 //
 // Made-up data only. No network, no database, no files written.
 //   node scripts/test-auto-invoice-rules.js      # exits 1 on any failure
@@ -216,6 +224,13 @@ eq(fv({}), { state: "queued", code: "" }, "§6 every check passes: queued");
 eq(fv({ live: false, completed: false }), { state: "waiting", code: "LOAD_DROPPED" }, "§6 cancelled or deleted: waiting LOAD_DROPPED");
 eq(fv({ completed: false }), { state: "waiting", code: "NOT_COMPLETED" }, "§6 not completed: waiting");
 eq(fv({ drafts: 1, optedOut: true }), { state: "skipped", code: "ALREADY_DRAFTED" }, "§6 already drafted, before anything else");
+// Factored loads (Triumph): never emailed, whatever else holds.
+eq(fv({ factored: true }), { state: "skipped", code: "LOAD_FACTORED" }, "§6 FAILS ON THE OLD CODE: a factored load is skipped LOAD_FACTORED (the old code says queued)");
+eq(fv({ factored: true, drafts: 1, brokerDomainConfirmed: false, pods: 0 }).code, "LOAD_FACTORED", "§6 factored outranks drafted, unconfirmed and no POD");
+eq(fv({ factored: true, completed: false }).code, "NOT_COMPLETED", "§6 ...but a load not delivered still waits");
+eq(fv({ factored: true }, { checkDrafted: false, checkMonth: false }).code, "LOAD_FACTORED", "§6 the reports' options never un-skip a factored load");
+eq([R.loadFacts({ row: ROW, cols, records: one }).factored, R.loadFacts({ row: ROW, cols, records: one, factored: true }).factored, R.loadFacts({ row: ROW, cols, records: one, factored: "true" }).factored],
+	[false, true, false], "§5 facts: factored only when the caller says true; not factored by default");
 eq(fv({ drafts: 1 }, { checkDrafted: false }), { state: "queued", code: "" }, "§6 checkDrafted:false ignores a hand draft (the retro report)");
 eq(fv({ optedOut: true, brokerDomain: "" }), { state: "skipped", code: "BROKER_OPTED_OUT" }, "§6 opted out: skipped");
 eq(fv({ brokerDomain: "" }), { state: "needs_attention", code: "NO_BROKER_EMAIL" }, "§6 no broker Email: a person");
@@ -243,6 +258,11 @@ eq(nv({ completionDay: "" }, after), { state: "queued", code: "" }, "§7 no Comp
 eq(nv({ drafts: 1 }, { ...after, offGap: true }), { state: "skipped", code: "ALREADY_DRAFTED" }, "§7 drafted by hand is checked before the off gap");
 eq(nv({ optedOut: true }, { ...after, offGap: true }), { state: "skipped", code: "BROKER_OPTED_OUT" }, "§7 opted out is checked before the off gap");
 eq(nv({}, { ...after, offGap: true }), { state: "needs_attention", code: "OFF_GAP" }, "§7 first sweep after an off gap: a person drafts it");
+eq(nv({ factored: true }, { ...after, offGap: true }), { state: "skipped", code: "LOAD_FACTORED" },
+	"§7 FAILS ON THE OLD CODE: factored, first seen after an off gap: skipped, never a person's email (the old code says OFF_GAP)");
+eq(nv({ factored: true }, after), { state: "skipped", code: "LOAD_FACTORED" }, "§7 FAILS ON THE OLD CODE: factored, first seen: skipped LOAD_FACTORED (the old code says queued)");
+eq(nv({ factored: true, drafts: 1 }, after).code, "LOAD_FACTORED", "§7 factored outranks a hand draft");
+eq(nv({ factored: true, completionDay: "2026-10-14" }, after).code, "", "§7 the baseline still comes first (a load delivered before it stays with people)");
 eq(nv({ pods: 0 }, { ...after, offGap: true }), { state: "needs_attention", code: "OFF_GAP" }, "§7 off gap even before its POD (a person decides)");
 eq(nv({ pods: 0 }, after), { state: "waiting", code: "WAITING_POD" }, "§7 otherwise the free checks");
 const NOW = Date.parse("2026-10-20T12:00:00Z");
@@ -295,6 +315,79 @@ eq(R.fingerprintDiff(fp, R.fingerprint({ ...facts, live: false })), ["removed"],
 eq(R.fingerprintDiff(fp, R.fingerprint({ ...facts, paymentCents: 125000 })), [], "§9 the same amount is no change");
 eq(R.fingerprintDiff(null, fp), [], "§9 no saved fingerprint: nothing to compare");
 
+// A change after the invoice was SENT (AUTO_INVOICE_HOLD_ONE_LOAD): only what the invoice billed holds
+// that load; everything else is logged once. Each table row of plan §2.2, both sides of each rule.
+if (typeof R.classifyChange !== "function" || typeof R.sentChange !== "function" || typeof R.holdOneLoadEnabled !== "function") {
+	failures.push("§9 FAILS ON THE OLD CODE: the rules carry classifyChange(), sentChange() and holdOneLoadEnabled()");
+} else {
+	const sent = { ...facts, onSheet: true };
+	const split = (over) => R.classifyChange(fp, { ...sent, ...over });
+	eq(split({}), { gone: false, hold: [], logged: [] }, "§9 classifyChange: nothing changed, nothing to say");
+	eq(split({ paymentCents: 130000 }), { gone: false, hold: ["payment"], logged: [] }, "§9 payment: holds (the invoice's amount is wrong now)");
+	eq(split({ paymentCents: null }), { gone: false, hold: ["payment"], logged: [] }, "§9 ...a Payment cell emptied holds too");
+	eq(split({ completed: false }), { gone: false, hold: ["status"], logged: [] }, "§9 status, Delivered undone: holds");
+	eq(R.classifyChange({ ...fp, completed: false }, sent), { gone: false, hold: [], logged: ["status"] }, "§9 ...Delivered again (only after Mark checked on an undone load): logged");
+	eq(split({ completed: false, live: false, status: "Cancelled" }), { gone: false, hold: ["status", "removed"], logged: [] }, "§9 removed, a cancelled row: holds");
+	eq(split({ live: false }), { gone: false, hold: ["removed"], logged: [] }, "§9 removed, deleted in the app (its row stays, with a tombstone): holds");
+	eq(R.classifyChange({ ...fp, live: false }, sent), { gone: false, hold: [], logged: ["removed"] }, "§9 ...live again: logged");
+	eq(split({ onSheet: false, completed: false, live: false, paymentCents: null, brokerEmail: "", trailer: "" }), { gone: true, hold: [], logged: [] },
+		"§9 a row gone from the sheet: gone, and no field is compared (a month moved to the archive)");
+	eq(split({ brokerEmail: "ap@example-broker.test" }), { gone: false, hold: [], logged: ["brokerEmail"] }, "§9 brokerEmail, the same domain: logged");
+	eq(split({ brokerEmail: "" }), { gone: false, hold: [], logged: ["brokerEmail"] }, "§9 brokerEmail blanked (or two addresses in the cell): logged");
+	eq(split({ brokerEmail: "ops@example-other.test" }), { gone: false, hold: ["brokerEmail"], logged: [] }, "§9 brokerEmail, another domain: holds");
+	eq(R.classifyChange({ ...fp, brokerEmail: "" }, sent), { gone: false, hold: ["brokerEmail"], logged: [] }, "§9 ...a blank Email later filled is a domain change: holds");
+	eq(R.classifyChange({ ...fp, rateConIds: [] }, { ...sent, rateConIds: [7] }), { gone: false, hold: [], logged: ["rateCons"] }, "§9 rateCons, a first row where none existed at the send: logged");
+	eq(split({ rateConIds: [5, 8] }), { gone: false, hold: ["rateCons"], logged: [] }, "§9 rateCons, one existed and the set changed: holds (replaced)");
+	eq(split({ rateConIds: [] }), { gone: false, hold: ["rateCons"], logged: [] }, "§9 ...or removed: holds");
+	eq(split({ podIds: [1, 3, 9] }), { gone: false, hold: [], logged: ["pods"] }, "§9 pods: logged (the amount and payer don't change)");
+	eq(split({ trailer: "TR002" }), { gone: false, hold: [], logged: ["trailer"] }, "§9 trailer: logged");
+	eq(split({ paymentCents: 99, podIds: [1], trailer: "X" }), { gone: false, hold: ["payment"], logged: ["trailer", "pods"] }, "§9 several at once: split, in the fingerprint's order");
+	eq([R.classifyChange(null, sent), R.classifyChange(fp, null)], [{ gone: false, hold: [], logged: [] }, { gone: false, hold: [], logged: [] }], "§9 no saved fingerprint, or no facts: nothing");
+
+	// One check of a sent load: what holds anew, what logs anew, and the memory of what was logged.
+	const check = (over, claim = {}) => R.sentChange({ saved: fp, facts: { ...sent, ...over }, changedFields: claim.changed || "", loggedJson: claim.logged || "" });
+	const pod = check({ podIds: [1, 3, 9] });
+	eq([pod.hold, pod.newHold, pod.logged, pod.gone, pod.words], [[], false, ["pods"], false, "pods: +1 -0"], "§9 sentChange: a POD added logs \"pods: +1 -0\", holds nothing");
+	eq(check({ podIds: [1, 9] }).words, "pods: +1 -1", "§9 ...a POD replaced names both counts plainly");
+	eq(check({ podIds: [1, 3, 9] }, { logged: JSON.stringify(pod.memory) }).logged, [], "§9 ...the same value again: logged once");
+	eq(check({}, { logged: JSON.stringify(pod.memory) }).logged, [], "§9 ...the value going back: nothing written");
+	eq(check({ podIds: [1, 3, 9, 10] }, { logged: JSON.stringify(pod.memory) }).words, "pods: +2 -0", "§9 ...a later new value logs");
+	eq([check({ trailer: "X" }).words, check({ brokerEmail: "ap@example-broker.test" }).words, check({ brokerEmail: "" }).words], ["trailer", "brokerEmail: same domain", "brokerEmail: blank"],
+		"§9 ...the logged words name the field, never its value");
+	const pay = check({ paymentCents: 1 });
+	eq([pay.hold, pay.newHold, pay.logged], [["payment"], true, []], "§9 sentChange: a payment change is a new hold");
+	eq(check({ paymentCents: 2 }, { changed: "payment" }).newHold, false, "§9 ...a load already flagged on payment isn't held again");
+	eq(check({ paymentCents: 2 }, { changed: "payment,pods" }).newHold, false, "§9 ...an older chip \"payment,pods\" doesn't re-fire");
+	eq([check({ podIds: [1] }, { changed: "pods" }).newHold, check({ podIds: [1] }, { changed: "pods" }).logged], [false, ["pods"]], "§9 ...an older \"pods\" chip: no hold, logged once");
+	eq(check({ paymentCents: 2, completed: false }, { changed: "payment" }).newHold, true, "§9 ...a new set of hold fields holds again");
+	const gone = check({ onSheet: false, completed: false, live: false });
+	eq([gone.hold, gone.newHold, gone.logged, gone.gone, gone.words], [[], false, [], true, "row gone from the sheet"], "§9 sentChange: a row gone logs once, holds nothing");
+	eq(check({ onSheet: false, completed: false, live: false }, { logged: JSON.stringify(gone.memory) }).gone, false, "§9 ...and only once");
+	eq(check({ podIds: [1, 3, 9] }, { logged: "not json" }).logged, ["pods"], "§9 a memory that can't be read: logs again (told twice beats not told)");
+	// A row the app removed (the Data Manager, the duplicate scanner): gone from the sheet, it holds as
+	// removed; still on the sheet, the note changes nothing.
+	const ROW_GONE = { onSheet: false, completed: false, live: false, paymentCents: null, brokerEmail: "", trailer: "" };
+	eq(R.classifyChange(fp, { ...sent, ...ROW_GONE }, { removedInApp: true }), { gone: false, hold: ["removed"], logged: [] },
+		"§9 FAILS ON THE OLD CODE: a row removed in the app, gone from the sheet: holds as removed, and no other field is compared");
+	eq(R.classifyChange(fp, { ...sent, paymentCents: 130000 }, { removedInApp: true }), { gone: false, hold: ["payment"], logged: [] },
+		"§9 ...a load whose row is still on the sheet (a duplicate went) is compared as any other");
+	const removedCheck = (claim = {}) => R.sentChange({ saved: fp, facts: { ...sent, ...ROW_GONE }, changedFields: claim.changed || "", loggedJson: claim.logged || "", removedInApp: true });
+	const removedNow = removedCheck();
+	eq([removedNow.hold, removedNow.newHold, removedNow.logged, removedNow.gone], [["removed"], true, [], false], "§9 FAILS ON THE OLD CODE: sentChange: a row removed in the app is a new hold, not a row gone");
+	eq(["removed", "status,removed", "payment", "payment,pods"].map((changed) => { const s = removedCheck({ changed }); return [s.hold, s.newHold]; }),
+		[[["removed"], false], [["status", "removed"], false], [["removed", "payment"], true], [["removed", "payment"], true]],
+		"§9 FAILS ON THE OLD CODE: ...the fields it was flagged on stay, with removed: no new hold once removed is among them (a cancelled load's row cleared later), a new one with it added");
+	eq(check({ onSheet: false, completed: false, live: false }).gone, true, "§9 ...with no note, a row gone is still only gone");
+	ok(!/\d{3,}|@/.test(JSON.stringify([pod.words, pay.hold, gone.words])), "§9 the words carry no amount and no address");
+	eq(R.HOLD_FIELDS, ["status", "removed", "payment", "brokerEmail", "rateCons", "advanceLines"], "§9 the fields that can hold, by name: pods and trailer only ever log (advanceLines: §13)");
+	eq(["HELD_LOADS_STOP", "HELD_LOADS_WINDOW_MS"].filter((name) => name in R), [], "§9 FAILS ON THE OLD CODE: no count of held loads, and no window for one: holds never stop sending");
+
+	// The kill switch, read as knownAddressEnabled() reads: on unless it says off.
+	eq([undefined, "", "true", "on", "typo", " false ", "FALSE", "0", "no", "off"].map((v) => R.holdOneLoadEnabled({ AUTO_INVOICE_HOLD_ONE_LOAD: v })),
+		[true, true, true, true, true, false, false, false, false, false], "§9 AUTO_INVOICE_HOLD_ONE_LOAD: a kill switch, on unless false, 0, no or off");
+	eq(R.holdOneLoadEnabled(), true, "§9 ...on with no settings at all");
+}
+
 // ------------------------------------------------------------------ §10
 section("§10 server.js parity");
 const SRC = require("./lib/server-source").serverSource();
@@ -324,10 +417,171 @@ for (const text of [
 section("§11 the module stays pure");
 const MOD = fs.readFileSync(path.join(ROOT, "lib", "auto-invoice-rules.js"), "utf8");
 const requires = [...MOD.matchAll(/require\(\s*["']([^"']{1,80})["']\s*\)/g)].map((m) => m[1]).sort();
-eq(requires, ["./cell-compare", "./free-mail-domains", "path"], "§11 it requires only path, lib/cell-compare.js and lib/free-mail-domains.js");
+eq(requires, ["./cell-compare", "./free-mail-domains", "./pdf-shown-text", "./ratecon-drive-index", "crypto", "path"],
+	"§11 it requires only path, crypto (SHA-256), lib/cell-compare.js, lib/free-mail-domains.js, lib/pdf-shown-text.js and lib/ratecon-drive-index.js");
+ok(!/\brequire\(|process\.env|\bfetch\(/.test(fs.readFileSync(path.join(ROOT, "lib", "ratecon-drive-index.js"), "utf8")), "§11 ...and lib/ratecon-drive-index.js requires nothing and reads no environment or network, so the rules stay pure");
 ok(!/\bfs\.|process\.env|\bfetch\(|Date\.now\(\)|new Date\(\)/.test(MOD), "§11 no files, environment, network or clock");
+const READER_FILE = path.join(ROOT, "lib", "pdf-shown-text.js");
+const READER = fs.existsSync(READER_FILE) ? fs.readFileSync(READER_FILE, "utf8") : "";
+eq([...READER.matchAll(/require\(\s*["']([^"']{1,80})["']\s*\)/g)].map((m) => m[1]), ["zlib"], "§11 the PDF text reader it uses requires zlib alone");
+ok(!/\bfs\.|process\.env|\bfetch\(|Date\.now\(\)|new Date\(\)/.test(READER), "§11 ...and reads no file, environment, network or clock");
 eq(R.REASON_CODES.length, new Set(R.REASON_CODES).size, "§11 every reason code once");
 for (const c of [...R.ATTENTION_REFUSALS]) ok(R.REASON_CODES.includes(c), `§11 refusal ${c} is a reason code`);
+
+// ------------------------------------------------------------------ §12
+section("§12 the message digest's parts");
+if (typeof R.messageDigest !== "function") {
+	failures.push("§12 FAILS ON THE OLD CODE: the rules carry messageDigest(), htmlToText() and the masking");
+} else {
+	// HTML as text: blocks are breaks, inline tags vanish, entities decode,
+	// whitespace collapses, so a mail program's rewrap reads the same.
+	const ours = "<div style=\"x\"><p>Hello,</p><p>Please see the attached documents for load number 123456789: the rate confirmation, the signed POD, and the invoice.</p><p>--<br>Made-up Co.<br><a href=\"https://example.test\">example.test</a></p><p><img src=\"x\" alt=\"Logo\"></p></div>";
+	const rewrapped = "<div dir=\"ltr\"><div>Hello,</div><div><br></div><div>Please see the attached documents for load number 123456789: the rate confirmation, the signed POD, and the invoice.</div>\r\n<div>--<br>Made-up Co.<br><a href=\"https://example.test\" target=\"_blank\">example.test</a></div></div>";
+	eq(R.htmlToText(ours), "Hello, Please see the attached documents for load number 123456789: the rate confirmation, the signed POD, and the invoice. -- Made-up Co. example.test",
+		"§12 htmlToText: block tags are breaks, links keep their text, images and their alt text go");
+	eq(R.htmlToText(rewrapped), R.htmlToText(ours), "§12 htmlToText: a div for a p, a br between paragraphs and a target attribute read the same");
+	eq(R.htmlToText("<head><title>T</title><style>p{x}</style></head><!-- c --><p>A &amp; B&#39;s &lt;x&gt;&nbsp;C</p><script>evil()</script>"), "A & B's <x> C",
+		"§12 htmlToText: head, title, styles, scripts and comments dropped; entities decoded");
+	eq(R.htmlToText("<p>one</p><p>two</p>") === R.htmlToText("<p>one two</p>"), true, "§12 htmlToText: a paragraph break reads as one space");
+	ok(R.htmlToText("<b>tw</b>o") === "two", "§12 htmlToText: an inline tag inside a word leaves no space");
+	const big = "<".repeat(200000) + "p>x";
+	const t0 = Date.now();
+	R.htmlToText(big);
+	ok(Date.now() - t0 < 2000, "§12 htmlToText: 200,000 unclosed \"<\" read in linear time");
+
+	// The invoice's text masked: its number and date (the first after the number).
+	const inv = (n, d, total = "$1,500.00", delivery = "10/19/2026") =>
+		`INVOICE Invoice ID # : ${n} Date: ${d} Made-up Co. Invoice To Example Broker billing@example-broker.test Load ID# Delivery Date Total Example Broker Order: #123456789 ${delivery} ${total} SUB-TOTAL ${total} Total ${total}`;
+	const a = R.maskedInvoiceText(inv("10202026-1", "10/20/2026"));
+	ok(a.includes("[invoice number]") && a.includes("[invoice date]") && !a.includes("10202026-1") && !a.includes("10/20/2026"), "§12 maskedInvoiceText: the number and the date are masked");
+	eq(R.maskedInvoiceText(inv(R.SHADOW_INVOICE_ID, "10/24/2026")), a, "§12 ...so the placeholder number on another day gives the same text");
+	ok(R.maskedInvoiceText(inv("10202026-1", "10/20/2026", "$1,550.00")) !== a, "§12 ...and another amount does not");
+	ok(R.maskedInvoiceText(inv("10202026-1", "10/20/2026", "$1,500.00", "10/20/2026")).includes("10/20/2026"), "§12 ...a delivery date on the invoice's day stays (only the first Date: after the number is masked)");
+	eq(R.maskedInvoiceText(inv("10202026-1", "10/20/2026", "$1,500.00", "10/21/2026")) === a, false, "§12 ...and a different delivery date differs");
+	eq([R.maskedInvoiceText(""), R.maskedInvoiceText("Invoice ID # : 10202026-1 no date $1.00"), R.maskedInvoiceText("Invoice ID # : 10202026-1 Date: 10/20/2026 no amount"),
+		R.maskedInvoiceText("�� binary junk")], ["", "", "", ""], "§12 maskedInvoiceText: no number, no date or no amount is unreadable (\"\")");
+	eq(R.maskedInvoiceText("Invoice ID #:10202026-1Date:10/20/2026 $1,500.00"), "Invoice ID #:[invoice number]Date:[invoice date] $1,500.00", "§12 maskedInvoiceText: labels run together still mask");
+
+	// Which attachment is the invoice.
+	eq(R.invoiceAttachmentIndex(["Example Broker Invoice Order #123456789.pdf", "POD_1_of_2_123456789.pdf", "123456789.pdf"]), 0, "§12 invoiceAttachmentIndex: the engine's invoice name");
+	eq(R.invoiceAttachmentIndex(["123456789_POD.pdf", "Invoice Order #123456789.pdf"]), 1, "§12 ...with no broker name, wherever it is");
+	eq(R.invoiceAttachmentIndex(["Bison Invoice Order #9900305.pdf"]), 0, "§12 ...Bison's name");
+	eq([R.invoiceAttachmentIndex(["a.pdf"]), R.invoiceAttachmentIndex(["X Invoice Order #1.pdf", "Y Invoice Order #1.pdf"]), R.invoiceAttachmentIndex([])], [-1, -1, -1],
+		"§12 ...none, or two, is -1");
+
+	// The digest and the comparison of two.
+	const pdf = (n, d) => Buffer.from(`made-up ${n} ${d}`);
+	const msg = { to: "Billing@Example-Broker.test", subject: "Example Broker Order #123456789", html: ours,
+		attachments: [{ filename: "Example Broker Invoice Order #123456789.pdf", content: pdf("10202026-1", "10/20/2026") }, { filename: "123456789_POD.pdf", content: Buffer.from("pod") }] };
+	const dg = R.messageDigest(msg, { renderedAt: "2026-10-20T14:00:00.000Z" });
+	eq(Object.keys(dg), ["v", "renderedAt", "recipient", "cc", "bcc", "subjectSha256", "bodyTextSha256", "invoiceTextSha256", "attachments"], "§12 messageDigest: its fields");
+	eq([dg.v, dg.recipient, dg.cc, dg.bcc, dg.attachments.map((x) => x.name)], [1, "billing@example-broker.test", [], [], ["Example Broker Invoice Order #123456789.pdf", "123456789_POD.pdf"]],
+		"§12 messageDigest: plain values are the recipient (lower case), Cc, Bcc and the attachment names");
+	eq([dg.attachments[0].sha256, dg.attachments[1].sha256.length, dg.invoiceTextSha256], ["", 64, ""], "§12 ...the invoice by its text (unreadable here: no PDF), the POD by its bytes");
+	ok(!JSON.stringify(dg).includes("Hello") && !JSON.stringify(dg).includes("Order #123456789\""), "§12 ...no body text or subject text in it");
+	eq(R.digestDifferences(dg, dg), ["attachments"], "§12 digestDifferences: an unreadable invoice is never equal, even to itself");
+	const readable = { ...dg, invoiceTextSha256: "a".repeat(64) };
+	eq(R.digestDifferences(readable, readable), [], "§12 digestDifferences: equal digests, nothing differs");
+	eq(R.digestDifferences(readable, { ...readable, recipient: "other@example-broker.test" }), ["recipient"], "§12 ...another To");
+	eq(R.digestDifferences(readable, { ...readable, cc: ["x@example.test"] }), ["recipient"], "§12 ...a Cc");
+	eq(R.digestDifferences(readable, { ...readable, bcc: ["x@example.test"] }), ["recipient"], "§12 ...a Bcc");
+	eq(R.digestDifferences(readable, { ...readable, subjectSha256: "b".repeat(64) }), ["subject"], "§12 ...another subject");
+	eq(R.digestDifferences(readable, { ...readable, attachments: [...readable.attachments].reverse() }), ["attachments"], "§12 ...the attachments in another order");
+	eq(R.digestDifferences(readable, { ...readable, invoiceTextSha256: "c".repeat(64) }), ["attachments"], "§12 ...another invoice text (amount)");
+	eq(R.digestDifferences(readable, { ...readable, bodyTextSha256: "d".repeat(64) }), ["body"], "§12 ...another body");
+	eq(R.digestDifferences({ ...readable, recipient: "a@example.test,b@example.test" }, { ...readable, recipient: "a@example.test,b@example.test" }), ["recipient"],
+		"§12 ...a render with two recipients never matches");
+	eq(R.fingerprintSha256({ completed: true, live: true, paymentCents: 150000, brokerEmail: "ops@example-broker.test", trailer: "", podIds: [1], rateConIds: [] }).length, 64, "§12 fingerprintSha256: a hash");
+
+	// Retention and the Friday quiet window.
+	const D = 24 * HOUR;
+	const at = Date.parse("2026-10-20T14:00:00Z");
+	const rec = { renderedAt: new Date(at).toISOString() };
+	eq([R.renderRecordExpired(rec, { nowMs: at + 44 * D }), R.renderRecordExpired(rec, { nowMs: at + 45 * D })], [false, true], "§12 renderRecordExpired: 45 days after the render with no decision");
+	eq([R.renderRecordExpired(rec, { nowMs: at + 37 * D, decisionAtMs: at + 8 * D }), R.renderRecordExpired(rec, { nowMs: at + 38 * D, decisionAtMs: at + 8 * D })], [false, true],
+		"§12 renderRecordExpired: the decision plus 30 days");
+	eq([R.renderRecordExpired({ refusedAt: rec.renderedAt }, { nowMs: at + 45 * D }), R.renderRecordExpired({}, { nowMs: at })], [true, true], "§12 ...a refusal ages the same; a record with no time is cleared");
+	eq([R.shadowRenderQuiet(new Date("2026-10-23T21:59:00Z"), "America/New_York"), R.shadowRenderQuiet(new Date("2026-10-23T22:00:00Z"), "America/New_York"),
+		R.shadowRenderQuiet(new Date("2026-10-24T03:59:00Z"), "America/New_York"), R.shadowRenderQuiet(new Date("2026-10-24T04:00:00Z"), "America/New_York")],
+	[false, true, true, false], "§12 shadowRenderQuiet: Friday from 6 PM Eastern to midnight");
+}
+
+// ------------------------------------------------------------------ §13
+section("§13 advance lines (AUTO_INVOICE_ADVANCE_LINES_ENABLED)");
+// A tree before PR A1 has none of these: each missing one fails by name, and the run goes on.
+for (const fn of ["advanceLinesEnabled", "advanceLineTextRefusal", "advanceLineMarks"].filter((f) => typeof R[f] !== "function")) {
+	failures.push(`§13 FAILS ON THE OLD CODE: lib/auto-invoice-rules.js has no ${fn}()`);
+}
+if (typeof R.advanceLinesEnabled === "function") {
+	eq([undefined, "", "true", " true ", "TRUE", "True", "1", "yes", "on", "false"].map((val) => R.advanceLinesEnabled({ AUTO_INVOICE_ADVANCE_LINES_ENABLED: val })),
+		[false, false, true, true, false, false, false, false, false, false], "§13 the switch: on only when exactly \"true\" (trimmed), off by default");
+	eq([R.advanceLinesEnabled(), R.advanceLinesEnabled(null)], [false, false], "§13 ...off with no settings at all");
+}
+{
+	// The facts carry the lines only while the caller bills them.
+	const off = R.loadFacts({ row: ROW, cols, records: one, activeAdvanceLines: 1 });
+	ok(!("advanceLinesOn" in off) && !("advanceLines" in off), "§13 off: the facts read as they always have (no advanceLinesOn, no advanceLines)");
+	eq(JSON.stringify(R.fingerprint(off)), JSON.stringify(fp), "§13 off: the fingerprint is today's, byte for byte");
+	const on = R.loadFacts({ row: ROW, cols, records: one, activeAdvanceLines: 2, advanceLinesOn: true, advanceLines: ["7:50000", "12:20000"] });
+	eq([on.advanceLinesOn, on.advanceLines, on.activeAdvanceLines], [true, ["12:20000", "7:50000"], 2], "§13 FAILS ON THE OLD CODE: on, the facts carry the switch and the lines' marks, sorted");
+	ok(!("advanceLinesOn" in R.loadFacts({ row: ROW, cols, records: one, advanceLinesOn: "true", advanceLines: ["7:50000"] })), "§13 ...only a real true turns it on");
+	ok(!("advanceLines" in R.loadFacts({ row: ROW, cols, records: one, advanceLines: ["7:50000"] })), "§13 ...marks without the switch are left out");
+
+	// The free check: through only with the switch on; the engine checks the lines before any number.
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1 }), { state: "needs_attention", code: "ADVANCE_LINES" }, "§13 switch off: an advance line is a person (ADVANCE_LINES), as before");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true }), { state: "queued", code: "" }, "§13 FAILS ON THE OLD CODE: switch on: queued");
+	eq(R.newClaimVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true }, { baselineDone: true }), { state: "queued", code: "" }, "§13 FAILS ON THE OLD CODE: ...a load seen for the first time too");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: "true" }).code, "ADVANCE_LINES", "§13 ...only a real true lets it through");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true, hasDeliveryDate: false }).code, "NO_DELIVERY_DATE", "§13 ...the checks ahead of it still answer first");
+	eq(R.freeVerdict({ ...ready, activeAdvanceLines: 1, advanceLinesOn: true, pods: 0 }), { state: "waiting", code: "WAITING_POD" }, "§13 ...and the POD still waits");
+}
+if (typeof R.advanceLineTextRefusal === "function") {
+	const item = (over) => ({ id: 1, label: "Fuel advance", amountCents: 50000, reference: "", ...over });
+	eq(R.AUTO_LINE_LABELS, ["Fuel advance", "Advance"], "§13 the closed list: Fuel advance (the default label) and Advance");
+	for (const [label, items, want] of [
+		["the default label", [item()], null],
+		["Advance", [item({ label: "Advance" })], null],
+		["the list's label in another case", [item({ label: "fuel ADVANCE" })], null],
+		["no line", [], null],
+		["a made-up driver's name after the list's words", [item({ label: "Fuel advance to Pat Example" })], "ADVANCE_LINE_TEXT"],
+		["the list's words with a space after", [item({ label: "Fuel advance " })], "ADVANCE_LINE_TEXT"],
+		["another label", [item({ label: "Cash advance" })], "ADVANCE_LINE_TEXT"],
+		["a reference", [item({ reference: "EFS-1" })], "ADVANCE_LINE_TEXT"],
+		["one typed line among clean ones", [item(), item({ id: 2, label: "Pat Example" })], "ADVANCE_LINE_TEXT"],
+		["a line with no label", [item({ label: "" })], "ADVANCE_LINE_TEXT"],
+		["no line object at all", [null], "ADVANCE_LINE_TEXT"],
+	]) eq(R.advanceLineTextRefusal(items), want, `§13 the text gate, ${label}: ${want || "it prints"}`);
+}
+if (typeof R.advanceLineMarks === "function") {
+	eq(R.advanceLineMarks([{ id: 12, amountCents: 20000 }, { id: 7, amountCents: 50000 }]), ["12:20000", "7:50000"], "§13 the marks: id:cents, sorted as text");
+	eq([R.advanceLineMarks([]), R.advanceLineMarks(null)], [[], []], "§13 ...none");
+}
+{
+	// The fingerprint: a line added or voided after the send holds that load; nothing is re-sent.
+	const onFacts = (marks) => ({ ...facts, advanceLinesOn: true, advanceLines: marks });
+	const fpOn = R.fingerprint(onFacts(["7:50000"]));
+	eq(fpOn.advanceLines, ["7:50000"], "§13 FAILS ON THE OLD CODE: on, the fingerprint keeps the lines");
+	ok(!("advanceLines" in R.fingerprint(facts)), "§13 off: the fingerprint has no such field");
+	eq(R.fingerprintDiff(fpOn, R.fingerprint(onFacts(["7:50000"]))), [], "§13 the same lines: no change");
+	eq(R.fingerprintDiff(fpOn, R.fingerprint(onFacts([]))), ["advanceLines"], "§13 FAILS ON THE OLD CODE: a line voided: advanceLines");
+	eq(R.fingerprintDiff(R.fingerprint(onFacts([])), R.fingerprint(onFacts(["9:10000"]))), ["advanceLines"], "§13 FAILS ON THE OLD CODE: a line added: advanceLines");
+	const sentOn = { ...onFacts(["7:50000", "9:10000"]), onSheet: true };
+	eq(R.classifyChange(fpOn, sentOn), { gone: false, hold: ["advanceLines"], logged: [] }, "§13 FAILS ON THE OLD CODE: a sent load whose lines changed holds");
+	const s = R.sentChange({ saved: fpOn, facts: sentOn });
+	eq([s.hold, s.newHold, s.logged], [["advanceLines"], true, []], "§13 FAILS ON THE OLD CODE: ...a new hold, nothing logged");
+	eq(R.sentChange({ saved: fpOn, facts: sentOn, changedFields: "advanceLines" }).newHold, false, "§13 ...a load already flagged on it isn't held again");
+	eq(R.classifyChange(fpOn, { ...sentOn, paymentCents: 1 }).hold, ["payment", "advanceLines"], "§13 ...beside another hold, in the fingerprint's order");
+	// A fingerprint without the field compares nothing there, so the switch going on or off holds no load.
+	eq(R.classifyChange(fp, sentOn), { gone: false, hold: [], logged: [] }, "§13 a fingerprint saved before the switch and a load with lines now: nothing holds");
+	eq(R.classifyChange(fpOn, { ...facts, onSheet: true }), { gone: false, hold: [], logged: [] }, "§13 a fingerprint with the field and the switch off now: nothing holds");
+	eq(R.fingerprintDiff(fp, R.fingerprint(facts)), [], "§13 ...and neither side carrying it compares nothing");
+}
+for (const code of ["ADVANCE_LINES_INVALID", "ADVANCE_LINE_TEXT", "PROTECTED_VALUE", "DENY_LIST_UNSET", "LINES_CHANGED"]) {
+	ok(R.REASON_CODES.includes(code), `§13 FAILS ON THE OLD CODE: ${code} is a reason code`);
+}
+for (const code of ["ADVANCE_LINES_INVALID", "ADVANCE_LINE_TEXT", "PROTECTED_VALUE", "DENY_LIST_UNSET"]) {
+	eq(R.classifyRefusal({ code, http: 422 }), { kind: "attention", code, countsAttempt: false }, `§13 FAILS ON THE OLD CODE: the engine's ${code}: a person, with its own code, no attempt counted`);
+}
 
 console.log(`\n${"=".repeat(64)}`);
 if (failures.length) {

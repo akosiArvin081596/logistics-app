@@ -28,6 +28,12 @@
            (public tracker page) so customers see the stepper without any
            controls that would 403 on them. -->
       <template v-if="!readOnly">
+        <!-- Before Delivered: the invoice goes with the POD pages on file at the tap.
+             Outside the chain below, so it shows with the upload hint too. -->
+        <div v-if="nextStep && nextStep.value === 'Delivered'" class="delivered-line">
+          Upload every POD page before you tap Delivered. The invoice is made right after you tap. If anything changes later, tell dispatch or a Super Admin right away.
+        </div>
+
         <!-- Upload gate: require POD before allowing "Delivered" -->
         <div v-if="requiresUpload" class="upload-hint">
           Upload a Proof of Delivery in the <strong>Documents</strong> section before marking as Delivered.
@@ -36,6 +42,20 @@
         <!-- Blocked: another job is active -->
         <div v-else-if="blocked" class="blocked-hint">
           Complete your current active job before starting a new one.
+        </div>
+
+        <!-- The geofence marks this step on its own (the server's `_gpsPhases`):
+             a line instead of the button, and a smaller link to the same
+             confirm and the same status tap. -->
+        <div v-else-if="gpsLine" class="gps-hint">
+          <div class="gps-hint-step">{{ nextStep.label }}</div>
+          <div class="gps-hint-text">{{ gpsLine }}</div>
+          <button
+            type="button"
+            class="gps-self-link"
+            :disabled="updating"
+            @click="showConfirm = true"
+          >{{ updating ? 'Updating...' : MARK_IT_MYSELF }}</button>
         </div>
 
         <!-- Normal action button -->
@@ -81,6 +101,7 @@
 import { computed, ref } from 'vue'
 import StatusBadge from '../shared/StatusBadge.vue'
 import ConfirmModal from '../shared/ConfirmModal.vue'
+import { gpsStepLine, MARK_IT_MYSELF } from '../../lib/gpsPhases'
 
 const props = defineProps({
   load: { type: Object, required: true },
@@ -141,6 +162,10 @@ const requiresUpload = computed(() => {
   if (!nextStep.value) return false
   return nextStep.value.value === 'Delivered' && (props.load._podCount || 0) === 0
 })
+
+// The server's answer for the next step's stop, worded (lib/gpsPhases.js); null
+// keeps today's button.
+const gpsLine = computed(() => (nextStep.value ? gpsStepLine(nextStep.value.value, props.load._gpsPhases) : null))
 
 function stepState(i) {
   if (allDone.value && i <= currentIdx.value) return 'done'
@@ -279,7 +304,8 @@ async function onConfirm() {
   line-height: 1.4;
 }
 
-.upload-hint {
+.upload-hint,
+.delivered-line {
   text-align: center;
   font-size: 0.82rem;
   color: var(--text-dim);
@@ -288,6 +314,47 @@ async function onConfirm() {
   border-radius: var(--radius);
   margin-bottom: 0.75rem;
   line-height: 1.4;
+}
+
+/* The geofence marks the next step: a line, and a smaller link that is still a
+   full-height tap target (gloved hands, a phone on a dash mount). */
+.gps-hint {
+  text-align: center;
+  padding: 0.75rem;
+  background: var(--bg);
+  border-radius: var(--radius);
+  line-height: 1.4;
+}
+
+.gps-hint-step {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.gps-hint-text {
+  font-size: 0.85rem;
+  color: var(--text-dim);
+  margin-top: 0.2rem;
+}
+
+.gps-self-link {
+  margin-top: 0.35rem;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gps-self-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Action buttons */

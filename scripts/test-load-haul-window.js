@@ -7,7 +7,7 @@
 // That implementation is wrong on this data, and wrong in the worst possible
 // direction: it reports a confident ZERO. load_status_history.changed_at is the
 // moment a driver TAPPED A BUTTON, and the drivers on this fleet batch-tap on
-// arrival. Load 564157463's whole lifecycle — Dispatched -> At Receiver ->
+// arrival. Load 990100380's whole lifecycle — Dispatched -> At Receiver ->
 // Delivered — spans 1 minute 54 seconds; its truck drove 248 miles that day.
 // Across the 42 loads carrying both markers, In Transit -> Delivered has a
 // 2.4-MINUTE minimum.
@@ -129,7 +129,7 @@ ok("arrival at the receiver is after departure", r1.destArriveMs > r1.pickupDepa
 // ---------------------------------------------------------------------------
 // 2. ⚠️ THE BUTTON-PRESS CASE — the whole reason this module exists.
 //
-// Same physical trip, but the load's status history is the 564157463 shape:
+// Same physical trip, but the load's status history is the 990100380 shape:
 // every transition tapped at the very end, a window under two minutes wide. A
 // status-window implementation reports 0.0 miles here. This one must not.
 // ---------------------------------------------------------------------------
@@ -274,7 +274,7 @@ ok("...with the dropped magnitude recorded", r9.droppedMiles > 200000);
 
 // ---------------------------------------------------------------------------
 // 9b. The deadhead floor. Dispatch happens days ahead of the truck actually
-//     rolling — load 563166022's own status history spans 170 hours — so an
+//     rolling — load 990100340's own status history spans 170 hours — so an
 //     unclamped deadhead leg absorbs whatever the truck hauled in between and
 //     reports it as this load's repositioning.
 // ---------------------------------------------------------------------------
@@ -315,53 +315,53 @@ ok("...without touching the loaded leg", clamped.loadedMiles === wide.loadedMile
 //
 // Rows below are the real shapes out of truck_assignments (ISO instants, and
 // '' for "still open"). The mid-day handover is real too: on 2026-08-12 at
-// 23:16:13.964Z Jensen Morrison moved off Logisx-#91 onto LogisX-#2372 and
-// Soren King took #91 ninety-eight seconds later.
+// 23:16:13.964Z Jorvan Mallowby moved off Logisx-#91 onto LogisX-#2372 and
+// Silas Knox took #91 ninety-eight seconds later.
 // ---------------------------------------------------------------------------
 const ASSIGNMENTS = [
-	{ driver_name: 'Hollis Renner', truck_id: 2, unit: 'LogisX-#33', vid: 'VID33',
+	{ driver_name: 'Hobart Rawley', truck_id: 2, unit: 'LogisX-#33', vid: 'VID33',
 	  start_date: '2026-05-19T14:25:33.210Z', end_date: '' },
-	{ driver_name: 'Hollis Renner', truck_id: 2, unit: 'LogisX-#33', vid: 'VID33',
+	{ driver_name: 'Hobart Rawley', truck_id: 2, unit: 'LogisX-#33', vid: 'VID33',
 	  start_date: '2026-05-13T10:47:01.338Z', end_date: '2026-05-19T14:25:33.210Z' },
-	{ driver_name: 'Jensen Morrison', truck_id: 11, unit: 'Logisx-#91', vid: 'VID91',
+	{ driver_name: 'Jorvan Mallowby', truck_id: 11, unit: 'Logisx-#91', vid: 'VID91',
 	  start_date: '2026-08-11T16:53:15.262Z', end_date: '2026-08-12T23:16:13.964Z' },
-	{ driver_name: 'Jensen  Morrison', truck_id: 3, unit: 'LogisX-#2372', vid: 'VID2372',
+	{ driver_name: 'Jorvan  Mallowby', truck_id: 3, unit: 'LogisX-#2372', vid: 'VID2372',
 	  start_date: '2026-08-12T23:16:13.964Z', end_date: '' },
-	{ driver_name: 'Soren King', truck_id: 11, unit: 'Logisx-#91', vid: 'VID91',
+	{ driver_name: 'Silas Knox', truck_id: 11, unit: 'Logisx-#91', vid: 'VID91',
 	  start_date: '2026-08-12T23:17:51.574Z', end_date: '' },
 ];
 // The server injects normalizeDriverName(), which also collapses INTERNAL
-// whitespace — note the deliberate double space in 'Jensen  Morrison' above.
+// whitespace — note the deliberate double space in 'Jorvan  Mallowby' above.
 const normName = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const tr = m.buildTruckAtResolver(ASSIGNMENTS, normName);
 const at = (iso) => Date.parse(iso);
 
 check("a load inside an open assignment resolves",
-	tr.forDriverAt('Hollis Renner', at('2026-08-07T18:00:00Z'))?.unit, 'LogisX-#33');
+	tr.forDriverAt('Hobart Rawley', at('2026-08-07T18:00:00Z'))?.unit, 'LogisX-#33');
 check("...and so does one inside the CLOSED earlier assignment",
-	tr.forDriverAt('Hollis Renner', at('2026-05-15T00:00:00Z'))?.unit, 'LogisX-#33');
+	tr.forDriverAt('Hobart Rawley', at('2026-05-15T00:00:00Z'))?.unit, 'LogisX-#33');
 check("before any assignment there is no truck",
-	tr.forDriverAt('Hollis Renner', at('2026-01-01T00:00:00Z')), null);
+	tr.forDriverAt('Hobart Rawley', at('2026-01-01T00:00:00Z')), null);
 check("an unknown driver has no truck",
 	tr.forDriverAt('Nobody At All', at('2026-08-07T18:00:00Z')), null);
 // ⚠️ The whole point of asking historically: the same driver, two dates, two trucks.
 check("before the handover the driver is on #91",
-	tr.forDriverAt('Jensen Morrison', at('2026-08-12T10:00:00Z'))?.unit, 'Logisx-#91');
+	tr.forDriverAt('Jorvan Mallowby', at('2026-08-12T10:00:00Z'))?.unit, 'Logisx-#91');
 check("after it they are on #2372",
-	tr.forDriverAt('Jensen Morrison', at('2026-08-13T10:00:00Z'))?.unit, 'LogisX-#2372');
+	tr.forDriverAt('Jorvan Mallowby', at('2026-08-13T10:00:00Z'))?.unit, 'LogisX-#2372');
 // A handover writes one instant into both rows; the truck moved TO must win.
 check("at the exact handover instant the NEW truck wins",
-	tr.forDriverAt('Jensen Morrison', at('2026-08-12T23:16:13.964Z'))?.unit, 'LogisX-#2372');
+	tr.forDriverAt('Jorvan Mallowby', at('2026-08-12T23:16:13.964Z'))?.unit, 'LogisX-#2372');
 // ⚠️ '' end_date is UNBOUNDED, not the epoch. Reading it the other way waves
 // through exactly the assignment that is still running.
 check("an open assignment covers the distant future",
-	tr.forDriverAt('Soren King', at('2027-01-01T00:00:00Z'))?.unit, 'Logisx-#91');
+	tr.forDriverAt('Silas Knox', at('2027-01-01T00:00:00Z'))?.unit, 'Logisx-#91');
 check("a typo'd double space still matches one driver",
-	tr.forDriverAt('Jensen   Morrison', at('2026-08-13T10:00:00Z'))?.truck_id, 3);
+	tr.forDriverAt('Jorvan   Mallowby', at('2026-08-13T10:00:00Z'))?.truck_id, 3);
 check("a non-finite instant resolves nothing",
-	tr.forDriverAt('Hollis Renner', NaN), null);
+	tr.forDriverAt('Hobart Rawley', NaN), null);
 check("no assignments at all is not a crash",
-	m.buildTruckAtResolver([], normName).forDriverAt('Hollis Renner', at('2026-08-07T18:00:00Z')), null);
+	m.buildTruckAtResolver([], normName).forDriverAt('Hobart Rawley', at('2026-08-07T18:00:00Z')), null);
 check("a row with an unparseable start_date is ignored",
 	m.buildTruckAtResolver([{ driver_name: 'X', truck_id: 1, unit: 'U', vid: 'V',
 		start_date: 'not a date', end_date: '' }], normName).forDriverAt('X', at('2026-08-07T18:00:00Z')), null);

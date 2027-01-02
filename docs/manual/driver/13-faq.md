@@ -31,7 +31,7 @@ No. You see only your own.
 No. The dispatcher's tracking view is for their workflow.
 
 **Q. How is my pay calculated?**
-Either $250 per unique active day (daily-rate drivers) or a percentage of load revenue (owner-operators). Check your contract for which applies and at what rate.
+Either $250 per unique active day (daily-rate drivers) or a percentage of load revenue (percentage drivers). Check your contract for which applies and at what rate.
 
 **Q. What's an "active day"?**
 For daily-rate pay: any calendar day you spent some portion of on a load. Pickup Monday + delivery Wednesday = 3 active days. Three short loads all on Thursday = 1 active day.
@@ -147,7 +147,7 @@ Through the ELD integration, yes — they can see your drive time, on-duty time,
 HR questions, payroll questions, benefits questions — talk to your administrator (the person who handles onboarding and admin tasks). Their contact info was in your welcome email.
 
 **Q. Who is the CEO?**
-Desoren King.
+Desilas Knox.
 
 **Q. What if I want to give feedback about the app itself?**
 Tell dispatch. They'll relay it. The app is actively developed and feedback from drivers shapes future improvements.

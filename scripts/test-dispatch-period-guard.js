@@ -123,10 +123,10 @@ const PROD_HEADERS = ["Contract ID", "Load ID", "Details", "Trailer Number", "Dr
 // A row in the header-keyed shape the guard reads.
 function row(over) {
 	return Object.assign({
-		"Load ID": "553198052",
-		"Driver": "Hollis Renner",
+		"Load ID": "QA-LOAD-0512",
+		"Driver": "Hobart Rawley",
 		"Job Status": "Delivered",
-		"  Payment  ": "$4,800.00",
+		"  Payment  ": "$3,750.00",
 		"Pickup Appointment": "2026-05-12",
 		"Drop-off Appointment": "2026-05-14",
 		"Assigned Date": "2026-05-11",
@@ -158,10 +158,10 @@ section("1. The permissive half — a load that is not completed moves $0");
 for (const st of ["Unassigned", "", "Dispatched", "Assigned", "Heading to Shipper",
 	"At Shipper", "Loading", "In Transit", "At Receiver"]) {
 	check(`dispatch onto "${st || "(blank)"}" in LOCKED 2026-05 → allow`,
-		code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": st, "Driver": "" }), dispatchEdits("Soren King"))), null);
+		code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": st, "Driver": "" }), dispatchEdits("Silas Knox"))), null);
 }
 check("reassign a mid-trip load in LOCKED 2026-05 → allow",
-	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": "In Transit" }), reassignEdits("Soren King"))), null);
+	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": "In Transit" }), reassignEdits("Silas Knox"))), null);
 check("mid-trip status change At Shipper → In Transit in LOCKED 2026-05 → allow",
 	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": "At Shipper" }), statusEdits("In Transit"))), null);
 check("driver ACCEPTS (→ Assigned) a dispatched load in LOCKED 2026-05 → allow",
@@ -174,16 +174,16 @@ check("driver DECLINES a dispatched load in LOCKED 2026-05 → allow",
 // earlier draft had one, and this is the case it broke. See the ⚠️ on
 // dispatchWriteBlocker() before adding it back.
 check("re-dispatch a CANCELLED load in LOCKED 2026-06 → allow (revive moves $0)",
-	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": "Cancelled", "Assigned Date": "2026-06-03" }), dispatchEdits("Soren King"))), null);
+	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": "Cancelled", "Assigned Date": "2026-06-03" }), dispatchEdits("Silas Knox"))), null);
 
 // =====================================================================
 section("2. The strict half — either side completed, in a closed month");
 // =====================================================================
 for (const st of ["Delivered", "Completed", "POD Received", "delivered", "pod received"]) {
 	check(`dispatch onto "${st}" in LOCKED 2026-05 → PERIOD_FINALIZED`,
-		code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": st }), dispatchEdits("Soren King"))), "PERIOD_FINALIZED");
+		code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": st }), dispatchEdits("Silas Knox"))), "PERIOD_FINALIZED");
 	check(`reassign "${st}" in LOCKED 2026-05 → PERIOD_FINALIZED`,
-		code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": st }), reassignEdits("Soren King"))), "PERIOD_FINALIZED");
+		code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Job Status": st }), reassignEdits("Silas Knox"))), "PERIOD_FINALIZED");
 }
 check("un-completing Delivered → In Transit in LOCKED 2026-05 → PERIOD_FINALIZED",
 	code(G.dispatchWriteBlocker(PROD_HEADERS, row({}), statusEdits("In Transit"))), "PERIOD_FINALIZED");
@@ -193,15 +193,15 @@ check("the refusal names the month it would restate",
 	G.dispatchWriteBlocker(PROD_HEADERS, row({}), reassignEdits("X")).periods, ["2026-05"]);
 // The same writes in the one OPEN month must all succeed.
 check("dispatch onto Delivered in OPEN 2026-08 → allow",
-	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Assigned Date": "2026-08-03", "Pickup Appointment": "2026-08-03", "Drop-off Appointment": "2026-08-04" }), dispatchEdits("Soren King"))), null);
+	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Assigned Date": "2026-08-03", "Pickup Appointment": "2026-08-03", "Drop-off Appointment": "2026-08-04" }), dispatchEdits("Silas Knox"))), null);
 check("reassign a Delivered load in OPEN 2026-08 → allow",
-	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Assigned Date": "2026-08-03", "Pickup Appointment": "2026-08-03", "Drop-off Appointment": "2026-08-04" }), reassignEdits("Soren King"))), null);
+	code(G.dispatchWriteBlocker(PROD_HEADERS, row({ "Assigned Date": "2026-08-03", "Pickup Appointment": "2026-08-03", "Drop-off Appointment": "2026-08-04" }), reassignEdits("Silas Knox"))), null);
 
 // =====================================================================
 section("3. The trap — 'does this row contribute TODAY?' is NOT the predicate");
 // =====================================================================
-// 25 production rows sit at Cancelled/Canceled inside locked months carrying
-// $29,166.25. excludeDroppedLoads() drops every one of them, so a before-only,
+// Rows at Cancelled/Canceled can sit inside locked months.
+// excludeDroppedLoads() drops every one of them, so a before-only,
 // contribution-based predicate answers "allow" for the flip that injects them.
 const cancelledRow = row({ "Job Status": "Cancelled", "Assigned Date": "2026-06-03", "Pickup Appointment": "2026-06-03", "Drop-off Appointment": "2026-06-04" });
 const naiveContributesToday = (r) => G.DISPATCH_COMPLETED_RE.test(String(r["Job Status"] || "").trim());
@@ -214,7 +214,7 @@ check("...and refuses Cancelled → Completed the same way",
 // The mirror image: erasure is caught by the BEFORE state, since reassign
 // writes no status at all and so has no after-state signal whatsoever.
 check("erasure is caught by BEFORE — reassign is status-blind",
-	code(G.dispatchWriteBlocker(PROD_HEADERS, row({}), reassignEdits("Soren King"))), "PERIOD_FINALIZED");
+	code(G.dispatchWriteBlocker(PROD_HEADERS, row({}), reassignEdits("Silas Knox"))), "PERIOD_FINALIZED");
 // Cancelling a completed load through a dispatch route is an erasure too.
 check("Delivered → Cancelled in LOCKED 2026-05 → PERIOD_FINALIZED",
 	code(G.dispatchWriteBlocker(PROD_HEADERS, row({}), { "Job Status": "Cancelled" })), "PERIOD_FINALIZED");

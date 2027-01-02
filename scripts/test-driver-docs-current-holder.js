@@ -302,6 +302,8 @@ const driverDeps = (over = {}) => ({
 	getJobTrackingCached: async () => JT,
 	liveJobTrackingView: (jt) => ({ ...jt, headers: [...jt.headers], data: jt.data.map((x) => ({ ...x })) }),
 	voiceNotes: require("../lib/voice-notes"),
+	// The payload's alerts: the shipped read (scripts/test-driver-page-role-gate.js §10).
+	driverAlertsSent: require("../lib/driver-alerts-sent"),
 	getCarrierDBFromSQLite: () => ({ headers: ["Driver"], data: [] }),
 	computeDriverQueues: () => ({}),
 	withExpenseWindows: (rows) => rows.map((x) => ({ ...x })),
@@ -316,7 +318,13 @@ const driverDeps = (over = {}) => ({
 	DRIVER_TIME_OFF_SCREEN_ENABLED: false,
 	// Emergency contacts are off here (scripts/test-emergency-contacts-routes.js §7).
 	EMERGENCY_CONTACTS_ENABLED: false,
+	// So are the training videos (scripts/test-driver-training-videos.js).
+	DRIVER_TRAINING_VIDEOS_ENABLED: false,
 	driverInstructions: { annotateDriverLoads() {} },
+	// The arrival pickup line is off here (scripts/test-arrival-pickup-pay-paths.js §D).
+	annotatePickupArrival: () => 0,
+	// The stepper's GPS phases are off here (scripts/test-driver-page-role-gate.js §9).
+	driverGpsPhases: { annotate: (rows) => rows },
 	LOAD_PANEL_DOCUMENT_FILTER,
 	documentFiledUnder,
 	console: quiet,

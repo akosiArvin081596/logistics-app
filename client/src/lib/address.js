@@ -134,7 +134,7 @@ const DEST_COL_RE = /dest|drop|receiver|delivery|consignee/i
 //      what the driver surfaces have; they get no server enrichment.
 //   3. A route-shaped `Details`, per side, as a LAST resort — it is the only
 //      source for the handful of loads whose address cell was never filled
-//      (e.g. 550303758, whose Drop-off Address is empty to this day).
+//      (e.g. 990100190, whose Drop-off Address is empty to this day).
 //
 // A commodity-shaped `Details` contributes nothing at any step, by design.
 export function resolveLoadRoute(load, headers) {

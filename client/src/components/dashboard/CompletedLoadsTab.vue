@@ -3,26 +3,32 @@
     <div class="dash-search-bar" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
         <Input v-model="searchQuery" type="text" :placeholder="isMobile ? SEARCH_PLACEHOLDER_PHONE : SEARCH_PLACEHOLDER" class="max-w-[320px]" />
+        <!-- Needs Review and Needs attention: one on at a time, one look. Each
+             stays while it is on, even at (0), so it can be turned off; Needs
+             attention goes off with its button when its role gate hides it. -->
         <button
-          v-if="needsReviewCount > 0"
+          v-if="needsReviewCount > 0 || needsReviewOnly"
           type="button"
-          :style="reviewToggleStyle"
+          class="quick-toggle"
+          :class="{ 'quick-toggle--on': needsReviewOnly }"
+          :aria-pressed="needsReviewOnly"
           :title="needsReviewOnly ? 'Showing only loads that need review' : REVIEW_FILTER_TITLE"
-          @click="needsReviewOnly = !needsReviewOnly"
+          @click="pressQuick('review')"
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           Needs Review ({{ needsReviewCount }})
         </button>
         <!-- Automatic invoice drafts (Super Admin only): a load a person must draft,
-             or a draft whose load changed since. -->
+             or a draft whose load changed since. auto-toggle is the name the e2e
+             scripts find it by; it carries no style. -->
         <button
-          v-if="auth.isSuperAdmin && autoAttentionCount > 0"
+          v-if="auth.isSuperAdmin && (autoAttentionCount > 0 || autoAttentionOnly)"
           type="button"
-          class="auto-toggle"
-          :class="{ 'auto-toggle--on': autoAttentionOnly }"
+          class="quick-toggle auto-toggle"
+          :class="{ 'quick-toggle--on': autoAttentionOnly }"
           :aria-pressed="autoAttentionOnly"
           :title="autoAttentionOnly ? 'Showing only loads whose automatic invoice draft needs attention' : 'Show only loads whose automatic invoice draft needs attention'"
-          @click="autoAttentionOnly = !autoAttentionOnly"
+          @click="pressQuick('attention')"
         >
           Needs attention ({{ autoAttentionCount }})
         </button>
@@ -122,6 +128,8 @@
             <!-- Invoice drafting is Super Admin only (owner, 2026-09-26): every
                  draft route answers anyone else 403. -->
             <button v-if="auth.isSuperAdmin" type="button" :disabled="drafting" :style="draftBtnStyle" @click="draftInvoice" title="Preview the invoice, POD, and rate-con and verify the recipient, then approve to save a Gmail draft for you to send.">{{ drafting ? 'Preparing…' : '✉ Draft Invoice Email' }}</button>
+            <!-- Process with Triumph: one press, no question; the server says when it shows. -->
+            <button v-if="auth.isSuperAdmin && (showProcessButton || triumphPressing)" type="button" class="triumph-btn" :disabled="triumphPressing" title="Hands this load's invoice, the one already sent to the broker, to Triumph." @click="processWithTriumph">{{ triumphPressing ? 'Sending to Triumph…' : 'Process with Triumph' }}</button>
           </div>
           <template v-if="auth.isSuperAdmin">
             <div v-if="draftResult" class="draft-result" :style="draftMsgStyle" :role="draftResult.tone === 'error' ? 'alert' : 'status'">
@@ -139,6 +147,36 @@
               <button v-if="canTryAgain(selectedJob._autoInvoice)" type="button" class="auto-line-btn" :disabled="autoBusy" @click="autoInvoiceAction('retry')">Try again</button>
             </div>
             <div v-if="autoActionResult" class="auto-result" :class="`auto-result--${autoActionResult.tone}`" :role="autoActionResult.tone === 'error' ? 'alert' : 'status'">{{ autoActionResult.msg }}</div>
+            <!-- Process with Triumph: where the load stands, in lib/factoringStatus.js's words. -->
+            <div v-if="triumphResult" class="auto-line triumph-line" :class="`auto-line--${triumphResult.tone}`" :role="triumphResult.tone === 'bad' ? 'alert' : 'status'">
+              <span class="auto-line-text">{{ triumphResult.text }}</span>
+            </div>
+            <div v-else-if="selectedTriumphTile" class="auto-line triumph-line" :class="`auto-line--${selectedTriumphTile.tone}`" role="status">
+              <span class="auto-line-text">{{ selectedTriumphTile.text }}</span>
+              <button v-if="selectedTriumphTile.tryAgain" type="button" class="auto-line-btn" :disabled="triumphRetrying" @click="retryTriumph">{{ triumphRetrying ? 'Trying again…' : 'Try again' }}</button>
+            </div>
+            <!-- Each step of the load's way to Triumph, from the server's own facts. -->
+            <ol v-if="!triumphResult && selectedTriumphSteps.length" class="triumph-steps" aria-label="Where this load stands with Triumph">
+              <li v-for="step in selectedTriumphSteps" :key="step.key" class="triumph-step" :class="{ 'triumph-step--done': step.done }">
+                <span class="triumph-step-mark" aria-hidden="true">{{ step.done ? '✓' : '○' }}</span>
+                <span>{{ step.text }}</span>
+              </li>
+            </ol>
+            <!-- Factored loads (Triumph), in lib/factoringStatus.js's words. -->
+            <FactoringControls :job="selectedJob" :load-id="loadRefValue" @changed="onFactoringChanged" />
+            <!-- A Draft Invoice press whose Gmail draft may be there: "Check Gmail"
+                 searches for it, or (the fallback's drafts) asks a person. -->
+            <div v-if="selectedInflight" class="auto-line auto-line--warn">
+              <span class="auto-line-text">{{ selectedInflight.text }}</span>
+              <button v-if="selectedInflight.canCheck && !(selectedInflight.askPerson || inflightAsk)" type="button" class="auto-line-btn" :disabled="inflightBusy" @click="checkGmail()">Check Gmail</button>
+            </div>
+            <div v-if="selectedInflight && selectedInflight.canCheck && (selectedInflight.askPerson || inflightAsk)" class="auto-line auto-line--warn">
+              <span class="auto-line-text">Look in Gmail Drafts and Sent Mail, then say whether the draft is there.</span>
+              <input v-model="inflightReason" class="inflight-reason" type="text" maxlength="200" placeholder="Reason (required)" aria-label="Reason" :disabled="inflightBusy" />
+              <button type="button" class="auto-line-btn" :disabled="inflightBusy || !reasonInput(inflightReason)" @click="checkGmail('in_gmail')">It is in Gmail</button>
+              <button type="button" class="auto-line-btn" :disabled="inflightBusy || !reasonInput(inflightReason)" @click="checkGmail('not_in_gmail')">It is not in Gmail</button>
+            </div>
+            <div v-if="inflightResult" class="inflight-result" :class="`inflight-result--${inflightResult.tone}`" :role="inflightResult.tone === 'error' ? 'alert' : 'status'">{{ inflightResult.msg }}</div>
           </template>
           <DialogDescription class="sr-only">Details for load {{ loadIdShownValue }}</DialogDescription>
         </DialogHeader>
@@ -160,6 +198,8 @@
             <button v-if="canConfirmPickup && canMarkPickupConfirmed(selectedJob, loadIdCol)" type="button" class="pickup-review-btn" :disabled="pickupMarking" :title="pickupConfirmTitle(selectedJob)" @click="markPickupConfirmed">{{ pickupMarking ? 'Marking…' : pickupConfirmLabel(selectedJob) }}</button>
           </div>
           <p v-if="pickupMarkError" class="pickup-review-error" role="alert">{{ pickupMarkError }}</p>
+          <!-- The arrival pickup date's read-only line: the server's facts, worded by lib/pickupArrival.js. -->
+          <p v-if="selectedJob && pickupArrivalLine(selectedJob)" class="pickup-arrival" role="note">{{ pickupArrivalLine(selectedJob) }}</p>
           <div v-if="selectedJob && (selectedJob._pickupStreet || selectedJob._pickupLocation || selectedJob._dropStreet || selectedJob._dropLocation)" style="margin-bottom:1rem;">
             <div class="dash-section-title">Pickup &amp; Drop-off</div>
             <div class="dash-detail-grid">
@@ -276,6 +316,8 @@
             <DriverRouteMap :load="selectedJob" :headers="mapHeaders" :driver-position="null" :planned-lane="plannedLane" dispatch-mode />
             <LoadHaulSection :load-id="loadRefValue" :open="!!selectedJob" @lane="onPlannedLane" />
           </div>
+          <RateConStopDetailsSection :load-id="loadRefValue" :open="!!selectedJob" />
+          <ChrSendBadge v-if="auth.isSuperAdmin" :load-id="loadIdValue" :open="!!selectedJob" />
           <RateConPdfSection v-if="auth.isSuperAdmin" :load-id="loadIdValue" :open="!!selectedJob" />
         </div>
       </DialogContent>
@@ -297,6 +339,7 @@
       :preview="previewData"
       :pod-url="podUrl"
       :already-drafted="!!approvedDraft"
+      :before-approve="autoMode === 'on' ? beforeApproveDraft : null"
       @update:open="v => { previewOpen = v }"
       @approved="onDraftApproved"
     />
@@ -309,16 +352,23 @@
         </DialogHeader>
         <div class="auto-settings">
           <p v-if="autoSettingsProblem" class="auto-settings-problem" role="alert">{{ autoSettingsProblem }}</p>
+          <p v-if="recipientCheckView" class="auto-settings-problem" role="alert">{{ recipientCheckView.text }}</p>
+          <p v-if="alertsView" class="auto-settings-problem" role="alert">{{ alertsView.text }}</p>
+          <template v-if="autoSendView">
+            <p class="auto-settings-label">Automatic sending</p>
+            <p :class="autoSendView.stopped ? 'auto-settings-problem' : 'auto-settings-help'">{{ autoSendView.text }}</p>
+            <button v-if="autoSendView.canStop" type="button" class="cl-clear" :disabled="autoSendStopping" @click="stopAutoSend">{{ autoSendStopping ? 'Stopping…' : 'Stop automatic sending' }}</button>
+          </template>
           <label class="auto-settings-label" for="auto-confirmed">Confirmed broker domains</label>
           <p class="auto-settings-help">A broker other than Bison gets an automatic draft only when its Email on Job Tracking is on one of these domains, and only to its rate con's billing email on the same domain. Free mail can't be confirmed. One domain per line, such as example-broker.com.</p>
-          <textarea id="auto-confirmed" v-model="autoConfirmedText" rows="4" class="auto-settings-text" spellcheck="false" :disabled="autoSettingsLoading" />
+          <textarea id="auto-confirmed" v-model="autoConfirmedText" rows="4" class="auto-settings-text" spellcheck="false" :disabled="autoSettingsLoading || !autoSettingsRead" />
           <label class="auto-settings-label" for="auto-opt-out">Brokers left out</label>
           <p class="auto-settings-help">Loads for these domains, and their subdomains, are never drafted automatically: invoice them by hand.</p>
-          <textarea id="auto-opt-out" v-model="autoOptOutText" rows="3" class="auto-settings-text" spellcheck="false" :disabled="autoSettingsLoading" />
+          <textarea id="auto-opt-out" v-model="autoOptOutText" rows="3" class="auto-settings-text" spellcheck="false" :disabled="autoSettingsLoading || !autoSettingsRead" />
           <p v-if="autoSettingsError" class="auto-settings-error" role="alert">{{ autoSettingsError }}</p>
           <div class="auto-settings-actions">
             <button type="button" class="cl-clear" @click="autoSettingsOpen = false">Cancel</button>
-            <button type="button" class="cl-download" :disabled="autoSettingsLoading || autoSettingsSaving" @click="saveAutoSettings">{{ autoSettingsSaving ? 'Saving…' : 'Save' }}</button>
+            <button type="button" class="cl-download" :disabled="!autoSettingsCanSave" @click="saveAutoSettings">{{ autoSettingsSaving ? 'Saving…' : 'Save' }}</button>
           </div>
         </div>
       </DialogContent>
@@ -343,17 +393,24 @@ import EmptyState from '../shared/EmptyState.vue'
 import PaginationBar from '../shared/PaginationBar.vue'
 import DriverRouteMap from '../driver/DriverRouteMap.vue'
 import LoadHaulSection from './LoadHaulSection.vue'
+import RateConStopDetailsSection from './RateConStopDetailsSection.vue'
 import RateConPdfSection from './RateConPdfSection.vue'
+import ChrSendBadge from '../integrations/ChrSendBadge.vue'
 import DocumentUpload from '../driver/DocumentUpload.vue'
 import InvoiceDraftPreviewModal from './InvoiceDraftPreviewModal.vue'
+import FactoringControls from './FactoringControls.vue'
+import { inflightLine, reasonInput, canProcess, triumphTile, triumphSteps, pressFailure } from '../../lib/factoringStatus'
 import ConfirmModal from '../shared/ConfirmModal.vue'
 import { needsReview, countNeedsReview, reviewBadgeText, reviewReasonText, REVIEW_FILTER_TITLE, pickupReview, pickupReviewText, canMarkPickupConfirmed, pickupConfirmTitle, pickupConfirmLabel, runPickupConfirm, pickupConfirmedToast, pickupConfirmErrorText, pickupChanged, withoutPickupReview, freshReview, freshPane } from '../../lib/loadReview'
-import { AUTO_INVOICE_REASONS, autoInvoiceChip, autoInvoiceNeedsAttention, canMarkChecked, canTryAgain } from '../../lib/autoInvoiceStatus'
+import { pickupArrivalLine } from '../../lib/pickupArrival'
+import { AUTO_INVOICE_REASONS, autoInvoiceRowChip, autoInvoiceNeedsAttention, canMarkChecked, canTryAgain, tryAgainConfirmText, tryAgainDoneText, recheckLoadDrafts, canSaveAutoSettings, autoSendState, AUTO_SEND_STOP_CONFIRM } from '../../lib/autoInvoiceStatus'
 import { searchLoads, refChipText, SEARCH_PLACEHOLDER, SEARCH_PLACEHOLDER_PHONE } from '../../lib/loadSearch'
+import { pressQuickFilter, completedEmptyText } from '../../lib/completedLoadsFilters'
 import { parseJsonCell, detailValue } from '../../lib/loadDetail'
 import { useViewport } from '../../composables/useViewport'
 import { normDriver } from '../../lib/driverName'
 import { loadRef, loadIdShown } from '../../lib/loadRef'
+import { autoModeLine, recipientCheckState, autoAlertState } from '../../lib/autoInvoiceStatus'
 import { fmtSheetMoment, sheetSortKey, fmtTimestamp, fmtAppInstant } from '@/utils/datetime'
 
 const api = useApi()
@@ -373,11 +430,9 @@ const autoMode = computed(() => {
   const m = auth.isSuperAdmin && dashboard.data && dashboard.data.autoInvoice ? dashboard.data.autoInvoice.mode : ''
   return m === 'on' || m === 'shadow' ? m : 'off'
 })
-const autoAttentionCount = computed(() => (auth.isSuperAdmin ? props.jobs.filter(autoInvoiceNeedsAttention).length : 0))
-const autoChip = (job) => (auth.isSuperAdmin && job ? autoInvoiceChip(job._autoInvoice) : null)
+const autoChip = (job) => (auth.isSuperAdmin && job ? autoInvoiceRowChip(job) : null)
 const loadRating = ref(0)
 const loadIdCol = computed(() => props.headers.find(h => /load.?id|job.?id/i.test(h)) || '')
-const needsReviewCount = computed(() => countNeedsReview(props.jobs))
 // Delivery date/time lives in "Completion Date" (stamped when a load is marked
 // delivered through the app; equals the final Status Update Date). Loads
 // delivered/imported before this tracking have it blank.
@@ -389,7 +444,7 @@ const fromDate = ref('')     // 'YYYY-MM-DD' from <input type="date">
 const toDate = ref('')
 const driverCol = computed(() => props.headers.find(h => /driver/i.test(h)) || '')
 // Drivers are keyed through normDriver(), the server's own rule. Without its
-// whitespace collapse, sheet drift renders "Roland Brown" and "Roland  Brown"
+// whitespace collapse, sheet drift renders "Reuben Brant" and "Reuben  Brant"
 // as two separate drivers, each holding half the history.
 // Distinct drivers present in the completed loads, keyed on the normalised form
 // and labelled with the first spelling seen (original casing preserved).
@@ -417,7 +472,7 @@ const driverLabel = computed(() => (driverOptions.value.find(o => o.key === driv
 // Deliberately NOT timezone-corrected. Every money path (the P&L, the investor
 // payout, invoicing) reads this column's date part literally, so converting it
 // here made the same load show one day on this screen and count on another in
-// the accounting. Load 558865809 was the live example: stored 7/1, displayed
+// the accounting. Load 990100250 was the live example: stored 7/1, displayed
 // Jun 30, and its $1,100 counted in JULY — so a June download listed a load
 // whose revenue was not in June.
 //
@@ -460,6 +515,16 @@ const exportMatches = computed(() => {
   }
   return pool
 })
+// Both counts over the rows the driver and date filters leave: the same rows a
+// toggle narrows, so with no search typed a count is the rows its toggle shows.
+const needsReviewCount = computed(() => countNeedsReview(exportMatches.value))
+const autoAttentionCount = computed(() => (auth.isSuperAdmin ? exportMatches.value.filter(autoInvoiceNeedsAttention).length : 0))
+// One quick filter at a time (lib/completedLoadsFilters.js): pressing one turns the other off.
+function pressQuick(which) {
+  const next = pressQuickFilter({ review: needsReviewOnly.value, attention: autoAttentionOnly.value }, which)
+  needsReviewOnly.value = next.review
+  autoAttentionOnly.value = next.attention
+}
 const filtersActive = computed(() => !!(driverFilter.value || fromDate.value || toDate.value))
 function clearFilters() { driverFilter.value = ''; fromDate.value = ''; toDate.value = '' }
 // PaginationBar is fed `filteredJobs.length` while the page slice is computed
@@ -475,13 +540,14 @@ const searchResult = computed(() => {
 })
 const filteredJobs = computed(() => searchResult.value.rows)
 function refVia(job) { return searchResult.value.via.get(job) || null }
-const emptyMessage = computed(() => {
-  if (needsReviewOnly.value) return 'No completed loads need review.'
-  if (autoAttentionOnly.value) return 'No automatic invoice draft needs attention.'
-  if (searchQuery.value.trim()) return 'No loads match your search.'
-  if (filtersActive.value) return 'No completed loads match these filters.'
-  return 'No completed loads.'
-})
+// The empty list names what is on: the quick filter, a search, the driver, the dates.
+const emptyMessage = computed(() => completedEmptyText({
+  review: needsReviewOnly.value,
+  attention: autoAttentionOnly.value,
+  search: !!searchQuery.value.trim(),
+  driver: !!driverFilter.value,
+  dates: !!(fromDate.value || toDate.value),
+}))
 // Order completed loads by delivery date, most recent first; loads with no
 // recorded delivery time sort to the bottom.
 const sortedJobs = computed(() => {
@@ -503,15 +569,6 @@ const sortedJobs = computed(() => {
     return kb < ka ? -1 : kb > ka ? 1 : 0
   })
 })
-const reviewToggleStyle = computed(() => ({
-  display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap',
-  padding: '0.4rem 0.75rem', fontSize: '0.75rem', fontWeight: '600',
-  borderRadius: '6px', cursor: 'pointer', fontFamily: 'inherit',
-  border: '1px solid ' + (needsReviewOnly.value ? '#f59e0b' : '#d1d5db'),
-  background: needsReviewOnly.value ? '#fef3c7' : '#ffffff',
-  color: needsReviewOnly.value ? '#92400e' : '#374151',
-  transition: 'all 0.15s',
-}))
 const reviewBadgeStyle = {
   display: 'inline-flex', alignItems: 'center', verticalAlign: 'middle',
   marginRight: '0.4rem',
@@ -528,10 +585,11 @@ const reviewBadgeStyle = {
 // Any filter change re-slices the list, so a carried-over page number can land
 // on a blank page (filter while on page 4 → nothing): resetOn snaps back to page 1.
 const { page, pageSize, totalPages, paginatedItems, goTo, setSize, sizes } = useLoadboardPaging(sortedJobs, { tab: 'completed', userId: auth.user?.id, resetOn: [searchQuery, needsReviewOnly, driverFilter, fromDate, toDate] })
-// The Needs attention toggle re-slices the list like the filters above; once no
-// load needs attention its button is gone, so the filter goes with it.
+// The Needs attention toggle re-slices the list like the filters above.
 watch(autoAttentionOnly, () => goTo(1))
-watch(autoAttentionCount, (n) => { if (!n) autoAttentionOnly.value = false })
+// A count of 0 leaves a toggle on (its button stays). Losing Super Admin in place
+// hides Needs attention and the driver and date bar, so their filters go too.
+watch(() => auth.isSuperAdmin, (yes) => { if (!yes) { autoAttentionOnly.value = false; clearFilters() } })
 
 // --- Export ----------------------------------------------------------------
 // "Pattern A": a plain same-origin anchor, deliberately no fetch/blob.
@@ -680,7 +738,7 @@ async function refreshDocs() {
   }
 }
 // Confirm names the file: these are near-identical machine names
-// (7083240_POD_1785763065469.pdf), so "are you sure?" alone doesn't tell you
+// (9900308_POD_1785763065469.pdf), so "are you sure?" alone doesn't tell you
 // which of three PODs is about to go.
 async function confirmDeleteDoc(doc) {
   if (!doc || !doc.id || deletingDocId.value) return
@@ -719,6 +777,7 @@ const plannedLane = ref({ status: 'loading' })
 function onPlannedLane(lane) { plannedLane.value = lane }
 async function openDetail(job) {
   selectedJob.value = { ...job }; loadDocs.value = []; loadingDocs.value = true; loadRating.value = 0; draftResult.value = null; autoActionResult.value = null
+  triumphResult.value = null; triumphFollow += 1; triumphLate.value = false
   plannedLane.value = { status: 'loading' }
   docError.value = ''; deletingDocId.value = null; docsWithheldNote.value = ''
   previewOpen.value = false; previewData.value = null; approvedDraft.value = null
@@ -945,6 +1004,21 @@ async function onDraftApproved(payload) {
     approvedDraft.value = r.draft || null
   } catch { /* keep the success banner even if the refresh fails */ }
 }
+// The preview's Approve while real automatic drafts are on: the job may have
+// drafted this load since its dialog opened, so the latest draft is read again
+// and one made meanwhile needs a yes (recheckLoadDrafts()).
+async function beforeApproveDraft() {
+  if (!auth.isSuperAdmin || !loadIdValue.value) return { go: false, asked: false }
+  const lid = loadIdValue.value
+  const r = await recheckLoadDrafts({
+    known: approvedDraft.value,
+    readLatest: async () => (await api.get(`/api/loads/${encodeURIComponent(lid)}/invoice-draft`)).draft || null,
+    confirm: (text) => window.confirm(text),
+  })
+  // The dialog's draft line then shows the draft made meanwhile, whatever the answer.
+  if (r.asked && r.latest) approvedDraft.value = r.latest
+  return r
+}
 
 // --- Automatic invoice drafts (Super Admin only) -----------------------------
 const selectedAutoChip = computed(() => autoChip(selectedJob.value))
@@ -956,14 +1030,16 @@ const autoActionResult = ref(null)
 // the row's own status back.
 async function autoInvoiceAction(kind) {
   if (!auth.isSuperAdmin || !loadRefValue.value || autoBusy.value) return
+  const status = selectedJob.value && selectedJob.value._autoInvoice
+  const ask = kind === 'retry' ? tryAgainConfirmText(status) : ''
+  if (ask && !window.confirm(ask)) return
   autoBusy.value = true; autoActionResult.value = null
   try {
     await api.post(`/api/auto-invoice/loads/${encodeURIComponent(loadRefValue.value)}/${kind === 'checked' ? 'checked' : 'retry'}`, {})
-    const status = selectedJob.value && selectedJob.value._autoInvoice
     if (selectedJob.value) {
       selectedJob.value = { ...selectedJob.value, _autoInvoice: kind === 'checked' ? { ...status, changed: [] } : { state: 'queued', code: '', invoiceId: '', changed: [] } }
     }
-    autoActionResult.value = { tone: 'ok', msg: kind === 'checked' ? 'Marked checked.' : 'It will be tried again within a few minutes.' }
+    autoActionResult.value = { tone: 'ok', msg: kind === 'checked' ? 'Marked checked.' : tryAgainDoneText(status) }
     dashboard.refresh().catch(() => {})
   } catch (e) {
     autoActionResult.value = { tone: 'error', msg: (e && e.message) || 'That did not go through. Try again.' }
@@ -972,27 +1048,178 @@ async function autoInvoiceAction(kind) {
   }
 }
 
+// Factored loads (Triumph): the row's `_factoring` after a change, then a refresh.
+function onFactoringChanged(patch) {
+  if (selectedJob.value && patch) selectedJob.value = { ...selectedJob.value, _factoring: patch }
+  triumphResult.value = null
+  dashboard.refresh().catch(() => {})
+}
+
+// Process with Triumph (Super Admin): the button beside Draft Invoice Email shows only where the
+// server says the press would take the load (`_factoring.canProcess`). One press, no question;
+// the tile line then says where the load stands. Try again only where the server offers it.
+const triumphPressing = ref(false)
+const triumphRetrying = ref(false)
+// A press's or a Try again's own refusal, in the server's words, until the load is opened again.
+const triumphResult = ref(null)
+// Bumped on each load opened, so a follow-up read for another load stops.
+let triumphFollow = 0
+// The last follow-up read found the load still on its way: its line says so until it moves.
+const triumphLate = ref(false)
+const showProcessButton = computed(() => Boolean(auth.isSuperAdmin && selectedJob.value && canProcess(selectedJob.value._factoring)))
+const selectedTriumphTile = computed(() => (auth.isSuperAdmin && selectedJob.value
+  ? triumphTile(selectedJob.value._factoring, { formatTime: (t) => fmtDraftDate(t), late: triumphLate.value })
+  : null))
+const selectedTriumphSteps = computed(() => (auth.isSuperAdmin && selectedJob.value
+  ? triumphSteps(selectedJob.value._factoring, { formatTime: (t) => fmtDraftDate(t) })
+  : []))
+// The open load's `_factoring` as the dashboard now reads it.
+function freshFactoring() {
+  const key = loadRefValue.value
+  const row = key ? props.jobs.find((j) => loadRef(j, loadIdCol.value) === key) : null
+  if (row && row._factoring && selectedJob.value) selectedJob.value = { ...selectedJob.value, _factoring: row._factoring }
+}
+// Every read of the dashboard (this tab's, another pane's write, the Triumph job's own word): the
+// open load's Triumph line and factoring box take the fresh row, so they follow by themselves.
+watch(() => props.jobs, () => freshFactoring())
+// While the tile says "Sending to Triumph…", the dashboard is read again a few times, so it can
+// say "Sent to Triumph" with no reload. It stops once the load or the tile changes.
+async function followTile() {
+  const mine = ++triumphFollow
+  triumphLate.value = false
+  for (const ms of [8000, 20000, 45000, 90000]) {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    if (mine !== triumphFollow || !selectedJob.value) return
+    try { await dashboard.refresh() } catch { /* the next read catches up */ }
+    if (mine !== triumphFollow || !selectedJob.value) return
+    freshFactoring()
+    const f = selectedJob.value && selectedJob.value._factoring
+    if (!f || !['queued', 'working'].includes(f.triumphState)) return
+  }
+  if (mine === triumphFollow) triumphLate.value = true
+}
+async function processWithTriumph() {
+  if (!auth.isSuperAdmin || !loadRefValue.value || triumphPressing.value) return
+  triumphPressing.value = true; triumphResult.value = null
+  try {
+    const r = await api.post('/api/factoring/process-with-triumph', { loadId: loadRefValue.value })
+    if (selectedJob.value && r && r.factoring) selectedJob.value = { ...selectedJob.value, _factoring: r.factoring }
+    followTile()
+  } catch (e) {
+    const out = pressFailure(e)
+    triumphResult.value = { tone: out.tone, text: out.text }
+    if (selectedJob.value && selectedJob.value._factoring) selectedJob.value = { ...selectedJob.value, _factoring: { ...selectedJob.value._factoring, canProcess: false } }
+    // A second press, or one with no clear answer, may be on its way: the load's own line is read.
+    if (out.kind !== 'refused') showTrueTile()
+    else dashboard.refresh().catch(() => {})
+  } finally {
+    triumphPressing.value = false
+  }
+}
+// After a second press or an unconfirmed one: the dashboard read again, and once the load's own
+// Triumph line reads, it takes the place of the words above (it may say "Sending to Triumph…").
+async function showTrueTile() {
+  const mine = ++triumphFollow
+  try { await dashboard.refresh() } catch { return }
+  if (mine !== triumphFollow || !selectedJob.value) return
+  freshFactoring()
+  if (selectedTriumphTile.value) triumphResult.value = null
+  const f = selectedJob.value && selectedJob.value._factoring
+  if (f && ['queued', 'working'].includes(f.triumphState)) followTile()
+}
+async function retryTriumph() {
+  if (!auth.isSuperAdmin || !loadRefValue.value || triumphRetrying.value) return
+  triumphRetrying.value = true; triumphResult.value = null
+  try {
+    const r = await api.post('/api/factoring/triumph-retry', { loadId: loadRefValue.value })
+    if (selectedJob.value && r && r.factoring) selectedJob.value = { ...selectedJob.value, _factoring: r.factoring }
+    followTile()
+  } catch (e) {
+    triumphResult.value = { tone: 'bad', text: (e && Number(e.status) >= 400 && e.message) || "Try again didn't get an answer. Reload the load to see where it stands." }
+  } finally {
+    triumphRetrying.value = false
+  }
+}
+
+// A Draft Invoice press whose Gmail draft may be there (`_draftInflight`).
+const selectedInflight = computed(() => (auth.isSuperAdmin && selectedJob.value ? inflightLine(selectedJob.value._draftInflight) : null))
+const inflightBusy = ref(false)
+const inflightResult = ref(null)
+const inflightAsk = ref(false)
+const inflightReason = ref('')
+watch(() => loadRefValue.value, () => { inflightResult.value = null; inflightAsk.value = false; inflightReason.value = '' })
+async function checkGmail(answer = '') {
+  if (!auth.isSuperAdmin || !loadRefValue.value || inflightBusy.value) return
+  const d = selectedJob.value && selectedJob.value._draftInflight
+  inflightBusy.value = true; inflightResult.value = null
+  try {
+    const body = { invoiceId: d && d.invoiceId, ...(answer ? { answer, reason: reasonInput(inflightReason.value) } : {}) }
+    const r = await api.post(`/api/loads/${encodeURIComponent(loadRefValue.value)}/invoice-draft-inflight/resolve`, body)
+    if (selectedJob.value) selectedJob.value = { ...selectedJob.value, _draftInflight: undefined }
+    inflightAsk.value = false; inflightReason.value = ''
+    inflightResult.value = { tone: 'ok', msg: r.found ? `Invoice #${r.invoiceId} is in Gmail: recorded as this load's draft.` : `Invoice #${r.invoiceId} is not in Gmail: its number was given up. You can draft again.` }
+    dashboard.refresh().catch(() => {})
+  } catch (e) {
+    if (e && e.code === 'ANSWER_REQUIRED') inflightAsk.value = true
+    inflightResult.value = { tone: 'error', msg: (e && e.message) || 'That did not go through. Try again.' }
+  } finally {
+    inflightBusy.value = false
+  }
+}
+
 const autoSettingsOpen = ref(false)
 const autoSettingsLoading = ref(false)
 const autoSettingsSaving = ref(false)
 const autoSettingsError = ref('')
 const autoSettingsProblem = ref('')
+// True once this opening's read worked: Save and the lists wait for it.
+const autoSettingsRead = ref(false)
 const autoConfirmedText = ref('')
 const autoOptOutText = ref('')
-const autoModeText = computed(() => (autoMode.value === 'on'
-  ? 'On: each load delivered with its POD gets its broker invoice as a Gmail draft. Nothing is sent: a person checks each draft and sends it.'
-  : 'Shadow: it records what it would draft, and drafts nothing.'))
+const autoSettingsCanSave = computed(() => canSaveAutoSettings({ read: autoSettingsRead.value, loading: autoSettingsLoading.value, saving: autoSettingsSaving.value }))
+// Automatic sending as this opening's read gave it; null while sending is off.
+const autoSend = ref(null)
+const autoSendStopping = ref(false)
+// The billing email check as this opening's read gave it; null when it has nothing to say.
+const autoRecipientCheck = ref(null)
+const recipientCheckView = computed(() => recipientCheckState(autoRecipientCheck.value))
+// No alert address on the server, as this opening's read said: display only.
+const autoAlerts = ref(null)
+const alertsView = computed(() => autoAlertState(autoAlerts.value))
+const autoSendView = computed(() => autoSendState(autoSend.value, autoRecipientCheck.value))
+const autoModeText = computed(() => autoModeLine(autoMode.value, { sending: Boolean(autoSendView.value), check: autoRecipientCheck.value }))
+async function stopAutoSend() {
+  if (!auth.isSuperAdmin || !autoSendView.value || !autoSendView.value.canStop || autoSendStopping.value) return
+  if (!window.confirm(AUTO_SEND_STOP_CONFIRM)) return
+  autoSendStopping.value = true; autoSettingsError.value = ''
+  try {
+    const r = await api.post('/api/auto-invoice/send/stop', {})
+    autoSend.value = { ...autoSend.value, stopped: (r && r.stopped) || { at: '', reason: 'STOPPED_BY_ADMIN' } }
+    toast('Automatic sending stopped')
+  } catch (e) {
+    autoSettingsError.value = (e && e.message) || 'Sending could not be stopped. Try again.'
+  } finally {
+    autoSendStopping.value = false
+  }
+}
 // One domain per line; commas and spaces separate them too. The server checks each.
 const domainList = (text) => String(text || '').split(/[\s,;]+/).filter(Boolean)
 async function openAutoSettings() {
   if (!auth.isSuperAdmin || autoSettingsLoading.value) return
   autoSettingsOpen.value = true; autoSettingsError.value = ''; autoSettingsProblem.value = ''; autoSettingsLoading.value = true
+  // Nothing from an earlier opening is kept: lists saved without this read would
+  // replace the stored ones (the opt-outs among them).
+  autoSettingsRead.value = false; autoConfirmedText.value = ''; autoOptOutText.value = ''; autoSend.value = null; autoRecipientCheck.value = null; autoAlerts.value = null
   try {
     const s = await api.get('/api/auto-invoice/settings')
+    autoSend.value = s && s.send && typeof s.send === 'object' ? s.send : null
+    autoRecipientCheck.value = s && s.recipientCheck && typeof s.recipientCheck === 'object' ? s.recipientCheck : null
+    autoAlerts.value = s && s.alerts && typeof s.alerts === 'object' ? s.alerts : null
     autoConfirmedText.value = (s.confirmedBrokerDomains || []).join('\n')
     autoOptOutText.value = (s.optOutDomains || []).join('\n')
     if (s.unreadable) autoSettingsProblem.value = AUTO_INVOICE_REASONS.SETTINGS_UNREADABLE.text
     else if (Array.isArray(s.dropped) && s.dropped.length) autoSettingsProblem.value = `Ignored until saved again: ${s.dropped.map((x) => x.domain).join(', ')}.`
+    autoSettingsRead.value = true
   } catch (e) {
     autoSettingsError.value = (e && e.message) || 'The settings could not be read.'
   } finally {
@@ -1000,7 +1227,7 @@ async function openAutoSettings() {
   }
 }
 async function saveAutoSettings() {
-  if (!auth.isSuperAdmin || autoSettingsSaving.value) return
+  if (!auth.isSuperAdmin || !canSaveAutoSettings({ read: autoSettingsRead.value, loading: autoSettingsLoading.value, saving: autoSettingsSaving.value })) return
   autoSettingsSaving.value = true; autoSettingsError.value = ''
   try {
     await api.put('/api/auto-invoice/settings', { confirmedBrokerDomains: domainList(autoConfirmedText.value), optOutDomains: domainList(autoOptOutText.value) })
@@ -1037,8 +1264,18 @@ const detailSections = computed(() => {
   line-height: 1.4;
   white-space: nowrap;
 }
-/* Automatic invoice drafts (Super Admin only): the row chip, the Needs attention
-   toggle, the dialog line and the settings dialog. Tones: ok, warn, bad, muted. */
+/* Needs Review and Needs attention: one look for both, "on" filled so the one
+   that is on reads at a glance (aria-pressed says it to a screen reader). */
+.quick-toggle {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  padding: 0.4rem 0.75rem; font-size: 0.75rem; font-weight: 600; font-family: inherit;
+  border-radius: 6px; cursor: pointer; transition: all 0.15s;
+  border: 1px solid #d1d5db; background: #ffffff; color: #374151;
+}
+.quick-toggle--on { border-color: #0f2847; background: #0f2847; color: #fff; }
+.quick-toggle:focus-visible { outline: 2px solid #38bdf8; outline-offset: 1px; }
+/* Automatic invoice drafts (Super Admin only): the row chip, the dialog line and
+   the settings dialog. Tones: ok, warn, bad, muted. */
 .auto-chip {
   display: block;
   width: fit-content;
@@ -1056,14 +1293,6 @@ const detailSections = computed(() => {
 .auto-chip--ok { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
 .auto-chip--warn { background: #fffbeb; color: #92400e; border-color: #fde68a; }
 .auto-chip--bad { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
-.auto-toggle {
-  display: inline-flex; align-items: center; white-space: nowrap;
-  padding: 0.4rem 0.75rem; font-size: 0.75rem; font-weight: 600; font-family: inherit;
-  border-radius: 6px; cursor: pointer; transition: all 0.15s;
-  border: 1px solid #d1d5db; background: #ffffff; color: #374151;
-}
-.auto-toggle--on { border-color: #f87171; background: #fef2f2; color: #991b1b; }
-.auto-toggle:focus-visible { outline: 2px solid #f87171; outline-offset: 1px; }
 .auto-line {
   margin-top: 0.5rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
   padding: 0.35rem 0.6rem; border-radius: 6px; font-size: 0.75rem; line-height: 1.4;
@@ -1080,8 +1309,27 @@ const detailSections = computed(() => {
 }
 .auto-line-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .auto-line-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+/* Process with Triumph, beside Draft Invoice Email: the same size, outlined, so the draft stays
+   the first action and this one reads as the other way to invoice the load. */
+.triumph-btn {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  padding: 0.4rem 0.8rem; font-size: 0.78rem; font-weight: 700; font-family: inherit;
+  border-radius: 6px; border: 1px solid #0f2847; background: #fff; color: #0f2847;
+  white-space: nowrap; cursor: pointer; transition: all 0.15s;
+}
+.triumph-btn:hover:not(:disabled) { background: #f1f5f9; }
+.triumph-btn:disabled { opacity: 0.75; cursor: progress; }
+.triumph-btn:focus-visible { outline: 2px solid #38bdf8; outline-offset: 1px; }
+/* The load's steps to Triumph, under its line: plain, with each step done marked. */
+.triumph-steps { margin: 0.35rem 0 0; padding: 0 0.6rem; list-style: none; font-size: 0.72rem; line-height: 1.45; color: #64748b; }
+.triumph-step { display: flex; gap: 0.4rem; }
+.triumph-step--done { color: #166534; }
+.triumph-step-mark { flex: 0 0 auto; width: 0.9rem; text-align: center; }
+.inflight-reason { flex: 1 1 10rem; min-width: 0; font-size: 0.78rem; padding: 0.2rem 0.4rem; border: 1px solid #d1d5db; border-radius: 4px; background: #fff; color: #111827; }
 .auto-result { margin-top: 0.35rem; font-size: 0.75rem; font-weight: 600; color: #166534; }
 .auto-result--error { color: #991b1b; }
+.inflight-result { margin-top: 0.35rem; font-size: 0.75rem; font-weight: 600; color: #166534; }
+.inflight-result--error { color: #991b1b; }
 .auto-settings { display: flex; flex-direction: column; gap: 0.4rem; }
 .auto-settings-label { margin-top: 0.4rem; font-size: 0.75rem; font-weight: 700; color: #334155; }
 .auto-settings-help { margin: 0; font-size: 0.75rem; color: #64748b; line-height: 1.4; }
@@ -1130,6 +1378,12 @@ const detailSections = computed(() => {
 .pickup-review-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .pickup-review-btn:focus-visible { outline: 2px solid #f59e0b; outline-offset: 1px; }
 .pickup-review-error { margin: -0.5rem 0 1rem; color: #b91c1c; font-size: 0.8125rem; line-height: 1.4; }
+/* Information only, so neutral: no button, no badge colour. */
+.pickup-arrival {
+  margin: 0 0 1rem; padding: 0.6rem 0.75rem;
+  border: 1px solid #e5e7eb; border-radius: 6px; background: #f9fafb;
+  color: #374151; font-size: 0.8125rem; line-height: 1.4;
+}
 /* Per-document delete. Muted until hover so it never competes with View, but a
    28px hit box so it stays tappable in the same dialog on a phone. */
 .doc-del {

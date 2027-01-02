@@ -145,7 +145,7 @@ const DEFAULT_TELEMETRY_DAYS = 45;
 // ---------------------------------------------------------------------------
 
 // ###-##-#### only. NEVER a bare 9-digit run: load ids in this system are
-// exactly that shape (562620213, 563593554), so a 9-digit rule would flag the
+// exactly that shape (990100320, 990100360), so a 9-digit rule would flag the
 // Job Tracking mirror on every single run and teach everyone to ignore it.
 const SSN_SHAPE = /\b\d{3}-\d{2}-\d{4}\b/;
 const SSN_SHAPE_G = new RegExp(SSN_SHAPE.source, "g");
@@ -639,6 +639,41 @@ async function main() {
 		if (n) summary.push(`driver_locations: emptied (${n} rows) — retired 2026-05-13, no reader`);
 	}
 
+	// The C.H. Robinson outbox, so a refreshed copy can never send production's
+	// backlog: lib/chr-store.js resetForRefresh(), restated because this script ships
+	// alone (scripts/test-chr-wiring.js proves the two agree). Nothing without the tables.
+	if (tableExists("chr_events") && tableExists("chr_loads")) {
+		const nowIso = new Date().toISOString();
+		const stored = (table, key) => {
+			try {
+				const v = JSON.parse((db.prepare(`SELECT value FROM "${table}" WHERE key = ?`).get(key) || {}).value);
+				return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+			} catch { return {}; }
+		};
+		let skipped = 0;
+		let cleared = 0;
+		try {
+			db.transaction(() => {
+				skipped = db.prepare(`UPDATE chr_events SET status = 'skipped_refresh', skip_reason = 'refresh', updated_at = ?
+					WHERE status NOT IN ('sent', 'dry_run', 'superseded') AND status NOT LIKE 'skipped_%'`).run(nowIso).changes;
+				cleared = db.prepare("UPDATE chr_events SET payload_json = '' WHERE payload_json <> ''").run().changes;
+				db.prepare("UPDATE chr_loads SET hold = 0, hold_reason = '', hold_by = '', hold_at = '', updated_at = ?").run(nowIso);
+				db.prepare(`INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES ('chr.settings', ?, ?, 'refresh')
+					ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+					.run(JSON.stringify({ ...stored("app_settings", "chr.settings"), milestones: "off", location: "off" }), nowIso);
+				db.prepare(`INSERT INTO server_state (key, value, updated_at) VALUES ('chr.state', ?, ?)
+					ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+					.run(JSON.stringify({ ...stored("server_state", "chr.state"), cursor: 0, baselineId: 0, lastMode: "", lastTickAt: "" }), nowIso);
+			})();
+		} catch (e) {
+			// The work file is still unsanitized here: it goes before the refusal.
+			try { db.close(); } catch {}
+			rmWork();
+			refuse(`the C.H. Robinson outbox could not be reset (${e.message}) — nothing was replaced.`);
+		}
+		summary.push(`chr_events: ${skipped} unsent row(s) skipped, ${cleared} payload(s) cleared; C.H. Robinson recording set Off`);
+	}
+
 	// -- 3. sanitize ---------------------------------------------------------
 
 	// 3a. Sessions. A session row caches the user record, so one surviving
@@ -649,12 +684,40 @@ async function main() {
 		const n = db.prepare("DELETE FROM sessions").run().changes;
 		summary.push(`sessions: cleared (${n}) — forces re-login`);
 	}
+	// The assistant's tokens (lib/assistant-auth.js) sign in as a production Super Admin, like a
+	// session: none on a copy, and its switch off (no row reads as off).
+	if (tableExists("service_tokens")) {
+		const n = db.prepare("DELETE FROM service_tokens").run().changes;
+		summary.push(`service_tokens: emptied (${n}) — the assistant's tokens stay on production`);
+	}
+	if (tableExists("app_settings")) {
+		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.enabled'").run().changes;
+		summary.push(`assistant.enabled: ${n ? "removed (off)" : "not set (off)"}`);
+	}
+	// The phone keys that sign money approvals (lib/assistant-device-keys.js), their used nonces and
+	// the money switch: a statement signed for production must not be spendable on a copy.
+	for (const t of ["assistant_device_keys", "assistant_used_nonces"]) {
+		if (!tableExists(t)) continue;
+		const n = db.prepare(`DELETE FROM ${t}`).run().changes;
+		summary.push(`${t}: emptied (${n}) — the phone keys stay on production`);
+	}
+	if (tableExists("app_settings")) {
+		const n = db.prepare("DELETE FROM app_settings WHERE key = 'assistant.money_approvals.enabled'").run().changes;
+		summary.push(`assistant.money_approvals.enabled: ${n ? "removed (off)" : "not set (off)"}`);
+	}
 	// The IP and browser kept for staff sign-ins (sign_in_network, lib/sign-in.js):
 	// personal data about who signed in, for production's own Super Admins only,
 	// like the signers' IP and browser blanked in 3f. Never on a copy.
 	if (tableExists("sign_in_network")) {
 		const n = db.prepare("DELETE FROM sign_in_network").run().changes;
 		summary.push(`sign_in_network: emptied (${n}) — staff sign-in IP and browser stay on production`);
+	}
+	// The automatic-invoice render shadow's digests (lib/auto-invoice-job.js): a
+	// broker's billing address and attachment names beside hashes, kept on
+	// production only until the send comparison's decision. Never on a copy.
+	{
+		const n = setCols("auto_invoice_shadow", { render_digest_json: "" }, "COALESCE(render_digest_json, '') <> ''");
+		if (n) summary.push(`auto_invoice_shadow: render digests cleared (${n})`);
 	}
 
 	// 3b. Passwords. Production hashes are bcrypt, so they are not reversible —
@@ -787,6 +850,15 @@ async function main() {
 	// A driver's emergency contacts are third parties' names and numbers. The
 	// relationship stays: it identifies no one alone and keeps the copy testable.
 	secrets += setCols("driver_emergency_contacts", { contact_name: "REDACTED", contact_phone: PLACEHOLDER_PHONE });
+	// An owner-operator's truck is his own, so its VIN and plate go, unlike a company
+	// truck's; so do his names, staff free text about him, and a toll notice's plate,
+	// number and the OCR lines kept with it (they can carry the registered owner).
+	secrets += setCols("owner_operator_applications", { truck_vin: "", truck_plate: "" });
+	secrets += setCols("owner_operator_toll_notices", { plate_or_transponder: "", notice_number: "" });
+	for (const [t, c] of OWNER_OPERATOR_TEXT) secrets += setCols(t, { [c]: "REDACTED" }, `COALESCE("${c}",'') <> ''`);
+	for (const [t, c, ref, where] of OWNER_OPERATOR_LINKED) {
+		if (tableExists(ref)) secrets += setCols(t, { [c]: "" }, where);
+	}
 	summary.push(`bank / tax / identity fields: ${secrets} row-update(s) redacted`);
 
 	// 3f. Signatures are a legal artefact and, as base64 images, also most of
@@ -803,8 +875,20 @@ async function main() {
 	//     is not copied anyway discloses nothing.
 	let sigs = 0;
 	const EVIDENCE_REDACTIONS = { signed_ip: "", signed_ip_source: "", signed_user_agent: "", consent_text: "" };
-	sigs += setCols("onboarding_documents", { signature_text: "REDACTED", ...EVIDENCE_REDACTIONS });
+	// A driver document's history keeps the replaced original's signature text, IP and
+	// browser word for word (lib/onboarding-resign.js), so it goes too.
+	sigs += setCols("onboarding_documents", { signature_text: "REDACTED", ...EVIDENCE_REDACTIONS, superseded_artifacts: "" });
 	sigs += setCols("investor_onboarding_documents", { signature_text: "REDACTED", signature_image: "", ...EVIDENCE_REDACTIONS });
+	// A passenger authorization (lib/passenger-authorization.js): a rider's name, a minor's
+	// included, the guardian, the trip, three signatures, their evidence and a decision's
+	// reason. The dates, the truck and the reference stay, so a copy still reads each status.
+	sigs += setCols("passenger_authorizations", {
+		passenger_signature_image: "", driver_signature_image: "", company_signature_image: "",
+		passenger_consent_text: "", driver_consent_text: "", company_consent_text: "",
+		driver_signed_ip: "", driver_signed_ip_source: "", driver_signed_user_agent: "",
+		company_signed_ip: "", company_signed_ip_source: "", company_signed_user_agent: "",
+	});
+	for (const c of PASSENGER_AUTHORIZATION_TEXT) sigs += setCols("passenger_authorizations", { [c]: "REDACTED" }, `COALESCE("${c}",'') <> ''`);
 	if (sigs) summary.push(`signatures + signing evidence: ${sigs} redacted`);
 
 	// 3g. investor_applications.access_token: no route accepts these tokens since
@@ -959,7 +1043,8 @@ async function main() {
 	//     scrubbing them disables the feature you would be trying to test.
 	//   trucks.license_plate, trailers.license_plate, routemate_vehicles.license_num —
 	//     company asset identifiers, and the ELD linkage keys off adjacent
-	//     columns. No personal exposure.
+	//     columns. No personal exposure. (An owner-operator's own truck is the
+	//     exception, scrubbed in 3e.)
 	//   messages / notifications BODIES — operational content, and the chat
 	//     surfaces are worth exercising with realistic volume. Note the scope:
 	//     the body text is kept in full, and stage 3h neutralizes only an email
@@ -1106,6 +1191,8 @@ const REDACTED_EMPTY = [
 	// of a file this script never copies discloses nothing.
 	["onboarding_documents", "signed_ip", "signer IP address"],
 	["onboarding_documents", "signed_user_agent", "signer user agent"],
+	// A replaced original's signer IP, browser and signature, kept in its document's history.
+	["onboarding_documents", "superseded_artifacts", "signature history entry"],
 	["investor_onboarding_documents", "signed_ip", "signer IP address"],
 	["investor_onboarding_documents", "signed_user_agent", "signer user agent"],
 	// Added 2026-08-13. Stage 3e/3f has always emptied these; nothing asserted
@@ -1118,6 +1205,9 @@ const REDACTED_EMPTY = [
 	// with every check still green.
 	["job_applications", "dob", "applicant date of birth"],
 	["job_applications", "signature", "applicant signature"],
+	// The render shadow's digests: a billing address among hashes, which the
+	// free-text sweep would only rewrite, never remove.
+	["auto_invoice_shadow", "render_digest_json", "automatic-invoice render digest"],
 	// ⚠️ The three document columns. Asserted for a reason the others do not
 	// need: they are invisible to BOTH the free-text sweep (base64 has no "@"
 	// and no ###-##-####) and to any human spot-check, because a 2 MB base64
@@ -1138,6 +1228,25 @@ const REDACTED_EMPTY = [
 	["investor_onboarding_documents", "signed_ip_source", "signer IP provenance"],
 	["investor_onboarding_documents", "consent_text", "signer consent text"],
 	["investor_onboarding_documents", "signature_image", "signature image"],
+	// An owner-operator's own truck on his application, and a toll notice's plate and number.
+	["owner_operator_applications", "truck_vin", "owner-operator truck VIN (application)"],
+	["owner_operator_applications", "truck_plate", "owner-operator truck plate (application)"],
+	["owner_operator_toll_notices", "plate_or_transponder", "toll notice plate or transponder"],
+	["owner_operator_toll_notices", "notice_number", "toll notice number"],
+	// A passenger authorization's drawn signatures, consent text and signers' IP and browser:
+	// base64 and addresses the free-text sweep cannot see.
+	["passenger_authorizations", "passenger_signature_image", "passenger or guardian signature image"],
+	["passenger_authorizations", "driver_signature_image", "passenger authorization driver signature image"],
+	["passenger_authorizations", "company_signature_image", "passenger authorization company signature image"],
+	["passenger_authorizations", "passenger_consent_text", "passenger or guardian consent text"],
+	["passenger_authorizations", "driver_consent_text", "passenger authorization driver consent text"],
+	["passenger_authorizations", "company_consent_text", "passenger authorization company consent text"],
+	["passenger_authorizations", "driver_signed_ip", "passenger authorization driver IP address"],
+	["passenger_authorizations", "driver_signed_ip_source", "passenger authorization driver IP provenance"],
+	["passenger_authorizations", "driver_signed_user_agent", "passenger authorization driver user agent"],
+	["passenger_authorizations", "company_signed_ip", "passenger authorization company signer IP address"],
+	["passenger_authorizations", "company_signed_ip_source", "passenger authorization company signer IP provenance"],
+	["passenger_authorizations", "company_signed_user_agent", "passenger authorization company signer user agent"],
 ];
 
 // The other half of stage 3e/3f: columns replaced with a PLACEHOLDER rather
@@ -1182,6 +1291,42 @@ const REDACTED_LITERAL = [
 	// these two rows are all that notices a scrub that stopped matching.
 	["driver_emergency_contacts", "contact_name", "REDACTED", "emergency contact name"],
 	["driver_emergency_contacts", "contact_phone", PLACEHOLDER_PHONE, "emergency contact phone number"],
+	// Owner-operator names and staff free text (OWNER_OPERATOR_TEXT): none is email- or
+	// SSN-shaped, so only these rows notice a scrub that stopped matching.
+	["owner_operator_applications", "registered_owner", "REDACTED", "registered owner name"],
+	["owner_operator_applications", "business_name", "REDACTED", "owner-operator business name (application)"],
+	["owner_operators", "business_name", "REDACTED", "owner-operator business name"],
+	["owner_operator_trucks", "reason", "REDACTED", "truck link reason"],
+	["owner_operator_charges", "label", "REDACTED", "owner-operator charge label"],
+	["owner_operator_charges", "reason", "REDACTED", "owner-operator charge reason"],
+	["owner_operator_charges", "void_reason", "REDACTED", "owner-operator charge void reason"],
+	["owner_operator_settlement_lines", "label", "REDACTED", "settlement line label"],
+	["owner_operator_escrow_uses", "record_note", "REDACTED", "escrow use record note"],
+	["owner_operator_escrow_uses", "reason", "REDACTED", "escrow use reason"],
+	["owner_operator_escrow_uses", "void_reason", "REDACTED", "escrow use void reason"],
+	["owner_operator_ledger_exits", "reason", "REDACTED", "ledger exit reason"],
+	// A passenger authorization's names, trip and free text (PASSENGER_AUTHORIZATION_TEXT): none
+	// is email- or SSN-shaped, so only these rows notice a scrub that stopped matching.
+	["passenger_authorizations", "passenger_name", "REDACTED", "passenger name"],
+	["passenger_authorizations", "guardian_name", "REDACTED", "passenger's guardian name"],
+	["passenger_authorizations", "guardian_relationship", "REDACTED", "passenger's guardian relationship"],
+	["passenger_authorizations", "trip_start", "REDACTED", "passenger trip start"],
+	["passenger_authorizations", "trip_end", "REDACTED", "passenger trip end"],
+	["passenger_authorizations", "passenger_signature_text", "REDACTED", "passenger or guardian typed signature"],
+	["passenger_authorizations", "driver_signature_text", "REDACTED", "passenger authorization driver typed signature"],
+	["passenger_authorizations", "company_printed_name", "REDACTED", "passenger authorization company signer name"],
+	["passenger_authorizations", "decided_reason", "REDACTED", "passenger authorization decision reason"],
+];
+// Stage 3e's owner-operator free text, replaced with "REDACTED" where it is not empty.
+const OWNER_OPERATOR_TEXT = REDACTED_LITERAL.filter(([t]) => t.startsWith("owner_operator")).map(([t, c]) => [t, c]);
+// Stage 3f's passenger-authorization text, replaced with "REDACTED" where it is not empty.
+const PASSENGER_AUTHORIZATION_TEXT = REDACTED_LITERAL.filter(([t]) => t === "passenger_authorizations").map(([, c]) => c);
+// Columns emptied on an owner-operator's rows only: his own truck's VIN and plate, and
+// a toll notice receipt's OCR lines. [table, column, the table marking the row, where, label]
+const OWNER_OPERATOR_LINKED = [
+	["trucks", "vin", "owner_operator_trucks", "id IN (SELECT truck_id FROM owner_operator_trucks)", "owner-operator truck VIN"],
+	["trucks", "license_plate", "owner_operator_trucks", "id IN (SELECT truck_id FROM owner_operator_trucks)", "owner-operator truck plate"],
+	["expenses", "receipt_details", "owner_operator_toll_notices", "id IN (SELECT expense_id FROM owner_operator_toll_notices)", "toll notice OCR text"],
 ];
 const REDIRECTED_EMAIL = [
 	["users", "email"], ["drivers_directory", "email"], ["investors", "email"],
@@ -1232,6 +1377,15 @@ function collectLeaks(dbPath, { scan = true, priorHashes = null } = {}) {
 		for (const [t, why] of MUST_BE_EMPTY_TABLES) {
 			const n = count(`SELECT COUNT(*) c FROM "${t}"`);
 			if (n) leaks.push(`${n} ${why}`);
+		}
+		// An owner-operator's rows only. A query that fails here refuses, so a renamed
+		// table can't wave his truck's VIN through.
+		for (const [t, c, ref, where, label] of OWNER_OPERATOR_LINKED) {
+			if (!has_(t, c) || !cols(ref).size) continue;
+			let n = 0;
+			try { n = check.prepare(`SELECT COUNT(*) c FROM "${t}" WHERE COALESCE("${c}",'') <> '' AND ${where}`).get().c; }
+			catch (e) { leaks.push(`${label}: could not be checked (${e.message})`); continue; }
+			if (n) leaks.push(`${n} ${label}(s) survived in ${t}.${c} on an owner-operator's row`);
 		}
 
 		// CREDENTIALS — asserted, not assumed, like every column above. Three

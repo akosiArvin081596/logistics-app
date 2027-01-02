@@ -948,7 +948,7 @@ const isCallOf = (arg, names) => {
 const ROLE_LITERAL = /^"(dispatch|investor|super-admin)"$/;
 const IDENTITY_HELPERS = ["driverRoom", "userRoom", "chatRooms"];
 // Events addressed to one driver. Each site must name its room with driverRoom().
-const DRIVER_EVENTS = { "load-assigned": 2, "load-cancelled": 2, "fuel-low": 1, "location-update": 2, "geofence-trigger": 1 };
+const DRIVER_EVENTS = { "load-assigned": 2, "load-cancelled": 2, "fuel-low": 1, "location-update": 2, "geofence-trigger": 1, "onboarding-resign-requested": 1 };
 
 function roomPinProblems(fullSrc) {
 	const code = stripComments(fullSrc);
@@ -1049,7 +1049,8 @@ function roomPinProblems(fullSrc) {
 	// room but the dispatch room (and, in sendChatMessage(), the super-admin
 	// room for an investor conversation).
 	const REQUEST_FED = [
-		['app.post("/api/dispatch", ', ["driverRoom(driver)"]],
+		// POST /api/dispatch's handler (the C.H. Robinson plan-email job runs it too).
+		["async function dispatchAssign(", ["driverRoom(driver)"], "\n}\n"],
 		['app.post("/api/dispatch/reassign", ', ["driverRoom(newDriver)", "driverRoom(oldDriverKey)"]],
 		['app.post("/api/messages", ', []],
 		['app.post("/api/messages/voice", ', []],

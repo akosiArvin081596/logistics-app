@@ -28,7 +28,7 @@
     </template>
     <template v-else>
       <PaginationBar :page="page" :page-size="pageSize" :total="store.users.length" :total-pages="totalPages" @go="goTo" @size="setSize" />
-      <UserTable :users="paginatedItems" :driver-names="store.driverNames" :save-user="saveUser" @delete="handleDeleteUser" @rate="handleRateUser" />
+      <UserTable :users="paginatedItems" :driver-names="store.driverNames" :save-user="saveUser" :current-user="authStore.user" :switch-account="switchAccount" @delete="handleDeleteUser" @rate="handleRateUser" />
     </template>
   </div>
 </template>
@@ -49,7 +49,7 @@ import { Card, CardContent } from '@/components/ui/card'
 const store = useUsersStore()
 const authStore = useAuthStore()
 const { show: toast } = useToast()
-useSocketRefresh('users:changed', () => store.loadUsers())
+useSocketRefresh('users:changed', () => store.loadUsers({ quiet: true }))
 
 const { page, pageSize, totalPages, paginatedItems, goTo, setSize } = usePagination(computed(() => store.users), 25)
 watch(totalPages, (tp) => { if (page.value > tp) goTo(tp) })
@@ -84,6 +84,17 @@ async function saveUser({ id, data }) {
   await store.updateUser(id, data)
   toast('User updated')
   store.loadUsers().catch((err) => toast(err.message || 'Failed to reload users', 'error'))
+}
+
+// The Disable and Enable dialogs wait on this, as Edit User waits on saveUser: a
+// refusal rejects and stays in the dialog. The reload is quiet, so the row and the
+// focus on its button survive it. Its failure is never a failed switch, and says so
+// itself: a toast replaces the one before it.
+async function switchAccount({ id, action, reason }) {
+  const { unchanged } = await store.switchAccount(id, action, reason)
+  const done = unchanged ? `This account was already ${action}d` : `Account ${action}d`
+  toast(done)
+  store.loadUsers({ quiet: true }).catch(() => toast(`${done}, but the list could not be reloaded. Refresh the page.`, 'error'))
 }
 
 async function handleRateUser(id, rating) {

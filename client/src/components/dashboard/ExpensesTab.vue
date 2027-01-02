@@ -15,18 +15,21 @@
       <!-- Personal lines waiting for a correction invoice (Super Admin only;
            hidden when none waits). -->
       <PersonalCorrectionsPanel v-if="auth.isSuperAdmin" />
+      <!-- Fuel receipts approved by rule: the report, Super Admin only, while the
+           pass flag is on (counts only in shadow). -->
+      <ReceiptAutoApprovePanel v-if="auth.isSuperAdmin && autoApproveMode !== 'off'" :mode="autoApproveMode" />
       <!-- Download Receipts — Super Admin only.
-           Streams a ZIP of every receipt file for a specific truck in a
-           date range, plus a manifest.csv for accounting review. -->
+           Streams a ZIP of every receipt file for all trucks, or the ticked
+           ones, in a date range, plus a manifest.csv for accounting review. -->
       <div v-if="auth.isSuperAdmin" class="download-receipts-card">
         <div class="download-receipts-title">
           <span>Download Receipts (ZIP)</span>
-          <span class="download-receipts-hint">Bundle all receipts for a truck &amp; date range</span>
+          <span class="download-receipts-hint">All receipts for the trucks and dates you pick, plus a list of every expense</span>
         </div>
         <div class="download-receipts-row">
-          <select v-model="downloadForm.truck" class="add-input" style="max-width:180px" aria-label="Truck unit">
-            <option value="">Select Truck *</option>
-            <option v-for="t in truckList" :key="t" :value="t">{{ t }}</option>
+          <select v-model="downloadForm.scope" class="add-input" style="max-width:180px" aria-label="Trucks to download">
+            <option value="all">All trucks</option>
+            <option value="some">Choose trucks</option>
           </select>
           <input v-model="downloadForm.from" type="date" class="add-input" style="max-width:160px" :max="downloadForm.to || todayIso" aria-label="From date" />
           <input v-model="downloadForm.to" type="date" class="add-input" style="max-width:160px" :min="downloadForm.from" :max="todayIso" aria-label="To date" />
@@ -34,7 +37,16 @@
             {{ downloadLoading ? 'Preparing...' : 'Download ZIP' }}
           </button>
         </div>
-        <div v-if="downloadError" class="download-receipts-error">{{ downloadError }}</div>
+        <div v-if="downloadForm.scope === 'some'" class="download-receipts-trucks" role="group" aria-label="Trucks">
+          <label v-for="t in truckList" :key="t" class="download-receipts-truck">
+            <input v-model="downloadForm.trucks" type="checkbox" class="select-checkbox" :value="t" />
+            <span>{{ t }}</span>
+          </label>
+        </div>
+        <div class="download-receipts-note">
+          Rejected expenses are in the list, marked Rejected.<template v-if="downloadForm.scope === 'all'"> Expenses with no truck are included too.</template>
+        </div>
+        <div v-if="downloadError" class="download-receipts-error" role="alert">{{ downloadError }}</div>
       </div>
 
       <!-- Add Expense form — Super Admin / Dispatcher only -->
@@ -156,6 +168,7 @@
             <option value="">All Status</option>
             <option>Pending</option>
             <option>Approved</option>
+            <option v-if="autoApproveMode === 'on'" :value="AUTO_APPROVED_FILTER">{{ AUTO_APPROVED_FILTER }}</option>
             <option>Rejected</option>
           </select>
           <select v-model="allFilter.state" class="filter-select" aria-label="Filter by state" @change="loadAll">
@@ -336,6 +349,7 @@
                 <span :class="['status-pill', expenseStatusClass(e)]" :title="finalizedTitle(e)">{{ expenseStatusLabel(e) }}</span>
               </div>
             </div>
+            <div v-if="reviewLines.get(e.id)" :class="['auto-review', 'auto-review--' + reviewLines.get(e.id).kind]" :title="reviewLines.get(e.id).detail">{{ reviewLines.get(e.id).label }}</div>
             <!-- No status change on a receipt in a finalized month: the server
                  refuses it, and the receipt is already in that month's figures. -->
             <div v-if="expenseStatusChangeable(e) && !personalBlocksStatus(e)" class="mobile-exp-actions" @click.stop>
@@ -450,6 +464,7 @@
               </td>
               <td>
                 <span :class="['status-pill', expenseStatusClass(e)]" :title="finalizedTitle(e)">{{ expenseStatusLabel(e) }}</span>
+                <div v-if="reviewLines.get(e.id)" :class="['cell-line', 'auto-review', 'auto-review--' +reviewLines.get(e.id).kind]" :title="reviewLines.get(e.id).detail">{{ reviewLines.get(e.id).label }}</div>
               </td>
               <td class="action-cell" @click.stop>
                 <div v-if="expenseStatusChangeable(e) && !personalBlocksStatus(e)" class="action-status">
@@ -596,6 +611,20 @@
                         <button class="loc-edit-btn" @click="startEditLocation" aria-label="Edit city and state">Edit</button>
                       </span>
                     </div>
+                  </div>
+                  <!-- Receipts auto-approve: the verdict or the "who set it" record, in full. -->
+                  <div v-if="selectedReview" :class="['exp-auto-review', 'auto-review--' + selectedReview.kind]">
+                    <template v-if="selectedReview.kind === 'held'">
+                      <div class="exp-desc-label">Needs a person</div>
+                      <ul class="exp-auto-review-list">
+                        <li v-for="(r, i) in selectedReview.reasons" :key="i">{{ r }}</li>
+                      </ul>
+                    </template>
+                    <template v-else>
+                      <div class="exp-desc-label">{{ selectedReview.label }}</div>
+                      <div>{{ selectedReview.detail }}</div>
+                      <div v-if="selectedReview.at" class="exp-sub-dim">Set {{ fmtUploaded(selectedReview.at) }}</div>
+                    </template>
                   </div>
                   <div v-if="selectedExpense.description" class="exp-desc">
                     <div class="exp-desc-label">Description</div>
@@ -1335,6 +1364,12 @@
       </template>
     </div>
 
+    <!-- PERSONAL (Super Admin only): mounted the first time the tab opens, then
+         kept, so the driver and dates picked stay while another tab is shown. -->
+    <div v-if="auth.isSuperAdmin && personalTabOpened" v-show="activeSubTab === 'personal'" class="sub-panel">
+      <PersonalLinesPanel :active="activeSubTab === 'personal'" />
+    </div>
+
     <!-- ANALYTICS (Expense Intelligence) — v-if (not v-show) so the panel only
          fetches when opened; driver/truck lists are reused from this tab so the
          panel doesn't refetch them. -->
@@ -1672,8 +1707,11 @@ import BulkReceiptScan from './expenses/BulkReceiptScan.vue'
 import GallonsRecoveryPanel from './expenses/GallonsRecoveryPanel.vue'
 import PersonalReceiptActions from './expenses/PersonalReceiptActions.vue'
 import PersonalCorrectionsPanel from './expenses/PersonalCorrectionsPanel.vue'
+import PersonalLinesPanel from './expenses/PersonalLinesPanel.vue'
 import ReceiptPagesPanel from './expenses/ReceiptPagesPanel.vue'
+import ReceiptAutoApprovePanel from './expenses/ReceiptAutoApprovePanel.vue'
 import { personalBlocksStatus } from '../../lib/personalReceipt'
+import { AUTO_APPROVED_FILTER, autoApproveModeOf, autoReviewLine, localStatusChange } from '../../lib/receiptAutoReview'
 import { US_STATES } from '../../utils/usStates'
 import { compressImage, readFileAsDataURL } from '../../lib/imageUtils'
 import { appDayEndIso, appDayStartIso, appToday, fmtAppInstant, fmtTimestamp, fmtYmd, parseYmdLocal } from '../../utils/datetime'
@@ -1730,6 +1768,8 @@ const showCards = computed(() => isMobile.value || (allPanelWidth.value > 0 && a
 
 const allSubTabs = [
   { key: 'all', label: 'All Expenses' },
+  // Each driver's Personal lines and their total, read only (Super Admin).
+  { key: 'personal', label: 'Personal', adminOnly: true },
   // Bulk receipt upload — Super Admin + Dispatcher (both reach this route and
   // can log expenses). No adminOnly flag so Dispatchers see it too.
   { key: 'bulk', label: 'Bulk Upload' },
@@ -1745,6 +1785,8 @@ const subTabs = computed(() =>
 )
 
 const activeSubTab = ref('all')
+// The Personal tab's panel mounts on its first opening and then stays.
+const personalTabOpened = ref(false)
 
 // All expenses
 const allExpenses = ref([])
@@ -1752,6 +1794,17 @@ const allExpenses = ref([])
 const personalEnabled = ref(false)
 // Its personalReceiptWeek: a Personal line takes its receipt's week (the Mark dialog's text).
 const personalReceiptWeek = ref(false)
+// Its autoApprove.mode: 'on', 'shadow' or 'off' (receipts auto-approve; absent while off).
+const autoApproveMode = ref('off')
+// Each row's line under its status (lib/receiptAutoReview.js), by expense id.
+const reviewLines = computed(() => {
+  const out = new Map()
+  for (const e of allExpenses.value) {
+    const line = autoReviewLine(e, autoApproveMode.value)
+    if (line) out.set(e.id, line)
+  }
+  return out
+})
 // Client-side pagination for the expenses list — render one page of rows at a
 // time (default 25) instead of all rows at once. Server-side filtering already
 // scopes `allExpenses`; this only pages the render (and limits how many receipt
@@ -1817,6 +1870,8 @@ const viewingLabel = computed(() => {
   if (!e) return ''
   return expenseStatusClass(e) === 'st-finalized' ? expenseStatusLabel(e) : (e.status || 'Pending').toLowerCase()
 })
+// The open receipt's line under its status, in full in the detail modal.
+const selectedReview = computed(() => (selectedExpense.value ? reviewLines.value.get(selectedExpense.value.id) || null : null))
 // Hover text on a status in a finalized month: why there are no buttons.
 function finalizedTitle(e) {
   const month = monthLabel(e?.finalized_period)
@@ -2152,11 +2207,11 @@ const truckList = ref([])
 // The app zone's day; toISOString() gives the UTC one, which after 8pm Eastern
 // would let the user pick tomorrow.
 const todayIso = computed(() => appToday())
-const downloadForm = reactive({ truck: '', from: '', to: '' })
+const downloadForm = reactive({ scope: 'all', trucks: [], from: '', to: '' })
 const downloadLoading = ref(false)
 const downloadError = ref('')
 const canDownload = computed(() =>
-  downloadForm.truck && downloadForm.from && downloadForm.to && downloadForm.to >= downloadForm.from
+  (downloadForm.scope === 'all' || downloadForm.trucks.length > 0) && downloadForm.from && downloadForm.to && downloadForm.to >= downloadForm.from
 )
 
 async function loadTruckList() {
@@ -2174,36 +2229,26 @@ async function loadTruckList() {
 async function downloadReceipts() {
   downloadError.value = ''
   if (!canDownload.value) {
-    downloadError.value = 'Pick a truck and a valid date range first.'
+    downloadError.value = 'Pick the trucks and a valid date range first.'
     return
   }
   downloadLoading.value = true
   try {
-    // HEAD-style probe via fetch so we can surface JSON errors (404/400)
-    // to the user instead of a broken file download.
-    const qs = new URLSearchParams({
-      truck: downloadForm.truck,
-      from: downloadForm.from,
-      to: downloadForm.to,
-    }).toString()
+    const qs = new URLSearchParams({ from: downloadForm.from, to: downloadForm.to })
+    if (downloadForm.scope === 'all') qs.set('all', '1')
+    else downloadForm.trucks.forEach((t) => qs.append('truck', t))
     const url = `/api/expenses/receipts-download?${qs}`
-    const res = await fetch(url, { credentials: 'include' })
-    if (!res.ok) {
-      let msg = `Download failed (${res.status})`
-      try { const j = await res.json(); if (j?.error) msg = j.error } catch { /* not JSON */ }
-      downloadError.value = msg
-      return
-    }
-    const blob = await res.blob()
-    const filename = `${downloadForm.truck}-receipts-${downloadForm.from}-to-${downloadForm.to}.zip`
+    // Asked first, so a refusal shows here and not as a broken file.
+    const found = await api.get(`${url}&check=1`)
+    // The browser saves the ZIP straight to disk: a year of receipts is too
+    // big to hold in the page. The server names the file.
     const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = filename
+    link.href = url
+    link.download = ''
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
-    URL.revokeObjectURL(link.href)
-    toast('Receipt bundle downloaded', 'success')
+    toast(`Download started: ${found.receipts} receipts, ${found.expenses} expenses`, 'success')
   } catch (err) {
     downloadError.value = err?.message || 'Failed to download receipts'
   } finally {
@@ -2619,6 +2664,7 @@ async function loadAll() {
     allExpenses.value = data.expenses || []
     personalEnabled.value = data.personalEnabled === true
     personalReceiptWeek.value = data.personalReceiptWeek === true
+    autoApproveMode.value = autoApproveModeOf(data)
     // Build driver list from drivers directory (not from expenses — new drivers with no expenses would be missing)
     if (allDrivers.value.length === 0) {
       try {
@@ -2645,6 +2691,7 @@ async function quietReload() {
     allExpenses.value = data.expenses || []
     personalEnabled.value = data.personalEnabled === true
     personalReceiptWeek.value = data.personalReceiptWeek === true
+    autoApproveMode.value = autoApproveModeOf(data)
     pruneSelection()
   } catch { /* empty — leave existing data in place */ }
 }
@@ -2664,7 +2711,7 @@ async function setStatus(id, status) {
   try {
     await api.put(`/api/expenses/${id}/status`, { status })
     const exp = allExpenses.value.find(e => e.id === id)
-    if (exp) exp.status = status
+    if (exp) Object.assign(exp, localStatusChange(exp, status))
     toast(status === 'Approved' ? 'Expense approved' : status === 'Rejected' ? 'Expense rejected' : 'Status reset', 'success')
     return true
   } catch (err) {
@@ -3002,7 +3049,7 @@ async function bulkSetStatus(status, ids = [...selectedIds.value]) {
       } else {
         const chunkSet = new Set(chunk)
         allExpenses.value = allExpenses.value.map(e =>
-          chunkSet.has(e.id) ? { ...e, status } : e
+          chunkSet.has(e.id) ? { ...e, ...localStatusChange(e, status) } : e
         )
       }
     }
@@ -3842,7 +3889,7 @@ const stateDetail = ref(null)
 
 // IFTA per-state day detail: first/last ELD ping of the day. The server sends
 // these as ISO-Z (new Date(location_date_ms).toISOString()) — true instants.
-// The app zone (APP_TIMEZONE, US Eastern) with a visible zone label.
+// The app zone (APP_TIMEZONE) with a visible zone label.
 function fmtHM(iso) {
   return fmtAppInstant(iso, { hour: '2-digit', minute: '2-digit' })
 }
@@ -3975,6 +4022,7 @@ onMounted(() => {
 // page. Each loads once, lazily, when its tab is first shown.
 const _tabLoaded = { fuel: false, maintenance: false, ifta: false }
 watch(activeSubTab, (tab) => {
+  if (tab === 'personal') personalTabOpened.value = true
   if (tab === 'fuel' && !_tabLoaded.fuel) { _tabLoaded.fuel = true; loadFuel() }
   if (tab === 'maintenance' && !_tabLoaded.maintenance && auth.isSuperAdmin) { _tabLoaded.maintenance = true; loadMaintenance() }
   if (tab === 'ifta' && !_tabLoaded.ifta && auth.isSuperAdmin) { _tabLoaded.ifta = true; loadIfta() }
@@ -4614,6 +4662,13 @@ tr:hover td { background: var(--surface-hover); }
 .st-rejected { background: var(--danger-dim); color: var(--danger); }
 /* Two lines in the table's narrow Status column, not one word per line. */
 .st-finalized { background: var(--blue-dim); color: var(--blue); min-width: 10rem; }
+/* Receipts auto-approve: the line under a status (lib/receiptAutoReview.js). */
+.auto-review { font-size: 0.68rem; margin-top: 0.15rem; color: #64748b; }
+.mobile-exp-card .auto-review { text-align: right; margin-top: 0.35rem; }
+.auto-review--held { color: var(--amber); }
+.auto-review--auto { color: var(--accent); }
+.exp-auto-review { margin-top: 0.75rem; font-size: 0.85rem; color: #0f172a; line-height: 1.4; }
+.exp-auto-review-list { margin: 0; padding-left: 1.1rem; }
 
 .receipt-thumb {
   width: 80px; height: 60px; object-fit: cover; border-radius: 4px;
@@ -5351,6 +5406,15 @@ tr:hover td { background: var(--surface-hover); }
 .download-receipts-row {
   display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;
 }
+.download-receipts-trucks {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 1rem;
+  margin-top: 0.5rem; max-height: 180px; overflow-y: auto;
+}
+.download-receipts-truck {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  min-height: 32px; font-size: 0.8rem; cursor: pointer;
+}
+.download-receipts-note { margin-top: 0.5rem; font-size: 0.72rem; color: var(--text-dim); }
 .download-receipts-error {
   margin-top: 0.5rem;
   font-size: 0.75rem;
