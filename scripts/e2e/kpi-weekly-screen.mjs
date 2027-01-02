@@ -286,12 +286,17 @@ async function hoursCard(page, size) {
     }
   })
   const scroll = await noSidewaysScroll(page)
+  // The card is taller than the page's scroll area, so its top and its monthly list are two pictures.
+  await c.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  const topShot = await shot(page, `7-hours-saved-${size.tag}`)
   record(`KW6-${size.tag}`, 'Hours saved by AI: the server\'s range, marked an estimate, its assumption stated; every figure inside the card; no sideways scroll',
     `"${metric.display}"; Estimate, Low confidence; "${metric.assumptions[0]}"; right after Tasks handled by AI; no figure outside; the page fits`,
     `${JSON.stringify(seen)}; scroll ${JSON.stringify(scroll)}`,
     seen.value === metric.display && /^[\d.,]+ to [\d.,]+ hours$/.test(seen.value) && seen.badges.includes('Estimate') && seen.badges.includes('Low confidence')
       && seen.assumption === metric.assumptions[0] && seen.figures > 10 && seen.outside.length === 0 && seen.after === 'kpi-ai_tasks' && scroll.page,
-    await shot(c, `7-hours-saved-${size.tag}`))
+    topShot)
+  await c.locator('details.kpi-details > summary').evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  await shot(page, `7b-hours-saved-by-month-${size.tag}`)
 }
 async function judgeConsole(step, issues) {
   record(step, 'The console is clean', 'no console error or warning, no page error', issues.length ? issues.join(' | ') : 'clean', issues.length === 0)
