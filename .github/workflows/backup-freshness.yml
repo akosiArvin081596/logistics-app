@@ -144,3 +144,11 @@ jobs:
       - name: Always remove the deploy key
         if: always()
         run: shred -u ~/.ssh/deploy_key 2>/dev/null || rm -f ~/.ssh/deploy_key
+
+      # README.md, "Runner trace". Last, so nothing waits for it; it never fails.
+      - name: Record this runner's IP and route if ssh never connected
+        if: failure()
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          if [ -f "$RUNNER_TEMP/vps-unreached" ]; then bash scripts/deploy/trace-path.sh || true; fi

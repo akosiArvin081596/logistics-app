@@ -207,6 +207,7 @@ Tests: three runners run the real scripts through `bash -s` against a throwaway 
   - the lock, exact-SHA deploys and the marker's three writers;
   - the lock folder (§19): the four scripts that take the lock share one `lock-folder` block, byte-identical. Each refuses a folder that is a link, that another account owns, or that its group or others can write, touching nothing; a missing one is made 0700 where its parent allows it; and the default is the account's own `/run/logisx-deploy-<uid>`;
   - retry and setup, including `ssh-retry.sh`'s exact give-up line, which the gate reads back;
+  - the runner trace (§20): which attempts leave the note, a trace that hangs, fails or has no `mtr`, the box's address kept out, and the last step of the five jobs. On GitHub one case runs the real `mtr`;
   - the smoke check's log tail printing with workflow commands off;
   - a static pin that no remote script exits 255 itself;
   - which scripts may write each of the box's two refs;
@@ -318,6 +319,20 @@ Why: whether a runner can reach the box depends on the runner (on 2026-12-21, 0 
 **Off switch.** Actions → Deploy re-run → Disable workflow stops it at once; drift's own rerun stays as the backstop.
 
 Drift's own rule is unchanged: it re-runs a Deploy run whose staging job carries the give-up line, even one whose smoke check could not connect, and it is the backstop when this workflow did not act. `scripts/test-drift-gate.js` §10 pins this workflow and runs its script.
+
+---
+
+## Runner trace — what a runner that never connected records
+
+About two jobs a day never reach the box, and their packets never arrive there, so they are lost on the way. The hosting company needs the runner's public IP and a route trace from such a failure, and only that runner can record them.
+
+**When.** `ssh-retry.sh` leaves a note on the runner, `$RUNNER_TEMP/vps-unreached`, when its last attempt timed out (20 s or more). Each of the five jobs that connect (staging, production, drift check, drift heal, backup check) ends with a step that starts only if the job has already failed, and runs `scripts/deploy/trace-path.sh` only if the note is there. A deploy that works, or connects on its second try, never runs it, and neither does a refused connection.
+
+**What it records.** The time, the runner's public IP (from `https://checkip.amazonaws.com`, a plain request that carries nothing of ours) and the route to the box over TCP to port 22 (`mtr`, already on the runner image). `???` is a router that did not answer. To read it, open the failed attempt and its step "Record this runner's IP and route if ssh never connected".
+
+**What the public log shows.** The runner's IP, which belongs to a temporary GitHub machine, and the addresses of the network companies' routers. The box's own address is written as `SERVER`; if it is still in the text after that, no route is printed.
+
+**Never in the way.** It stops itself after 45 s, always ends ok and prints no error annotation, because `deploy-rerun.yml` re-runs a deploy only when "never connected" is its only error. The cost is a re-run that starts up to 45 s later.
 
 ---
 

@@ -211,6 +211,15 @@ jobs:
           CI_WAIT_S: "1200"
         run: bash scripts/deploy/wait-for-ci.sh
 
+      # README.md, "Runner trace". Last, so nothing waits for it. An error here
+      # would stop deploy-rerun.yml's re-run, hence the || true.
+      - name: Record this runner's IP and route if ssh never connected
+        if: failure()
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          if [ -f "$RUNNER_TEMP/vps-unreached" ]; then bash scripts/deploy/trace-path.sh || true; fi
+
   production:
     name: production
     needs: [staging]
@@ -282,3 +291,12 @@ jobs:
           known_hosts: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
           host: ${{ secrets.VPS_HOST }}
           user: ${{ secrets.VPS_USER }}
+
+      # README.md, "Runner trace". Last, so nothing waits for it. An error here
+      # would stop deploy-rerun.yml's re-run, hence the || true.
+      - name: Record this runner's IP and route if ssh never connected
+        if: failure()
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          if [ -f "$RUNNER_TEMP/vps-unreached" ]; then bash scripts/deploy/trace-path.sh || true; fi
