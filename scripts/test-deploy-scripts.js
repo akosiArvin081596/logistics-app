@@ -2046,14 +2046,14 @@ function runTrace(script, { mtr = "", out = report("192.0.2.1", SERVER_IP), curl
 const harmless = (x, secrets = [SERVER_IP]) => x.code === 0 && annotationsFrom(commandLines(x.out)).length === 0
 	&& !secrets.some((s) => x.out.toLowerCase().includes(s.toLowerCase()));
 const said = (x) => `(exit ${x.code}, ${x.ms} ms, ${JSON.stringify(x.out.slice(0, 400))})`;
-const IP_LINE = new RegExp(`^runner public IP: ${RUNNER_IP.replace(/\./g, "\\.")}$`, "m");
+const saysIp = (x) => x.out.split("\n").includes(`runner public IP: ${RUNNER_IP}`);
 const TRACE_CASES = {
 	works(script, tag) {
 		const x = runTrace(script);
 		const p = pausedBetween(x.out);
 		const shown = p.lines.slice(p.start + 1, p.end);
 		return [
-			[harmless(x) && IP_LINE.test(x.out), `${tag}§20 the trace prints the runner's public IP and ends ok ${said(x)}`],
+			[harmless(x) && saysIp(x), `${tag}§20 the trace prints the runner's public IP and ends ok ${said(x)}`],
 			[p.start >= 0 && p.end > p.start && shown.some((l) => /1\.\|-- 192\.0\.2\.1 /.test(l)) && shown.some((l) => /2\.\|-- SERVER /.test(l)),
 				`${tag}§20 …and the route, SERVER in place of the server's address, with workflow commands off ${said(x)}`],
 			[x.curl === "-fsS --max-time 10 https://checkip.amazonaws.com\n", `${tag}§20 the IP is asked for in one plain request that carries nothing of ours (got ${JSON.stringify(x.curl)})`],
@@ -2069,7 +2069,7 @@ const TRACE_CASES = {
 	},
 	cannotRemove(script, tag) {
 		const x = runTrace(script, { host: "box.example.test", out: report("192.0.2.1", "BOX.Example.test") });
-		return [[harmless(x, ["box.example.test"]) && IP_LINE.test(x.out) && !x.out.includes("192.0.2.1") && /^route not printed/m.test(x.out),
+		return [[harmless(x, ["box.example.test"]) && saysIp(x) && !x.out.includes("192.0.2.1") && /^route not printed/m.test(x.out),
 			`${tag}§20 a server address the swap misses → no route at all, and it says so ${said(x)}`]];
 	},
 	swapBroken(script, tag) {
@@ -2081,7 +2081,7 @@ const TRACE_CASES = {
 	},
 	hangs(script, tag) {
 		const x = runTrace(script, { mtr: "hang", limit: "5" });
-		return [[harmless(x) && IP_LINE.test(x.out) && x.ms < 7500, `${tag}§20 an mtr that hangs and ignores TERM is stopped inside the limit (5 s here), and the IP is still printed ${said(x)}`]];
+		return [[harmless(x) && saysIp(x) && x.ms < 7500, `${tag}§20 an mtr that hangs and ignores TERM is stopped inside the limit (5 s here), and the IP is still printed ${said(x)}`]];
 	},
 	ipHangs(script, tag) {
 		const x = runTrace(script, { curl: "hang", limit: "5" });
@@ -2089,12 +2089,12 @@ const TRACE_CASES = {
 	},
 	fails(script, tag) {
 		const x = runTrace(script, { mtr: "fail", out: `mtr: cannot reach ${SERVER_IP}\n::error::boom\nx\r::error::after a carriage return\n` });
-		return [[harmless(x) && IP_LINE.test(x.out) && /cannot reach SERVER/.test(x.out) && /mtr failed \(exit 1\)/.test(x.out),
+		return [[harmless(x) && saysIp(x) && /cannot reach SERVER/.test(x.out) && /mtr failed \(exit 1\)/.test(x.out),
 			`${tag}§20 an mtr that fails ends ok, says why without the address, and its text never becomes an annotation ${said(x)}`]];
 	},
 	missing(script, tag) {
 		const x = runTrace(script, { missing: true });
-		return [[harmless(x) && IP_LINE.test(x.out) && /mtr is not on this runner/.test(x.out), `${tag}§20 with no mtr on the runner it ends ok and says so ${said(x)}`]];
+		return [[harmless(x) && saysIp(x) && /mtr is not on this runner/.test(x.out), `${tag}§20 with no mtr on the runner it ends ok and says so ${said(x)}`]];
 	},
 	noIp(script, tag) {
 		const fail = runTrace(script, { curl: "fail" });
@@ -2105,7 +2105,7 @@ const TRACE_CASES = {
 	noTarget(script, tag) {
 		return ["nowhere.example.test", "", "-x"].map((host) => {
 			const x = runTrace(script, { host });
-			return [harmless(x, host ? [host] : []) && IP_LINE.test(x.out) && x.mtr === "" && /^route not recorded/m.test(x.out),
+			return [harmless(x, host ? [host] : []) && saysIp(x) && x.mtr === "" && /^route not recorded/m.test(x.out),
 				`${tag}§20 a server address that is ${JSON.stringify(host)} → no mtr, no route, and it ends ok ${said(x)}`];
 		});
 	},
