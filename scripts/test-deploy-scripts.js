@@ -1966,6 +1966,26 @@ function notePins(script = RETRY, tag = "") {
 		const x = runTimedRetry(attempts, script);
 		r.push([x.code === code && x.n === attempts.length && x.left.length === 0, `${tag}§20 ${what} leaves no note (exit ${x.code}, ${x.n} attempts, left ${JSON.stringify(x.left)})`]);
 	}
+	// The deploy action calls it up to four times in one job, on one RUNNER_TEMP:
+	// the note is about the latest call only.
+	for (const [what, calls, noted] of [
+		["a call that timed out, then one that connected", [[[255, 20], [255, 20]], [[0, 2]]], false],
+		["a call that timed out, then one that was refused", [[[255, 20], [255, 20]], [[255, 0], [255, 0]]], false],
+		["two calls that timed out", [[[255, 20], [255, 20]], [[255, 20], [255, 20]]], true],
+		["a call that connected, then one that timed out", [[[0, 2]], [[255, 20], [255, 20]]], true],
+	]) {
+		const temp = fs.mkdtempSync(path.join(T, "one-job-"));
+		const codes = calls.map((attempts) => runTimedRetry(attempts, script, { RUNNER_TEMP: temp }).code);
+		const left = fs.readdirSync(temp);
+		r.push([codes.join() === calls.map((attempts) => attempts[attempts.length - 1][0]).join() && left.join() === (noted ? NOTE : ""),
+			`${tag}§20 ${what}, in one job: ${noted ? "the note is there" : "no note is left"} (exits ${codes.join()}, left ${JSON.stringify(left)})`]);
+	}
+	// A folder in the note's place: rm fails, and nobody may notice.
+	const stuck = fs.mkdtempSync(path.join(T, "stuck-note-"));
+	fs.mkdirSync(path.join(stuck, NOTE));
+	const worked = runTimedRetry([[0, 1]], script);
+	const workedStuck = runTimedRetry([[0, 1]], script, { RUNNER_TEMP: stuck });
+	r.push([workedStuck.code === 0 && workedStuck.out === worked.out, `${tag}§20 a note that cannot be cleared changes neither the exit code nor the output (exit ${workedStuck.code}, ${JSON.stringify(workedStuck.out)})`]);
 	const refused = runTimedRetry([[255, 0], [255, 0]], script);
 	const nowhere = runTimedRetry([[255, 20], [255, 20]], script, { RUNNER_TEMP: path.join(T, "no-such-folder") });
 	const unset = runTimedRetry([[255, 20], [255, 20]], script, { RUNNER_TEMP: "" });
@@ -2194,6 +2214,7 @@ function traceMutants() {
 	};
 	return [
 		mutant("ssh-retry leaves its note after a refusal too", retryWith('[ "$took" -ge "$CONNECT_TIMEOUT_S" ]', "true")),
+		mutant("ssh-retry never clears an earlier call's note", retryWith('[ -z "${RUNNER_TEMP:-}" ] || rm -f "$RUNNER_TEMP/vps-unreached" 2>/dev/null\n', "")),
 		mutant("the trace skips its last check for the server's address", traceWith("cannotRemove", '[[ "$route" == *"$secret"* ]]', "false")),
 		mutant("the trace prints the route with workflow commands on", traceWith("fails", 'echo "::stop-commands::$tok"', ":")),
 		mutant("the trace step runs after a job that passed", stepWith("if: failure()", "if: always()")),

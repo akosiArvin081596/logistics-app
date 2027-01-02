@@ -25,6 +25,7 @@
 # refusal never does), it leaves the note $RUNNER_TEMP/vps-unreached. The job's
 # last step then runs trace-path.sh. Never run that here: a production rollback
 # after a smoke check that could not connect would wait for it.
+# The note is about the job's latest call only: every call clears it first.
 #
 # SSH_RETRY_BACKOFF (space-separated seconds) overrides the waits. Tests only.
 set -uo pipefail
@@ -37,6 +38,8 @@ CONNECT_TIMEOUT_S=20
 
 total=1
 for _ in $BACKOFF; do total=$((total + 1)); done
+
+[ -z "${RUNNER_TEMP:-}" ] || rm -f "$RUNNER_TEMP/vps-unreached" 2>/dev/null
 
 attempt=0
 for wait in $BACKOFF ""; do

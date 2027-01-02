@@ -326,7 +326,7 @@ Drift's own rule is unchanged: it re-runs a Deploy run whose staging job carries
 
 About two jobs a day never reach the box, and their packets never arrive there, so they are lost on the way. The hosting company needs the runner's public IP and a route trace from such a failure, and only that runner can record them.
 
-**When.** `ssh-retry.sh` leaves a note on the runner, `$RUNNER_TEMP/vps-unreached`, when its last attempt timed out (20 s or more). Each of the five jobs that connect (staging, production, drift check, drift heal, backup check) ends with a step that starts only if the job has already failed, and runs `scripts/deploy/trace-path.sh` only if the note is there. A deploy that works, or connects on its second try, never runs it, and neither does a refused connection.
+**When.** `ssh-retry.sh` leaves a note on the runner, `$RUNNER_TEMP/vps-unreached`, when its last attempt timed out (20 s or more). A later call in the same job clears the note first, whether it connects or not. Each of the five jobs that connect (staging, production, drift check, drift heal, backup check) ends with a step that starts only if the job has already failed, and runs `scripts/deploy/trace-path.sh` only if the note is there. A deploy that works, or connects on its second try, never runs it, and neither does a refused connection.
 
 **What it records.** The time, the runner's public IP (from `https://checkip.amazonaws.com`, a plain request that carries nothing of ours) and the route to the box over TCP to port 22 (`mtr`, already on the runner image). `???` is a router that did not answer. To read it, open the failed attempt and its step "Record this runner's IP and route if ssh never connected".
 
