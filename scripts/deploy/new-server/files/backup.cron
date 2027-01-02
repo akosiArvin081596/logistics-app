@@ -1,0 +1,4 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# 02:00 UTC; setup.sh keeps this server's clock on UTC. Quiet until the code is there.
+0 2 * * * @PRODUCTION_ACCOUNT@ [ -x @PRODUCTION_DIR@/backup.sh ] && @PRODUCTION_DIR@/backup.sh >> @PRODUCTION_DIR@/backups/backup.log 2>&1
