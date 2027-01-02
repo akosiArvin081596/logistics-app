@@ -59,6 +59,7 @@ async function main(use) {
 		if (reasons.length) throw new c.Stop(`LogisX is not stopped here: ${reasons.join("; ")}.`);
 		if (fs.existsSync(c.placing(ctx))) throw new c.Stop("a copy was only half put in place here. Finish that first.");
 	}
+	const commit = c.commitHere(ctx);
 	const nightly = o.mode === "nightly" ? newestNightly(ctx) : null;
 	if (nightly) c.say(`nightly copy of ${nightly.stamp}`);
 	if (!o.apply) return c.say(`dry run: would make a ${o.mode} export of ${ctx.name}. Nothing was written.`);
@@ -90,8 +91,10 @@ async function main(use) {
 		if (o.mode === "final" && JSON.stringify(rowCounts(require("better-sqlite3"), live)) !== JSON.stringify(facts.tables)) throw new c.Stop("the copy does not hold the same rows as the database.");
 		db = { size: fs.statSync(copy).size, sha: c.sha256(copy), ...facts };
 	}
+	// Listing and copying take minutes, and a start in that time would change both.
+	if (o.mode === "final" && (await c.look(ctx)).reasons.length) throw new c.Stop("LogisX was started here in the meantime. Stop it, then run this again.");
 	if (o.mode === "final" && !c.history(ctx).length) c.setHistory(ctx, [c.newId()]);
-	c.writeJson(path.join(fresh, "manifest.json"), { format: 1, app: ctx.name, machine: c.machine(ctx), mode: o.mode, id: c.newId(), history: c.history(ctx), db, files });
+	c.writeJson(path.join(fresh, "manifest.json"), { format: 1, app: ctx.name, machine: c.machine(ctx), mode: o.mode, commit, id: c.newId(), history: c.history(ctx), db, files });
 	fs.rmSync(dir, { recursive: true, force: true });
 	fs.renameSync(fresh, dir);
 	const list = Object.values(files).filter(Boolean);

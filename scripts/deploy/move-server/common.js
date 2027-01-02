@@ -7,7 +7,7 @@ const fs = require("fs");
 const net = require("net");
 const os = require("os");
 const path = require("path");
-const { execFileSync, spawn } = require("child_process");
+const { execFileSync, spawn, spawnSync } = require("child_process");
 const { rowCounts } = require("../../replica/remote/manifest.js");
 
 const NODE = "/opt/node22/bin/node";
@@ -27,14 +27,17 @@ class Stop extends Error {
 }
 const say = (text) => console.log(text);
 
+const SWITCHES = ["apply", "dry-run", "install", "check", "before-deploy"];
+
 function options(allowed) {
 	const out = { apply: false };
 	for (const a of process.argv.slice(2)) {
 		const m = a.match(/^--([a-z-]+)(?:=(.*))?$/s);
 		if (!m || !["app", "account", "root", "apply", "dry-run", ...allowed].includes(m[1])) throw new Stop("an option is not known. Nothing was done.", 2);
+		// "--install=false" would otherwise count as given.
+		if (SWITCHES.includes(m[1]) && m[2] !== undefined) throw new Stop(`--${m[1]} takes no value.`, 2);
 		out[m[1]] = m[2] === undefined ? true : m[2];
 	}
-	if (out.apply !== false && out.apply !== true) throw new Stop("--apply takes no value.", 2);
 	if (out.apply && out["dry-run"]) throw new Stop("--apply and --dry-run can't go together.", 2);
 	if (!Object.hasOwn(APPS, out.app)) throw new Stop("say which app: --app=production or --app=staging.", 2);
 	return out;
@@ -91,7 +94,7 @@ function lock(ctx) {
 		if (e.code !== "EEXIST") throw e;
 		let alive = true;
 		try { process.kill(Number(fs.readFileSync(file, "utf8")) || -1, 0); } catch (k) { alive = k.code !== "ESRCH"; }
-		if (alive) throw new Stop("another move script is working here. Wait for it, then run this again.");
+		if (alive) throw new Stop("another move script is working here. Wait for it, then run this again. If \"pgrep -af move-server\" shows none, one was cut off: rm backups/move/lock");
 		fs.writeFileSync(file, String(process.pid));
 	}
 	process.on("exit", () => { try { fs.unlinkSync(file); } catch { /* already gone */ } });
@@ -108,6 +111,34 @@ const history = (ctx) => readJson(path.join(ctx.work, "history.json"), []);
 const setHistory = (ctx, ids) => writeJson(path.join(ctx.work, "history.json"), ids);
 const newId = () => crypto.randomUUID();
 const placing = (ctx) => path.join(ctx.work, "placing");
+
+// The commit the data in place was last used with on the other server. None
+// means that this data never came by a copy.
+const dataCommit = (ctx) => readJson(path.join(ctx.work, "code.json"), { commit: null }).commit;
+const setDataCommit = (ctx, commit) => writeJson(path.join(ctx.work, "code.json"), { commit });
+const isCommit = (x) => typeof x === "string" && /^[0-9a-f]{40}$/.test(x);
+
+function git(ctx, args) {
+	const env = { PATH: ctx.root ? process.env.PATH : "/usr/local/bin:/usr/bin:/bin", HOME: os.userInfo().homedir, LANG: "C.UTF-8" };
+	return spawnSync("git", args, { cwd: ctx.dir, env, encoding: "utf8", timeout: 60000 });
+}
+
+function commitHere(ctx) {
+	const r = git(ctx, ["rev-parse", "--verify", "HEAD^{commit}"]);
+	const commit = r.status === 0 ? r.stdout.trim() : "";
+	if (isCommit(commit)) return commit;
+	details(ctx, "git gave no commit", [String(r.stderr || r.error?.code || r.status).trim()]);
+	throw new Stop("the commit of the code here could not be read.");
+}
+
+// Older code must not open a database that newer code has used. A commit that
+// git doesn't know here counts as not contained.
+function checkCode(ctx) {
+	const want = dataCommit(ctx);
+	if (want === null) return;
+	const here = commitHere(ctx);
+	if (!isCommit(want) || (here !== want && git(ctx, ["merge-base", "--is-ancestor", want, here]).status !== 0)) throw new Stop("the code here does not contain the commit the data was last used with. Bring the code here up to date first.");
+}
 
 // Told apart without showing the id itself.
 const machine = (ctx) => crypto.createHash("sha256").update(`logisx-move ${fs.readFileSync(`${ctx.root}/etc/machine-id`, "utf8")}`).digest("hex");
@@ -246,11 +277,16 @@ function pm2Lists(ctx) {
 	return { running, saved };
 }
 
-// Other programs that a restart would bring back differently from now.
+// Other programs that a restart would bring back differently from now. One
+// program can be in the list several times, so each entry is matched once.
 function otherDifferences(ctx, { running, saved }) {
 	const key = (l) => l.filter((p) => p.name !== ctx.pm2).map((p) => `${p.name} (${p.status === "stopped" ? "stopped" : "started"})`).sort();
+	const left = (from, others) => {
+		const rest = [...others];
+		return from.filter((x) => { const i = rest.indexOf(x); if (i >= 0) rest.splice(i, 1); return i < 0; });
+	};
 	const a = key(running), b = key(saved);
-	return [...a.filter((x) => !b.includes(x)).map((x) => `runs as ${x}, saved differently`), ...b.filter((x) => !a.includes(x)).map((x) => `saved as ${x}, runs differently`)];
+	return [...left(a, b).map((x) => `runs as ${x}, saved differently`), ...left(b, a).map((x) => `saved as ${x}, runs differently`)];
 }
 
 function portOpen(ctx) {
@@ -334,6 +370,6 @@ async function run(main) {
 
 module.exports = {
 	NODE, TREES, Stop, say, options, context, checkAccount, makeWork, writeJson, readJson, details, lock, needSpace,
-	history, setHistory, newId, placing, machine, sha256, listFiles, dropSideFiles, readCopy, diffFiles, compare,
+	history, setHistory, newId, placing, dataCommit, setDataCommit, isCommit, commitHere, checkCode, machine, sha256, listFiles, dropSideFiles, readCopy, diffFiles, compare,
 	pm2, pm2Lists, otherDifferences, portOpen, look, sshArgs, ask, run,
 };

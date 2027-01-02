@@ -14,7 +14,7 @@ const QUIET_MS = 120000;
 function checkManifest(m, modes) {
 	const isHash = (x) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
 	const isSize = (x) => Number.isSafeInteger(x) && x >= 0;
-	const fine = m.format === 1 && Array.isArray(m.history) && m.history.every((h) => typeof h === "string")
+	const fine = m.format === 1 && c.isCommit(m.commit) && Array.isArray(m.history) && m.history.every((h) => typeof h === "string")
 		&& m.files !== null && typeof m.files === "object"
 		&& Object.entries(m.files).every(([p, f]) => {
 			const parts = p.split("/");

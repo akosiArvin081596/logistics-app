@@ -31,7 +31,7 @@ function checkFolder(mode, uid) {
 
 function alreadyInPlace(ctx, manifest) {
 	const wal = fs.statSync(path.join(ctx.dir, "app.db-wal"), { throwIfNoEntry: false });
-	if (fs.existsSync(c.placing(ctx)) || (wal && wal.size) || !isHere(ctx.dir, { name: "app.db", size: manifest.db.size, sha: manifest.db.sha })) return false;
+	if (fs.existsSync(c.placing(ctx)) || c.dataCommit(ctx) !== manifest.commit || (wal && wal.size) || !isHere(ctx.dir, { name: "app.db", size: manifest.db.size, sha: manifest.db.sha })) return false;
 	return Object.values(c.diffFiles(manifest.files, ctx.dir).bad).every((l) => !l.length);
 }
 
@@ -60,6 +60,8 @@ function install(ctx, manifest, base) {
 		c.details(ctx, "wrong owner or access", wrong);
 		throw new c.Stop(`${wrong.length} files have the wrong owner or access. LogisX will not start until this is settled.`);
 	}
+	// Kept for start.js. Not checked here: on the way back the data comes before the code.
+	c.setDataCommit(ctx, manifest.commit);
 	c.setHistory(ctx, manifest.history);
 	fs.rmSync(c.placing(ctx));
 	fs.rmSync(base, { recursive: true });

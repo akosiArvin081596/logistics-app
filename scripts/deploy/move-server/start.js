@@ -5,6 +5,8 @@
 // there is no option to skip the check.
 //
 //   node start.js --app=<production|staging> --account=<name> --other=<account>@<address> --key=<file> [--apply]
+//   … --before-deploy   starts nothing: every check but the one of the code here,
+//                       for when a deploy brings the code and starts LogisX
 "use strict";
 
 const fs = require("fs");
@@ -58,11 +60,14 @@ function saveList(ctx, lists) {
 	c.say("pm2's list is saved, so a restart of the server brings LogisX back");
 }
 
-// A deploy starts LogisX too, but records no run and saves no list. Without the
-// run, the other server could later start its older data.
+// A deploy or a person can start LogisX too, but that records no run. Without
+// it, older data could later start on the other server: what it has now, or this
+// server's own last export.
 function recordStart(ctx, o, other, lists) {
 	const last = c.history(ctx).pop();
-	const newRun = last !== undefined && last === other.history[other.history.length - 1];
+	const made = c.readJson(path.join(ctx.work, "export", "manifest.json"), null);
+	const given = [other.history, made?.mode === "final" ? made.history : []];
+	const newRun = last !== undefined && given.some((ids) => ids[ids.length - 1] === last);
 	const unsaved = !lists.saved.some((p) => p.name === ctx.pm2 && p.status !== "stopped");
 	c.say("LogisX runs here already and is healthy");
 	if (!newRun && !unsaved) return c.say("Nothing was changed.");
@@ -81,7 +86,8 @@ function recordStart(ctx, o, other, lists) {
 }
 
 async function main(use) {
-	const o = c.options(["other", "key"]);
+	const o = c.options(["other", "key", "before-deploy"]);
+	if (o["before-deploy"] && o.apply) throw new c.Stop("--before-deploy only looks. It can't go with --apply.", 2);
 	const ctx = c.context(o);
 	c.checkAccount(o, ctx);
 	use(ctx);
@@ -95,13 +101,16 @@ async function main(use) {
 	if (!fs.existsSync(path.join(ctx.dir, "app.db"))) throw new c.Stop("there is no database here. Copy the data first.");
 	const problem = dataProblem(c.history(ctx), other);
 	if (problem) throw new c.Stop(problem);
+	if (!o["before-deploy"]) c.checkCode(ctx);
 
 	const before = await c.look(ctx);
 	const mine = before.lists.running.filter((p) => p.name === ctx.pm2);
 	if (before.runs) {
+		if (o["before-deploy"]) throw new c.Stop(`LogisX runs here already: ${before.reasons.join("; ")}.`);
 		if (mine.some((p) => p.status === "online") && await healthy(ctx.port)) return recordStart(ctx, o, other, before.lists);
 		throw new c.Stop(`LogisX is neither stopped nor healthy here: ${before.reasons.join("; ")}.`);
 	}
+	if (o["before-deploy"]) return c.say("ready for the deploy: the deploy brings the code and starts LogisX. Nothing was changed.");
 	if (!o.apply) return c.say("dry run: would start LogisX here. Nothing was changed.");
 
 	c.makeWork(ctx);

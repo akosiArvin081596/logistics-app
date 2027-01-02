@@ -59,15 +59,32 @@ edit_sites() {
 			/^[ \t]*server_name[ \t]/ { print "    " line }' "$kept" > "$f"
 		diff "$kept" "$f"
 	done
+	[ -z "${3:-}" ] || { echo "proxy_pass lines that lead elsewhere:"; grep -Hn "proxy_pass" $(site_files) /dev/null | grep -vF "https://$NEW_SERVER"; }
 	nginx -t
 }
+# put_back <name of the kept copy>: shows what goes away (<) and what comes back (>)
 put_back() {
 	local f kept
 	for f in $(site_files); do
 		kept="/root/logisx-move/$(basename "$f").$1"
-		[ -e "$kept" ] && cp "$kept" "$f" && rm "$kept"
+		[ -e "$kept" ] || continue
+		diff "$f" "$kept"
+		cp "$kept" "$f" && rm "$kept"
 	done
 	nginx -t
+}
+# Every location that passes visitors on without setting X-Real-IP to their address
+no_real_ip() {
+	awk '
+		{ line = $0; sub(/(^|[ \t])#.*/, "", line) }
+		line ~ /^[ \t]*location[ \t]/ { n++; at[n] = FNR ":" line; from[n] = depth; open[n] = pass[n] = set[n] = 0 }
+		n && line ~ /\{/ { open[n] = 1 }
+		n && line ~ /proxy_pass[ \t]/ { pass[n] = 1 }
+		n && line ~ /proxy_set_header[ \t]+X-Real-IP[ \t]+\$remote_addr;/ { set[n] = 1 }
+		{
+			depth += gsub(/\{/, "", line) - gsub(/\}/, "", line)
+			while (n && open[n] && depth <= from[n]) { if (pass[n] && !set[n]) print FILENAME ":" at[n]; n-- }
+		}' $(site_files) /dev/null
 }
 ```
 
@@ -80,7 +97,7 @@ Both app windows:
 ```bash
 git rev-parse HEAD && ls client/dist/index.html scripts/deploy/move-server/start.js
 ```
-**See:** the same commit on both, and both files. **If not:** OLD through the normal deploy, NEW with the commands in the new server's README. The code comes first and the data later, because git needs an empty folder.
+**See:** the same commit on both, and both files. **If not:** OLD through the normal deploy, NEW as its README says ("The code, then the data"; for a named commit "Bring the code here to a named commit"). The code comes first and the data later, because git needs an empty folder. Every merge after this still goes to OLD only, so step 3.0b compares them again.
 
 ### 1.2 The temporary keys
 A key is an access right, so **Arvin's yes first**. Each server gets one key to the other, and that key can do three things only: say whether LogisX is stopped, give the list of an export, and give the files on that list. It opens no shell and changes no data.
@@ -121,6 +138,12 @@ from_other start
 ```
 **See:** "the other server shows that LogisX is stopped there", then "runs here already and is healthy" and "Nothing was changed."
 
+On NEW as root. pm2 must be the one the server starts itself, so that a restart and the memory limit work:
+```bash
+systemctl is-active pm2-logisx-stg pm2-logisx-prd
+```
+**See:** `active` twice. **If not:** run the new server's own script again (its README) and look once more. Still not: no switch before it is solved.
+
 ### 1.4 The restore test
 App window on OLD, then on NEW:
 ```bash
@@ -138,9 +161,13 @@ Root window on OLD. This sends only Let's Encrypt's check to NEW:
 ```bash
 mkdir -p /etc/nginx/logisx-move
 for f in certificate-check to-new-server forms; do sed "s/@NEW_SERVER@/$NEW_SERVER/g" "$APP_DIR/scripts/deploy/move-server/nginx/$f.conf" > "/etc/nginx/logisx-move/$f.conf"; done
-grep -n "server_name" $(site_files)
+grep -nE "server_name|proxy_pass" $(site_files) /dev/null
 ```
-**See:** one or more files, with only LogisX's own names in them. **If not:** stop; the sites are written another way here.
+**See:** one or more files, with only LogisX's own names in them, and every `proxy_pass` written as `http://127.0.0.1:<PORT>`. **If not:** stop; the sites are written another way here, and step 3.5 would miss a line.
+```bash
+no_real_ip
+```
+**See:** nothing. Each location named here passes on without setting the visitor's address itself, and then an address that the visitor made up could reach NEW. **If one is named:** look at it. It is fine only when it includes a file that has `proxy_set_header X-Real-IP $remote_addr;`. Otherwise stop: that line goes into the location first, which the lead plans.
 ```bash
 edit_sites before-certificate certificate-check
 ```
@@ -204,6 +231,13 @@ gh run list -R akosiArvin081596/logistics-app --limit 20 --json workflowName,sta
 ```
 **See:** nothing from Deploy, Deploy drift or Deploy re-run in the last answer. **If something is there:** wait until it ends, and look again. A deploy restarts LogisX, also when it was stopped on purpose.
 
+### 3.0b The same code, once more
+Merges since step 1.1 went to OLD only, and from now on no deploy can come. Both app windows:
+```bash
+git rev-parse HEAD
+```
+**See:** the same commit on both. **If not:** bring NEW to OLD's commit, as the new server's README says ("Bring the code here to a named commit, before the first start"), and compare again. Those commands refuse when LogisX has run on NEW before, in an earlier try: then stop here, switch the workflows on again (4.3, without changing any value), and the lead plans how NEW gets the code. LogisX still runs on OLD, so this costs no downtime. Never go on with two different commits: NEW would be older than the data, `start.js` refuses that, and LogisX would be down until it is solved.
+
 ### 3.1 Stop LogisX on OLD
 App window on OLD:
 ```bash
@@ -233,11 +267,7 @@ from_other copy --install --apply
 **If there is any mismatch:** nothing was put in place. Run 3.2 and 3.3 once more. Still one: go back (5.1).
 
 ### 3.4 Start LogisX on NEW
-As root on NEW, pm2 must be the one the server starts itself, so that a restart and the memory limit work:
-```bash
-systemctl is-active pm2-logisx-stg pm2-logisx-prd
-```
-**See:** `active` twice. Then in the app window on NEW, first without and then with `--apply`:
+App window on NEW, first without and then with `--apply`:
 ```bash
 from_other start
 ```
@@ -248,7 +278,8 @@ from_other start --apply
 
 **If the guard refuses,** the reason is in the line. There is no option to skip it.
 - *OLD doesn't answer:* Arvin or the lead opens OLD's web console at Hostinger, stops LogisX there by its exact name and saves the list (3.1). Then try the guard again. OLD itself is never switched off.
-- *Only if Hostinger's panel shows OLD as off:* that is the proof. After Arvin's yes, and with the data in place (3.3), in the app window on NEW: production `pm2 start ecosystem.config.js --only logistics-app`, staging `pm2 start server.js --name logisx-staging --interpreter /opt/node22/bin/node`, then `pm2 save`. When OLD is switched on again, its saved list must not start LogisX: check that first, through the web console. Then run `from_other start --apply` on NEW once: it records the start by hand, so OLD can't start its older data.
+- *"does not contain the commit":* the code on NEW is older than the data. Bring it to OLD's commit (3.0b), then try the guard again. If that takes longer than the planned window, go back (5.1).
+- *Only if Hostinger's panel shows OLD as off:* that is the proof. After Arvin's yes, with the data in place (3.3) and the commits compared (3.0b), in the app window on NEW: production `pm2 start ecosystem.config.js --only logistics-app`, staging `pm2 start server.js --name logisx-staging --interpreter /opt/node22/bin/node`, then `pm2 save`. When OLD is switched on again, its saved list must not start LogisX: check that first, through the web console. Then run `from_other start --apply` on NEW once: it records the start by hand, so OLD can't start its older data.
 
 **When the new copy is not healthy:** `tail -n 50 ~/.pm2/logs/"$NAME"-error.log` on the server. A missing setting is the likely cause: fix it, `pm2 restart "$NAME"`, and run `from_other start --apply` again, which then saves pm2's list. Not solved in 15 minutes: go back (5.2).
 
@@ -256,9 +287,9 @@ from_other start --apply
 Root window on OLD:
 ```bash
 edit_sites before-switch to-new-server "http://127.0.0.1:$PORT"
-grep -cE "proxy_pass\s+https://$NEW_SERVER" $(site_files)
+grep -cE "proxy_pass\s+https://$NEW_SERVER" $(site_files) /dev/null
 ```
-**See:** in each difference, only the address in the `proxy_pass` lines and the added `include` lines; at least one `proxy_pass` in each file; "test is successful". Then `systemctl reload nginx`.
+**See:** in each difference, only the address in the `proxy_pass` lines and the added `include` lines; nothing under "proxy_pass lines that lead elsewhere"; at least one `proxy_pass` in each file (`/dev/null` always shows 0); "test is successful". Then `systemctl reload nginx`.
 **If not:** `put_back before-switch`, reload nothing, and go back (5.2).
 
 From the Mac:
@@ -357,15 +388,23 @@ App window on OLD:
 ```bash
 from_other start --apply
 ```
-**See:** "running here and healthy", "pm2's list is saved". Then switch the workflows on again (4.3, without changing any value). Nginx was not changed yet, apart from the certificate check, which does no harm.
+**See:** "running here and healthy", "pm2's list is saved". Then switch the workflows on again (4.3, without changing any value).
 **If NEW doesn't answer:** NEW holds only LogisX, so it may be switched off in Hostinger's panel. When the panel shows it as off, `pm2 start "$NAME" && pm2 save` on OLD. If NEW is used again later, first run `from_other start --apply` on OLD, which records that start.
 
-To give up the move altogether: delete NEW (Arvin), and on OLD `put_back before-certificate`, then reload nginx.
+Last, root window on OLD: `put_back before-certificate`, then `systemctl reload nginx`. After that OLD's own certificates can renew again. A later try starts again at step 1.5.
+
+To give up the move altogether, Arvin can delete NEW. **Not while the other app lives there:** staging may have moved to NEW already, and then it goes back first (5.2).
 
 ### 5.2 NEW has run
 The same road in the other direction. The guard on OLD refuses to start before this is done, because NEW holds newer records.
 
-First, both app windows: `git rev-parse HEAD`. The same commit on both: A. NEW has newer code: B.
+First, from the Mac: is OLD still ready for visitors?
+```bash
+curl -sS -o /dev/null -w "%{http_code}\n" --resolve "app.logisx.com:443:<OLD's address>" https://app.logisx.com/api/config/maintenance
+```
+Staging: the same with each of its names. **See:** `200`, or `502` when visitors were not passed on yet (3.5). Any number means that the certificate is good. **If curl names a certificate problem:** stop, and change nothing. OLD's certificate has run out and must be renewed there first, which the lead plans.
+
+Then both app windows: `git rev-parse HEAD`. The same commit on both: A. NEW has newer code: B.
 
 #### A. The same code on both
 1. Pause the workflows (3.0).
@@ -376,28 +415,24 @@ First, both app windows: `git rev-parse HEAD`. The same commit on both: A. NEW h
 6. Root window on OLD: `put_back before-switch`, then `systemctl reload nginx`. Put the website's line back to the port in the "From" column, test, reload.
 7. DNS back to the records noted in 1.6, GitHub's four old values back, workflows on (4.3).
 8. The checks of 4.1, on OLD.
+9. Last, when DNS shows OLD's address: root window on OLD, `put_back before-certificate`, then `systemctl reload nginx`. After that OLD's own certificates can renew again.
 
 #### B. NEW has newer code
 OLD needs that code too, or it would open a database that is newer than itself. The normal deploy brings it, but a deploy also starts LogisX and asks no other server. So the code can't come first: LogisX would start with the older data. The data comes first, then the guard, then the deploy.
 
 1. Pause the workflows (3.0).
-2. Visitors must reach OLD before the deploy, because production's deploy also opens the site from outside. OLD still passes them on to NEW, so LogisX keeps running during this step. First, from the Mac, is OLD still ready for them?
-   ```bash
-   curl -sS -o /dev/null -w "%{http_code}\n" --resolve "app.logisx.com:443:<OLD's address>" https://app.logisx.com/api/config/maintenance
-   ```
-   **See:** `200`. **If curl names a certificate problem:** stop, and change nothing. OLD's certificate has run out and must be renewed there first, which the lead plans.
-   Then Arvin puts DNS back to the records noted in 1.6. Look until it shows OLD's address, then wait the records' waiting time once more:
+2. Visitors must reach OLD before the deploy, because production's deploy also opens the site from outside. OLD still passes them on to NEW, so LogisX keeps running during this step. Arvin puts DNS back to the records noted in 1.6. Look until it shows OLD's address, then wait the records' waiting time once more:
    ```bash
    curl -sS -o /dev/null -w "%{http_code} %{remote_ip}\n" https://app.logisx.com/api/config/maintenance
    ```
-   Staging: the same two with each of its names.
+   Staging: the same with each of its names.
 3. Steps A2, A3 and A4: stop NEW, the last export, the data in place on OLD.
 4. Root window on OLD: `put_back before-switch`, then `systemctl reload nginx`. Visitors now get an error page until step 7.
-5. The guard, right before the deploy. App window on OLD, **without** `--apply`:
+5. The guard, right before the deploy. App window on OLD. It starts nothing, and it makes every check but one: the code here may still be older than the data.
    ```bash
-   from_other start
+   from_other start --before-deploy
    ```
-   **See:** "the other server shows that LogisX is stopped there" and "would start LogisX here". **If not:** stop, no deploy.
+   **See:** "the other server shows that LogisX is stopped there" and "the deploy brings the code and starts LogisX". **If not:** stop, no deploy.
 6. Arvin or the lead puts GitHub's four old values back (4.3). Then only this workflow goes on:
    ```bash
    gh workflow enable deploy.yml -R akosiArvin081596/logistics-app
@@ -411,8 +446,9 @@ OLD needs that code too, or it would open a database that is newer than itself. 
    ```bash
    from_other start --apply
    ```
-   **See:** "runs here already and is healthy", "this start is recorded", "pm2's list is saved". Never skip this: without it NEW could later start its older data, and a restart of OLD would not bring LogisX back.
+   **See:** "runs here already and is healthy", "this start is recorded", "pm2's list is saved". Never skip this: without it NEW could later start its older data, and a restart of OLD would not bring LogisX back. **If it says "does not contain the commit":** main lacks code that NEW had. Treat it as a failed deploy, below.
 9. Root window on OLD: the website's line back to the port in the "From" column, test, reload. Then the other workflows on (4.3), and the checks of 4.1, on OLD.
+10. Last, root window on OLD: `put_back before-certificate`, then `systemctl reload nginx`. After that OLD's own certificates can renew again.
 
 **If the deploy in step 7 fails:** look at OLD first, in the app window: `move state`.
 - *`STOPPED`:* LogisX was not started. Tell the lead what the run says. After it is solved, go on from step 5.
@@ -428,9 +464,30 @@ Fix it on NEW. If the data itself is damaged, restore a nightly copy on NEW, on 
 ```bash
 ls -1 backups/app.db.*.gz | tail -n 3
 pm2 stop "$NAME"
-mkdir -m 700 backups/move/damaged && for f in app.db app.db-wal app.db-shm; do [ -e "$f" ] && mv "$f" backups/move/damaged/; done
-(umask 077 && gunzip -c backups/app.db.<the one to use>.gz > app.db)
-/opt/node22/bin/node -e 'console.log(require("better-sqlite3")("app.db",{readonly:true}).pragma("integrity_check",{simple:true}))'
+```
+Then name the copy to use, and paste the rest:
+```bash
+FROM=           # for example backups/app.db.20270102_020000.gz
+restore_db() {
+	local f aside="backups/move/damaged/$(date +%Y-%m-%dT%H-%M-%S)"
+	move state | grep -qE "^$APP: (STOPPED|stopped now)" || { echo "STOP: LogisX is not stopped. Nothing was changed."; return 1; }
+	gunzip -t "$FROM" || { echo "STOP: this copy can't be unpacked. Nothing was changed."; return 1; }
+	(umask 077 && mkdir -p backups/move/damaged && mkdir "$aside") || { echo "STOP: the folder for the damaged files could not be made. Nothing was changed."; return 1; }
+	for f in app.db app.db-wal app.db-shm; do
+		[ ! -e "$f" ] || mv "$f" "$aside/" || { echo "STOP: $f could not be moved away. Nothing was restored."; return 1; }
+	done
+	for f in app.db app.db-wal app.db-shm; do
+		[ ! -e "$f" ] || { echo "STOP: $f is still there. Nothing was restored."; return 1; }
+	done
+	(umask 077 && gunzip -c "$FROM" > app.db) || { rm -f app.db; echo "STOP: unpacking failed. There is no database here now."; return 1; }
+	/opt/node22/bin/node -e 'console.log(require("better-sqlite3")("app.db",{readonly:true}).pragma("integrity_check",{simple:true}))'
+}
+restore_db
+```
+**See:** `ok` as the last line. **If not:** don't start LogisX. After a `STOP:` the line says what was changed; the files that were here are in `backups/move/damaged/`, in the folder with the time in its name. Solve what it names, or choose an older copy, and paste it again.
+
+Only after `ok`:
+```bash
 pm2 start "$NAME"
 ```
-**See:** `ok` before the last line. Uploads have their own nightly copies in `backups/trees/`.
+Uploads have their own nightly copies in `backups/trees/`.
