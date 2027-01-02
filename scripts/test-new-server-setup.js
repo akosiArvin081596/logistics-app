@@ -615,7 +615,8 @@ async function processManager(again) {
 	const bare = ssh(STG, "command -v pm2 && pm2 --version");
 	ok(bare.code === 0 && bare.stdout.trim().endsWith("7.1.4"), "§6 a deploy's ssh session finds pm2 by its bare name", bare.out);
 
-	const server = `${PRD_DIR}/server.js`, real = read(server);
+	const server = `${PRD_DIR}/server.js`;
+	fs.renameSync(server, `${server}.aside`);
 	fs.writeFileSync(server, APP);
 	const started = pm2(PRD, ["start", "ecosystem.config.js"], PRD_DIR);
 	ok(started.code === 0 && pm2(PRD, ["save"], PRD_DIR).code === 0, "§6 production's own pm2 file starts there", started.out.slice(-800));
@@ -646,7 +647,7 @@ async function processManager(again) {
 	eq("§6 when pm2 itself is killed, it comes back with its app", [await uid(3000), active(PRD)], [880, "active"]);
 
 	ok(/in place +production's saved pm2 list/.test(setup(RUN).out), "§6 a saved list is no longer missing");
-	fs.writeFileSync(server, real);
+	fs.renameSync(`${server}.aside`, server);
 }
 
 function dailyCheck() {
