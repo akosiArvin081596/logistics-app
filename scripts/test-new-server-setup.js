@@ -458,12 +458,12 @@ async function sites(again) {
 		ok(/301$/.test(get(site, "/", { scheme: "http" }).stdout.trim()), `§6 ${site} sends plain http to https`);
 	}
 	const site = SITES[0][0];
-	const visitor = (from, headers) => JSON.parse(get(site, "/", { from, headers }).stdout.trim().split("\n")[0]).headers;
+	const visitor = (from, headers) => { try { return JSON.parse(get(site, "/", { from, headers }).stdout.trim().split("\n")[0]).headers; } catch { return {}; } };
 	const claimed = "203.0.113.9";
 	const passed = visitor(NET.old, [`X-Real-IP: ${claimed}`, `X-Forwarded-For: ${claimed}`]);
-	eq("§6 a visitor passed on by the old server keeps the real address", [passed["x-real-ip"], passed["x-forwarded-for"].split(", ").pop()], [claimed, claimed]);
+	eq("§6 a visitor passed on by the old server keeps the real address", [passed["x-real-ip"], String(passed["x-forwarded-for"]).split(", ").pop()], [claimed, claimed]);
 	const liar = visitor(NET.stranger, [`X-Real-IP: ${claimed}`, `X-Forwarded-For: ${claimed}`]);
-	eq("§6 anyone else who claims an address is seen with their own", [liar["x-real-ip"], liar["x-forwarded-for"].split(", ").pop()], [NET.stranger, NET.stranger]);
+	eq("§6 anyone else who claims an address is seen with their own", [liar["x-real-ip"], String(liar["x-forwarded-for"]).split(", ").pop()], [NET.stranger, NET.stranger]);
 	const upgrade = get(site, "/socket.io/", { headers: ["Connection: Upgrade", "Upgrade: websocket"] });
 	ok(/101$/.test(upgrade.stdout.trim()), "§6 live updates get through", upgrade.out);
 

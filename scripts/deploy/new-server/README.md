@@ -1,0 +1,147 @@
+# Setting up a new server
+
+`setup.sh` turns an empty Ubuntu 26.04 server into one that can run LogisX production and
+staging. It is run by hand, as root, on the new server. Nothing in this repo runs it there.
+
+- Without `--apply` it changes nothing and prints each change it would make.
+- A second run with `--apply` reports `Changed: 0`.
+- It starts no app, so production can't run on two servers at once because of it.
+- It never opens a settings or key file. It only says whether each one is there, whose it is
+  and whether others may read it.
+
+## Before the first run
+
+1. The server is a plain Ubuntu 26.04, with your public key for `root` given when it was made.
+2. Sign in as `root` **with that key**, and keep this window open until the end.
+3. Bring the system up to date, and restart it:
+
+   ```bash
+   apt-get update && apt-get -y full-upgrade && reboot
+   ```
+
+4. If the hosting company has its own firewall in its panel, it must allow 22, 80 and 443 too.
+5. Sign in again and get the reviewed version of this folder (`<commit>` is the merged one):
+
+   ```bash
+   git clone https://github.com/akosiArvin081596/logistics-app.git /root/logisx-setup
+   ```
+
+   ```bash
+   git -C /root/logisx-setup checkout <commit>
+   ```
+
+## The run
+
+Read every line of the dry run first. `<new>` is this server's address. `<old>` is the one
+address from which the other server will pass visitors on.
+
+```bash
+bash /root/logisx-setup/scripts/deploy/new-server/setup.sh --production-account logisx-prd --staging-account logisx-stg --this-server <new> --old-server <old>
+```
+
+Then the same command with `--apply` at the end, and then once more: the second run must say
+`Changed: 0`.
+
+**Before you close the first window,** sign in from a second one. If that fails, the first
+window is still signed in and can repair it. The hosting company's web console is the spare door.
+
+| It ends with | Meaning |
+|---|---|
+| `REFUSED` (exit 2) | Nothing was changed. The line says why |
+| `FAILED` (exit 1) | One step failed. Its output is at the end of `/var/log/logisx-setup.log`. Fix the cause and run the same command again |
+| `Still missing` | What people have to bring: see the next parts |
+
+Never run `pm2` as root on this server. Each app's pm2 belongs to its own account.
+
+## The code, then the data
+
+The code goes first, because git needs an empty folder. The data comes after it, with the move
+scripts. Do this per app, as its own account. Staging:
+
+```bash
+runuser -u logisx-stg -- git clone https://github.com/akosiArvin081596/logistics-app.git /var/www/logisx-staging
+```
+
+```bash
+runuser -l logisx-stg -c 'cd /var/www/logisx-staging && npm ci && npm run build:client'
+```
+
+Production is the same with `logisx-prd` and `/var/www/logistics-app`.
+
+Run `setup.sh --apply` again once production's code is there. It then makes the backup folder and
+switches on the nightly copy of the upload folders, with 30 nights kept.
+
+Then, for each app:
+
+1. Put its settings file and its Google key file in place. They belong to the app's account, with
+   rights `600`. How they get there is decided separately; this script has no part in it.
+2. Put the deploy's public key in `/home/<account>/.ssh/authorized_keys`, owned by that account,
+   with rights `600`.
+3. Run `setup.sh` without `--apply` and read "Still missing".
+
+## Certificates
+
+Each site serves only the certificate check until its certificate is there. The next run of
+`setup.sh` then adds HTTPS.
+
+Let's Encrypt asks the public name for the answer. **While that name still leads to the other
+server, that server must first pass `/.well-known/acme-challenge/` on to this one,** or the
+request fails. This server answers from `/var/www/letsencrypt`. Then, one site at a time:
+
+```bash
+bash /root/logisx-setup/scripts/deploy/new-server/setup.sh --production-account logisx-prd --staging-account logisx-stg --this-server <new> --old-server <old> --request-certificate staging-app.logisx.com --certificate-email <address> --apply
+```
+
+This accepts Let's Encrypt's terms, and the address gets its notices. Renewals run by themselves.
+
+## What to check afterwards
+
+CI proves the script on a real Ubuntu 26.04 (`.github/workflows/new-server-setup.yml`). It can't
+prove these, so check them on the server:
+
+- **A real restart.** Afterwards `logisx-server-check` says `no problems`, and both folders
+  `/run/logisx-deploy-880` and `/run/logisx-deploy-881` are there.
+- **The ports from the internet.** 22, 80 and 443 answer; 3000 and 3003 don't.
+- **The first real certificate,** and `certbot renew --dry-run`.
+- **The first real deploy** with `scripts/deploy/remote-deploy.sh`, as `logisx-stg`.
+- **A PDF from this server beside one from the other server.** The fonts come from Ubuntu's own
+  packages.
+- **The live nginx file of the other server,** read beside `files/nginx/site.conf`:
+  1. any location or redirect that isn't here, including other names;
+  2. body size and timeouts on `location /`;
+  3. HTTP/2, TLS versions and security headers;
+  4. compression and caching;
+  5. what staging's two names do: the same site, or one sending people to the other;
+  6. the redirect from port 80, and what an unknown name gets.
+- **fail2ban's jails and pm2's version,** compared the same way.
+
+## The daily check
+
+`logisx-server-check` runs every morning and at each sign-in. It names a certificate that wasn't
+renewed, a failed renewal, a restart that updates need, a stopped service, a full disk, and a
+missing safety profile or lock folder. It changes nothing, and it sends nothing: the result is on
+the server only, in `systemctl --failed` and at sign-in.
+
+Security updates install by themselves. The server never restarts by itself, and an update never
+restarts LogisX; the check says when a restart is needed.
+
+## When the move is over
+
+The other server no longer passes visitors on, and its address may one day be someone else's. Run
+the script once with `--old-server none`, so that nobody is believed about a visitor's address:
+
+```bash
+bash /root/logisx-setup/scripts/deploy/new-server/setup.sh --production-account logisx-prd --staging-account logisx-stg --this-server <new> --old-server none --apply
+```
+
+## Changing a number
+
+Staging's memory limit is in `files/systemd/staging-memory.conf`, and log sizes are in
+`files/logrotate.conf`. Change them in the repo, not on the server: the next run puts back what
+the repo says.
+
+## Starting over
+
+While there is no data on the server, reinstall it from the hosting company's panel and begin at
+the top. The script has no undo of its own. Once data is on it, repair it by running the script
+again, and never reinstall without a tested copy of the data elsewhere.

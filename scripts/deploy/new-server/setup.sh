@@ -553,6 +553,23 @@ pdf_browser() {
 }
 
 has_certificate() { [ -e "/etc/letsencrypt/live/$1/fullchain.pem" ] && [ -e "/etc/letsencrypt/live/$1/privkey.pem" ]; }
+# `systemctl reload` ends well even when nginx keeps its old settings: only new workers prove
+# the new ones are in use. nginx says why not in its own error log.
+reload_nginx() {
+	systemctl is-active --quiet nginx.service || return 0
+	local errors=/var/log/nginx/error.log master before size=0 _
+	master=$(systemctl show -p MainPID --value nginx.service)
+	before=$(pgrep -P "$master" | sort)
+	[ ! -f "$errors" ] || size=$(stat -c %s "$errors")
+	systemctl reload nginx.service >>"$LOG" 2>&1 || return 1
+	for _ in $(seq 1 50); do
+		[ -z "$(comm -13 <(echo "$before") <(pgrep -P "$master" | sort))" ] || return 0
+		sleep 0.2
+	done
+	tail -c "+$((size + 1))" "$errors" >>"$LOG" 2>/dev/null || true
+	return 1
+}
+
 web_server() {
 	step "nginx"
 	local pair log
@@ -592,11 +609,10 @@ web_server() {
 	SITE="" PORT=""
 	PENDING=""
 	if pending nginx; then
-		if ! nginx -t >>"$LOG" 2>&1; then
+		if ! nginx -t >>"$LOG" 2>&1 || ! reload_nginx; then
 			rsync -a --delete "$WORK/nginx-before/" /etc/nginx/
 			fail "nginx refused its new settings; they are back as they were. See the end of $LOG"
 		fi
-		if systemctl is-active --quiet nginx.service; then run systemctl reload nginx.service; fi
 		loaded nginx
 	fi
 	enable_unit nginx.service
