@@ -1,0 +1,103 @@
+name: New server setup
+
+# Runs scripts/deploy/new-server/setup.sh on a throwaway Ubuntu 26.04, twice: the second run
+# must change nothing. What each run checks: scripts/test-new-server-setup.js.
+#
+# ⚠️ Its own workflow, not a job in ci.yml: ci.yml's `verify` needs every job there and gates
+# production (test-release-gate.js §4). Not a required check.
+#
+# ⚠️ It runs as root and changes the whole machine, so it holds no secret, environment, cache or
+# kept token, and never runs a fork's code (fork pull requests skip).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/deploy/new-server/**
+      - scripts/deploy/apparmor/**
+      - scripts/test-new-server-setup.js
+      - .github/workflows/new-server-setup.yml
+      - .nvmrc
+      - ecosystem.config.js
+      - backup.sh
+      - scripts/backup-trees.sh
+      # A Puppeteer bump brings a Chrome that must still print here.
+      - package-lock.json
+  push:
+    branches: [main]
+    paths:
+      - scripts/deploy/new-server/**
+      - scripts/deploy/apparmor/**
+      - scripts/test-new-server-setup.js
+      - .github/workflows/new-server-setup.yml
+      - .nvmrc
+      - ecosystem.config.js
+      - backup.sh
+      - scripts/backup-trees.sh
+      - package-lock.json
+  workflow_dispatch:
+
+# As ci.yml: a PR's new push supersedes its previous run; a push or manual run never cancels
+# anything. Safe to cancel: the run changes nothing but the runner.
+concurrency:
+  group: new-server-setup-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: new server setup · Ubuntu 26.04
+    # A pull request from a fork never reaches the root steps.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+
+      # What Hostinger's server brings: root with a key, and ssh running.
+      - name: Give root a made-up sign-in key
+        run: |
+          sudo ssh-keygen -q -t ed25519 -N '' -C made-up -f /root/made-up-key
+          sudo install -d -m 0700 /root/.ssh
+          sudo install -m 0600 /root/made-up-key.pub /root/.ssh/authorized_keys
+          sudo systemctl start ssh.service
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns
+
+      - name: The machine as delivered is refused
+        run: sudo --preserve-env=RUNNER_ENVIRONMENT "$(command -v node)" scripts/test-new-server-setup.js --privileged delivered
+
+      # Turns the runner into an empty server. This is never part of setup.sh, which removes
+      # nothing it finds.
+      - name: Empty the machine
+        run: |
+          mapfile -t found < <(dpkg-query -W -f '${db:Status-Status} ${Package}\n' | sed -n 's/^installed //p' \
+            | grep -E '^(apache2.*|nginx.*|caddy|haproxy|mysql-.*|mariadb-.*|postgresql.*|mongodb.*|redis.*|docker.*|moby-.*|containerd.*|podman|php.*|nodejs|iptables-persistent|netfilter-persistent)$' || true)
+          echo "removing ${#found[@]} packages"
+          sudo systemctl stop docker.socket docker.service containerd.service || true
+          [ "${#found[@]}" -eq 0 ] || sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get purge -y -qq "${found[@]}" >/dev/null
+          sudo rm -rf /var/lib/mysql /var/lib/postgresql /var/lib/docker /var/lib/containerd /var/lib/redis /etc/nginx /var/www /opt/node* \
+            /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pm2
+          sudo iptables -F && sudo iptables -t nat -F && sudo iptables -X && sudo iptables -P FORWARD ACCEPT
+          sudo swapoff -a && sudo rm -f /swapfile
+          # Background updates would change the machine between two looks at it. Their timers stay:
+          # the setup switches those on.
+          for unit in apt-daily apt-daily-upgrade; do
+            sudo mkdir -p "/etc/systemd/system/$unit.service.d"
+            printf '[Service]\nExecStart=\nExecStart=/usr/bin/true\n' | sudo tee "/etc/systemd/system/$unit.service.d/quiet.conf" >/dev/null
+          done
+          sudo systemctl daemon-reload
+          sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+          sudo systemctl mask --now snapd.socket snapd.service || true
+          df -h / && free -m
+          sudo ss -Hltnp
+
+      - name: Refusals, the setup, and the setup again
+        run: sudo --preserve-env=RUNNER_ENVIRONMENT "$(command -v node)" scripts/test-new-server-setup.js --privileged empty

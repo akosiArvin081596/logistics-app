@@ -1,0 +1,6 @@
+[Unit]
+Description=LogisX server check: certificates, restarts, services, disk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/logisx-server-check

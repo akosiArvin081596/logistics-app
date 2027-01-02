@@ -1,0 +1,27 @@
+# pm2 for @ACCOUNT@. It starts the apps that account saved with `pm2 save`,
+# and nothing when nothing is saved.
+[Unit]
+Description=pm2 for @ACCOUNT@
+Documentation=https://pm2.keymetrics.io/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+User=@ACCOUNT@
+Slice=@SLICE@
+LimitNOFILE=infinity
+LimitNPROC=infinity
+Environment=PATH=/opt/node22/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PM2_HOME=/home/@ACCOUNT@/.pm2
+PIDFile=/home/@ACCOUNT@/.pm2/pm2.pid
+Restart=on-failure
+# One process running out of memory must not take pm2 and the app's siblings
+# with it: pm2 starts that one again.
+OOMPolicy=continue
+ExecStart=/usr/local/bin/pm2 resurrect
+ExecReload=/usr/local/bin/pm2 reload all
+ExecStop=/usr/local/bin/pm2 kill
+
+[Install]
+WantedBy=multi-user.target
