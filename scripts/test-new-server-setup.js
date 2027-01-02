@@ -396,8 +396,14 @@ function signIn() {
 		for (const port of [3000, 3003, 8080]) ok(!reaches(host, port), `§6 from outside, ${port} is closed on ${host}, though something listens`);
 	}
 	for (const l of listeners) l.kill();
-	const jail = sh("fail2ban-client", ["status", "sshd"]);
-	ok(jail.code === 0, "§6 fail2ban watches ssh", jail.out);
+	// Spaced out: ssh itself turns an address away for a while after several quick ones.
+	const banned = () => sh("fail2ban-client", ["status", "sshd"]).out;
+	for (let i = 0; i < 12 && !banned().includes(NET.guesser); i++) {
+		ssh("made-up", "true", ["-b", NET.guesser]);
+		sh("sleep", ["6"]);
+	}
+	ok(/Banned IP list:\s+10\.99\.0\.5$/m.test(banned()), "§6 fail2ban shuts out an address that keeps guessing names", banned());
+	ok(ssh("made-up", "true", ["-b", NET.guesser, "-o", "ConnectTimeout=5"]).code === 255 && ssh("root", "true").code === 0, "§6 …and nobody else");
 	const apt = sh("apt-config", ["dump"]).stdout;
 	ok(/Unattended-Upgrade::Automatic-Reboot "false";/.test(apt) && /APT::Periodic::Unattended-Upgrade "1";/.test(apt), "§6 security updates by themselves, no restart by itself");
 }
@@ -428,7 +434,7 @@ function walls() {
 	for (const a of [PRD, STG]) {
 		const folder = `/run/logisx-deploy-${sh("id", ["-u", a]).stdout.trim()}`;
 		fs.rmSync(folder, { recursive: true });
-		sh("systemd-tmpfiles", ["--create", "--boot"]);
+		sh("systemd-tmpfiles", ["--create", "--boot", "/etc/tmpfiles.d/logisx-deploy.conf"]);
 		const s = sh("stat", ["-c", "%F %a %U", folder]).stdout.trim();
 		eq(`§6 ${a}'s deploy lock folder comes back at a start`, s, `directory 700 ${a}`);
 	}
