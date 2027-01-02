@@ -193,6 +193,8 @@ function run(s, script, args, { input, env } = {}) {
 		let out = "";
 		child.stdout.on("data", (d) => { out += d; });
 		child.stderr.on("data", (d) => { out += d; });
+		// A script can end before its input is closed.
+		child.stdin.on("error", () => {});
 		child.stdin.end(input || "");
 		child.on("close", (code) => { screen.push(out); resolve({ code, out }); });
 	});
@@ -399,6 +401,8 @@ async function startGuard() {
 	await stopCleanly(b);
 	r = await run(a, "start", [...to(b), "--apply"]);
 	ok("§3 …nor when it is stopped but holds newer records", r.code === 1 && /holds newer records/.test(r.out) && !pm2Calls(a).some((x) => x.startsWith("start")), r);
+	r = await run(b, "copy", [...to(a), "--install", "--apply"]);
+	ok("§3 the copy put in place again after a failed start: it is there already", r.code === 0 && /in place already/.test(r.out), r);
 
 	// Giving up half-way: the old copy must be able to start again.
 	const c = await makeServer(), d = await makeServer({ data: false });
@@ -414,6 +418,18 @@ async function startGuard() {
 	addRow(c, "written after the copy");
 	r = await run(d, "start", [...to(c), "--apply"]);
 	ok("§3 …and the copy made before that can't start any more", r.code === 1 && /holds newer records/.test(r.out), r);
+
+	// The old copy ran again, but wrote nothing: the next export has the same data and one more run.
+	const h = await makeServer(), k = await makeServer({ data: false });
+	await exportOn(h, "final");
+	await run(k, "copy", [...to(h), "--install", "--apply"]);
+	await run(h, "start", [...to(k), "--apply"]);
+	await stopCleanly(h);
+	await exportOn(h, "final");
+	r = await run(k, "copy", [...to(h), "--install", "--apply"]);
+	ok("§3 the same data after one more run there is put in place again", r.code === 0 && /\nin place\./.test(r.out), r);
+	r = await run(k, "start", [...to(h), "--apply"]);
+	ok("§3 …and the new server can start it", r.code === 0 && /healthy/.test(r.out), r);
 
 	// The new server stopped in the middle of putting the copy in place.
 	const e = await makeServer(), g = await makeServer({ data: false });
@@ -585,6 +601,14 @@ async function codeAndData() {
 	const kept = path.join(b.work, "code.json"), was = fs.readFileSync(kept, "utf8");
 	fs.writeFileSync(kept, JSON.stringify({ commit: "0123456789".repeat(4) }));
 	await refused("the data's commit is not known here", /does not contain the commit/, CODE.new);
+	for (const [name, text] of [["empty", ""], ["cut off", was.slice(0, 20)], ["without a commit", "{}"]]) {
+		fs.writeFileSync(kept, text);
+		await refused(`the note of the data's commit is ${name}`, /note .* is damaged.*3\.3/, CODE.new);
+		r = await run(b, "copy", [...to(a), "--install", "--apply"]);
+		ok(`§11 …and putting the copy in place again repairs it (${name})`, r.code === 0 && fs.readFileSync(kept, "utf8") === was, r);
+		r = await run(b, "start", to(a));
+		ok(`§11 …so that the start is allowed (${name})`, r.code === 0 && /would start LogisX/.test(r.out), r);
+	}
 	fs.writeFileSync(kept, was);
 
 	setCode(b, CODE.old);

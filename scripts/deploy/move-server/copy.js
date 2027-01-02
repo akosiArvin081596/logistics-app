@@ -30,6 +30,9 @@ function checkFolder(mode, uid) {
 }
 
 function alreadyInPlace(ctx, manifest) {
+	// The other server may have run again without changing its data. Its last run
+	// must be known here; a run of this server's own may stand behind it.
+	if (!c.history(ctx).includes(manifest.history[manifest.history.length - 1])) return false;
 	const wal = fs.statSync(path.join(ctx.dir, "app.db-wal"), { throwIfNoEntry: false });
 	if (fs.existsSync(c.placing(ctx)) || c.dataCommit(ctx) !== manifest.commit || (wal && wal.size) || !isHere(ctx.dir, { name: "app.db", size: manifest.db.size, sha: manifest.db.sha })) return false;
 	return Object.values(c.diffFiles(manifest.files, ctx.dir).bad).every((l) => !l.length);

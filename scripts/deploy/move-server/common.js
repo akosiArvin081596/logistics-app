@@ -112,11 +112,18 @@ const setHistory = (ctx, ids) => writeJson(path.join(ctx.work, "history.json"), 
 const newId = () => crypto.randomUUID();
 const placing = (ctx) => path.join(ctx.work, "placing");
 
-// The commit the data in place was last used with on the other server. None
-// means that this data never came by a copy.
-const dataCommit = (ctx) => readJson(path.join(ctx.work, "code.json"), { commit: null }).commit;
-const setDataCommit = (ctx, commit) => writeJson(path.join(ctx.work, "code.json"), { commit });
 const isCommit = (x) => typeof x === "string" && /^[0-9a-f]{40}$/.test(x);
+// The commit the data in place was last used with on the other server. Null
+// means that this data never came by a copy, "" that the note is damaged.
+function dataCommit(ctx) {
+	const file = path.join(ctx.work, "code.json");
+	if (!fs.existsSync(file)) return null;
+	try {
+		const { commit } = JSON.parse(fs.readFileSync(file, "utf8"));
+		return isCommit(commit) ? commit : "";
+	} catch { return ""; }
+}
+const setDataCommit = (ctx, commit) => writeJson(path.join(ctx.work, "code.json"), { commit });
 
 function git(ctx, args) {
 	const env = { PATH: ctx.root ? process.env.PATH : "/usr/local/bin:/usr/bin:/bin", HOME: os.userInfo().homedir, LANG: "C.UTF-8" };
@@ -136,8 +143,9 @@ function commitHere(ctx) {
 function checkCode(ctx) {
 	const want = dataCommit(ctx);
 	if (want === null) return;
+	if (!want) throw new Stop("the note of the data's commit is damaged here. Put the copy in place again (SWITCH.md 3.3), then run this again.");
 	const here = commitHere(ctx);
-	if (!isCommit(want) || (here !== want && git(ctx, ["merge-base", "--is-ancestor", want, here]).status !== 0)) throw new Stop("the code here does not contain the commit the data was last used with. Bring the code here up to date first.");
+	if (here !== want && git(ctx, ["merge-base", "--is-ancestor", want, here]).status !== 0) throw new Stop("the code here does not contain the commit the data was last used with. Bring the code here up to date first.");
 }
 
 // Told apart without showing the id itself.
