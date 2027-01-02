@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+// The start guard: starts LogisX on this server only when the other server shows
+// that its copy is stopped. LogisX sends emails, invoices and tracking by itself,
+// so two running copies would send them twice. No answer means no start, and
+// there is no option to skip the check.
+//
+//   node start.js --app=<production|staging> --account=<name> --other=<account>@<address> --key=<file> [--apply]
+"use strict";
+
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+const c = require("./common.js");
+
+function page(port, url) {
+	return new Promise((resolve) => {
+		const req = http.get({ host: "127.0.0.1", port, path: url, timeout: 5000 }, (res) => {
+			let text = "";
+			res.on("data", (d) => { text += d; });
+			res.on("end", () => resolve(res.statusCode === 200 ? text : null));
+			res.on("error", () => resolve(null));
+		});
+		req.on("timeout", () => req.destroy());
+		req.on("error", () => resolve(null));
+	});
+}
+// The same two checks as a deploy's: the API answers, and the page is the real
+// one (without the client build every page is an error while the API answers).
+const healthy = async (port) => await page(port, "/api/config/maintenance") !== null && /id="app"/.test(await page(port, "/") || "");
+
+async function waitHealthy(ctx) {
+	for (const until = Date.now() + ctx.healthMs; Date.now() < until;) {
+		if (await healthy(ctx.port)) return true;
+		await new Promise((r) => setTimeout(r, 500));
+	}
+	return false;
+}
+
+// The other server's data is older than ours, or the same, when our history
+// holds its last run. With data but no history it was never part of a copy.
+function dataProblem(mine, other) {
+	const last = other.history[other.history.length - 1];
+	if (last !== undefined) return mine.includes(last) ? null : "the other server holds newer records. Copy them here first.";
+	return other.hasData ? "no copy was made from the other server yet. Copy its data here first." : null;
+}
+
+async function main(use) {
+	const o = c.options(["other", "key"]);
+	const ctx = c.context(o);
+	c.checkAccount(o, ctx);
+	use(ctx);
+	const other = await c.ask(ctx, o, "state");
+	if (other.stopped !== true || !Array.isArray(other.reasons) || other.reasons.length || !Array.isArray(other.history) || typeof other.hasData !== "boolean") {
+		const why = Array.isArray(other.reasons) && other.reasons.length ? other.reasons.join("; ") : "its answer is not complete";
+		throw new c.Stop(`the other server does not show that LogisX is stopped: ${why}.`);
+	}
+	c.say("the other server shows that LogisX is stopped there");
+	if (fs.existsSync(c.placing(ctx))) throw new c.Stop("a copy was only half put in place here. Run copy.js --install again.");
+	if (!fs.existsSync(path.join(ctx.dir, "app.db"))) throw new c.Stop("there is no database here. Copy the data first.");
+	const problem = dataProblem(c.history(ctx), other);
+	if (problem) throw new c.Stop(problem);
+
+	const before = await c.look(ctx);
+	const mine = before.lists.running.filter((p) => p.name === ctx.pm2);
+	if (before.runs) {
+		if (mine.some((p) => p.status === "online") && await healthy(ctx.port)) return c.say("LogisX runs here already and is healthy. Nothing was changed.");
+		throw new c.Stop(`LogisX is neither stopped nor healthy here: ${before.reasons.join("; ")}.`);
+	}
+	if (!o.apply) return c.say("dry run: would start LogisX here. Nothing was changed.");
+
+	c.makeWork(ctx);
+	c.lock(ctx);
+	// Before the start, so that data written from now on always counts as newer.
+	c.setHistory(ctx, [...c.history(ctx), c.newId()]);
+	const known = mine.length && !ctx.firstStart.includes("ecosystem.config.js");
+	c.pm2(ctx, known ? ["start", ctx.pm2] : ctx.firstStart);
+	if (!await waitHealthy(ctx)) throw new c.Stop("LogisX was started but is not healthy. See SWITCH.md, \"When the new copy is not healthy\".");
+	c.say("LogisX is running here and healthy");
+
+	const others = c.otherDifferences(ctx, before.lists);
+	if (others.length) throw new c.Stop(`LogisX runs, but pm2's list was NOT saved: ${others.length} other programs differ from the saved list. Run state.js, settle them, then run "pm2 save".`);
+	c.pm2(ctx, ["save"]);
+	c.say("pm2's list is saved, so a restart of the server brings LogisX back");
+}
+
+if (require.main === module) c.run(main);
+module.exports = { dataProblem };
