@@ -113,6 +113,8 @@ Operations adds the truck to the LogisX system:
 
 Once registered, the truck appears on your Fleet Breakdown.
 
+Your account may be view-only. If it is, your portal has no **+ Add Truck** button, and a truck's legal documents can be opened but not uploaded or deleted. Message operations and they'll make the change for you. Everything else in your portal works the same.
+
 ## Step 7: Driver assignment
 
 If you don't have a driver lined up:
