@@ -208,8 +208,9 @@ function gate() {
 // ------------------------------------------------- §5, §6: on the 26.04 machine
 const NS = "logisx-outside";
 // This machine, and a network beside it: the old server, a stranger, and the
-// address port 22 is watched from.
-const NET = { self: "10.99.0.1", old: "10.99.0.2", stranger: "10.99.0.3", watcher: "10.99.0.4", self6: "fd99::1", old6: "fd99::2", watcher6: "fd99::4" };
+// address port 22 is watched from. Wrong sign-ins come from an address of their own: the
+// server may shut it out.
+const NET = { self: "10.99.0.1", old: "10.99.0.2", stranger: "10.99.0.3", watcher: "10.99.0.4", guesser: "10.99.0.5", self6: "fd99::1", old6: "fd99::2", watcher6: "fd99::4" };
 const RUN = [...ACCOUNTS, "--this-server", NET.self, "--old-server", NET.old];
 const outside = (args, opts) => sh("ip", ["netns", "exec", NS, ...args], opts);
 const as = (account, args, opts) => sh("runuser", ["-u", account, "--", ...args], { cwd: "/", ...opts });
@@ -221,7 +222,8 @@ function snapshot() {
 	const places = ["/etc", "/home", "/var/www", "/usr/local", "/var/lib/logisx-setup", "/var/spool/cron", "/root", "/swapfile"].filter((p) => fs.existsSync(p));
 	const lines = sh("find", [...places, "-xdev", "(", "-path", "/home/runner", "-o", "-path", "/root/.cache", ")", "-prune", "-o", "-printf", "%p %y %m %u:%g %T@ %s %l\n"]).stdout.split("\n");
 	lines.push(...sh("find", ["/opt", "-maxdepth", "1", "-printf", "%p %y %m %l\n"]).stdout.split("\n"));
-	lines.push(...sh("systemctl", ["list-unit-files", "--no-legend", "--no-pager"]).stdout.split("\n").map((l) => `unit ${l}`));
+	// A transient unit is a running program of the machine, not a file.
+	lines.push(...sh("systemctl", ["list-unit-files", "--no-legend", "--no-pager"]).stdout.split("\n").filter((l) => !/\stransient\s/.test(l)).map((l) => `unit ${l}`));
 	for (const cmd of ["iptables", "ip6tables"]) lines.push(...sh(cmd, ["-S"]).stdout.split("\n").map((l) => `${cmd} ${l}`));
 	lines.push(...sh("swapon", ["--show=NAME,SIZE", "--noheadings"]).stdout.split("\n").map((l) => `swap ${l}`));
 	lines.push(...sh("timedatectl", ["show", "-p", "Timezone"]).stdout.split("\n"));
@@ -240,7 +242,7 @@ function network() {
 	ip("addr", "add", `${NET.self}/24`, "dev", "logisx0");
 	ip("-6", "addr", "add", `${NET.self6}/64`, "dev", "logisx0", "nodad");
 	ip("link", "set", "logisx0", "up");
-	for (const a of [NET.old, NET.stranger, NET.watcher]) ip("-n", NS, "addr", "add", `${a}/24`, "dev", "logisx1");
+	for (const a of [NET.old, NET.stranger, NET.watcher, NET.guesser]) ip("-n", NS, "addr", "add", `${a}/24`, "dev", "logisx1");
 	for (const a of [NET.old6, NET.watcher6]) ip("-n", NS, "-6", "addr", "add", `${a}/64`, "dev", "logisx1", "nodad");
 	ip("-n", NS, "link", "set", "logisx1", "up");
 	ip("-n", NS, "link", "set", "lo", "up");
@@ -315,7 +317,7 @@ function refusals() {
 
 const KEY = "/root/made-up-key";
 const PLANTED = { password: `planted-password-${crypto.randomBytes(8).toString("hex")}`, key: `planted-key-${crypto.randomBytes(8).toString("hex")}` };
-const ssh = (who, command, opts = []) => outside(["ssh", "-i", KEY, "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "BatchMode=yes", ...opts, `${who}@${NET.self}`, command]);
+const ssh = (who, command, opts = []) => outside(["ssh", "-i", KEY, "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "BatchMode=yes", "-b", NET.old, ...opts, `${who}@${NET.self}`, command]);
 const get = (site, url, { from = NET.old, headers = [], scheme = "https" } = {}) =>
 	outside(["curl", "-sk", "-m", "20", "--interface", from, "--resolve", `${site}:80:${NET.self}`, "--resolve", `${site}:443:${NET.self}`, "-w", "\n%{http_code}", ...headers.flatMap((h) => ["-H", h]), `${scheme}://${site}${url}`]);
 
@@ -340,6 +342,7 @@ async function empty() {
 		await stop();
 		return;
 	}
+	console.log(sh("ss", ["-Hltnp", "( sport = :80 or sport = :443 )"]).out + read("/var/log/nginx/error.log").slice(-1500));
 	const again = (label, args = RUN) => {
 		const before = snapshot();
 		const r = setup([...args, "--apply"]);
@@ -375,7 +378,7 @@ function signIn() {
 	for (const a of ["root", PRD, STG]) {
 		const r = ssh(a, "id -un");
 		ok(r.code === 0 && r.stdout.trim() === a, `§6 ${a} signs in with a key`, r.out);
-		const p = ssh(a, "true", ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive"]);
+		const p = ssh(a, "true", ["-b", NET.guesser, "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive"]);
 		ok(p.code !== 0 && /Permission denied \(publickey\)/.test(p.out), `§6 ${a} is offered no password sign-in`, p.out);
 	}
 	const bare = ssh(STG, "command -v node npm && node --version");
@@ -490,7 +493,16 @@ async function sites(again) {
 	ok(refused.code === 1 && /nginx refused its new settings; they are back as they were/.test(refused.out), "§6 settings nginx refuses are put back", refused.out.slice(-400));
 	const moved = [...after].filter((l) => l.startsWith("/etc/nginx") && !before.has(l));
 	eq("§6 …exactly as they were", moved, []);
+	// nginx -t passes when another program holds a port; only the reload fails, and quietly.
+	const holder = spawn(process.execPath, ["-e", 'require("net").createServer().listen(9443, "127.0.0.1")'], { stdio: "ignore" });
+	await sleep(1500);
+	fs.writeFileSync(broken, "server { listen 127.0.0.1:9443; }\n");
+	const ignored = setup([...args, "--apply"]);
+	ok(ignored.code === 1 && /nginx refused its new settings; they are back as they were/.test(ignored.out), "§6 settings the running nginx ignores are put back too", ignored.out.slice(-400));
+	ok(/Address already in use/.test(read("/var/log/logisx-setup.log").slice(-3000)), "§6 …and the log says why");
+	holder.kill();
 	fs.rmSync(broken);
+	setup([...RUN, "--apply"]);
 	again("§6 the run after the repair");
 
 	args[args.indexOf(NET.stranger)] = "none";
@@ -519,11 +531,15 @@ async function apps(again) {
 		ok(clone.code === 0, `§6 the code goes into ${a}'s empty folder`, clone.out);
 		sh("chown", ["-R", `${a}:${a}`, dir]);
 	}
-	const build = ssh(STG, `cd ${STG_DIR} && npm ci --no-audit --no-fund --loglevel=error && npm run build:client >/dev/null && ls client/dist/index.html`);
-	ok(build.code === 0, "§6 logisx-stg installs and builds LogisX over ssh, inside staging's memory limit", build.out.slice(-1500));
+	// The group is there only while the account is signed in, so the session reads it itself.
 	const group = "/sys/fs/cgroup/user.slice/user-881.slice";
-	eq("§6 staging's limit is 2.5 GB", read(`${group}/memory.max`).trim(), String(2560 * 1024 ** 2));
-	console.log(`        the build's peak: ${Math.round(Number(read(`${group}/memory.peak`)) / 1024 ** 2)} MB`);
+	const build = ssh(STG, `cd ${STG_DIR} && npm ci --no-audit --no-fund --loglevel=error && npm run build:client >/dev/null && ls client/dist/index.html && echo "limit $(cat ${group}/memory.max)" && echo "peak $(cat ${group}/memory.peak)"`);
+	if (!ok(build.code === 0, "§6 logisx-stg installs and builds LogisX over ssh, inside staging's memory limit", `exit ${build.code}: ${build.out.slice(-1500)}`)) {
+		console.log(ssh(STG, "true", ["-v", "-o", "LogLevel=DEBUG1"]).out.slice(-2500));
+		console.log(sh("fail2ban-client", ["status", "sshd"]).out, sh("journalctl", ["-u", "ssh", "-n", "25", "--no-pager"]).out);
+	}
+	eq("§6 staging's limit is 2.5 GB", (/^limit (\d+)$/m.exec(build.out) || [])[1], String(2560 * 1024 ** 2));
+	console.log(`        the build's peak: ${Math.round(Number((/^peak (\d+)$/m.exec(build.out) || [])[1]) / 1024 ** 2)} MB`);
 
 	const pdf = `const p = require("${STG_DIR}/node_modules/puppeteer"); (async () => { const b = await p.launch({ headless: true }); const t = await b.newPage();
 		await t.setContent("<h1>Made-up statement</h1>"); const f = await t.pdf(); await b.close(); console.log(Buffer.from(f.slice(0, 5)).toString(), f.length); })().catch((e) => { console.error(e.message); process.exit(1); });`;

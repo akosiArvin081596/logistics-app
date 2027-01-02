@@ -29,8 +29,12 @@ if systemctl is-failed --quiet certbot.service; then
 	problem "the last certificate renewal failed (see: journalctl -u certbot)"
 fi
 
-for unit in nginx.service fail2ban.service cron.service certbot.timer apt-daily.timer apt-daily-upgrade.timer pm2-@PRODUCTION_ACCOUNT@.service pm2-@STAGING_ACCOUNT@.service; do
+for unit in nginx.service fail2ban.service cron.service certbot.timer apt-daily.timer apt-daily-upgrade.timer; do
 	systemctl is-active --quiet "$unit" || problem "$unit is not running"
+done
+# Each app's pm2, once it is installed.
+for unit in pm2-@PRODUCTION_ACCOUNT@.service pm2-@STAGING_ACCOUNT@.service; do
+	[ ! -e "/etc/systemd/system/$unit" ] || systemctl is-active --quiet "$unit" || problem "$unit is not running"
 done
 ufw status 2>/dev/null | grep -q '^Status: active' || problem "the firewall is off"
 grep -qx 'logisx-chromium (unconfined)' /sys/kernel/security/apparmor/profiles 2>/dev/null \
